@@ -5,8 +5,10 @@ import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
 import com.aresstack.askai.research.knowledge.processing.embedding.HttpEmbeddingPortAdapter;
 import com.aresstack.askai.research.knowledge.processing.embedding.UrlConnectionEmbeddingHttpTransport;
 import com.aresstack.askai.research.planwriter.OllamaStockChat;
+import com.aresstack.askai.research.planwriter.OpenAiStockChat;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRater;
+import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.google.gson.JsonObject;
 import org.junit.Assume;
 import org.junit.Test;
@@ -34,7 +36,11 @@ import java.time.Clock;
  * {@code OLLAMA_NUM_PARALLEL} or a cloud service), {@code auffuellen} (false),
  * {@code auftrag} (false; true: led by the mission, the outline with its questions from mission and fence alone, no
  * clustering and no questions from groups, so the cost follows the book's length and not the basket's size) with
- * {@code belegAufrufe} (1: the calls of the evidence check per question over the passages nearest to it). Output in {@code out}: {@code fragen.json}, {@code fragen.md},
+ * {@code belegAufrufe} (1: the calls of the evidence check per question over the passages nearest to it).
+ * {@code api=openai} sends the chat calls to an OpenAI-compatible API instead of Ollama ({@code apiUrl}, default
+ * OpenRouter; the key from the environment variable named by {@code apiKeyEnv}, default {@code OPENROUTER};
+ * {@code model} is then the API's model id and {@code numCtx} only sizes the bundles); the embeddings stay on
+ * {@code url}. Output in {@code out}: {@code fragen.json}, {@code fragen.md},
  * {@code ergebnis.json}, {@code buch.md}, {@code bericht.txt}. Nothing of a stock goes into the repository.
  */
 public class BookRunStockTest {
@@ -66,13 +72,21 @@ public class BookRunStockTest {
             stock.targetWords = Integer.getInteger(P + "zielWoerter", stock.targetWords);
         }
 
-        OllamaStockChat research = new OllamaStockChat(url, model, numCtx, think, timeout);
+        // the chat models on Ollama, or behind an OpenAI-compatible API (the key from the environment, never logged)
+        String api = System.getProperty(P + "api", "ollama");
+        String apiUrl = System.getProperty(P + "apiUrl", "https://openrouter.ai/api/v1");
+        String apiKeyEnv = System.getProperty(P + "apiKeyEnv", "OPENROUTER");
+        java.util.function.Function<String, MainModelChat> chat = name -> "openai".equals(api)
+                ? (MainModelChat) new OpenAiStockChat(apiUrl, System.getenv(apiKeyEnv), name, timeout)
+                : new OllamaStockChat(url, name, numCtx, think, timeout);
+        Assume.assumeTrue("book run skipped (no key in the environment variable " + apiKeyEnv + ")",
+                !"openai".equals(api) || (System.getenv(apiKeyEnv) != null && !System.getenv(apiKeyEnv).isEmpty()));
+        MainModelChat research = chat.apply(model);
         String writerModel = System.getProperty(P + "writerModel", model);
-        OllamaStockChat writer = writerModel.equals(model) ? research
-                : new OllamaStockChat(url, writerModel, numCtx, think, timeout);
+        MainModelChat writer = writerModel.equals(model) ? research : chat.apply(writerModel);
         String checkModel = System.getProperty(P + "checkModel", model);
-        OllamaStockChat check = "aus".equals(checkModel) ? null : checkModel.equals(model) ? research
-                : checkModel.equals(writerModel) ? writer : new OllamaStockChat(url, checkModel, numCtx, think, timeout);
+        MainModelChat check = "aus".equals(checkModel) ? null : checkModel.equals(model) ? research
+                : checkModel.equals(writerModel) ? writer : chat.apply(checkModel);
         String embedModel = System.getProperty(P + "einbettung", "bge-m3");
         HttpEmbeddingPortAdapter embeddings = new HttpEmbeddingPortAdapter(new EmbeddingEndpointDescriptor(embedModel,
                 url, "/api/embed", Integer.getInteger(P + "einbettungDimension", 1024), "none", "", timeout),
@@ -93,6 +107,8 @@ public class BookRunStockTest {
         BookRun bookRun = new BookRun(research, writer, check, embeddings, settings, Clock.systemUTC(),
                 line -> System.out.println("[book " + java.time.LocalTime.now().withNano(0) + "] " + line));
         JsonObject run = new JsonObject();
+        run.addProperty("api", "openai".equals(api) ? apiUrl : url);
+        run.addProperty("kapazitaet", Integer.getInteger(P + "kapazitaet", 1));
         run.addProperty("modell", model);
         run.addProperty("schreibModell", writerModel);
         run.addProperty("pruefModell", checkModel);

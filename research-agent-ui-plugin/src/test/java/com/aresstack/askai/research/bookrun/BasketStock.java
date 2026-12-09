@@ -31,7 +31,7 @@ import java.util.Set;
  * Test tooling: a basket from a file, read through an in-memory {@link BasketReader}, and what a run made of it
  * written to a folder. Two inputs:
  * <ul>
- * <li>a test basket ({@code korb-kontrolliert.json}): {@code weidezaun} and {@code passagen} with {@code id},
+ * <li>a test basket ({@code korb-kontrolliert.json}): optionally {@code buchtitel}, then {@code weidezaun} and {@code passagen} with {@code id},
  * {@code quelle}, {@code url}, {@code titel}, {@code ueberschrift}, {@code text} and the expected class {@code art}
  * (never sent to the model);</li>
  * <li>the stock of 17 Nov on the owner's machine: {@code replay-corpus.json} (mission, language, passages with
@@ -70,6 +70,10 @@ final class BasketStock implements BasketReader {
         JsonObject root = JsonParser.parseReader(in).getAsJsonObject();
         BasketStock stock = new BasketStock();
         stock.title = text(root, "titel");
+        if (!text(root, "buchtitel").isEmpty()) {
+            stock.title = text(root, "buchtitel");
+            stock.titleIsBook = true;
+        }
         stock.language = text(root, "sprache").isEmpty() ? "de" : text(root, "sprache");
         stock.targetWords = root.has("zielWoerter") ? root.get("zielWoerter").getAsInt() : 0;
         JsonObject fence = root.getAsJsonObject("weidezaun");
