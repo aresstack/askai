@@ -31,7 +31,10 @@ import java.time.Clock;
  * {@code gruppenAbstand} (the setting of the topic analysis), {@code numCtx} (16384, also the context the bundles are
  * sized for), {@code think} (false), {@code timeoutSekunden} (900), {@code zielWoerter} (the basket's),
  * {@code kapazitaet} (1: the concurrent calls the model takes; more only where the endpoint runs them, as Ollama with
- * {@code OLLAMA_NUM_PARALLEL} or a cloud service), {@code auffuellen} (false). Output in {@code out}: {@code fragen.json}, {@code fragen.md},
+ * {@code OLLAMA_NUM_PARALLEL} or a cloud service), {@code auffuellen} (false),
+ * {@code auftrag} (false; true: led by the mission, the outline with its questions from mission and fence alone, no
+ * clustering and no questions from groups, so the cost follows the book's length and not the basket's size) with
+ * {@code belegAufrufe} (1: the calls of the evidence check per question over the passages nearest to it). Output in {@code out}: {@code fragen.json}, {@code fragen.md},
  * {@code ergebnis.json}, {@code buch.md}, {@code bericht.txt}. Nothing of a stock goes into the repository.
  */
 public class BookRunStockTest {
@@ -81,7 +84,9 @@ public class BookRunStockTest {
                 StockQuestions.Options.defaults().withContextTokens(numCtx),
                 EvidenceBundleJudge.Options.defaults().withContextTokens(numCtx),
                 PlanSectionWriter.Options.defaults().withLanguage(stock.language)
-                        .withTopUp(Boolean.parseBoolean(System.getProperty(P + "auffuellen", "false"))));
+                        .withTopUp(Boolean.parseBoolean(System.getProperty(P + "auffuellen", "false"))))
+                .withMissionLed(Boolean.parseBoolean(System.getProperty(P + "auftrag", "false")))
+                .withEvidenceCalls(Integer.getInteger(P + "belegAufrufe", 1));
 
         System.out.println("[book] " + stock.title + ": " + stock.basket.getSources().size() + " sources, "
                 + stock.passageCount() + " passages, model " + model + ", embeddings " + embedModel);
@@ -94,6 +99,7 @@ public class BookRunStockTest {
         run.addProperty("einbettung", embedModel);
         run.addProperty("numCtx", numCtx);
         run.addProperty("zielWoerter", stock.targetWords);
+        run.addProperty("auftragsgefuehrt", settings.isMissionLed());
         // the opening is written before the writing starts: a long run that breaks later keeps its questions
         BookRun.Opening opening = bookRun.open(stock.fence, stock.basket, stock);
         stock.writeOpening(opening, out, run);

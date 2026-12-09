@@ -133,6 +133,68 @@ public class BookRunTest {
     }
 
     @Test
+    public void ledByTheMissionTheOutlineComesFromTheMissionAndTheBasketOnlyAnswers() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        Script script = new Script();
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null, null,
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(2);
+
+        BookRun.Result result = new BookRun(script, script, script, new WordVectors(), settings, CLOCK, null)
+                .run(stock.fence, stock.basket, stock);
+
+        BookRun.Opening opening = result.getOpening();
+        assertEquals("Regenwasser im eigenen Haus", opening.getTitle());
+        assertEquals(Arrays.asList("quellensteckbriefe", "einbettung", "gliederung", "fragenpruefung",
+                "belegpruefung", "abschnittsplan", "schreiben"), names(result.getSteps()));
+        assertEquals("no model call for the embedding", 0, result.getSteps().get(1).getCalls());
+        assertEquals("one call for the outline, none per group", 1, result.getSteps().get(2).getCalls());
+        assertEquals("one call per question: the nearest passages fit one bundle", 7,
+                result.getSteps().get(4).getCalls());
+        assertEquals("the sections of the outline", 7, opening.getGroups().size());
+        assertEquals(7, opening.getQuestions().size());
+        for (BookRun.Question question : opening.getQuestions()) {
+            assertEquals(BookRun.Question.Origin.PFLICHT, question.getOrigin());
+            assertTrue(question.isPursued());
+        }
+        for (BookRun.Group group : opening.getGroups()) {
+            assertTrue("a section of the outline has no passages of its own", group.getPassageIds().isEmpty());
+            assertFalse(group.getChapterTitle().isEmpty());
+        }
+
+        List<String> chapters = new ArrayList<String>();
+        List<String> titles = new ArrayList<String>();
+        for (WrittenSection section : result.getSections()) {
+            assertEquals(section.getFailure(), WrittenSection.Status.OK, section.getStatus());
+            if (!chapters.contains(section.getChapterTitle())) {
+                chapters.add(section.getChapterTitle());
+            }
+            titles.add(section.getTitle());
+            for (WrittenSection.Citation citation : section.getCitations().values()) {
+                assertFalse(citation.getPassageId(), OUTSIDE_PASSAGES.contains(citation.getPassageId()));
+            }
+        }
+        assertEquals("the chapters of the outline in its order", Arrays.asList("Anlage und Nutzung", "Pflichten",
+                "Kosten und Nutzen"), chapters);
+        assertEquals("the sections in the order of the outline; the one without evidence is not written",
+                Arrays.asList("Aufbau der Anlage", "Verwendung im Haushalt", "Anzeige der Anlage",
+                        "Trennung der Leitungen", "Kosten und Amortisation", "Einsparung"), titles);
+        int answered = 0;
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            if (line.getQuestion().getText().equals(Script.FUNDING)) {
+                assertEquals(BookRun.QuestionLine.State.NACHRECHERCHE, line.getState());
+            } else {
+                assertEquals(line.getQuestion().getText() + ": " + line.getReason(),
+                        BookRun.QuestionLine.State.BEANTWORTET, line.getState());
+                answered++;
+            }
+        }
+        assertEquals(Script.ANSWERS.size(), answered);
+    }
+
+    @Test
     public void theCapacityOfTheModelChangesHowManyCallsRunAtOnceNotTheBook() throws Exception {
         BasketStock stock;
         try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
@@ -258,6 +320,9 @@ public class BookRunTest {
             if (system.startsWith("Du beschreibst Quellen")) {
                 return MainModelChatResult.ok(profile(prompt));
             }
+            if (system.startsWith("Du planst ein Sachbuch: Aus dem Buchauftrag entwirfst du die Gliederung")) {
+                return MainModelChatResult.ok(outline());
+            }
             if (system.startsWith("Du planst ein Sachbuch")) {
                 JsonArray questions = new JsonArray();
                 for (String question : ANSWERS.keySet()) {
@@ -287,6 +352,36 @@ public class BookRunTest {
         @Override
         public String modelName() {
             return "script";
+        }
+
+        /** The outline a model would draft from the mission: three chapters, the questions of ANSWERS and FUNDING. */
+        static final String[][] OUTLINE = {
+                {"Anlage und Nutzung", "Aufbau der Anlage", "0", "Verwendung im Haushalt", "1"},
+                {"Pflichten", "Anzeige der Anlage", "2", "Trennung der Leitungen", "3"},
+                {"Kosten und Nutzen", "Kosten und Amortisation", "4", "Einsparung", "5", "Förderung", "F"}};
+
+        private static String outline() {
+            List<String> questions = new ArrayList<String>(ANSWERS.keySet());
+            JsonArray chapters = new JsonArray();
+            for (String[] row : OUTLINE) {
+                JsonArray sections = new JsonArray();
+                for (int i = 1; i < row.length; i += 2) {
+                    JsonArray asked = new JsonArray();
+                    asked.add("F".equals(row[i + 1]) ? FUNDING : questions.get(Integer.parseInt(row[i + 1])));
+                    JsonObject section = new JsonObject();
+                    section.addProperty("titel", row[i]);
+                    section.add("fragen", asked);
+                    sections.add(section);
+                }
+                JsonObject chapter = new JsonObject();
+                chapter.addProperty("titel", row[0]);
+                chapter.add("abschnitte", sections);
+                chapters.add(chapter);
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("titel", "Regenwasser im eigenen Haus");
+            o.add("kapitel", chapters);
+            return o.toString();
         }
 
         private static String profile(String prompt) {

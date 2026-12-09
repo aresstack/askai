@@ -121,6 +121,8 @@ public final class BookRun {
         private final StockQuestions.Options questions;
         private final EvidenceBundleJudge.Options judge;
         private final PlanSectionWriter.Options writer;
+        private boolean missionLed;
+        private int evidenceCalls = 1;
 
         /**
          * @param groupDistance passages joined at or below this cosine distance form one group (the setting of the
@@ -141,7 +143,38 @@ public final class BookRun {
                     .withParallel(this.capacity);
             this.judge = (judge == null ? EvidenceBundleJudge.Options.defaults() : judge).withParallel(this.capacity);
             this.writer = (writer == null ? PlanSectionWriter.Options.defaults().withLanguage(this.language) : writer)
-                    .withParallel(1).withCheckBundled(true).withAttributionTail(false);
+                    .withParallel(1).withCheckParallel(this.capacity).withCheckBundled(true)
+                    .withAttributionTail(false);
+        }
+
+        /**
+         * The book led by its mission (Angelo 9.12.2026, "what works"): the outline, chapters, sections and their
+         * questions, comes from mission and fence alone; the basket is not clustered and no questions are drafted
+         * from groups. Every question is judged against the passages nearest to it. The cost follows the length of
+         * the book, not the size of the basket.
+         */
+        public Settings withMissionLed(boolean value) {
+            Settings copy = new Settings(language, targetWords, groupDistance, capacity, rater, questions, judge,
+                    writer);
+            copy.missionLed = value;
+            copy.evidenceCalls = evidenceCalls;
+            return copy;
+        }
+
+        /**
+         * The calls of the evidence check a question demanded by the mission gets: its candidates are the passages
+         * nearest to it, as many as that many calls hold (at least 1).
+         */
+        public Settings withEvidenceCalls(int value) {
+            Settings copy = new Settings(language, targetWords, groupDistance, capacity, rater, questions, judge,
+                    writer);
+            copy.missionLed = missionLed;
+            copy.evidenceCalls = Math.max(1, value);
+            return copy;
+        }
+
+        public boolean isMissionLed() {
+            return missionLed;
         }
 
         public static Settings of(String language, int targetWords) {
@@ -194,12 +227,31 @@ public final class BookRun {
         private final String title;
         private final List<String> passageIds;
         private final String problem;
+        private final String chapterId;
+        private final String chapterTitle;
 
         Group(String id, String title, List<String> passageIds, String problem) {
+            this(id, title, passageIds, problem, "", "");
+        }
+
+        /** A section of the outline the mission gives: a group without passages of its own, under its chapter. */
+        Group(String id, String title, List<String> passageIds, String problem, String chapterId,
+              String chapterTitle) {
             this.id = id;
             this.title = title;
             this.passageIds = Collections.unmodifiableList(new ArrayList<String>(passageIds));
             this.problem = problem;
+            this.chapterId = chapterId;
+            this.chapterTitle = chapterTitle;
+        }
+
+        /** The chapter of the mission's outline it stands in; {@code ""} for a group of the clustering. */
+        public String getChapterId() {
+            return chapterId;
+        }
+
+        public String getChapterTitle() {
+            return chapterTitle;
         }
 
         public String getId() {
@@ -279,6 +331,7 @@ public final class BookRun {
         private final List<Question> questions;
         private final List<Step> steps;
         private final Switches switches;
+        String title = "";
 
         Opening(ResearchFence fence, List<BasketPassage> passages, Map<String, String> setAside,
                 Map<String, EmbeddingPort.EmbeddingVector> vectors, Map<String, SourceRating> profiles, List<Group> groups, List<Question> questions, List<Step> steps,
@@ -292,6 +345,15 @@ public final class BookRun {
             this.questions = Collections.unmodifiableList(new ArrayList<Question>(questions));
             this.steps = new ArrayList<Step>(steps);
             this.switches = switches;
+        }
+
+        /** The title of the book as the mission's outline gave it; {@code ""} when the run drafted none. */
+        public String getTitle() {
+            return title;
+        }
+
+        public ResearchFence getFence() {
+            return fence;
         }
 
         public List<BasketPassage> getPassages() {
@@ -540,6 +602,9 @@ public final class BookRun {
                 setAside.put(passage.passageId, reason);
             }
         }
+        if (settings.missionLed) {
+            return openByMission(idea, passages, inside, setAside, profiles, steps, switches);
+        }
         Step groupStep = step(steps, "gruppierung");
         began = clock.millis();
         Map<String, EmbeddingPort.EmbeddingVector> vectors = embed(inside);
@@ -628,6 +693,77 @@ public final class BookRun {
         return new Opening(idea, inside, setAside, vectors, profiles, groups, list, steps, switches);
     }
 
+    /**
+     * The opening led by the mission: the outline from mission and fence alone, its sections as groups without
+     * passages of their own under their chapters, every question with its vector so that the evidence check takes the
+     * passages nearest to it. No clustering and no questions from groups.
+     */
+    private Opening openByMission(ResearchFence idea, List<BasketPassage> passages, List<BasketPassage> inside,
+                                  Map<String, String> setAside, Map<String, SourceRating> profiles,
+                                  List<Step> steps, Switches switches) {
+        Step embedStep = step(steps, "einbettung");
+        long began = clock.millis();
+        Map<String, EmbeddingPort.EmbeddingVector> vectors = embed(inside);
+        embedStep.millis = clock.millis() - began;
+        log.accept("book run: " + inside.size() + " of " + passages.size() + " passages embedded, "
+                + setAside.size() + " set aside outside the fence");
+
+        Step outlineStep = step(steps, "gliederung");
+        began = clock.millis();
+        int wanted = settings.targetWords > 0 ? Math.max(1, settings.targetWords / SectionPlanner.SECTION_WORDS)
+                : DEFAULT_OUTLINE_SECTIONS;
+        StockQuestions.Outline outline = new StockQuestions(new Metered(researchChat, outlineStep, switches), idea,
+                settings.language, settings.questions, log).draftOutline(wanted);
+        List<Group> groups = new ArrayList<Group>();
+        List<String> drafted = new ArrayList<String>();
+        List<String> draftedGroup = new ArrayList<String>();
+        int c = 0;
+        for (StockQuestions.OutlineChapter chapter : outline.getChapters()) {
+            String chapterId = "teil-" + (++c);
+            int n = 0;
+            for (StockQuestions.OutlineSection section : chapter.getSections()) {
+                String groupId = "thema-" + c + "-" + (++n);
+                groups.add(new Group(groupId, section.getTitle(), Collections.<String>emptyList(), "", chapterId,
+                        chapter.getTitle()));
+                for (String question : section.getQuestions()) {
+                    drafted.add(question);
+                    draftedGroup.add(groupId);
+                }
+            }
+        }
+        List<EmbeddingPort.EmbeddingVector> questionVectors = drafted.isEmpty() || inside.isEmpty()
+                ? Collections.<EmbeddingPort.EmbeddingVector>emptyList() : embeddings.embedDocuments(drafted);
+        outlineStep.millis = clock.millis() - began;
+        if (!outline.getProblem().isEmpty()) {
+            log.accept("book run: no outline of the mission: " + outline.getProblem());
+        }
+
+        Step checkStep = step(steps, "fragenpruefung");
+        began = clock.millis();
+        List<StockQuestions.Verdict> verdicts = drafted.isEmpty()
+                ? Collections.<StockQuestions.Verdict>emptyList()
+                : new StockQuestions(new Metered(researchChat, checkStep, switches), idea, settings.language,
+                settings.questions, log).check(drafted);
+        List<Question> list = new ArrayList<Question>();
+        int pursued = 0;
+        for (int i = 0; i < drafted.size(); i++) {
+            Question question = new Question(String.format("F%03d", i + 1), drafted.get(i), Question.Origin.PFLICHT,
+                    draftedGroup.get(i), verdicts.get(i));
+            question.vector = i < questionVectors.size() ? questionVectors.get(i) : null;
+            list.add(question);
+            pursued += question.isPursued() ? 1 : 0;
+        }
+        checkStep.millis = clock.millis() - began;
+        log.accept("book run: " + list.size() + " questions in " + groups.size() + " sections of "
+                + outline.getChapters().size() + " chapters, " + pursued + " pursued");
+        Opening opening = new Opening(idea, inside, setAside, vectors, profiles, groups, list, steps, switches);
+        opening.title = outline.getTitle();
+        return opening;
+    }
+
+    /** The sections the mission's outline is asked for when the book has no length. */
+    static final int DEFAULT_OUTLINE_SECTIONS = 12;
+
     // ------------------------------------------------------------------------------------------------- write
 
     /** From the opened basket to the book. */
@@ -652,6 +788,9 @@ public final class BookRun {
                 continue;
             }
             Group group = groups.get(question.groupId);
+            if (question.vector == null && settings.missionLed) {
+                continue; // without vectors (an empty basket) a question of the outline has no candidates
+            }
             List<String> ids = question.vector == null
                     ? (group == null ? Collections.<String>emptyList() : group.passageIds)
                     : nearest(question.vector, opening);
@@ -663,7 +802,8 @@ public final class BookRun {
                         passage.heading, profileLine(opening.profiles.get(passage.getSourceId()))));
             }
             EvidenceJudge.Question asked = new EvidenceJudge.Question(question.id, question.text);
-            work.put(asked, question.vector == null ? candidates : judge.fitting(asked, candidates));
+            work.put(asked, question.vector == null ? candidates
+                    : judge.fitting(asked, candidates, settings.evidenceCalls));
         }
         List<EvidenceVerdict> verdicts = new ArrayList<EvidenceVerdict>();
         for (EvidenceBundleJudge.Result result : judge.judgeAll(work, Collections.<EvidenceVerdict>emptyList(), 1)) {
@@ -681,11 +821,27 @@ public final class BookRun {
                 withQuestions.add(question.groupId);
             }
         }
+        // the chapters of the mission's outline as topics that head a chapter, their sections as topics under them
+        Set<String> chapters = new LinkedHashSet<String>();
+        final Map<String, String> parents = new LinkedHashMap<String, String>();
+        for (Group group : opening.groups) {
+            if (withQuestions.contains(group.id) && !group.chapterId.isEmpty() && chapters.add(group.chapterId)) {
+                memory.addTopic(ResearchTopic.found(group.chapterId, group.chapterTitle.isEmpty() ? group.chapterId
+                        : group.chapterTitle, "", null, researchChat.modelName(), clock.millis())
+                        .withFence(ResearchTopic.Fence.INNEN, "Kapitel der Gliederung aus dem Auftrag",
+                                researchChat.modelName(), clock.millis()));
+            }
+        }
         for (Group group : opening.groups) {
             if (withQuestions.contains(group.id)) {
-                memory.addTopic(ResearchTopic.found(group.id, group.title.isEmpty() ? group.id : group.title, "",
-                        null, researchChat.modelName(), clock.millis()).withFence(ResearchTopic.Fence.INNEN,
-                        "Fragen der Gruppe im Weidezaun", researchChat.modelName(), clock.millis()));
+                ResearchTopic topic = ResearchTopic.found(group.id, group.title.isEmpty() ? group.id : group.title,
+                        "", null, researchChat.modelName(), clock.millis()).withFence(ResearchTopic.Fence.INNEN,
+                        "Fragen der Gruppe im Weidezaun", researchChat.modelName(), clock.millis());
+                if (!group.chapterId.isEmpty()) {
+                    topic = topic.withParent(group.chapterId, researchChat.modelName(), clock.millis());
+                    parents.put(group.id, group.chapterId);
+                }
+                memory.addTopic(topic);
             }
         }
         for (Question question : opening.questions) {
@@ -697,7 +853,9 @@ public final class BookRun {
         for (EvidenceVerdict verdict : verdicts) {
             memory.record(verdict);
         }
-        SectionPlan plan = new SectionPlanner(memory).targetWords(settings.targetWords).plan(clock.millis());
+        SectionPlan plan = new SectionPlanner(memory).targetWords(settings.targetWords)
+                .parents(id -> parents.containsKey(id) ? parents.get(id) : "").outlineChapters(chapters)
+                .givenOrder(!parents.isEmpty()).plan(clock.millis());
         planStep.millis = clock.millis() - began;
 
         // 6 writing in order with the writing memory, bundled sentence check

@@ -93,6 +93,8 @@ public final class SectionPlanner {
     private int wordsPerPassage = WORDS_PER_PASSAGE;
     private Function<String, String> parentOf = id -> "";
     private HostChooser chooser;
+    private boolean givenOrder;
+    private final Set<String> outlineChapters = new LinkedHashSet<String>();
     private final List<MissionCheck.ContradictionRecord> contradictions =
             new ArrayList<MissionCheck.ContradictionRecord>();
 
@@ -124,7 +126,36 @@ public final class SectionPlanner {
         return this;
     }
 
-    /** The model that names a section for a topic without shared evidence; {@code null} for none. */
+    /**
+     * The sections of a chapter in the order the topics were added to the memory, not the heaviest first: for a plan
+     * whose topics already come in the order of an outline. Which topics get a section of their own stays a matter of
+     * weight.
+     */
+    public SectionPlanner givenOrder(boolean value) {
+        this.givenOrder = value;
+        return this;
+    }
+
+    /**
+     * Found topics that are the chapters of an outline given from outside (the outline the book run drafts from the
+     * mission): each one with material under it is a chapter, in the order of the memory, whether or not it has
+     * questions of its own. It is no card of the concept and has no share; its words follow the weight of the topics
+     * under it.
+     */
+    public SectionPlanner outlineChapters(java.util.Collection<String> topicIds) {
+        outlineChapters.clear();
+        if (topicIds != null) {
+            outlineChapters.addAll(topicIds);
+        }
+        return this;
+    }
+
+    /** A topic that heads a chapter whatever its weight: a card of the concept or a chapter of a given outline. */
+    private boolean headsChapter(Node node) {
+        return node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT || outlineChapters.contains(node.id());
+    }
+
+
     public SectionPlanner hostChooser(HostChooser value) {
         this.chooser = value;
         return this;
@@ -246,8 +277,10 @@ public final class SectionPlanner {
             node.root = rootOf(node, nodes, cardByAnchor);
         }
         for (Node node : nodes.values()) {
-            if (node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT && hasMembers(node.id(), candidates)) {
-                Family family = new Family("kapitel-" + node.id(), node.name(), SectionPlan.ChapterKind.KARTE, node);
+            if (headsChapter(node) && hasMembers(node.id(), candidates)) {
+                Family family = new Family("kapitel-" + node.id(), node.name(),
+                        node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT ? SectionPlan.ChapterKind.KARTE
+                                : SectionPlan.ChapterKind.GLIEDERUNG, node);
                 if (node.topic.getWeight() > 0) {
                     family.share = node.topic.getWeight();
                 }
@@ -276,7 +309,7 @@ public final class SectionPlanner {
         List<Family> chapters = new ArrayList<Family>();
         List<Family> found = new ArrayList<Family>();
         for (Family family : families.values()) {
-            if (family.kind == SectionPlan.ChapterKind.KARTE) {
+            if (family.kind == SectionPlan.ChapterKind.KARTE || family.kind == SectionPlan.ChapterKind.GLIEDERUNG) {
                 chapters.add(family);
             } else {
                 found.add(family);
@@ -369,6 +402,9 @@ public final class SectionPlanner {
             family.slots = Math.max(1, family.words / SECTION_WORDS);
             int n = Math.min(ranked.size(), family.slots);
             family.own.addAll(ranked.subList(0, n));
+            if (givenOrder) {
+                Collections.sort(family.own, (x, y) -> Integer.compare(x.order, y.order));
+            }
             for (Node own : family.own) {
                 own.host = null;
                 own.hostReason = "";
@@ -474,7 +510,7 @@ public final class SectionPlanner {
     // ------------------------------------------------------------------------------------------------- families
 
     private String rootOf(Node node, Map<String, Node> nodes, Map<String, String> cardByAnchor) {
-        if (node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT) {
+        if (headsChapter(node)) {
             return node.id();
         }
         String best = node.id();
@@ -491,7 +527,7 @@ public final class SectionPlanner {
             if (next == null || !seen.add(next.id())) {
                 return best;
             }
-            if (next.topic.getOrigin() == ResearchTopic.Origin.KONZEPT) {
+            if (headsChapter(next)) {
                 return next.id();
             }
             if (next.candidate) {

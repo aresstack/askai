@@ -376,6 +376,19 @@ public final class EvidenceBundleJudge {
         return bundles.isEmpty() ? Collections.<Candidate>emptyList() : bundles.get(0);
     }
 
+    /**
+     * The first of the given candidates, in their order, that fit {@code calls} bundles of this question: what that
+     * many calls can judge when the candidates are ranked.
+     */
+    public List<Candidate> fitting(EvidenceJudge.Question question, List<Candidate> ranked, int calls) {
+        List<Candidate> out = new ArrayList<Candidate>();
+        List<List<Candidate>> bundles = bundles(question, ranked);
+        for (int i = 0; i < bundles.size() && i < Math.max(1, calls); i++) {
+            out.addAll(bundles.get(i));
+        }
+        return out;
+    }
+
     /** The candidates split into bundles whose prompt and answer fit the context; at least one passage each. */
     List<List<Candidate>> bundles(EvidenceJudge.Question question, List<Candidate> ask) {
         int fixedChars = (int) (FIXED_PROMPT_TOKENS * options.getCharsPerToken())
