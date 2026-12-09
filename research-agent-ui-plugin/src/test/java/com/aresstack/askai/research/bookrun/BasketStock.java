@@ -228,6 +228,7 @@ final class BasketStock implements BasketReader {
             q.addProperty("grund", line.getReason());
             q.addProperty("belegt", line.getDirect());
             q.addProperty("hinweise", line.getLeads());
+            q.addProperty("ohneUrteil", line.getFailed());
             questionLines.add(q);
             states.merge(line.getState().name(), 1, Integer::sum);
         }
@@ -280,6 +281,8 @@ final class BasketStock implements BasketReader {
             s.addProperty("schritt", step.getName());
             s.addProperty("aufrufe", step.getCalls());
             s.addProperty("fehlgeschlagen", step.getFailures());
+            s.addProperty("arbeit", step.getTasks());
+            s.addProperty("arbeitOhneErgebnis", step.getFailedTasks());
             s.addProperty("promptTokens", step.getPromptTokens());
             s.addProperty("antwortTokens", step.getAnswerTokens());
             s.addProperty("sekunden", step.getMillis() / 1000.0);

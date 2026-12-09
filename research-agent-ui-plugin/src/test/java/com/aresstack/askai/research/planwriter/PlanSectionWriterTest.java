@@ -584,6 +584,46 @@ public class PlanSectionWriterTest {
     }
 
     @Test
+    public void aRewriteCallThatThrowsOrReturnsNothingKeepsTheSectionWithItsTextAsItWas() throws Exception {
+        String fact = "Die Blitzer erkennen jedes Fahrzeug zuverlässig [2].";
+        String first = "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1].";
+        Map<String, String> drafts = new LinkedHashMap<String, String>();
+        drafts.put("Überwachung", first + " " + fact);
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        said.put("Tempo 30 senkt", says("GEDECKT", "Tempo 30 senkt den Lärm in Wohnstraßen deutlich",
+                "Die Passage sagt das."));
+        said.put("Die Blitzer", new String[]{"GEDECKT", "Blitzer erkennen jedes Fahrzeug zuverlässig",
+                "Die Passage sagt das.", "ALS_TATSACHE", null});
+        Scripted drafting = writer(drafts, new LinkedHashMap<String, String>());
+
+        for (boolean thrown : new boolean[]{true, false}) {
+            Scripted writer = new Scripted(messages -> {
+                if (!PlanSectionWriter.REWRITE_SYSTEM.equals(messages.get(0).getContent())) {
+                    return drafting.answers.apply(messages);
+                }
+                if (thrown) {
+                    throw new IllegalStateException("connection reset");
+                }
+                return null;
+            });
+            List<WrittenSection> written = new PlanSectionWriter(writer, checker(said), lookup(),
+                    new SentenceVerdicts(), null, options().withAttributionTail(false), CLOCK, null)
+                    .writeAll(plan(watch()));
+
+            assertEquals(1, written.size());
+            WrittenSection section = written.get(0);
+            assertEquals(section.getFailure(), WrittenSection.Status.OK, section.getStatus());
+            assertEquals("the text as it was before the rewrite", first + " " + fact, section.getText());
+            assertEquals(1, writer.rewrites().size());
+            assertEquals(1, section.count("zurueck"));
+            assertEquals(0, section.count("ueberarbeitet"));
+            assertEquals(section.getMarks().toString(), 1, section.getMarks().size());
+            assertMark(section.getMarks().get(0), WrittenSection.Mark.Kind.ALS_TATSACHE, fact, "GEDECKT", "[2] Aussage "
+                    + "einer Quelle mit Eigeninteresse als Tatsache · Neufassung fehlgeschlagen", false);
+        }
+    }
+
+    @Test
     public void aSourceNamedByALetterGoesBackAndIsMarkedWhenItStays() throws Exception {
         String lettered = "Laut Quelle B senkt Tempo 30 den Lärm in Wohnstraßen deutlich [1].";
         String fact = "Die Blitzer erkennen jedes Fahrzeug zuverlässig [2].";

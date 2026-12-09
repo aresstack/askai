@@ -46,6 +46,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -74,6 +75,18 @@ import java.util.function.Consumer;
  * question check and the evidence check run that many calls at once. Bundling by the context window holds in both
  * modes. The logical order stays: the sections are written one after another with the writing memory whatever the
  * capacity. Every model call is counted per step: calls, failures, tokens, time and model switches.
+ * <p>
+ * A failed call does not pass for an answer (Angelo 9.12.2026): an evidence check that gave no verdict is a failed
+ * check on the question's line ({@link QuestionLine.State#PRUEFUNG_FEHLGESCHLAGEN}), never "no evidence", and the run
+ * goes on; an embedding call gets {@link #EMBEDDING_ATTEMPTS} attempts and then stops the run with a
+ * {@link StepFailure} that names the step, and so does a run led by the mission whose outline the model did not
+ * give, since no question and no section can follow. Every step says how many of its pieces of work ended without
+ * their result ({@link Step#getFailedTasks()} of {@link Step#getTasks()}).
+ * <p>
+ * A host follows and stops a run through {@link #watch}: the {@link Listener} hears every step begin and end and
+ * every section before it is written; the stop is asked before every step and before every section and ends the run
+ * with {@link Cancelled}; an embedding step asks it as well, before every chunk of texts and before every wait for
+ * another attempt. A call in flight is not interrupted by the run itself.
  */
 public final class BookRun {
 
@@ -182,11 +195,15 @@ public final class BookRun {
         }
     }
 
-    /** What one step's model calls came to. */
+    /** What one step came to: its model calls and the pieces of work it had to do. */
     public static final class Step {
         private final String name;
         final AtomicInteger calls = new AtomicInteger();
         final AtomicInteger failures = new AtomicInteger();
+        final AtomicInteger tasks = new AtomicInteger();
+        final AtomicInteger failedTasks = new AtomicInteger();
+        final AtomicInteger embeddingAttempts = new AtomicInteger();
+        final AtomicInteger embeddingFailures = new AtomicInteger();
         final AtomicLong promptTokens = new AtomicLong();
         final AtomicLong answerTokens = new AtomicLong();
         final AtomicLong modelMillis = new AtomicLong();
@@ -200,12 +217,49 @@ public final class BookRun {
             return name;
         }
 
+        /** The calls of the step to a language model; an embedding call is none ({@link #getEmbeddingAttempts()}). */
         public int getCalls() {
             return calls.get();
         }
 
+        /**
+         * Those of {@link #getCalls()} that gave no usable answer (transport error, time-out, an answer cut off or
+         * empty, an exception), those a retry or a repair made good included. Never more than the calls: a failed
+         * attempt to embed is counted apart ({@link #getEmbeddingFailures()}).
+         */
         public int getFailures() {
             return failures.get();
+        }
+
+        /** The calls of the step to the embedding model: one per chunk of texts and attempt. */
+        public int getEmbeddingAttempts() {
+            return embeddingAttempts.get();
+        }
+
+        /**
+         * Those of {@link #getEmbeddingAttempts()} that gave no vector per text, those a later attempt made good
+         * included.
+         */
+        public int getEmbeddingFailures() {
+            return embeddingFailures.get();
+        }
+
+        /**
+         * The pieces of work of the step: the sources to profile, the outline or the groups to draft questions for,
+         * the questions to check, the questions whose evidence is checked, the sections to write; 0 for a step that
+         * calls no model (an embedding call that fails for good stops the run, see {@link StepFailure}).
+         */
+        public int getTasks() {
+            return tasks.get();
+        }
+
+        /**
+         * Those of {@link #getTasks()} that ended without their result after every retry and repair: a source without
+         * a profile, a question left unchecked, a question with passages the evidence check gave no verdict on, a
+         * section the writer failed on. A report says "3 von 40 Belegprüfungen fehlgeschlagen" from this.
+         */
+        public int getFailedTasks() {
+            return failedTasks.get();
         }
 
         public long getPromptTokens() {
@@ -388,8 +442,12 @@ public final class BookRun {
 
     /** Where a question stands at the end. */
     public static final class QuestionLine {
-        /** NACHRECHERCHE: a question the mission demands without direct evidence in the basket. */
-        public enum State { BEANTWORTET, NUR_HINWEISE, OFFEN, NACHRECHERCHE, AUSSERHALB }
+        /**
+         * NACHRECHERCHE: a question the mission demands without direct evidence in the basket.
+         * PRUEFUNG_FEHLGESCHLAGEN: the evidence check gave no verdict on (some of) the question's passages and found
+         * no direct evidence in the rest, so whether the basket answers the question is not known.
+         */
+        public enum State { BEANTWORTET, NUR_HINWEISE, OFFEN, NACHRECHERCHE, AUSSERHALB, PRUEFUNG_FEHLGESCHLAGEN }
 
         private final Question question;
         private final State state;
@@ -397,14 +455,17 @@ public final class BookRun {
         private final String reason;
         private final int direct;
         private final int leads;
+        private final int failed;
 
-        QuestionLine(Question question, State state, String section, String reason, int direct, int leads) {
+        QuestionLine(Question question, State state, String section, String reason, int direct, int leads,
+                     int failed) {
             this.question = question;
             this.state = state;
             this.section = section;
             this.reason = reason;
             this.direct = direct;
             this.leads = leads;
+            this.failed = failed;
         }
 
         public Question getQuestion() {
@@ -431,6 +492,11 @@ public final class BookRun {
 
         public int getLeads() {
             return leads;
+        }
+
+        /** The passages of the question the evidence check gave no verdict on (failed calls), whatever its state. */
+        public int getFailed() {
+            return failed;
         }
     }
 
@@ -490,7 +556,12 @@ public final class BookRun {
             return opening.getModelSwitches();
         }
 
-        /** Distinct passages cited in the book whose source the profile places outside the fence. */
+        /**
+         * Distinct passages cited in the book whose source the profile places outside the fence. By construction this
+         * is 0: the passages of such a source are set aside in {@link BookRun#open} and reach neither the evidence
+         * check nor the writer's passage lookup, and a marker can only name a passage of that lookup. The figure is
+         * the check of that invariant on the written text, not a measure that varies from run to run.
+         */
         public int getCitedOutsideFence() {
             return citedOutsideFence;
         }
@@ -519,6 +590,77 @@ public final class BookRun {
     private final Settings settings;
     private final Clock clock;
     private final Consumer<String> log;
+    private final Pause pause;
+    private volatile Listener listener;
+    private volatile BooleanSupplier stop;
+
+    /** The wait between two attempts of a call; the run's own is {@link Thread#sleep(long)}. */
+    public interface Pause {
+        void millis(long millis) throws InterruptedException;
+    }
+
+    /**
+     * What a host hears of a run while it goes on, on the thread of the run. A listener that throws is logged and
+     * does not end the run.
+     */
+    public interface Listener {
+        /** A step begins; the name is the one {@link Step#getName()} gives. */
+        void stepStarted(String step);
+
+        /** A step is done, with its calls, failures and pieces of work. */
+        void stepFinished(Step step);
+
+        /** A section is about to be written: its number from 1, the sections of the plan and its title. */
+        void sectionStarted(int number, int total, String title);
+    }
+
+    /** The host stopped the run ({@link #watch}): nothing more is called, no result is given. */
+    public static final class Cancelled extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        private final String step;
+
+        Cancelled(String step) {
+            super("book run stopped before or in step " + step);
+            this.step = step;
+        }
+
+        /** The step the run did not begin, or the writing it left between two sections. */
+        public String getStep() {
+            return step;
+        }
+    }
+
+    /**
+     * A step that could not be done after its retries: the run stops here. The message names the step and the cause
+     * in German, as the user reads it.
+     */
+    public static final class StepFailure extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+        private final String step;
+        private final int attempts;
+
+        StepFailure(String step, int attempts, String message, Throwable cause) {
+            super(message, cause);
+            this.step = step;
+            this.attempts = attempts;
+        }
+
+        /** The name of the step as {@link Step#getName()} gives it. */
+        public String getStep() {
+            return step;
+        }
+
+        public int getAttempts() {
+            return attempts;
+        }
+    }
+
+    /** The attempts an embedding call gets before the run stops. */
+    static final int EMBEDDING_ATTEMPTS = 3;
+    /** The wait before the second and the third attempt. */
+    static final long EMBEDDING_PAUSE_MILLIS = 2000L;
+    /** The texts of one embedding call; between two calls the run asks whether it is stopped. */
+    static final int EMBEDDING_CHUNK = 32;
 
     /**
      * @param researchChat the model of profiles, questions and evidence check
@@ -528,6 +670,15 @@ public final class BookRun {
      */
     public BookRun(MainModelChat researchChat, MainModelChat writerChat, MainModelChat checkChat,
                    EmbeddingPort embeddings, Settings settings, Clock clock, Consumer<String> log) {
+        this(researchChat, writerChat, checkChat, embeddings, settings, clock, log, null);
+    }
+
+    /**
+     * @param pause the wait between two attempts of an embedding call; {@code null} sleeps (a test passes one that
+     *              returns at once)
+     */
+    public BookRun(MainModelChat researchChat, MainModelChat writerChat, MainModelChat checkChat,
+                   EmbeddingPort embeddings, Settings settings, Clock clock, Consumer<String> log, Pause pause) {
         if (researchChat == null || writerChat == null || embeddings == null) {
             throw new IllegalArgumentException("the run needs a research model, a writer model and embeddings");
         }
@@ -539,6 +690,20 @@ public final class BookRun {
         this.clock = clock == null ? Clock.systemUTC() : clock;
         this.log = log == null ? line -> {
         } : log;
+        this.pause = pause == null ? Thread::sleep : pause;
+    }
+
+    /**
+     * Lets a host follow and stop the runs of this object.
+     *
+     * @param listener hears the steps and sections; {@code null} for none
+     * @param stopped  asked before every step and before every section; {@code true} ends the run with
+     *                 {@link Cancelled}; {@code null} never stops
+     */
+    public BookRun watch(Listener listener, BooleanSupplier stopped) {
+        this.listener = listener;
+        this.stop = stopped;
+        return this;
     }
 
     /** The whole run: {@link #open}, then {@link #write}. */
@@ -570,7 +735,7 @@ public final class BookRun {
         }
 
         // 1 source profiles
-        Step profileStep = step(steps, "quellensteckbriefe");
+        Step profileStep = begin(steps, "quellensteckbriefe");
         long began = clock.millis();
         List<SourceSample> samples = new ArrayList<SourceSample>();
         for (List<BasketPassage> list : bySource.values()) {
@@ -587,9 +752,11 @@ public final class BookRun {
         Map<String, SourceRating> profiles = new LinkedHashMap<String, SourceRating>();
         for (SourceRating rating : rater.rateAll(samples, Collections.<String, SourceRating>emptyMap())) {
             profiles.put(rating.getSourceId(), rating);
+            profileStep.failedTasks.addAndGet(rating.isOk() ? 0 : 1);
         }
-        profileStep.millis = clock.millis() - began;
-        log.accept("book run: " + profiles.size() + " source profiles");
+        profileStep.tasks.set(samples.size());
+        finish(profileStep, began);
+        log.accept("book run: " + profiles.size() + " source profiles" + failedNote(profileStep));
 
         // 2 passages outside the fence set aside by the profile and the heading path; the rest is clustered
         Map<String, String> setAside = new LinkedHashMap<String, String>();
@@ -605,9 +772,9 @@ public final class BookRun {
         if (settings.missionLed) {
             return openByMission(idea, passages, inside, setAside, profiles, steps, switches);
         }
-        Step groupStep = step(steps, "gruppierung");
+        Step groupStep = begin(steps, "gruppierung");
         began = clock.millis();
-        Map<String, EmbeddingPort.EmbeddingVector> vectors = embed(inside);
+        Map<String, EmbeddingPort.EmbeddingVector> vectors = embed(groupStep, inside);
         List<Passage> clustered = new ArrayList<Passage>();
         for (BasketPassage passage : inside) {
             clustered.add(new Passage(passage.passageId, passage.getSourceId(), null, passage.heading, passage.text,
@@ -616,12 +783,12 @@ public final class BookRun {
         List<TopicProposal> proposals = clustered.isEmpty() ? Collections.<TopicProposal>emptyList()
                 : new TopicClusterer(IdSequence.counting(), settings.groupDistance,
                 TopicClusterer.DEFAULT_REPRESENTATIVES).cluster(clustered, vectors);
-        groupStep.millis = clock.millis() - began;
+        finish(groupStep, began);
         log.accept("book run: " + inside.size() + " of " + passages.size() + " passages in " + proposals.size()
                 + " groups, " + setAside.size() + " set aside outside the fence");
 
         // 3 questions from two sides: demanded by the mission, answered by a group
-        Step questionStep = step(steps, "fragen");
+        Step questionStep = begin(steps, "fragen");
         began = clock.millis();
         Map<String, BasketPassage> byId = byId(inside);
         Map<String, List<StockQuestions.Passage>> work = new LinkedHashMap<String, List<StockQuestions.Passage>>();
@@ -645,7 +812,7 @@ public final class BookRun {
         StockQuestions.Drafted demanded = questions.draftMission();
         List<EmbeddingPort.EmbeddingVector> demandedVectors = demanded.getQuestions().isEmpty() || inside.isEmpty()
                 ? Collections.<EmbeddingPort.EmbeddingVector>emptyList()
-                : embeddings.embedDocuments(demanded.getQuestions());
+                : embedded(questionStep, "Fragen", demanded.getQuestions());
         List<String> nearest = nearestGroups(demandedVectors, demanded.getQuestions().size(), members, vectors);
         for (int i = 0; i < demanded.getQuestions().size(); i++) {
             drafted.add(demanded.getQuestions().get(i));
@@ -653,7 +820,10 @@ public final class BookRun {
             draftedGroup.add(nearest.get(i));
         }
         List<Group> groups = new ArrayList<Group>();
+        questionStep.tasks.set(1 + work.size());
+        questionStep.failedTasks.set(demanded.getProblem().isEmpty() ? 0 : 1);
         for (StockQuestions.Drafted result : questions.draftAll(work)) {
+            questionStep.failedTasks.addAndGet(result.getProblem().isEmpty() ? 0 : 1);
             groups.add(new Group(result.getGroupId(), result.getTitle(), members.get(result.getGroupId()),
                     result.getProblem()));
             for (String question : result.getQuestions()) {
@@ -665,12 +835,12 @@ public final class BookRun {
                 draftedGroup.add(result.getGroupId());
             }
         }
-        questionStep.millis = clock.millis() - began;
+        finish(questionStep, began);
         if (!demanded.getProblem().isEmpty()) {
             log.accept("book run: no questions of the mission: " + demanded.getProblem());
         }
 
-        Step checkStep = step(steps, "fragenpruefung");
+        Step checkStep = begin(steps, "fragenpruefung");
         began = clock.millis();
         List<StockQuestions.Verdict> verdicts = drafted.isEmpty()
                 ? Collections.<StockQuestions.Verdict>emptyList()
@@ -683,13 +853,14 @@ public final class BookRun {
             question.vector = i < demandedVectors.size() ? demandedVectors.get(i) : null;
             list.add(question);
         }
-        checkStep.millis = clock.millis() - began;
+        countUnchecked(checkStep, list);
+        finish(checkStep, began);
         int pursued = 0;
         for (Question question : list) {
             pursued += question.isPursued() ? 1 : 0;
         }
         log.accept("book run: " + list.size() + " questions (" + demanded.getQuestions().size()
-                + " demanded by the mission), " + pursued + " pursued");
+                + " demanded by the mission), " + pursued + " pursued" + failedNote(checkStep));
         return new Opening(idea, inside, setAside, vectors, profiles, groups, list, steps, switches);
     }
 
@@ -701,14 +872,14 @@ public final class BookRun {
     private Opening openByMission(ResearchFence idea, List<BasketPassage> passages, List<BasketPassage> inside,
                                   Map<String, String> setAside, Map<String, SourceRating> profiles,
                                   List<Step> steps, Switches switches) {
-        Step embedStep = step(steps, "einbettung");
+        Step embedStep = begin(steps, "einbettung");
         long began = clock.millis();
-        Map<String, EmbeddingPort.EmbeddingVector> vectors = embed(inside);
-        embedStep.millis = clock.millis() - began;
+        Map<String, EmbeddingPort.EmbeddingVector> vectors = embed(embedStep, inside);
+        finish(embedStep, began);
         log.accept("book run: " + inside.size() + " of " + passages.size() + " passages embedded, "
                 + setAside.size() + " set aside outside the fence");
 
-        Step outlineStep = step(steps, "gliederung");
+        Step outlineStep = begin(steps, "gliederung");
         began = clock.millis();
         int wanted = settings.targetWords > 0 ? Math.max(1, settings.targetWords / SectionPlanner.SECTION_WORDS)
                 : DEFAULT_OUTLINE_SECTIONS;
@@ -731,14 +902,21 @@ public final class BookRun {
                 }
             }
         }
+        outlineStep.tasks.set(1);
+        outlineStep.failedTasks.set(outline.getProblem().isEmpty() ? 0 : 1);
         List<EmbeddingPort.EmbeddingVector> questionVectors = drafted.isEmpty() || inside.isEmpty()
-                ? Collections.<EmbeddingPort.EmbeddingVector>emptyList() : embeddings.embedDocuments(drafted);
-        outlineStep.millis = clock.millis() - began;
+                ? Collections.<EmbeddingPort.EmbeddingVector>emptyList() : embedded(outlineStep, "Fragen", drafted);
+        finish(outlineStep, began);
         if (!outline.getProblem().isEmpty()) {
+            // without an outline there is no question, no evidence and no section: nothing can follow, and a run
+            // that went on would end as a finished book without a line
             log.accept("book run: no outline of the mission: " + outline.getProblem());
+            throw new StepFailure(outlineStep.getName(), outlineStep.getCalls(), "Schritt „" + outlineStep.getName()
+                    + "“: Das Modell hat aus dem Auftrag keine Gliederung geliefert (" + outline.getProblem()
+                    + "). Ohne Gliederung gibt es keine Fragen und kein Buch.", null);
         }
 
-        Step checkStep = step(steps, "fragenpruefung");
+        Step checkStep = begin(steps, "fragenpruefung");
         began = clock.millis();
         List<StockQuestions.Verdict> verdicts = drafted.isEmpty()
                 ? Collections.<StockQuestions.Verdict>emptyList()
@@ -753,9 +931,10 @@ public final class BookRun {
             list.add(question);
             pursued += question.isPursued() ? 1 : 0;
         }
-        checkStep.millis = clock.millis() - began;
+        countUnchecked(checkStep, list);
+        finish(checkStep, began);
         log.accept("book run: " + list.size() + " questions in " + groups.size() + " sections of "
-                + outline.getChapters().size() + " chapters, " + pursued + " pursued");
+                + outline.getChapters().size() + " chapters, " + pursued + " pursued" + failedNote(checkStep));
         Opening opening = new Opening(idea, inside, setAside, vectors, profiles, groups, list, steps, switches);
         opening.title = outline.getTitle();
         return opening;
@@ -777,7 +956,7 @@ public final class BookRun {
         }
 
         // 4 evidence check per pursued question over the passages of its group
-        Step judgeStep = step(steps, "belegpruefung");
+        Step judgeStep = begin(steps, "belegpruefung");
         long began = clock.millis();
         EvidenceBundleJudge judge = new EvidenceBundleJudge(new Metered(researchChat, judgeStep, switches),
                 opening.fence, settings.language, settings.judge, log);
@@ -806,13 +985,26 @@ public final class BookRun {
                     : judge.fitting(asked, candidates, settings.evidenceCalls));
         }
         List<EvidenceVerdict> verdicts = new ArrayList<EvidenceVerdict>();
+        int withoutVerdict = 0;
         for (EvidenceBundleJudge.Result result : judge.judgeAll(work, Collections.<EvidenceVerdict>emptyList(), 1)) {
             verdicts.addAll(result.getVerdicts());
+            int failed = 0;
+            for (EvidenceVerdict verdict : result.getVerdicts()) {
+                failed += verdict.getKind() == EvidenceVerdict.Kind.FEHLER ? 1 : 0;
+            }
+            // a check that gave no verdict is a failed check, not a passage without evidence: counted and kept
+            judgeStep.failedTasks.addAndGet(failed > 0 ? 1 : 0);
+            withoutVerdict += failed;
         }
-        judgeStep.millis = clock.millis() - began;
+        judgeStep.tasks.set(work.size());
+        finish(judgeStep, began);
+        if (withoutVerdict > 0) {
+            log.accept("book run: the evidence check failed for " + judgeStep.getFailedTasks() + " of " + work.size()
+                    + " questions, " + withoutVerdict + " passages are left without a verdict");
+        }
 
         // 5 memory and section plan: the groups as topics, the pursued questions under them
-        Step planStep = step(steps, "abschnittsplan");
+        Step planStep = begin(steps, "abschnittsplan");
         began = clock.millis();
         ResearchMemory memory = new ResearchMemory();
         Set<String> withQuestions = new LinkedHashSet<String>();
@@ -856,10 +1048,10 @@ public final class BookRun {
         SectionPlan plan = new SectionPlanner(memory).targetWords(settings.targetWords)
                 .parents(id -> parents.containsKey(id) ? parents.get(id) : "").outlineChapters(chapters)
                 .givenOrder(!parents.isEmpty()).plan(clock.millis());
-        planStep.millis = clock.millis() - began;
+        finish(planStep, began);
 
         // 6 writing in order with the writing memory, bundled sentence check
-        Step writeStep = step(steps, "schreiben");
+        Step writeStep = begin(steps, "schreiben");
         began = clock.millis();
         List<PassageLookup.Passage> lookup = new ArrayList<PassageLookup.Passage>();
         for (BasketPassage passage : opening.passages) {
@@ -870,8 +1062,30 @@ public final class BookRun {
         PlanSectionWriter writer = new PlanSectionWriter(new Metered(writerChat, writeStep, switches),
                 checkChat == null ? null : new Metered(checkChat, writeStep, switches), PassageLookup.of(lookup),
                 new SentenceVerdicts(), new WrittenSections(), settings.writer, clock, log);
+        // the stop is asked before every section; a stopped run gives no book
+        writer.gate((section, number, total) -> {
+            if (stopped()) {
+                return false;
+            }
+            Listener hears = listener;
+            if (hears != null) {
+                try {
+                    hears.sectionStarted(number, total, section.getTitle());
+                } catch (RuntimeException failed) {
+                    log.accept("book run: the listener failed before section " + number + ": " + failed);
+                }
+            }
+            return true;
+        });
         List<WrittenSection> sections = writer.writeAll(plan);
-        writeStep.millis = clock.millis() - began;
+        if (stopped()) {
+            throw new Cancelled(writeStep.getName());
+        }
+        writeStep.tasks.set(plan.getSections().size());
+        for (WrittenSection section : sections) {
+            writeStep.failedTasks.addAndGet(section.getStatus() == WrittenSection.Status.FEHLER ? 1 : 0);
+        }
+        finish(writeStep, began);
 
         // 7 report
         List<BookSection> book = new ArrayList<BookSection>();
@@ -888,17 +1102,48 @@ public final class BookRun {
         MissionReport report = new MissionCheck(memory).sections(book).sentences(writer.sentenceLookup())
                 .placements(plan.getPlacements()).sources(sourceInfo).report(clock.millis());
         List<QuestionLine> lines = questionLines(opening.questions, memory, plan, sections, verdicts);
-        log.accept("book run: " + sections.size() + " sections, " + switches.count + " model switches");
+        log.accept("book run: " + sections.size() + " sections" + failedNote(writeStep) + ", " + switches.count
+                + " model switches");
         return new Result(opening, verdicts, plan, sections, report, lines, steps,
                 citedOutside(sections, opening.profiles));
     }
 
     // ------------------------------------------------------------------------------------------------- helpers
 
-    private static Step step(List<Step> steps, String name) {
+    /** A step begins: the stop is asked first, then the listener hears its name. */
+    private Step begin(List<Step> steps, String name) {
+        if (stopped()) {
+            throw new Cancelled(name);
+        }
         Step step = new Step(name);
         steps.add(step);
+        Listener hears = listener;
+        if (hears != null) {
+            try {
+                hears.stepStarted(name);
+            } catch (RuntimeException failed) {
+                log.accept("book run: the listener failed at the start of " + name + ": " + failed);
+            }
+        }
         return step;
+    }
+
+    /** A step is done: its time is set and the listener hears what it came to. */
+    private void finish(Step step, long began) {
+        step.millis = clock.millis() - began;
+        Listener hears = listener;
+        if (hears != null) {
+            try {
+                hears.stepFinished(step);
+            } catch (RuntimeException failed) {
+                log.accept("book run: the listener failed at the end of " + step.getName() + ": " + failed);
+            }
+        }
+    }
+
+    private boolean stopped() {
+        BooleanSupplier asked = stop;
+        return asked != null && asked.getAsBoolean();
     }
 
     /**
@@ -925,8 +1170,21 @@ public final class BookRun {
         return "";
     }
 
+    /** {@code ", 2 of 7 failed"} for a step with failed pieces of work, else {@code ""}: the log never looks whole. */
+    private static String failedNote(Step step) {
+        return step.getFailedTasks() == 0 ? "" : ", " + step.getFailedTasks() + " of " + step.getTasks() + " failed";
+    }
+
+    /** The questions the check against mission and fence left unchecked are the failed work of its step. */
+    private static void countUnchecked(Step step, List<Question> questions) {
+        step.tasks.set(questions.size());
+        for (Question question : questions) {
+            step.failedTasks.addAndGet(question.verdict.getRelation() == StockQuestions.Relation.UNGEPRUEFT ? 1 : 0);
+        }
+    }
+
     /** The vectors of the passages, heading path and text as one document each. */
-    private Map<String, EmbeddingPort.EmbeddingVector> embed(List<BasketPassage> passages) {
+    private Map<String, EmbeddingPort.EmbeddingVector> embed(Step step, List<BasketPassage> passages) {
         Map<String, EmbeddingPort.EmbeddingVector> out = new LinkedHashMap<String, EmbeddingPort.EmbeddingVector>();
         if (passages.isEmpty()) {
             return out;
@@ -935,11 +1193,84 @@ public final class BookRun {
         for (BasketPassage passage : passages) {
             texts.add(passage.heading.isEmpty() ? passage.text : passage.heading + "\n" + passage.text);
         }
-        List<EmbeddingPort.EmbeddingVector> embedded = embeddings.embedDocuments(texts);
+        List<EmbeddingPort.EmbeddingVector> embedded = embedded(step, "Passagen", texts);
         for (int i = 0; i < passages.size(); i++) {
             out.put(passages.get(i).passageId, embedded.get(i));
         }
         return out;
+    }
+
+    /**
+     * The vectors of texts, embedded in chunks of {@link #EMBEDDING_CHUNK}: a host that stops the run during a long
+     * embedding step is heard before the next chunk, not after the last passage of the basket.
+     *
+     * @param what what is embedded, as the user reads it ("Passagen", "Fragen")
+     */
+    private List<EmbeddingPort.EmbeddingVector> embedded(Step step, String what, List<String> texts) {
+        List<EmbeddingPort.EmbeddingVector> out = new ArrayList<EmbeddingPort.EmbeddingVector>(texts.size());
+        for (int from = 0; from < texts.size(); from += EMBEDDING_CHUNK) {
+            out.addAll(embeddedChunk(step, what, texts.size(),
+                    texts.subList(from, Math.min(texts.size(), from + EMBEDDING_CHUNK))));
+        }
+        return out;
+    }
+
+    /**
+     * One embedding call with {@link #EMBEDDING_ATTEMPTS} attempts and a pause between them: the embedding model may
+     * be loading or the service busy. An answer that is no vector per text counts as failed. Every attempt and every
+     * failed one is counted on the step, apart from its model calls; after the last the run stops with a
+     * {@link StepFailure} that names the step. The stop of the host is asked before the call and before every pause
+     * and ends the run with {@link Cancelled}.
+     *
+     * @param total the texts of the whole step, for the message
+     */
+    private List<EmbeddingPort.EmbeddingVector> embeddedChunk(Step step, String what, int total, List<String> texts) {
+        String problem = "";
+        RuntimeException cause = null;
+        for (int attempt = 1; attempt <= EMBEDDING_ATTEMPTS; attempt++) {
+            if (stopped()) {
+                throw new Cancelled(step.getName());
+            }
+            if (attempt > 1) {
+                try {
+                    pause.millis(EMBEDDING_PAUSE_MILLIS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    if (stopped()) {
+                        throw new Cancelled(step.getName());
+                    }
+                    throw new StepFailure(step.getName(), attempt - 1, "Schritt „" + step.getName()
+                            + "“: Die Einbettung der " + total + " " + what + " wurde abgebrochen.", interrupted);
+                }
+                if (stopped()) {
+                    throw new Cancelled(step.getName());
+                }
+            }
+            step.embeddingAttempts.incrementAndGet();
+            try {
+                List<EmbeddingPort.EmbeddingVector> vectors = embeddings.embedDocuments(texts);
+                int given = 0;
+                for (EmbeddingPort.EmbeddingVector vector : vectors == null
+                        ? Collections.<EmbeddingPort.EmbeddingVector>emptyList() : vectors) {
+                    given += vector == null ? 0 : 1;
+                }
+                if (vectors != null && vectors.size() == texts.size() && given == texts.size()) {
+                    return vectors;
+                }
+                problem = "die Antwort enthält nicht für jeden Text einen Vektor (" + given + " statt "
+                        + texts.size() + ")";
+                cause = null;
+            } catch (RuntimeException failed) {
+                problem = failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage();
+                cause = failed;
+            }
+            step.embeddingFailures.incrementAndGet();
+            log.accept("book run: embedding " + texts.size() + " texts failed (attempt " + attempt + " of "
+                    + EMBEDDING_ATTEMPTS + "): " + problem);
+        }
+        throw new StepFailure(step.getName(), EMBEDDING_ATTEMPTS, "Schritt „" + step.getName()
+                + "“: Die Einbettung der " + total + " " + what + " ist nach " + EMBEDDING_ATTEMPTS
+                + " Versuchen fehlgeschlagen: " + problem, cause);
     }
 
     /** Per question the group whose mean vector lies nearest to it; {@code ""} without groups. */
@@ -1033,13 +1364,17 @@ public final class BookRun {
         for (Question question : questions) {
             if (!question.isPursued()) {
                 out.add(new QuestionLine(question, QuestionLine.State.AUSSERHALB, "", "außerhalb des Weidezauns: "
-                        + question.verdict.getReason(), 0, 0));
+                        + question.verdict.getReason(), 0, 0, 0));
                 continue;
             }
             int notApplicable = 0;
             int unclear = 0;
+            int asked = 0;
+            int failed = 0;
             for (EvidenceVerdict verdict : verdicts) {
                 if (verdict.getQuestionId().equals(question.id)) {
+                    asked++;
+                    failed += verdict.getKind() == EvidenceVerdict.Kind.FEHLER ? 1 : 0;
                     notApplicable += verdict.getReason().startsWith("nicht anwendbar")
                             || verdict.getReason().startsWith("does not apply") ? 1 : 0;
                     unclear += verdict.getReason().startsWith("Anwendbarkeit unklar")
@@ -1057,8 +1392,8 @@ public final class BookRun {
             }
             SectionPlan.Section planned = null;
             for (SectionPlan.Section section : plan.getSections()) {
-                for (SectionPlan.Question asked : section.getQuestions()) {
-                    if (asked.getId().equals(question.id)) {
+                for (SectionPlan.Question listed : section.getQuestions()) {
+                    if (listed.getId().equals(question.id)) {
                         planned = section;
                     }
                 }
@@ -1075,6 +1410,16 @@ public final class BookRun {
             if (cited) {
                 state = QuestionLine.State.BEANTWORTET;
                 reason = "";
+            } else if (direct == 0 && failed > 0) {
+                // a failed check is not "no evidence": the passages were not judged, the basket may hold the answer
+                state = QuestionLine.State.PRUEFUNG_FEHLGESCHLAGEN;
+                reason = failed == asked ? "Belegprüfung fehlgeschlagen: Das Modell gab für "
+                        + (asked == 1 ? "die eine Passage" : "keine der " + asked + " Passagen")
+                        + (asked == 1 ? " kein" : " ein") + " Urteil; ob der Korb die Frage belegt, ist nicht geprüft"
+                        : "Belegprüfung für " + failed + " von " + asked + " Passagen fehlgeschlagen (kein Urteil des "
+                        + "Modells), in den geprüften kein direkter Beleg"
+                        + (leads > 0 ? " (nur weiterführende Hinweise)" : "")
+                        + "; ob der Korb die Frage belegt, ist nicht vollständig geprüft";
             } else if (direct == 0 && question.origin == Question.Origin.PFLICHT) {
                 state = QuestionLine.State.NACHRECHERCHE;
                 reason = "vom Auftrag verlangt, aber kein direkter Beleg im Korb"
@@ -1091,11 +1436,16 @@ public final class BookRun {
                         : done == null || !done.isOk() ? "Abschnitt nicht geschrieben"
                         : "Abschnitt zitiert keinen direkten Beleg der Frage";
             }
-            out.add(new QuestionLine(question, state, cited ? planned.getTitle() : "", reason, direct, leads));
+            out.add(new QuestionLine(question, state, cited ? planned.getTitle() : "", reason, direct, leads,
+                    failed));
         }
         return out;
     }
 
+    /**
+     * The cited passages of a source outside the fence. 0 by construction (see {@link Result#getCitedOutsideFence()});
+     * counted from the written sections all the same, so a break of the invariant would show.
+     */
     private static int citedOutside(List<WrittenSection> sections, Map<String, SourceRating> profiles) {
         Set<String> outside = new LinkedHashSet<String>();
         for (WrittenSection section : sections) {
@@ -1139,13 +1489,32 @@ public final class BookRun {
 
         @Override
         public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
-            return count(chat.complete(messages, temperature, maxOutputTokens));
+            MainModelChatResult result;
+            try {
+                result = chat.complete(messages, temperature, maxOutputTokens);
+            } catch (RuntimeException thrown) {
+                throw thrown(thrown);
+            }
+            return count(result);
         }
 
         @Override
         public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
                                                 String schemaJson) {
-            return count(chat.completeJson(messages, temperature, maxOutputTokens, schemaJson));
+            MainModelChatResult result;
+            try {
+                result = chat.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+            } catch (RuntimeException thrown) {
+                throw thrown(thrown);
+            }
+            return count(result);
+        }
+
+        /** A call that threw is a call and a failure like one that came back failed; the caller still gets it. */
+        private RuntimeException thrown(RuntimeException thrown) {
+            step.calls.incrementAndGet();
+            step.failures.incrementAndGet();
+            return thrown;
         }
 
         @Override

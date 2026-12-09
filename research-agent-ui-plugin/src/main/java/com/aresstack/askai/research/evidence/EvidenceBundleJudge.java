@@ -47,8 +47,10 @@ import java.util.function.Consumer;
  * answer for them fit into {@link Options#getContextTokens()} (estimated at {@link Options#getCharsPerToken()}
  * characters per token); a passage longer than {@link Options#getPassageChars()} is cut. A question with more
  * candidates than one call holds gets several calls. A verdict on the same question and the same text is reused, a
- * page leftover ({@link #useNoise}) is not asked. A failed call or an answer that misses passages gets one repair for
- * the missing ones; a passage still without a verdict is FEHLER, never KEIN, and is offered again later.</p>
+ * page leftover ({@link #useNoise}) is not asked. A call without an answer is made once more; an answer that misses
+ * passages gets one repair for the missing ones; an answer that is unusable as a whole (cut off, empty, no JSON) is
+ * never asked again as it was but split in two halves. A passage still without a verdict is FEHLER, never KEIN, and
+ * is offered again later.</p>
  */
 public final class EvidenceBundleJudge {
 
@@ -220,7 +222,6 @@ public final class EvidenceBundleJudge {
             .build();
 
     static final double TEMPERATURE = 0.0;
-    static final int ATTEMPTS = 2;
     private static final int MISSION_CHARS = 2000;
     private static final int QUOTE_CHARS = 600;
     private static final int STATEMENT_CHARS = 400;
@@ -302,7 +303,7 @@ public final class EvidenceBundleJudge {
         return out;
     }
 
-    /** One question: its candidates in bundles that fit the context, one call per bundle (plus one repair). */
+    /** One question: its candidates in bundles that fit the context, one call per bundle (plus its repairs). */
     public Result judge(EvidenceJudge.Question question, List<Candidate> candidates,
                         Collection<EvidenceVerdict> known, int round) {
         PassageNoise leftover = currentNoise();
@@ -414,61 +415,132 @@ public final class EvidenceBundleJudge {
         return out;
     }
 
-    /** One bundle: the call, then one repair for the passages the answer missed or got wrong. */
+    /**
+     * One bundle: the call and what repairs it. A passage still without a verdict after that is FEHLER with the
+     * reason, never KEIN.
+     */
     private List<EvidenceVerdict> ask(EvidenceJudge.Question question, List<Candidate> bundle, int round,
                                       int[] attempts) {
         Map<String, EvidenceVerdict> done = new LinkedHashMap<String, EvidenceVerdict>();
-        List<Candidate> open = new ArrayList<Candidate>(bundle);
-        String problem = "";
-        for (int attempt = 1; attempt <= ATTEMPTS && !open.isEmpty(); attempt++) {
-            attempts[0]++;
-            List<ChatMessage> messages = new ArrayList<ChatMessage>();
-            messages.add(ChatMessage.system(german ? SYSTEM_DE : SYSTEM_EN));
-            messages.add(ChatMessage.user(prompt(question, open)));
-            int answerTokens = options.getAnswerTokensPerPassage() * open.size();
-            MainModelChatResult result;
-            try {
-                result = chat.completeJson(messages, TEMPERATURE, answerTokens, schema());
-            } catch (RuntimeException failed) {
-                result = MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,
-                        failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage());
-            }
-            if (result == null || !result.isOk()) {
-                problem = result == null ? "model call returned nothing"
-                        : "model call failed (" + result.getStatus() + "): " + result.getDetail();
-                continue;
-            }
-            Map<String, JsonObject> answers = answers(result.getText());
-            List<Candidate> still = new ArrayList<Candidate>();
-            for (int i = 0; i < open.size(); i++) {
-                Candidate candidate = open.get(i);
-                JsonObject answer = answers.get(label(i));
-                EvidenceVerdict verdict = answer == null ? null : verdict(question, candidate, answer, round);
-                if (verdict == null) {
-                    still.add(candidate);
-                } else {
-                    done.put(candidate.getPassage().getPassageId(), verdict);
-                }
-            }
-            problem = still.isEmpty() ? "" : "the answer missed " + still.size() + " of " + open.size()
-                    + " passages or gave no valid verdict for them";
-            open = still;
-        }
-        for (Candidate candidate : open) {
-            EvidenceJudge.Passage passage = candidate.getPassage();
-            done.put(passage.getPassageId(), EvidenceVerdict.failed(question.getId(), passage.getPassageId(),
-                    passage.getSourceId(), passage.getSourceUrl(),
-                    EvidenceJudge.read(passage.getText(), options.getPassageChars()), problem, chat.modelName(),
-                    round, clock.millis()));
-        }
-        if (!open.isEmpty()) {
-            log("evidence check failed for " + question.getId() + " on " + open.size() + " passages: " + problem);
-        }
+        ask(question, bundle, options.getAnswerTokensPerPassage(), true, round, attempts, done);
         List<EvidenceVerdict> out = new ArrayList<EvidenceVerdict>();
         for (Candidate candidate : bundle) {
             out.add(done.get(candidate.getPassage().getPassageId()));
         }
         return out;
+    }
+
+    /**
+     * The passages in one call, then the repair that fits what went wrong:
+     * <ul>
+     * <li>no answer at all (time-out, provider error, an exception): the same call once more, it may pass;</li>
+     * <li>an answer that judged a part of the passages: one call for the rest;</li>
+     * <li>an answer that is unusable as a whole (cut off at its budget, empty, no JSON, no valid entry): never the
+     * same call again, since the same request at temperature 0 returns the same answer. The passages are split in two
+     * halves and each half is asked on its own; when the answer was cut off, with twice the answer budget per
+     * passage (a half then has the budget of the whole call). A single passage is asked again only when its answer
+     * was cut off, with twice the budget.</li>
+     * </ul>
+     * A repair call gets its own second try for a failed transport, but no repair of its own, so a bundle costs a
+     * bounded number of calls.
+     *
+     * @param repair whether an answer that leaves passages open is repaired ({@code false} for a repair call)
+     */
+    private void ask(EvidenceJudge.Question question, List<Candidate> open, int tokensPerPassage, boolean repair,
+                     int round, int[] attempts, Map<String, EvidenceVerdict> done) {
+        Reply reply = call(question, open, tokensPerPassage, round, attempts, done);
+        if (reply.noAnswer) {
+            reply = call(question, open, tokensPerPassage, round, attempts, done);
+        }
+        List<Candidate> still = reply.still;
+        if (still.isEmpty()) {
+            return;
+        }
+        if (repair && !reply.noAnswer) {
+            int tokens = reply.cutOff ? 2 * tokensPerPassage : tokensPerPassage;
+            if (still.size() < open.size()) {
+                ask(question, still, tokens, false, round, attempts, done);
+                return;
+            }
+            if (still.size() > 1) {
+                int half = (still.size() + 1) / 2;
+                log("evidence check " + question.getId() + ": " + reply.problem + "; asking " + still.size()
+                        + " passages again in two halves");
+                ask(question, new ArrayList<Candidate>(still.subList(0, half)), tokens, false, round, attempts, done);
+                ask(question, new ArrayList<Candidate>(still.subList(half, still.size())), tokens, false, round,
+                        attempts, done);
+                return;
+            }
+            if (reply.cutOff) {
+                ask(question, still, tokens, false, round, attempts, done);
+                return;
+            }
+        }
+        for (Candidate candidate : still) {
+            EvidenceJudge.Passage passage = candidate.getPassage();
+            done.put(passage.getPassageId(), EvidenceVerdict.failed(question.getId(), passage.getPassageId(),
+                    passage.getSourceId(), passage.getSourceUrl(),
+                    EvidenceJudge.read(passage.getText(), options.getPassageChars()), reply.problem,
+                    chat.modelName(), round, clock.millis()));
+        }
+        log("evidence check failed for " + question.getId() + " on " + still.size() + " passages: " + reply.problem);
+    }
+
+    /** What one call left: the passages without a verdict and why. */
+    private static final class Reply {
+        final List<Candidate> still;
+        final String problem;
+        /** No answer came (time-out, provider error, exception): the same call may pass a second time. */
+        final boolean noAnswer;
+        /** The answer stopped at its token budget. */
+        final boolean cutOff;
+
+        Reply(List<Candidate> still, String problem, boolean noAnswer, boolean cutOff) {
+            this.still = still;
+            this.problem = problem;
+            this.noAnswer = noAnswer;
+            this.cutOff = cutOff;
+        }
+    }
+
+    /** One call for the given passages; the verdicts it gave go to {@code done}. */
+    private Reply call(EvidenceJudge.Question question, List<Candidate> open, int tokensPerPassage, int round,
+                       int[] attempts, Map<String, EvidenceVerdict> done) {
+        attempts[0]++;
+        List<ChatMessage> messages = new ArrayList<ChatMessage>();
+        messages.add(ChatMessage.system(german ? SYSTEM_DE : SYSTEM_EN));
+        messages.add(ChatMessage.user(prompt(question, open)));
+        MainModelChatResult result;
+        try {
+            result = chat.completeJson(messages, TEMPERATURE, tokensPerPassage * open.size(), schema());
+        } catch (RuntimeException failed) {
+            result = MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,
+                    failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage());
+        }
+        if (result == null) {
+            return new Reply(open, "model call returned nothing", true, false);
+        }
+        if (!result.isOk()) {
+            // an unusable answer (cut off, empty) comes back the same from the same request; anything else may pass
+            return new Reply(open, "model call failed (" + result.getStatus() + "): " + result.getDetail(),
+                    result.getStatus() != MainModelChatResult.Status.INVALID_RESPONSE, result.isCutOff());
+        }
+        Map<String, JsonObject> answers = answers(result.getText());
+        List<Candidate> still = new ArrayList<Candidate>();
+        for (int i = 0; i < open.size(); i++) {
+            Candidate candidate = open.get(i);
+            JsonObject answer = answers.get(label(i));
+            EvidenceVerdict verdict = answer == null ? null : verdict(question, candidate, answer, round);
+            if (verdict == null) {
+                still.add(candidate);
+            } else {
+                done.put(candidate.getPassage().getPassageId(), verdict);
+            }
+        }
+        String problem = still.isEmpty() ? "" : (result.isCutOff() ? "the answer was cut off at its budget and "
+                : "the answer ") + "missed " + still.size() + " of " + open.size()
+                + " passages or gave no valid verdict for them";
+        return new Reply(still, problem, false, result.isCutOff());
     }
 
     /** The verdict of one answer entry, or {@code null} when the entry holds no valid verdict. */

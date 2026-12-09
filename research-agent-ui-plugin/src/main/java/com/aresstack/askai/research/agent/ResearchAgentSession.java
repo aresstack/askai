@@ -741,6 +741,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         planProgress.close();
         outlineProgress.close();
         writingProgress.close();
+        bookRunProgress.close();
+        bookRunJob.stop(); // a closed session writes no book; the run ends at its next step
         com.aresstack.askai.research.drafting.WritingJobRunner runner = writingRunner;
         if (runner != null) {
             runner.shutdown();
@@ -1495,6 +1497,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
                 // the jobs first (off the EDT), then the session's own turn, search, offers and flag
                 resources.phaseJobs().leavePhase(transition.getFrom().getPhaseId());
+                // the book run belongs to no phase (Outline to Document goes on under it), but it writes from
+                // approved sources: back in Concept or Sources the approval is withdrawn and the run ends
+                if (!sourcesApprovedIn(transition.getTo().getPhaseId())) {
+                    bookRunJob.stop(BOOK_RUN_SOURCES_REOPENED);
+                }
                 onUiAndWait(new Runnable() {
                     public void run() {
                         // only a turn that began before the transition belongs to the left phase;
@@ -3284,6 +3291,139 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return "";
         }
         return runner.isRunning() ? runner.status() : lastWritingOutcome;
+    }
+
+    // ------------------------------------------------------------------ book run (Phase 4, beside the writing job)
+    /**
+     * The book run from the basket to the book ({@link com.aresstack.askai.research.bookrun.BookRun}, led by the
+     * mission), beside the writing job of the Document phase and independent of it. Nothing in the session starts
+     * it: only {@link #startBookRun()}, which the user's slash command calls.
+     */
+    private final com.aresstack.askai.research.bookrun.BookRunJob bookRunJob =
+            new com.aresstack.askai.research.bookrun.BookRunJob(null, new java.util.function.Consumer<String>() {
+                public void accept(String line) {
+                    technicalLog("book-run -> " + line);
+                }
+            });
+    /** The models of the book run a host or test sets; {@code null} takes the host's model port. */
+    private volatile com.aresstack.askai.research.bookrun.BookRunJob.Models bookRunModels;
+
+    /** Replace the models of the book run (scripted models in tests, another backend in a host). */
+    public void setBookRunModels(com.aresstack.askai.research.bookrun.BookRunJob.Models models) {
+        this.bookRunModels = models;
+    }
+
+    static final String BOOK_RUN_NO_WORKSPACE = "Der Buchlauf steht in dieser Sitzung nicht zur Verfügung: Es ist "
+            + "kein Arbeitsbereich geöffnet.";
+    static final String BOOK_RUN_WRITING_RUNNING = "Der Schreibauftrag der Dokumentphase läuft noch. Warte, bis er "
+            + "fertig ist, oder stoppe ihn; danach kann der Buchlauf starten.";
+    static final String BOOK_RUN_SOURCES_NOT_APPROVED = "Die Quellen sind noch nicht freigegeben. Der Buchlauf "
+            + "schreibt aus den gesammelten Quellen: Schließe zuerst die Quellenphase ab (/finish-sources) und gib "
+            + "die Quellen frei (/approve).";
+    static final String BOOK_RUN_STARTED = "Buchlauf gestartet. Fortschritt und Ergebnis erscheinen im Chat; "
+            + "/stop-book-run beendet ihn.";
+    /** Why a run in flight ends when the workflow goes back to Concept or Sources; part of its outcome in the chat. */
+    static final String BOOK_RUN_SOURCES_REOPENED = "Konzept oder Quellen wurden wieder geöffnet, die Freigabe der "
+            + "Quellen gilt nicht mehr.";
+
+    /**
+     * Starts the book run on this session's workspace, on its own background thread. Refused while a book run or
+     * the writing job runs, before the sources are approved, and without a model. The workspace is read on the
+     * thread of the run, not here (this is the UI thread for a typed command): a workspace that cannot feed a run
+     * (no mission, no sources, no passages) ends the run at once with its German reason in the chat.
+     * <p>
+     * The check of the approval holds for the whole run: when the workflow goes back to Concept or Sources the run
+     * in flight is stopped ({@link #EFFECT_HYGIENE}) and writes no book.
+     *
+     * @return {@code null} when the run started, else the German reason why it did not
+     */
+    public String startBookRun() {
+        final com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        if (disposed || resources == null || resources.isClosed() || resources.getProjectContext() == null) {
+            return BOOK_RUN_NO_WORKSPACE;
+        }
+        String running = bookRunJob.runningRefusal();
+        if (running != null) {
+            return running;
+        }
+        if (writingRunning()) {
+            return BOOK_RUN_WRITING_RUNNING;
+        }
+        if (!sourcesApprovedForBookRun(resources)) {
+            return BOOK_RUN_SOURCES_NOT_APPROVED;
+        }
+        com.aresstack.askai.research.bookrun.BookRunJob.Models models = bookRunModels;
+        if (models == null) {
+            models = com.aresstack.askai.research.bookrun.BookRunJob.Models.onPort(hostContext == null ? null
+                    : hostContext.getService(com.aresstack.askai.agent.model.port.ModelPort.class),
+                    resources.outlineEmbeddings());
+        }
+        return bookRunJob.start(resources.getProjectContext(), sessionLanguage.currentLanguage().getCode(), models,
+                new com.aresstack.askai.research.bookrun.BookRunJob.Listener() {
+                    public void progress(final String line) {
+                        technicalLog("book-run -> " + line);
+                        uiExecutor.execute(new Runnable() {
+                            public void run() {
+                                if (disposed) {
+                                    return;
+                                }
+                                bookRunProgress.note(line);
+                                bookRunProgress.refresh(BOOK_RUN_PROGRESS_TEXT);
+                                fireStateChanged();
+                            }
+                        });
+                    }
+
+                    public void finished(final com.aresstack.askai.research.bookrun.BookRunJob.Outcome outcome) {
+                        technicalLog("book-run -> " + firstLine(outcome.getText()));
+                        uiExecutor.execute(new Runnable() {
+                            public void run() {
+                                if (disposed) {
+                                    return;
+                                }
+                                bookRunProgress.finish(firstLine(outcome.getText()));
+                                if (sink != null) {
+                                    sink.appendInfoMessage(publish("book-run-outcome-" + System.currentTimeMillis()),
+                                            outcome.getText());
+                                    persistJournalNow();
+                                }
+                                fireStateChanged();
+                            }
+                        });
+                    }
+                });
+    }
+
+    /**
+     * The precondition "the sources are collected", read as the writing path reads its own: from the live phase,
+     * the one authority. The workflow is past Sources (in Outline or Document) only through the user's approval at
+     * the Sources gate; in Concept and Sources, a reopened one included, and while that approval is pending the
+     * sources are not approved and no book is written.
+     */
+    private static boolean sourcesApprovedForBookRun(
+            com.aresstack.askai.research.host.ProductiveResearchSessionResources resources) {
+        return sourcesApprovedIn(resources.currentState().getPhaseId());
+    }
+
+    /** Whether a phase lies behind the user's approval of the sources: Outline and Document do. */
+    private static boolean sourcesApprovedIn(String phaseId) {
+        String phase = com.aresstack.askai.research.state.oo.ResearchStateIds.canonicalPhaseId(phaseId);
+        return com.aresstack.askai.research.state.oo.ResearchStateIds.OUTLINE.equals(phase)
+                || com.aresstack.askai.research.state.oo.ResearchStateIds.DRAFT.equals(phase);
+    }
+
+    /** Stops the book run in flight; @return whether one was running. */
+    public boolean stopBookRun() {
+        return bookRunJob.stop();
+    }
+
+    public boolean bookRunRunning() {
+        return bookRunJob.isRunning();
+    }
+
+    /** Where the book run stands, or how the last one ended (the text posted into the chat); "" before any. */
+    public String bookRunStatus() {
+        return bookRunJob.status();
     }
 
     /** Titles of the stale sections, for "Rewrite stale sections". */
@@ -7868,7 +8008,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         if (cmd.startsWith("/") || (cmd.isEmpty() && args.startsWith("/"))) {
             // An explicit slash invocation on ANY MCP surface (the per-session endpoint as well as the
             // ChatGPT connector) is a person's control, exactly like typing it into the composer: Q13
-            // restricts the agent inside the application, not the human behind an MCP client.
+            // restricts the agent inside the application, not the human behind an MCP client. This holds for
+            // /approve and for /start-book-run alike: a client that sends the slash line starts the book run.
             return executeSlashCommand(cmd.isEmpty() ? args : cmd + (args.isEmpty() ? "" : " " + args));
         }
         if ("pause".equals(cmd) || "cancel".equals(cmd)) {
@@ -8387,6 +8528,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     private final PhaseProgressBubble planProgress = progressBubble("search-plan-progress-");
     private final PhaseProgressBubble outlineProgress = progressBubble("outline-progress-");
     private final PhaseProgressBubble writingProgress = progressBubble("writing-progress-");
+    private final PhaseProgressBubble bookRunProgress = progressBubble("book-run-progress-");
 
     private PhaseProgressBubble progressBubble(String idPrefix) {
         return new PhaseProgressBubble(idPrefix,
@@ -8419,6 +8561,14 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             new java.util.function.Supplier<PhaseProgressBubble.Text>() {
                 public PhaseProgressBubble.Text get() {
                     return new PhaseProgressBubble.Text("Writing sections …", "");
+                }
+            };
+
+    /** The book run's bubble shows its own progress lines (German, as the user reads them); the title stays fixed. */
+    private static final java.util.function.Supplier<PhaseProgressBubble.Text> BOOK_RUN_PROGRESS_TEXT =
+            new java.util.function.Supplier<PhaseProgressBubble.Text>() {
+                public PhaseProgressBubble.Text get() {
+                    return new PhaseProgressBubble.Text("Buchlauf …", "");
                 }
             };
 

@@ -406,7 +406,7 @@ public final class StockQuestions {
                             for (JsonElement q : questionList.getAsJsonArray()) {
                                 String text = q.isJsonPrimitive() ? clean(q.getAsString()) : "";
                                 // a question stands once in the book: its first section keeps it
-                                if (!text.isEmpty() && seen.add(text.toLowerCase(Locale.ROOT))) {
+                                if (!text.isEmpty() && seen.add(wording(text))) {
                                     questions.add(text);
                                 }
                             }
@@ -433,6 +433,16 @@ public final class StockQuestions {
         }
         log.accept("outline of the mission failed: " + problem);
         return new Outline("", Collections.<OutlineChapter>emptyList(), problem);
+    }
+
+    /**
+     * What makes two questions of an outline the same question: letters and digits compared, case and punctuation
+     * ignored. This is how the research memory compares wordings when it takes a question in; a question the outline
+     * repeated in other punctuation would be merged there into its first wording and then stand in no section of the
+     * plan under its own id.
+     */
+    static String wording(String text) {
+        return text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
     }
 
     String outlinePrompt(int sections) {

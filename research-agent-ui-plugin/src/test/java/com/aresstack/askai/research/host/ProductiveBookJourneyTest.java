@@ -689,8 +689,10 @@ public class ProductiveBookJourneyTest {
 
     // ------------------------------------------------------------------ minimal host
 
-    private static final class PlainHost implements AgentHostContext {
+    static final class PlainHost implements AgentHostContext {
         final List<String> infos = java.util.Collections.synchronizedList(new ArrayList<String>());
+        /** The texts of the thought bubbles (progress of the long jobs): started, updated and finished. */
+        final List<String> thinking = java.util.Collections.synchronizedList(new ArrayList<String>());
         final List<String> userMessages = java.util.Collections.synchronizedList(new ArrayList<String>());
         final List<String> problems = java.util.Collections.synchronizedList(new ArrayList<String>());
 
@@ -742,6 +744,8 @@ public class ProductiveBookJourneyTest {
                                 userMessages.add(String.valueOf(args[1]));
                             } else if ("showProblem".equals(method.getName())) {
                                 problems.add(String.valueOf(args[1]));
+                            } else if (method.getName().endsWith("Thinking")) {
+                                thinking.add(String.valueOf(args[1]));
                             }
                             Class<?> type = method.getReturnType();
                             if (type == boolean.class) {

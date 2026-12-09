@@ -367,6 +367,17 @@ public final class PlanSectionWriter {
     private final Clock clock;
     private final Consumer<String> log;
     private final WritingMemory memory;
+    private volatile SectionGate gate;
+
+    /** Asked before each section when the sections are written one after another ({@link Options#withParallel} 1). */
+    public interface SectionGate {
+        /**
+         * @param number the number of the section among those to write, from 1
+         * @param total  the sections to write
+         * @return {@code false} to end the writing here: the sections written so far are the result
+         */
+        boolean proceed(SectionPlan.Section section, int number, int total);
+    }
 
     /**
      * @param writer   the model on {@code phase.draft.writer} (the section and {@link #REWRITE_ROLE})
@@ -396,6 +407,15 @@ public final class PlanSectionWriter {
         this.log = log == null ? line -> {
         } : log;
         this.memory = new WritingMemory(WritingMemory.Budget.defaults(), this.options.german());
+    }
+
+    /**
+     * Sets what is asked before each section of {@link #writeAll} in order (a host follows the writing and stops it
+     * between two sections); {@code null} asks nothing. Sections written at the same time are not asked.
+     */
+    public PlanSectionWriter gate(SectionGate gate) {
+        this.gate = gate;
+        return this;
     }
 
     // ------------------------------------------------------------------------------------------ the plan's order
@@ -998,7 +1018,12 @@ public final class PlanSectionWriter {
     private List<WrittenSection> inOrder(SectionPlan plan, List<SectionPlan.Section> todo) throws IOException {
         List<WrittenSection> out = new ArrayList<WrittenSection>();
         IOException unstored = null;
-        for (SectionPlan.Section section : todo) {
+        SectionGate asked = gate;
+        for (int i = 0; i < todo.size(); i++) {
+            SectionPlan.Section section = todo.get(i);
+            if (asked != null && !asked.proceed(section, i + 1, todo.size())) {
+                break; // the host stopped the writing: what is written so far is the result
+            }
             WrittenSection result;
             try {
                 result = write(plan, section, out);
@@ -1682,11 +1707,20 @@ public final class PlanSectionWriter {
         if (letter) {
             findings.add(LETTER_FINDING);
         }
-        MainModelChatResult result = writerChat.completeJson(rewritePrompt(options.bookLanguage(),
-                prepared.section.getTitle(), sentence.getText(), before, after, findings, shown),
-                REWRITE_TEMPERATURE, options.rewriteTokens, REWRITE_SCHEMA);
-        if (!result.isOk()) {
-            log.accept("section " + prepared.section.getId() + ": a rewrite failed (" + result.getStatus() + ")");
+        // guarded like the other calls of the writer: a rewrite that throws or returns nothing is a failed rewrite,
+        // the sentence stays as it was and the section keeps its text
+        MainModelChatResult result;
+        try {
+            result = writerChat.completeJson(rewritePrompt(options.bookLanguage(),
+                    prepared.section.getTitle(), sentence.getText(), before, after, findings, shown),
+                    REWRITE_TEMPERATURE, options.rewriteTokens, REWRITE_SCHEMA);
+        } catch (RuntimeException failed) {
+            result = MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,
+                    failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage());
+        }
+        if (result == null || !result.isOk()) {
+            log.accept("section " + prepared.section.getId() + ": a rewrite failed ("
+                    + (result == null ? "no result" : result.getStatus()) + ")");
             return null;
         }
         return result.getText();

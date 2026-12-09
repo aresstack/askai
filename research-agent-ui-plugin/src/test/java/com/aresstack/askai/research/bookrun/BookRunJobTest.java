@@ -1,0 +1,576 @@
+package com.aresstack.askai.research.bookrun;
+
+import com.aresstack.askai.agent.model.port.ModelPort;
+import com.aresstack.askai.agent.model.port.ModelSlot;
+import com.aresstack.askai.agent.model.port.resource.ModelCapacity;
+import com.aresstack.askai.agent.model.port.resource.ModelHandle;
+import com.aresstack.askai.agent.model.port.resource.ResourceSnapshot;
+import com.aresstack.askai.agent.model.port.resource.SlotBinding;
+import com.aresstack.askai.research.domain.scope.ResearchScopeDraft;
+import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
+import com.aresstack.askai.research.knowledge.EmbeddingPort;
+import com.aresstack.askai.research.runtime.team.ChatMessage;
+import com.aresstack.askai.research.runtime.team.MainModelChat;
+import com.aresstack.askai.research.runtime.team.MainModelChatResult;
+import com.aresstack.askai.research.store.ResearchProjectContext;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * The book run of the app on a small workspace with a scripted model: a run led by the mission writes the book and
+ * its reports into {@code book-run/} and says in German what it came to; one run at a time; a stop ends the run
+ * without a book; a workspace that cannot feed a run ends the run at once, on the thread of the run; a step that
+ * fails for good ends the run with a German line; a run that gave no book leaves the book of an earlier run alone;
+ * a folder that cannot be written does not cost the finished run. The workspace is written by the app's own writers
+ * ({@link ScriptedBookRun#fillWorkspace}).
+ */
+public class BookRunJobTest {
+
+    @Rule
+    public final TemporaryFolder folder = new TemporaryFolder();
+
+    /** What a run told its listener. */
+    private static class Heard implements BookRunJob.Listener {
+        final List<String> lines = Collections.synchronizedList(new ArrayList<String>());
+        final CountDownLatch done = new CountDownLatch(1);
+        volatile BookRunJob.Outcome outcome;
+        volatile int finished;
+        volatile String thread = "";
+
+        public void progress(String line) {
+            lines.add(line);
+        }
+
+        public void finished(BookRunJob.Outcome outcome) {
+            this.outcome = outcome;
+            thread = Thread.currentThread().getName();
+            finished++;
+            done.countDown();
+        }
+
+        BookRunJob.Outcome await() throws InterruptedException {
+            assertTrue("the run ended", done.await(60, TimeUnit.SECONDS));
+            return outcome;
+        }
+    }
+
+    private ResearchProjectContext workspace() throws Exception {
+        ResearchProjectContext project = ResearchProjectContext.open("chat-1", folder.newFolder("workspace"));
+        ScriptedBookRun.fillWorkspace(project, true);
+        return project;
+    }
+
+    private static String read(File file) throws Exception {
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+    }
+
+    @Test
+    public void aRunWritesTheBookAndItsReportsAndSaysInGermanWhatItCameTo() throws Exception {
+        ResearchProjectContext project = workspace();
+        BookRunJob job = new BookRunJob(null, null);
+        Heard heard = new Heard();
+
+        assertNull(job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
+        assertFalse(job.isRunning());
+        assertEquals(1, heard.finished);
+        File out = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        assertEquals(new File(out, "buch.md"), outcome.getBook());
+        for (String name : new String[]{"buch.md", "fragen.md", "bericht.txt", "ergebnis.json"}) {
+            assertTrue(name, new File(out, name).isFile());
+        }
+
+        String book = read(new File(out, "buch.md"));
+        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n"));
+        assertTrue("the sources carry the titles and addresses of the workspace", book.contains(
+                "[1] Regenwasser im Haus nutzen. ") && book.contains("<https://wasserratgeber.example/"));
+        assertTrue(book, book.contains("## Offene Fragen\n") && book.contains("- " + ScriptedBookRun.UNANSWERED));
+
+        String questions = read(new File(out, "fragen.md"));
+        assertTrue(questions, questions.startsWith("# Fragen des Buchs: " + ScriptedBookRun.TITLE + "\n\n"
+                + "7 Fragen aus dem Auftrag: 6 beantwortet, 0 nur mit Hinweisen, 0 offen, 1 mit "
+                + "Nachrecherchebedarf.\n\n## Beantwortet\n\n- F001 "));
+        assertTrue(questions, questions.contains(" → Abschnitt „Aufbau der Anlage“\n"));
+        assertTrue(questions, questions.contains("## Nachrecherche nötig\n\n- F007 " + ScriptedBookRun.UNANSWERED
+                + " (vom Auftrag verlangt"));
+        assertTrue(read(new File(out, "bericht.txt")).contains("\n\nFragen des Buchs\n- F001 BEANTWORTET: "));
+
+        JsonObject json = JsonParser.parseString(read(new File(out, "ergebnis.json"))).getAsJsonObject();
+        JsonObject run = json.getAsJsonObject("lauf");
+        assertTrue("led by the mission", run.get("auftragsgefuehrt").getAsBoolean());
+        assertEquals(1, run.get("belegAufrufe").getAsInt());
+        assertEquals(1, run.get("kapazitaet").getAsInt());
+        assertEquals(7, json.getAsJsonObject("korb").get("quellen").getAsInt());
+        assertEquals(14, json.getAsJsonObject("korb").get("passagen").getAsInt());
+        assertEquals(6, json.getAsJsonObject("buch").get("abschnitte").getAsInt());
+        assertEquals(6, json.getAsJsonObject("fragenAbdeckung").get("BEANTWORTET").getAsInt());
+        assertEquals(1, json.getAsJsonObject("fragenAbdeckung").get("NACHRECHERCHE").getAsInt());
+        assertEquals(7, json.getAsJsonArray("schritte").size());
+        assertEquals("the one sentence rewrite the script refuses: " + json.getAsJsonArray("schritte"), 1,
+                json.get("fehlgeschlageneAufrufe").getAsInt());
+        assertEquals("every piece of work has its result", 0, json.get("arbeitOhneErgebnis").getAsInt());
+        int words = json.getAsJsonObject("buch").get("woerter").getAsInt();
+        int cited = json.getAsJsonObject("buch").get("zitierteQuellen").getAsInt();
+        assertTrue(words > 0 && cited >= 3);
+
+        String text = outcome.getText();
+        assertTrue(text, text.startsWith("Buchlauf abgeschlossen: „" + ScriptedBookRun.TITLE + "“\nBuch: "
+                + new File(out, "buch.md").getAbsolutePath() + "\nUmfang: " + words + " Wörter in 6 Abschnitten, "
+                + cited + " zitierte Quellen von 7 im Korb.\nFragen: 6 beantwortet, 0 nur mit Hinweisen, 0 offen, "
+                + "1 mit Nachrecherchebedarf.\nModellaufrufe: " + json.get("aufrufe").getAsInt()
+                + ", davon 1 fehlgeschlagen. Dauer: "));
+        assertTrue(text, text.endsWith("ergebnis.json (Kennzahlen)."));
+        assertEquals("the status of a job without a run is how the last one ended", text, job.status());
+
+        List<String> lines = new ArrayList<String>(heard.lines);
+        assertEquals("Korb: 7 Quellen mit 14 Passagen, Zielumfang 4000 Wörter.", lines.get(0));
+        List<String> steps = new ArrayList<String>();
+        List<String> sections = new ArrayList<String>();
+        for (String line : lines) {
+            if (line.startsWith("Schritt ") && line.endsWith(" …")) {
+                steps.add(line);
+            } else if (line.startsWith("Abschnitt ")) {
+                sections.add(line);
+            }
+        }
+        assertEquals("every step of the run as one German line", Arrays.asList(
+                "Schritt 1 von 7: Quellensteckbriefe …", "Schritt 2 von 7: Einbettung der Passagen …",
+                "Schritt 3 von 7: Gliederung und Fragen aus dem Auftrag …",
+                "Schritt 4 von 7: Prüfung der Fragen am Weidezaun …", "Schritt 5 von 7: Belegprüfung …",
+                "Schritt 6 von 7: Abschnittsplan …", "Schritt 7 von 7: Schreiben und Satzprüfung …"), steps);
+        assertEquals(6, sections.size());
+        assertEquals("Abschnitt 1 von 6: „Aufbau der Anlage“", sections.get(0));
+        assertTrue(lines.toString(), lines.contains("Schritt 1 von 7 fertig: Quellensteckbriefe (7 Modellaufrufe, 0 s)"));
+        assertTrue(lines.toString(), lines.contains("Schritt 2 von 7 fertig: Einbettung der Passagen (ohne "
+                + "Modellaufruf, 0 s)"));
+    }
+
+    @Test
+    public void oneRunAtATimeAndAStopEndsItWithoutABook() throws Exception {
+        ResearchProjectContext project = workspace();
+        BookRunJob job = new BookRunJob(null, null);
+        ScriptedBookRun.Gate model = new ScriptedBookRun.Gate();
+        Heard heard = new Heard();
+        assertFalse("nothing to stop before a run", job.stop());
+
+        assertNull(job.start(project, "de", ScriptedBookRun.models(model), heard));
+        assertTrue("the run is in its first model call", model.awaitCall(30));
+        assertTrue(job.isRunning());
+        assertEquals("Buchlauf läuft: Schritt 1 von 7: Quellensteckbriefe", job.status());
+
+        Heard second = new Heard();
+        assertEquals("Es läuft bereits ein Buchlauf (Schritt 1 von 7: Quellensteckbriefe). /stop-book-run beendet "
+                + "ihn.", job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), second));
+        assertEquals("a refused start hears nothing", 0, second.finished);
+
+        assertTrue(job.stop());
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertTrue("the call in flight was aborted", model.wasAborted());
+        assertEquals(BookRunJob.Outcome.Kind.GESTOPPT, outcome.getKind());
+        assertEquals("Buchlauf gestoppt (Schritt 1 von 7: Quellensteckbriefe). Es wurde kein Buch geschrieben; ein "
+                + "neuer Lauf beginnt von vorn.", outcome.getText());
+        assertNull(outcome.getBook());
+        assertFalse(job.isRunning());
+        assertFalse("a stopped run writes nothing", new File(project.getProjectDirectory(), BookRunJob.FOLDER)
+                .exists());
+        assertFalse("no step after the stop", heard.lines.contains("Schritt 2 von 7: Einbettung der Passagen …"));
+
+        // the job is free again: a new run starts from the beginning and finishes
+        Heard again = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), again));
+        assertEquals(BookRunJob.Outcome.Kind.FERTIG, again.await().getKind());
+        assertTrue(new File(project.getProjectDirectory(), BookRunJob.FOLDER + "/buch.md").isFile());
+    }
+
+    @Test
+    public void aStopBetweenTwoSectionsEndsTheWritingAndGivesNoBook() throws Exception {
+        ResearchProjectContext project = workspace();
+        final BookRunJob job = new BookRunJob(null, null);
+        Heard heard = new Heard() {
+            @Override
+            public void progress(String line) {
+                super.progress(line);
+                if (line.startsWith("Abschnitt 2 von ")) {
+                    job.stop(); // the user stops while the second section is about to be written
+                }
+            }
+        };
+
+        assertNull(job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.GESTOPPT, outcome.getKind());
+        assertTrue(outcome.getText(), outcome.getText().startsWith("Buchlauf gestoppt (Abschnitt 2 von 6: "));
+        for (String line : heard.lines) {
+            assertFalse("no section is begun after the stop: " + line, line.startsWith("Abschnitt 3 von "));
+        }
+        assertFalse(new File(project.getProjectDirectory(), BookRunJob.FOLDER).exists());
+    }
+
+    @Test
+    public void aWorkspaceThatCannotFeedARunEndsTheRunAtOnceWithItsGermanReasonAndAMissingModelRefusesTheStart()
+            throws Exception {
+        BookRunJob job = new BookRunJob(null, null);
+        MainModelChat model = ScriptedBookRun.model();
+
+        // the workspace is read on the thread of the run, not on the caller's (the UI thread for a typed command):
+        // the start is accepted and the reason is the outcome of the run
+        ResearchProjectContext empty = ResearchProjectContext.open("chat-2", folder.newFolder("empty"));
+        Heard noMission = new Heard();
+        assertNull(job.start(empty, "de", ScriptedBookRun.models(model), noMission));
+        BookRunJob.Outcome outcome = noMission.await();
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, outcome.getKind());
+        assertTrue(outcome.getText(), outcome.getText().startsWith("Buchlauf abgebrochen, bevor er begann: Der "
+                + "Arbeitsbereich hat noch keinen Buchauftrag."));
+        assertNull(outcome.getBook());
+        assertEquals("the workspace was read on the thread of the run", "research-book-run", noMission.thread);
+        assertTrue("nothing but the outcome: " + noMission.lines, noMission.lines.isEmpty());
+        assertFalse(job.isRunning());
+        assertEquals(outcome.getText(), job.status());
+
+        empty.getScopeDraftStore().save(ResearchScopeDraft.builder().mission("Ein Ratgeber.").build());
+        Heard noSources = new Heard();
+        assertNull(job.start(empty, "de", ScriptedBookRun.models(model), noSources));
+        outcome = noSources.await();
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, outcome.getKind());
+        assertTrue(outcome.getText(), outcome.getText().startsWith("Buchlauf abgebrochen, bevor er begann: Der Korb "
+                + "ist leer: "));
+        assertFalse(new File(empty.getProjectDirectory(), BookRunJob.FOLDER).exists());
+
+        // what costs nothing is refused at once, before any run
+        Heard heard = new Heard();
+        ResearchProjectContext full = workspace();
+        String noModel = job.start(full, "de", new BookRunJob.Models(null, null, null, ScriptedBookRun.vectors(), 1,
+                0), heard);
+        assertTrue(noModel, noModel.startsWith("Für den Buchlauf fehlt ein Modell: "));
+        String noEmbedding = job.start(full, "de", new BookRunJob.Models(model, model, model, null, 1, 0), heard);
+        assertTrue(noEmbedding, noEmbedding.startsWith("Für den Buchlauf fehlt ein Modell: "));
+        assertTrue(job.start(full, "de", null, heard).startsWith("Für den Buchlauf fehlt ein Modell: "));
+
+        assertFalse(job.isRunning());
+        assertEquals("a refused start is no run", 0, heard.finished);
+    }
+
+    @Test
+    public void aStepThatFailsForGoodEndsTheRunWithAGermanLineAndTheJobIsFreeAgain() throws Exception {
+        ResearchProjectContext project = workspace();
+        final List<Long> pauses = Collections.synchronizedList(new ArrayList<Long>());
+        BookRunJob job = new BookRunJob(null, null, pauses::add);
+        MainModelChat model = ScriptedBookRun.model();
+        EmbeddingPort down = (role, texts) -> {
+            throw new IllegalStateException("embedding service unavailable");
+        };
+        Heard heard = new Heard();
+
+        assertNull(job.start(project, "de", new BookRunJob.Models(model, model, model, down, 1, 0), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, outcome.getKind());
+        assertEquals("Buchlauf abgebrochen. Schritt „einbettung“: Die Einbettung der 11 Passagen ist nach 3 Versuchen "
+                + "fehlgeschlagen: embedding service unavailable Es wurde kein Buch geschrieben.", outcome.getText());
+        assertEquals(2, pauses.size());
+        assertFalse(job.isRunning());
+        assertFalse(new File(project.getProjectDirectory(), BookRunJob.FOLDER).exists());
+
+        // an exception of any other kind ends the run the same way: reported in German, nothing left running
+        EmbeddingPort broken = (role, texts) -> {
+            throw new Error("simulated internal error of the test");
+        };
+        Heard crashed = new Heard();
+        assertNull(job.start(project, "de", new BookRunJob.Models(model, model, model, broken, 1, 0), crashed));
+        BookRunJob.Outcome error = crashed.await();
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, error.getKind());
+        assertTrue(error.getText(), error.getText().startsWith("Buchlauf fehlgeschlagen (Schritt 2 von 7: Einbettung "
+                + "der Passagen): interner Fehler."));
+        assertFalse(job.isRunning());
+        assertNotNull(job.status());
+    }
+
+    /** The four files of a run by name with their bytes. */
+    private static Map<String, String> files(File out) throws Exception {
+        Map<String, String> files = new LinkedHashMap<String, String>();
+        for (String name : new String[]{"buch.md", "fragen.md", "bericht.txt", "ergebnis.json"}) {
+            files.put(name, read(new File(out, name)));
+        }
+        return files;
+    }
+
+    @Test
+    public void aRunWhoseModelAnswersNothingStopsAtTheOutlineAndLeavesTheBookOfAnEarlierRunAlone() throws Exception {
+        ResearchProjectContext project = workspace();
+        BookRunJob job = new BookRunJob(null, null);
+        Heard good = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), good));
+        assertEquals(BookRunJob.Outcome.Kind.FERTIG, good.await().getKind());
+        File out = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        Map<String, String> before = files(out);
+
+        // the model fails every call, as a model that is down or answers nothing usable
+        MainModelChat silent = new MainModelChat() {
+            public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+                return MainModelChatResult.failure(MainModelChatResult.Status.TIMEOUT, "Read timed out");
+            }
+
+            public String modelName() {
+                return "silent";
+            }
+        };
+        Heard heard = new Heard();
+
+        assertNull(job.start(project, "de", ScriptedBookRun.models(silent), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals("a run without an outline is no finished book", BookRunJob.Outcome.Kind.FEHLGESCHLAGEN,
+                outcome.getKind());
+        assertEquals("Buchlauf abgebrochen. Schritt „gliederung“: Das Modell hat aus dem Auftrag keine Gliederung "
+                + "geliefert (model call failed (TIMEOUT): Read timed out). Ohne Gliederung gibt es keine Fragen und "
+                + "kein Buch. Es wurde kein Buch geschrieben.", outcome.getText());
+        assertNull(outcome.getBook());
+        assertTrue(heard.lines.toString(), heard.lines.contains("Schritt 3 von 7 fertig: Gliederung und Fragen aus "
+                + "dem Auftrag (2 Modellaufrufe, 2 fehlgeschlagen, 1 von 1 ohne Ergebnis, 0 s)"));
+        assertFalse("no step after the outline: " + heard.lines, heard.lines.contains(
+                "Schritt 4 von 7: Prüfung der Fragen am Weidezaun …"));
+        assertEquals("the book and the reports of the earlier run are untouched", before, files(out));
+        assertEquals("nothing else was put into the folder", 4, out.list().length);
+    }
+
+    @Test
+    public void aRunThatWroteNoSectionIsNoBookItsReportsGoBesideTheBookOfAnEarlierRun() throws Exception {
+        ResearchProjectContext project = workspace();
+        BookRunJob job = new BookRunJob(null, null);
+        File out = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        // the evidence check gives no verdict on any passage: no question has evidence, no section is planned
+        BookRunTest.Faulty model = new BookRunTest.Faulty((script, messages, schema) -> messages.get(0).getContent()
+                .startsWith("Du prüfst für ein Sachbuch, welche Passagen")
+                ? MainModelChatResult.failure(MainModelChatResult.Status.TIMEOUT, "Read timed out") : null);
+
+        // without an earlier run: no book, the reports beside
+        Heard first = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(model), first));
+        BookRunJob.Outcome outcome = first.await();
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, outcome.getKind());
+        assertNull(outcome.getBook());
+        File aside = new File(out, BookRunJob.WITHOUT_BOOK);
+        assertTrue(outcome.getText(), outcome.getText().startsWith("Buchlauf beendet, aber es wurde kein Abschnitt "
+                + "geschrieben: Es gibt kein Buch.\nUmfang: 0 Wörter in 0 "));
+        assertTrue(outcome.getText(), outcome.getText().contains("\nFragen: 0 beantwortet, 0 nur mit Hinweisen, 0 "
+                + "offen, 0 mit Nachrecherchebedarf, 7 mit fehlgeschlagener Belegprüfung.\n"));
+        assertTrue(outcome.getText(), outcome.getText().contains(" Ohne Ergebnis blieben: Belegprüfung 7 von 7. "));
+        assertTrue(outcome.getText(), outcome.getText().endsWith("\nBerichte dieses Laufs in "
+                + aside.getAbsolutePath() + ": fragen.md (alle Fragen mit Stand und Grund), bericht.txt "
+                + "(Auftragsbericht), ergebnis.json (Kennzahlen)."));
+        assertFalse("no book of a run without a section", new File(out, "buch.md").exists());
+        assertFalse(new File(aside, "buch.md").exists());
+        assertTrue(read(new File(aside, "fragen.md")).contains("## Belegprüfung fehlgeschlagen\n\n- F001 "));
+        assertTrue(new File(aside, "bericht.txt").isFile() && new File(aside, "ergebnis.json").isFile());
+
+        // after a run with a book: its four files stay exactly as they are
+        Heard good = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), good));
+        assertEquals(BookRunJob.Outcome.Kind.FERTIG, good.await().getKind());
+        Map<String, String> before = files(out);
+        Heard second = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(model), second));
+        outcome = second.await();
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, outcome.getKind());
+        assertTrue(outcome.getText(), outcome.getText().startsWith("Buchlauf beendet, aber es wurde kein Abschnitt "
+                + "geschrieben: Es gibt kein Buch. Das Buch eines früheren Laufs in " + out.getAbsolutePath()
+                + " bleibt unverändert.\nUmfang: "));
+        assertEquals("the book and the reports of the earlier run are untouched", before, files(out));
+    }
+
+    @Test
+    public void aFolderThatCannotBeWrittenDoesNotCostTheFinishedRunItGoesToAFolderBeside() throws Exception {
+        ResearchProjectContext project = workspace();
+        Instant now = Instant.parse("2026-12-09T10:15:30Z");
+        BookRunJob job = new BookRunJob(Clock.fixed(now, ZoneOffset.UTC), null);
+        File out = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        File beside = new File(project.getProjectDirectory(), BookRunJob.FOLDER + "-" + DateTimeFormatter
+                .ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault()).format(now));
+
+        // the folder is no folder: nothing can be written there
+        Files.write(out.toPath(), "belegt".getBytes(StandardCharsets.UTF_8));
+        Heard heard = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
+        assertEquals(new File(beside, "buch.md"), outcome.getBook());
+        assertTrue(files(beside).get("buch.md").startsWith("# " + ScriptedBookRun.TITLE + "\n"));
+        String text = outcome.getText();
+        assertTrue(text, text.startsWith("Buchlauf abgeschlossen: „" + ScriptedBookRun.TITLE + "“\nBuch: "
+                + new File(beside, "buch.md").getAbsolutePath() + "\nDer Ordner " + out.getAbsolutePath()
+                + " konnte nicht geschrieben werden (FileAlreadyExistsException: "));
+        assertTrue(text, text.contains("); was dort liegt, ist unverändert. Das vollständige Ergebnis dieses Laufs "
+                + "liegt deshalb in " + beside.getAbsolutePath() + ".\nUmfang: "));
+        assertEquals("what lay there is unchanged", "belegt", read(out));
+
+        // one file of the folder cannot be replaced: the outcome says which files of the folder are of this run
+        assertTrue(out.delete());
+        Heard good = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), good));
+        assertEquals(BookRunJob.Outcome.Kind.FERTIG, good.await().getKind());
+        assertEquals(new File(out, "buch.md"), good.outcome.getBook());
+        File locked = new File(out, "fragen.md");
+        assertTrue(locked.delete() && locked.mkdir());
+        Files.write(new File(locked, "x").toPath(), new byte[]{1});
+        for (File left : beside.listFiles()) {
+            assertTrue(left.delete());
+        }
+        Heard partly = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), partly));
+        outcome = partly.await();
+
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
+        assertEquals("the whole result is in the folder beside", new File(beside, "buch.md"), outcome.getBook());
+        assertEquals(4, files(beside).size());
+        assertTrue(outcome.getText(), outcome.getText().contains("\nDer Ordner " + out.getAbsolutePath()
+                + " konnte nicht vollständig geschrieben werden ("));
+        assertTrue(outcome.getText(), outcome.getText().contains("); von diesem Lauf liegt dort nur buch.md, der "
+                + "Rest stammt von einem früheren Lauf. Das vollständige Ergebnis dieses Laufs liegt deshalb in "
+                + beside.getAbsolutePath() + ".\n"));
+        for (String name : out.list()) {
+            assertFalse("no half-written file is left lying: " + name, name.endsWith(".tmp"));
+        }
+    }
+
+    @Test
+    public void failedAttemptsToEmbedAreSaidApartFromTheModelCallsNeverAsFailedCallsOfAStepWithoutCalls()
+            throws Exception {
+        BookRun.Step embedding = new BookRun.Step("einbettung");
+        embedding.embeddingAttempts.set(3);
+        embedding.embeddingFailures.set(2);
+        assertEquals("Schritt 2 von 7 fertig: Einbettung der Passagen (ohne Modellaufruf, Einbettung: 2 von 3 "
+                + "Versuchen fehlgeschlagen, 0 s)", BookRunJob.done(embedding));
+        BookRun.Step outline = new BookRun.Step("gliederung");
+        outline.calls.set(1);
+        outline.embeddingAttempts.set(2);
+        outline.embeddingFailures.set(1);
+        assertEquals("the outline call itself did not fail", "Schritt 3 von 7 fertig: Gliederung und Fragen aus dem "
+                + "Auftrag (1 Modellaufruf, Einbettung: 1 von 2 Versuchen fehlgeschlagen, 0 s)",
+                BookRunJob.done(outline));
+
+        // a whole run on an embedding service that fails twice for the passages and once for the questions
+        ResearchProjectContext project = workspace();
+        BookRunJob job = new BookRunJob(null, null, millis -> {
+        });
+        MainModelChat model = ScriptedBookRun.model();
+        Heard heard = new Heard();
+        assertNull(job.start(project, "de", new BookRunJob.Models(model, model, model, new BookRunTest.Flaky(2, 1,
+                1), 1, 0), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
+        JsonObject json = JsonParser.parseString(read(new File(project.getProjectDirectory(), BookRunJob.FOLDER
+                + "/ergebnis.json"))).getAsJsonObject();
+        assertEquals("only the sentence rewrite the script refuses is a failed model call", 1,
+                json.get("fehlgeschlageneAufrufe").getAsInt());
+        assertTrue(json.get("fehlgeschlageneAufrufe").getAsInt() <= json.get("aufrufe").getAsInt());
+        assertEquals(5, json.get("einbettungsVersuche").getAsInt());
+        assertEquals(3, json.get("fehlgeschlageneEinbettungsVersuche").getAsInt());
+        JsonObject step = json.getAsJsonArray("schritte").get(1).getAsJsonObject();
+        assertEquals("einbettung", step.get("schritt").getAsString());
+        assertEquals(0, step.get("aufrufe").getAsInt());
+        assertEquals(0, step.get("fehlgeschlagen").getAsInt());
+        assertEquals(2, step.get("einbettungFehlgeschlagen").getAsInt());
+        assertTrue(outcome.getText(), outcome.getText().contains("\nModellaufrufe: " + json.get("aufrufe").getAsInt()
+                + ", davon 1 fehlgeschlagen. Einbettung: 3 von 5 Versuchen fehlgeschlagen. Dauer: "));
+        assertTrue(heard.lines.toString(), heard.lines.contains("Schritt 2 von 7 fertig: Einbettung der Passagen "
+                + "(ohne Modellaufruf, Einbettung: 2 von 3 Versuchen fehlgeschlagen, 0 s)"));
+    }
+
+    @Test
+    public void capacityAndContextComeFromTheSlotThePlatformResolvesTheResearchRoleTo() {
+        // the port's view lists the slots the user sees: phase.research, not the evidence judge's sub-slot
+        ModelHandle local = ModelHandle.of("gemma4:12b");
+        ModelHandle small = ModelHandle.of("gemma4:e2b");
+        ResourceSnapshot view = new ResourceSnapshot(Instant.EPOCH, null, Arrays.asList(
+                new SlotBinding(ModelSlot.of("default"), "ollama", small, 4096, "gemma4:e2b"),
+                new SlotBinding(ModelSlot.of("phase.research"), "ollama", local, 16384, "gemma4:12b")),
+                Arrays.asList(new ModelCapacity("ollama", small, 4, 0, 0),
+                        new ModelCapacity("ollama", local, 2, 0, 0)), null, false);
+        assertEquals("phase.research", BookRunJob.Models.resolved(view, EvidenceBundleJudge.ROLE.getSlot())
+                .getSlot().getName());
+        BookRunJob.Models models = BookRunJob.Models.onPort(port(view), ScriptedBookRun.vectors());
+        assertEquals(2, models.getCapacity());
+        assertEquals(16384, models.getContextTokens());
+
+        // only default is bound: the chain ends there
+        ResourceSnapshot onlyDefault = new ResourceSnapshot(Instant.EPOCH, null, Arrays.asList(
+                new SlotBinding(ModelSlot.of("default"), "ollama", small, 4096, "gemma4:e2b")),
+                Arrays.asList(new ModelCapacity("ollama", small, 1, 0, 0)), null, false);
+        models = BookRunJob.Models.onPort(port(onlyDefault), ScriptedBookRun.vectors());
+        assertEquals(1, models.getCapacity());
+        assertEquals(4096, models.getContextTokens());
+
+        // nothing bound, or a port that cannot tell: one call at a time, the components' own context
+        models = BookRunJob.Models.onPort(port(new ResourceSnapshot(Instant.EPOCH, null, null, null, null, false)),
+                ScriptedBookRun.vectors());
+        assertEquals(1, models.getCapacity());
+        assertEquals(0, models.getContextTokens());
+        models = BookRunJob.Models.onPort(port(null), ScriptedBookRun.vectors());
+        assertEquals(1, models.getCapacity());
+        assertEquals(0, models.getContextTokens());
+        assertNull("no port, no models", BookRunJob.Models.onPort(null, ScriptedBookRun.vectors()));
+        assertNull("no embedding model, no models", BookRunJob.Models.onPort(port(view), null));
+    }
+
+    /** A model port that only reports its resources. */
+    private static ModelPort port(final ResourceSnapshot view) {
+        return (ModelPort) Proxy.newProxyInstance(ModelPort.class.getClassLoader(), new Class<?>[]{ModelPort.class},
+                (proxy, method, args) -> {
+                    if ("resources".equals(method.getName())) {
+                        return view;
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+    }
+
+    @Test
+    public void theSettingsOfTheAppAreLedByTheMissionWithTheCapacityAndContextOfTheModel() throws Exception {
+        WorkspaceBasket basket = WorkspaceBasket.read(workspace(), "de");
+        MainModelChat model = ScriptedBookRun.model();
+
+        BookRun.Settings settings = BookRunJob.settings(basket, new BookRunJob.Models(model, model, null,
+                ScriptedBookRun.vectors(), 0, 16384));
+        assertTrue(settings.isMissionLed());
+
+        assertEquals("at least one call at a time", 1, new BookRunJob.Models(model, model, null,
+                ScriptedBookRun.vectors(), 0, 0).getCapacity());
+        assertEquals("no more than the components take", BookRunJob.MAX_CAPACITY, new BookRunJob.Models(model, model,
+                null, ScriptedBookRun.vectors(), 64, 0).getCapacity());
+        // a context too small to size a bundle, or unknown, leaves the components their default instead of failing
+        assertTrue(BookRunJob.settings(basket, new BookRunJob.Models(model, model, null, ScriptedBookRun.vectors(),
+                4, 512)).isMissionLed());
+    }
+}

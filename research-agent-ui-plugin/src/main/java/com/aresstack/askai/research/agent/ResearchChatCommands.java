@@ -34,6 +34,10 @@ public final class ResearchChatCommands {
         // phase pill offers as a click. Besides them two button twins: /map ("Quellen visualisieren") and
         // /stop-search-plan ("Stop search plan" on the Sources checklist), which the refusal of
         // /finish-sources under a running plan names, so a client without the checklist can act on it.
+        // And the pair of the book run (Phase 4, from the basket to the book): /start-book-run and /stop-book-run.
+        // The book run has no tag, no tool and no phase effect: this slash command is its only start. Like every
+        // slash line it counts as the person's control also when an MCP client sends it
+        // (ResearchAgentSession.executeBotCommand); a structured bot command of that name is refused.
         // NOTHING more: the domain's interruption
         // machinery (pause/resume/retry/cancel, block/fail) stays out of the user surface — those
         // states exist for the agent/runtime, not as user furniture. Every twin executes through
@@ -43,6 +47,8 @@ public final class ResearchChatCommands {
         commands.add(new SearchCommand());
         commands.add(new MapCommand());
         commands.add(new StopSearchPlanCommand());
+        commands.add(new StartBookRunCommand());
+        commands.add(new StopBookRunCommand());
         // D1: every phase's exit and gate decision, with the labels of the red tags.
         commands.add(new ProcessorCommand("submit-scope",
                 "Approve concept & start search"));
@@ -252,6 +258,55 @@ public final class ResearchChatCommands {
             session.stopSearchPlan();
             return CommandExecutionResult.handled("Search plan stopped: the running query is cancelled and "
                     + "stays pending with the other planned queries. /finish-sources works once it has ended.");
+        }
+    }
+
+    /**
+     * {@code /start-book-run} — starts the book run (Phase 4, from the basket to the book) on the session's
+     * workspace: {@link ResearchAgentSession#startBookRun()}. Only this command starts it: it is a control of the
+     * person, never a phase effect, a tag or an agent tool; a slash line an MCP client sends counts as the person's,
+     * as for every slash command. The session refuses with its German reason while a book run or the writing job
+     * runs and before the sources are approved; a workspace that cannot feed a run ends the run at once with its
+     * reason in the chat.
+     */
+    private static final class StartBookRunCommand extends Base {
+        public ChatCommandDescriptor getDescriptor() {
+            return ChatCommandDescriptor.of("start-book-run",
+                    "Buchlauf starten: schreibt aus Auftrag, Weidezaun und den freigegebenen Quellen das Buch "
+                            + "(Ordner book-run im Arbeitsbereich)");
+        }
+
+        public CommandExecutionResult execute(CommandInvocation invocation, AgentSessionContext context) {
+            ResearchAgentSession session = research(context);
+            if (session == null) {
+                return CommandExecutionResult.unknown();
+            }
+            String refusal = session.startBookRun();
+            return refusal == null ? CommandExecutionResult.handled(ResearchAgentSession.BOOK_RUN_STARTED)
+                    : CommandExecutionResult.rejected(refusal);
+        }
+    }
+
+    /**
+     * {@code /stop-book-run} — stops the running book run: {@link ResearchAgentSession#stopBookRun()}. The run ends
+     * before its next step or section and writes no book.
+     */
+    private static final class StopBookRunCommand extends Base {
+        public ChatCommandDescriptor getDescriptor() {
+            return ChatCommandDescriptor.of("stop-book-run",
+                    "Buchlauf stoppen: beendet den laufenden Buchlauf, es wird kein Buch geschrieben");
+        }
+
+        public CommandExecutionResult execute(CommandInvocation invocation, AgentSessionContext context) {
+            ResearchAgentSession session = research(context);
+            if (session == null) {
+                return CommandExecutionResult.unknown();
+            }
+            if (!session.stopBookRun()) {
+                return CommandExecutionResult.rejected("Es läuft kein Buchlauf.");
+            }
+            return CommandExecutionResult.handled("Der Buchlauf wird gestoppt: Er endet vor seinem nächsten Schritt "
+                    + "oder Abschnitt, es wird kein Buch geschrieben. Die Meldung dazu erscheint im Chat.");
         }
     }
 

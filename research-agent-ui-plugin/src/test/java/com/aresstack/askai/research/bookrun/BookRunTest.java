@@ -1,5 +1,6 @@
 package com.aresstack.askai.research.bookrun;
 
+import com.aresstack.askai.research.domain.basket.BasketReader;
 import com.aresstack.askai.research.knowledge.EmbeddingPort;
 import com.aresstack.askai.research.memory.EvidenceVerdict;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
@@ -7,6 +8,7 @@ import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
+import com.aresstack.askai.research.runtime.team.ModelCallMetrics;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import org.junit.Rule;
@@ -17,6 +19,7 @@ import java.io.File;
 import java.io.Reader;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,13 +36,15 @@ import java.util.regex.Pattern;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
  * Phase 4 as a whole on the invented controlled basket with a scripted model and word vectors: passages outside the
  * fence by their source's profile are set aside before the clustering, questions come from the mission and from the
  * groups and are checked against mission and fence, questions outside are kept with their reason and not pursued, a
  * demanded question the basket does not answer is a gap for a further search, passages outside the fence are neither
- * evidence nor cited. No concept goes in.
+ * evidence nor cited. No concept goes in. Failed calls: an evidence check without a verdict is a failed check on its
+ * question and the run goes on, an embedding call is tried three times and then stops the run by its step's name.
  */
 public class BookRunTest {
 
@@ -252,6 +257,342 @@ public class BookRunTest {
         assertTrue(json.getAsJsonObject("fragenNachUrteil").get("AUSSEN").getAsInt() > 0);
     }
 
+    @Test
+    public void aFailedEvidenceCheckIsAFailedCheckOnItsQuestionNotMissingEvidenceAndTheRunGoesOn() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        final String saving = "Wie viel Trinkwasser lässt sich einsparen?";
+        final String cost = "Was kostet eine Anlage und wann rechnet sie sich?";
+        final AtomicInteger savingCalls = new AtomicInteger();
+        final AtomicInteger costCalls = new AtomicInteger();
+        Faulty model = new Faulty((script, messages, schema) -> {
+            String prompt = messages.get(messages.size() - 1).getContent();
+            if (!messages.get(0).getContent().startsWith("Du prüfst für ein Sachbuch, welche Passagen")) {
+                return null;
+            }
+            if (prompt.contains("Frage, die das Buch beantworten muss:\n" + saving)) {
+                // the model does not answer for this question: once the transport throws, then it times out
+                if (savingCalls.getAndIncrement() == 0) {
+                    throw new IllegalStateException("connection reset");
+                }
+                return MainModelChatResult.failure(MainModelChatResult.Status.TIMEOUT, "Read timed out");
+            }
+            if (prompt.contains("Frage, die das Buch beantworten muss:\n" + cost) && costCalls.getAndIncrement() == 0) {
+                // the first answer for this question stops at its budget, as the model port reports it
+                return MainModelChatResult.failure(MainModelChatResult.Status.INVALID_RESPONSE,
+                        "the answer was cut off at its budget",
+                        ModelCallMetrics.builder().doneReason("length").build());
+            }
+            return null;
+        });
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null, null,
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(2);
+
+        BookRun.Result result = new BookRun(model, model, model, new WordVectors(), settings, CLOCK, null)
+                .run(stock.fence, stock.basket, stock);
+
+        assertEquals("the cut-off bundle went on in two halves, the same request was not sent again", 3,
+                costCalls.get());
+        assertEquals("a call without an answer is made once more", 2, savingCalls.get());
+        BookRun.Step check = result.getSteps().get(4);
+        assertEquals("belegpruefung", check.getName());
+        assertEquals("five questions with one call, one with three, one with two", 10, check.getCalls());
+        assertEquals("the thrown call, the time-out and the cut-off answer", 3, check.getFailures());
+        assertEquals(7, check.getTasks());
+        assertEquals("one of seven evidence checks ended without its verdicts", 1, check.getFailedTasks());
+        for (BookRun.Step step : result.getSteps()) {
+            if (step != check) {
+                assertEquals(step.getName(), 0, step.getFailedTasks());
+            }
+        }
+        assertEquals(7, result.getSteps().get(0).getTasks());
+        assertEquals("the section of the question without a verdict is not planned", 5,
+                result.getSteps().get(6).getTasks());
+
+        int failedPassages = 0;
+        for (EvidenceVerdict verdict : result.getVerdicts()) {
+            if (verdict.getKind() == EvidenceVerdict.Kind.FEHLER) {
+                failedPassages++;
+                assertTrue(verdict.getReason(), verdict.getReason().contains("TIMEOUT"));
+            }
+        }
+        assertTrue(failedPassages > 1);
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            String text = line.getQuestion().getText();
+            if (text.equals(saving)) {
+                assertEquals(BookRun.QuestionLine.State.PRUEFUNG_FEHLGESCHLAGEN, line.getState());
+                assertEquals(failedPassages, line.getFailed());
+                assertEquals("Belegprüfung fehlgeschlagen: Das Modell gab für keine der " + failedPassages
+                        + " Passagen ein Urteil; ob der Korb die Frage belegt, ist nicht geprüft", line.getReason());
+            } else if (text.equals(Script.FUNDING)) {
+                assertEquals("checked and not answered by the basket stays a gap for a further search",
+                        BookRun.QuestionLine.State.NACHRECHERCHE, line.getState());
+                assertTrue(line.getReason(), line.getReason().contains("kein direkter Beleg im Korb"));
+                assertEquals(0, line.getFailed());
+            } else {
+                assertEquals(text + ": " + line.getReason(), BookRun.QuestionLine.State.BEANTWORTET, line.getState());
+                assertEquals(0, line.getFailed());
+            }
+        }
+        List<String> titles = new ArrayList<String>();
+        for (WrittenSection section : result.getSections()) {
+            assertEquals(section.getFailure(), WrittenSection.Status.OK, section.getStatus());
+            titles.add(section.getTitle());
+        }
+        assertEquals("the run went on: every section with evidence is written, the cut-off one as well",
+                Arrays.asList("Aufbau der Anlage", "Verwendung im Haushalt", "Anzeige der Anlage",
+                        "Trennung der Leitungen", "Kosten und Amortisation"), titles);
+
+        String book = BookRunExport.markdown("", result, stock.basket, "de");
+        assertTrue(book, book.contains("- " + saving + " (Belegprüfung fehlgeschlagen: "));
+        assertTrue(book, book.contains("- " + Script.FUNDING + " (vom Auftrag verlangt"));
+        String report = result.getReport().text(ZoneId.of("Europe/Berlin"));
+        assertTrue("the mission report keeps the failed passages on the question's line", report.contains(saving)
+                && report.contains("Fehler bei "));
+    }
+
+    @Test
+    public void anEmbeddingCallGetsThreeAttemptsWithAPauseThenTheRunStopsAndNamesTheStep() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null, null,
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(2);
+        final List<Long> pauses = new ArrayList<Long>();
+        BookRun.Pause pause = pauses::add;
+
+        // twice no vectors, once too few: the third attempt of the passages and of the questions passes
+        Flaky recovering = new Flaky(2, 1, 1);
+        Script script = new Script();
+        BookRun.Result result = new BookRun(script, script, script, recovering, settings, CLOCK, null, pause)
+                .run(stock.fence, stock.basket, stock);
+        assertEquals("three calls for the passages, two for the questions", 5, recovering.calls.get());
+        assertEquals(Arrays.asList(BookRun.EMBEDDING_PAUSE_MILLIS, BookRun.EMBEDDING_PAUSE_MILLIS,
+                BookRun.EMBEDDING_PAUSE_MILLIS), pauses);
+        assertEquals("einbettung", result.getSteps().get(1).getName());
+        assertEquals(2, result.getSteps().get(1).getEmbeddingFailures());
+        assertEquals(3, result.getSteps().get(1).getEmbeddingAttempts());
+        assertEquals("no model call for the embedding", 0, result.getSteps().get(1).getCalls());
+        assertEquals("a failed attempt to embed is no failed model call: the failed calls of a step are never more "
+                + "than its calls", 0, result.getSteps().get(1).getFailures());
+        assertEquals("the failed attempt to embed the questions", 1, result.getSteps().get(2).getEmbeddingFailures());
+        assertEquals(2, result.getSteps().get(2).getEmbeddingAttempts());
+        assertEquals("the one call for the outline", 1, result.getSteps().get(2).getCalls());
+        assertEquals("the outline call did not fail", 0, result.getSteps().get(2).getFailures());
+        assertEquals(6, result.getSections().size());
+
+        // the passages cannot be embedded at all
+        pauses.clear();
+        Flaky down = new Flaky(Integer.MAX_VALUE, 0, 0);
+        try {
+            new BookRun(script, script, script, down, settings, CLOCK, null, pause).run(stock.fence, stock.basket,
+                    stock);
+            fail("the run must stop");
+        } catch (BookRun.StepFailure stopped) {
+            assertEquals("einbettung", stopped.getStep());
+            assertEquals(3, stopped.getAttempts());
+            assertEquals("Schritt „einbettung“: Die Einbettung der 11 Passagen ist nach 3 Versuchen fehlgeschlagen: "
+                    + "embedding service unavailable", stopped.getMessage());
+        }
+        assertEquals(3, down.calls.get());
+        assertEquals("a pause before the second and the third attempt, none after the last", 2, pauses.size());
+
+        // the passages pass, the questions of the outline cannot be embedded
+        pauses.clear();
+        Flaky questionsDown = new Flaky(0, 0, Integer.MAX_VALUE);
+        try {
+            new BookRun(script, script, script, questionsDown, settings, CLOCK, null, pause).run(stock.fence,
+                    stock.basket, stock);
+            fail("the run must stop");
+        } catch (BookRun.StepFailure stopped) {
+            assertEquals("gliederung", stopped.getStep());
+            assertTrue(stopped.getMessage(), stopped.getMessage().startsWith("Schritt „gliederung“: Die Einbettung der "
+                    + "7 Fragen ist nach 3 Versuchen fehlgeschlagen: "));
+        }
+        assertEquals(4, questionsDown.calls.get());
+        assertEquals(2, pauses.size());
+    }
+
+    @Test
+    public void aStopIsHeardInsideAnEmbeddingStepBetweenTwoChunksAndBeforeAnotherAttempt() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        // a basket too large for one embedding call: forty more passages per source
+        for (Map.Entry<String, List<BasketReader.Passage>> source : stock.bySource.entrySet()) {
+            String text = source.getValue().get(0).getText();
+            for (int i = 0; i < 40; i++) {
+                source.getValue().add(new BasketReader.Passage(source.getKey() + "-mehr-" + i, "", text + " " + i));
+            }
+        }
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null, null,
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true);
+        final List<Integer> sizes = new ArrayList<Integer>();
+        final boolean[] stop = {false};
+        final boolean[] stopAtFirstCall = {false};
+        EmbeddingPort counted = (role, texts) -> {
+            sizes.add(texts.size());
+            stop[0] |= stopAtFirstCall[0];
+            return new WordVectors().embed(role, texts);
+        };
+
+        // not stopped: the passages go out in chunks and every passage has its vector
+        BookRun.Opening opening = new BookRun(new Script(), new Script(), null, counted, settings, CLOCK, null)
+                .watch(null, () -> stop[0]).open(stock.fence, stock.basket, stock);
+        int inside = opening.getPassages().size();
+        assertTrue("more than two chunks: " + inside, inside > 2 * BookRun.EMBEDDING_CHUNK);
+        int chunks = (inside + BookRun.EMBEDDING_CHUNK - 1) / BookRun.EMBEDDING_CHUNK;
+        assertEquals("the chunks of the passages, then the questions of the outline: " + sizes, chunks + 1,
+                sizes.size());
+        assertEquals(BookRun.EMBEDDING_CHUNK, sizes.get(0).intValue());
+        assertEquals("einbettung", opening.getSteps().get(1).getName());
+        assertEquals(chunks, opening.getSteps().get(1).getEmbeddingAttempts());
+
+        // stopped while the first chunk is embedded: the second is not sent
+        sizes.clear();
+        stopAtFirstCall[0] = true;
+        try {
+            new BookRun(new Script(), new Script(), null, counted, settings, CLOCK, null).watch(null, () -> stop[0])
+                    .open(stock.fence, stock.basket, stock);
+            fail("the run must end");
+        } catch (BookRun.Cancelled cancelled) {
+            assertEquals("einbettung", cancelled.getStep());
+        }
+        assertEquals("one chunk, no more: " + sizes, 1, sizes.size());
+
+        // stopped while an attempt fails: no pause, no further attempt, and it is a stop, not a failed step
+        final boolean[] stopped = {false};
+        final AtomicInteger attempts = new AtomicInteger();
+        final List<Long> pauses = new ArrayList<Long>();
+        EmbeddingPort failing = (role, texts) -> {
+            attempts.incrementAndGet();
+            stopped[0] = true;
+            throw new IllegalStateException("embedding service unavailable");
+        };
+        try {
+            new BookRun(new Script(), new Script(), null, failing, settings, CLOCK, null, pauses::add)
+                    .watch(null, () -> stopped[0]).open(stock.fence, stock.basket, stock);
+            fail("the run must end");
+        } catch (BookRun.Cancelled cancelled) {
+            assertEquals("einbettung", cancelled.getStep());
+        }
+        assertEquals(1, attempts.get());
+        assertTrue("no wait for another attempt after the stop", pauses.isEmpty());
+    }
+
+    @Test
+    public void aRunLedByTheMissionWhoseOutlineTheModelDoesNotGiveStopsAtThatStep() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        // the outline answer is cut off, as the model port reports it: both attempts
+        Faulty model = new Faulty((script, messages, schema) -> messages.get(0).getContent().startsWith(
+                "Du planst ein Sachbuch: Aus dem Buchauftrag entwirfst du die Gliederung")
+                ? MainModelChatResult.failure(MainModelChatResult.Status.INVALID_RESPONSE,
+                "the answer was cut off at its budget") : null);
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null, null,
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true);
+        final List<String> finished = new ArrayList<String>();
+        BookRun run = new BookRun(model, model, model, new WordVectors(), settings, CLOCK, null).watch(
+                new BookRun.Listener() {
+                    public void stepStarted(String step) {
+                    }
+
+                    public void stepFinished(BookRun.Step step) {
+                        finished.add(step.getName() + " " + step.getCalls() + " " + step.getFailures() + " "
+                                + step.getFailedTasks() + "/" + step.getTasks());
+                    }
+
+                    public void sectionStarted(int number, int total, String title) {
+                    }
+                }, null);
+        try {
+            run.run(stock.fence, stock.basket, stock);
+            fail("without an outline nothing can follow: the run must not end as a book without a line");
+        } catch (BookRun.StepFailure stopped) {
+            assertEquals("gliederung", stopped.getStep());
+            assertEquals("Schritt „gliederung“: Das Modell hat aus dem Auftrag keine Gliederung geliefert (model call "
+                    + "failed (INVALID_RESPONSE): the answer was cut off at its budget). Ohne Gliederung gibt es "
+                    + "keine Fragen und kein Buch.", stopped.getMessage());
+        }
+        assertEquals("the listener still hears what the step came to", "gliederung 2 2 1/1",
+                finished.get(finished.size() - 1));
+    }
+
+    @Test
+    public void aQuestionTheOutlineRepeatsInAnotherSectionStandsOnceAndIsNotLostFromThePlan() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        final List<String> questions = new ArrayList<String>(Script.ANSWERS.keySet());
+        // the same question again in another section: once to the letter, once in other punctuation and case
+        final String again = "was kostet eine Anlage, und wann rechnet sie sich";
+        final String[][] outline = {
+                {"Anlage und Nutzung", "Aufbau der Anlage", questions.get(0), "Verwendung im Haushalt",
+                        questions.get(1)},
+                {"Kosten und Nutzen", "Kosten und Amortisation", questions.get(4), "Wirtschaftlichkeit", again,
+                        "Einsparung", questions.get(5) + "|" + questions.get(0) + "|" + again}};
+        Faulty model = new Faulty((script, messages, schema) -> messages.get(0).getContent().startsWith(
+                "Du planst ein Sachbuch: Aus dem Buchauftrag entwirfst du die Gliederung")
+                ? MainModelChatResult.ok(outlineJson(outline)) : null);
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null, null,
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(2);
+
+        BookRun.Result result = new BookRun(model, model, model, new WordVectors(), settings, CLOCK, null)
+                .run(stock.fence, stock.basket, stock);
+
+        List<String> asked = new ArrayList<String>();
+        for (BookRun.Question question : result.getOpening().getQuestions()) {
+            asked.add(question.getText());
+        }
+        assertEquals("a question stands once in the book, its first section keeps it",
+                Arrays.asList(questions.get(0), questions.get(1), questions.get(4), questions.get(5)), asked);
+        List<String> sections = new ArrayList<String>();
+        for (BookRun.Group group : result.getOpening().getGroups()) {
+            sections.add(group.getTitle());
+        }
+        assertEquals("the section whose only question stands elsewhere is no section",
+                Arrays.asList("Aufbau der Anlage", "Verwendung im Haushalt", "Kosten und Amortisation", "Einsparung"),
+                sections);
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            assertEquals(line.getQuestion().getText() + ": " + line.getReason(),
+                    BookRun.QuestionLine.State.BEANTWORTET, line.getState());
+        }
+        assertEquals(4, result.getSections().size());
+    }
+
+    /** An outline as the model answers it: per row the chapter, then section title and its questions ("|" between). */
+    private static String outlineJson(String[][] rows) {
+        JsonArray chapters = new JsonArray();
+        for (String[] row : rows) {
+            JsonArray sections = new JsonArray();
+            for (int i = 1; i < row.length; i += 2) {
+                JsonArray asked = new JsonArray();
+                for (String question : row[i + 1].split("\\|")) {
+                    asked.add(question);
+                }
+                JsonObject section = new JsonObject();
+                section.addProperty("titel", row[i]);
+                section.add("fragen", asked);
+                sections.add(section);
+            }
+            JsonObject chapter = new JsonObject();
+            chapter.addProperty("titel", row[0]);
+            chapter.add("abschnitte", sections);
+            chapters.add(chapter);
+        }
+        JsonObject o = new JsonObject();
+        o.addProperty("titel", "Regenwasser im eigenen Haus");
+        o.add("kapitel", chapters);
+        return o.toString();
+    }
+
     private static List<String> names(List<BookRun.Step> steps) {
         List<String> out = new ArrayList<String>();
         for (BookRun.Step step : steps) {
@@ -281,6 +622,79 @@ public class BookRunTest {
                 out.add(new EmbeddingVector("words", "words-" + role, values));
             }
             return out;
+        }
+    }
+
+    /**
+     * Word vectors behind an embedding service that fails: the first call (the passages) fails
+     * {@code passageFailures} times, {@code short_} of them by answering with one vector too few, the others by
+     * throwing; every later call (the questions) fails {@code questionFailures} times.
+     */
+    static final class Flaky implements EmbeddingPort {
+        private final WordVectors vectors = new WordVectors();
+        private final int passageFailures;
+        private final int tooFew;
+        private final int questionFailures;
+        final AtomicInteger calls = new AtomicInteger();
+        private int failedPassages;
+        private int failedQuestions;
+        private boolean passagesDone;
+
+        Flaky(int passageFailures, int tooFew, int questionFailures) {
+            this.passageFailures = passageFailures;
+            this.tooFew = tooFew;
+            this.questionFailures = questionFailures;
+        }
+
+        @Override
+        public List<EmbeddingVector> embed(Role role, List<String> texts) {
+            calls.incrementAndGet();
+            if (!passagesDone && failedPassages < passageFailures) {
+                if (++failedPassages > passageFailures - tooFew) {
+                    return vectors.embed(role, texts.subList(1, texts.size()));
+                }
+                throw new IllegalStateException("embedding service unavailable");
+            }
+            if (passagesDone && failedQuestions < questionFailures) {
+                failedQuestions++;
+                throw new IllegalStateException("embedding service unavailable");
+            }
+            passagesDone = true;
+            return vectors.embed(role, texts);
+        }
+    }
+
+    /**
+     * The scripted model with a fault put in: the fault answers a structured call itself (or throws) or returns
+     * {@code null}, then the script answers.
+     */
+    static final class Faulty implements MainModelChat {
+        interface Fault {
+            MainModelChatResult answer(Script script, List<ChatMessage> messages, String schemaJson);
+        }
+
+        private final Script script = new Script();
+        private final Fault fault;
+
+        Faulty(Fault fault) {
+            this.fault = fault;
+        }
+
+        @Override
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return script.complete(messages, temperature, maxOutputTokens);
+        }
+
+        @Override
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            MainModelChatResult own = fault.answer(script, messages, schemaJson);
+            return own != null ? own : script.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+        }
+
+        @Override
+        public String modelName() {
+            return script.modelName();
         }
     }
 

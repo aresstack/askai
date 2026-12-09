@@ -72,6 +72,31 @@ public class StockQuestionsTest {
     }
 
     @Test
+    public void aQuestionTheOutlineRepeatsStandsOnceWhateverItsCaseAndPunctuation() {
+        Answers chat = new Answers("{\"titel\":\"Sichere Innenstädte\",\"kapitel\":["
+                + "{\"titel\":\"Tempo\",\"abschnitte\":["
+                + "{\"titel\":\"Unfälle\",\"fragen\":[\"Wie wirkt Tempo 30 auf schwere Unfälle?\"]},"
+                + "{\"titel\":\"Unfallfolgen\",\"fragen\":[\"wie wirkt Tempo 30 auf schwere Unfälle\"]},"
+                + "{\"titel\":\"Lärm\",\"fragen\":[\"Wie wirkt Tempo 30 auf den Lärm?\","
+                + "\"Wie wirkt Tempo-30 auf schwere Unfälle ?\"]}]},"
+                + "{\"titel\":\"Wiederholung\",\"abschnitte\":["
+                + "{\"titel\":\"Noch einmal\",\"fragen\":[\"Wie wirkt Tempo 30 auf den Lärm?\"]}]}]}");
+        StockQuestions.Outline outline = new StockQuestions(chat, FENCE, "de", null, null).draftOutline(4);
+
+        assertEquals("", outline.getProblem());
+        assertEquals("the chapter whose only question stands elsewhere is no chapter", 1,
+                outline.getChapters().size());
+        List<StockQuestions.OutlineSection> sections = outline.getChapters().get(0).getSections();
+        assertEquals("the section whose only question stands elsewhere is no section", 2, sections.size());
+        assertEquals(Collections.singletonList("Wie wirkt Tempo 30 auf schwere Unfälle?"),
+                sections.get(0).getQuestions());
+        assertEquals("Lärm", sections.get(1).getTitle());
+        assertEquals("the first wording is kept, the repeat in other punctuation is no second question",
+                Collections.singletonList("Wie wirkt Tempo 30 auf den Lärm?"), sections.get(1).getQuestions());
+        assertEquals(2, outline.questionCount());
+    }
+
+    @Test
     public void theCheckAsksAMissedQuestionOnceMoreAndNeverDropsOne() {
         Answers chat = new Answers(
                 "{\"urteile\":[{\"nr\":\"F1\",\"grund\":\"Gehört dazu.\",\"urteil\":\"INNEN\"},"
