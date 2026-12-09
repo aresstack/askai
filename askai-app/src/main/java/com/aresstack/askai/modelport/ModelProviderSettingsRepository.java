@@ -39,6 +39,15 @@ public final class ModelProviderSettingsRepository {
     private static final String RETRIES = "openai.retries";
     private static final String KEEPASS_ENTRY = "openai.keePassEntry";
     private static final String API_ROLE = "openai.role.";
+    private static final String OR_BASE_URL = "openrouter.baseUrl";
+    private static final String OR_KEY = "openrouter.apiKey";
+    private static final String OR_CAPACITY = "openrouter.capacity";
+    private static final String OR_SLOT = "openrouter.slot.";
+    private static final String OR_MAP = "openrouter.map.";
+    private static final String OR_QUANTIZATIONS = "openrouter.provider.quantizations";
+    private static final String OR_ORDER = "openrouter.provider.order";
+    private static final String OR_FALLBACKS = "openrouter.provider.allowFallbacks";
+    private static final String OR_CONTEXT = "openrouter.contextTokens";
 
     private static ModelProviderSettingsRepository shared;
 
@@ -50,7 +59,7 @@ public final class ModelProviderSettingsRepository {
 
     public ModelProviderSettingsRepository(File file) {
         this(file, new ApiKeyVault(new File(file.getAbsoluteFile().getParentFile(), KEY_FILE_NAME)),
-                System::getenv);
+                UserEnvironment.system()); // a Windows user variable set after AskAI started counts too
     }
 
     /** @param environment reads an environment variable (a seam for tests) */
@@ -117,14 +126,30 @@ public final class ModelProviderSettingsRepository {
         for (Map.Entry<String, String> entry : settings.getApiRoleModels().entrySet()) {
             properties.setProperty(API_ROLE + entry.getKey() + API_SLOT_MODEL_SUFFIX, entry.getValue());
         }
+        OpenRouterSettings openRouter = settings.getOpenRouter();
+        properties.setProperty(OR_BASE_URL, openRouter.getBaseUrl());
+        if (openRouter.hasStoredKey()) {
+            properties.setProperty(OR_KEY, openRouter.getEncryptedKey());
+        }
+        properties.setProperty(OR_CAPACITY, String.valueOf(openRouter.getCapacity()));
+        for (Map.Entry<String, String> entry : openRouter.getSlotModels().entrySet()) {
+            properties.setProperty(OR_SLOT + entry.getKey() + API_SLOT_MODEL_SUFFIX, entry.getValue());
+        }
+        for (Map.Entry<String, String> entry : openRouter.getModelMap().entrySet()) {
+            properties.setProperty(OR_MAP + entry.getKey(), entry.getValue());
+        }
+        properties.setProperty(OR_QUANTIZATIONS, String.join(",", openRouter.getQuantizations()));
+        properties.setProperty(OR_ORDER, String.join(",", openRouter.getProviderOrder()));
+        properties.setProperty(OR_FALLBACKS, String.valueOf(openRouter.isAllowFallbacks()));
+        properties.setProperty(OR_CONTEXT, String.valueOf(openRouter.getContextTokens()));
         File directory = file.getAbsoluteFile().getParentFile();
         if (directory != null && !directory.isDirectory() && !directory.mkdirs()) {
             throw new IOException("could not create " + directory);
         }
         Writer out = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8);
         try {
-            properties.store(out, "AskAI model provider: Ollama or an OpenAI-compatible API (the API key is "
-                    + "encrypted)");
+            properties.store(out, "AskAI model provider: Ollama, an OpenAI-compatible API or OpenRouter (API keys "
+                    + "are encrypted)");
         } finally {
             out.close();
         }
@@ -152,6 +177,55 @@ public final class ModelProviderSettingsRepository {
     /** Removes the stored API key. */
     public synchronized void removeApiKey() throws IOException {
         save(load().withEncryptedApiKey(""));
+    }
+
+    /** Encrypts and stores a typed OpenRouter key with the current settings. The caller clears {@code key}. */
+    public synchronized void storeOpenRouterKey(char[] key) throws IOException {
+        ModelProviderSettings current = load();
+        save(current.withOpenRouter(current.getOpenRouter().withEncryptedKey(vault.encrypt(key))));
+    }
+
+    /** Removes the stored OpenRouter key (the environment variable is read again). */
+    public synchronized void removeOpenRouterKey() throws IOException {
+        ModelProviderSettings current = load();
+        save(current.withOpenRouter(current.getOpenRouter().withEncryptedKey("")));
+    }
+
+    /**
+     * The OpenRouter key for one request: the stored one, else the environment variable
+     * {@value OpenRouterModels#KEY_ENVIRONMENT_VARIABLE}, else {@value OpenRouterModels#KEY_ENVIRONMENT_VARIABLE_ALTERNATIVE};
+     * null when none is set. The caller clears the array after use.
+     *
+     * @throws IOException when a stored key cannot be decrypted (the message names no part of it)
+     */
+    public char[] openRouterKey() throws IOException {
+        OpenRouterSettings settings = load().getOpenRouter();
+        if (settings.hasStoredKey()) {
+            return vault.decrypt(settings.getEncryptedKey());
+        }
+        for (String name : new String[]{OpenRouterModels.KEY_ENVIRONMENT_VARIABLE,
+                OpenRouterModels.KEY_ENVIRONMENT_VARIABLE_ALTERNATIVE}) {
+            String value = environment.apply(name);
+            if (value != null && !value.trim().isEmpty()) {
+                return value.trim().toCharArray();
+            }
+        }
+        return null;
+    }
+
+    /** Whether an OpenRouter key is at hand (stored or in the environment), without reading a stored one. */
+    public boolean hasOpenRouterKey() {
+        if (load().getOpenRouter().hasStoredKey()) {
+            return true;
+        }
+        for (String name : new String[]{OpenRouterModels.KEY_ENVIRONMENT_VARIABLE,
+                OpenRouterModels.KEY_ENVIRONMENT_VARIABLE_ALTERNATIVE}) {
+            String value = environment.apply(name);
+            if (value != null && !value.trim().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -194,6 +268,8 @@ public final class ModelProviderSettingsRepository {
         Map<String, String> slotModels = new LinkedHashMap<String, String>();
         Map<String, Integer> contexts = new LinkedHashMap<String, Integer>();
         Map<String, String> roleModels = new LinkedHashMap<String, String>();
+        Map<String, String> openRouterSlots = new LinkedHashMap<String, String>();
+        Map<String, String> openRouterMap = new LinkedHashMap<String, String>();
         for (String key : new TreeMap<Object, Object>(properties).keySet().toArray(new String[0])) {
             String value = properties.getProperty(key, "").trim();
             if (key.startsWith(API_SLOT) && key.endsWith(API_SLOT_MODEL_SUFFIX)) {
@@ -202,6 +278,11 @@ public final class ModelProviderSettingsRepository {
             } else if (key.startsWith(API_ROLE) && key.endsWith(API_SLOT_MODEL_SUFFIX)) {
                 roleModels.put(key.substring(API_ROLE.length(), key.length() - API_SLOT_MODEL_SUFFIX.length()),
                         value);
+            } else if (key.startsWith(OR_SLOT) && key.endsWith(API_SLOT_MODEL_SUFFIX)) {
+                openRouterSlots.put(key.substring(OR_SLOT.length(), key.length() - API_SLOT_MODEL_SUFFIX.length()),
+                        value);
+            } else if (key.startsWith(OR_MAP)) {
+                openRouterMap.put(key.substring(OR_MAP.length()), value);
             } else if (key.startsWith(API_MODEL) && key.endsWith(API_MODEL_CONTEXT_SUFFIX)) {
                 contexts.put(key.substring(API_MODEL.length(), key.length() - API_MODEL_CONTEXT_SUFFIX.length()),
                         intOr(value, 0));
@@ -216,7 +297,15 @@ public final class ModelProviderSettingsRepository {
                 intOr(properties.getProperty(CONNECT_TIMEOUT), ModelProviderSettings.DEFAULT_CONNECT_TIMEOUT_SECONDS),
                 intOr(properties.getProperty(READ_TIMEOUT), ModelProviderSettings.DEFAULT_READ_TIMEOUT_SECONDS),
                 intOr(properties.getProperty(RETRIES), ModelProviderSettings.DEFAULT_RETRIES),
-                properties.getProperty(KEEPASS_ENTRY, ""), roleModels);
+                properties.getProperty(KEEPASS_ENTRY, ""), roleModels,
+                new OpenRouterSettings(properties.getProperty(OR_BASE_URL, OpenRouterModels.BASE_URL),
+                        properties.getProperty(OR_KEY, ""),
+                        intOr(properties.getProperty(OR_CAPACITY), OpenRouterSettings.DEFAULT_CAPACITY),
+                        openRouterSlots, openRouterMap,
+                        OpenRouterSettings.parseList(properties.getProperty(OR_QUANTIZATIONS, "")),
+                        OpenRouterSettings.parseList(properties.getProperty(OR_ORDER, "")),
+                        !"false".equalsIgnoreCase(properties.getProperty(OR_FALLBACKS, "true").trim()),
+                        intOr(properties.getProperty(OR_CONTEXT), OpenRouterSettings.DEFAULT_CONTEXT_TOKENS)));
     }
 
     private static int intOr(String value, int fallback) {

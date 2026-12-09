@@ -98,6 +98,24 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
          * @throws IOException when a stored key cannot be read (the message names no part of it)
          */
         char[] apiKey() throws IOException;
+
+        /**
+         * OpenRouter's request additions ({@link OpenRouterRouting}), or null for a plain OpenAI-compatible service
+         * (the default).
+         */
+        default OpenRouterRouting openRouter() {
+            return null;
+        }
+
+        /** The service's name in messages ("the OpenAI-compatible API", "OpenRouter"). */
+        default String serviceName() {
+            return "the OpenAI-compatible API";
+        }
+
+        /** Where the user sets the key, in a message about a missing or refused key. */
+        default String keyHint() {
+            return "Settings -> AI models -> Model provider";
+        }
     }
 
     /** Opens an unconnected connection (the app's proxy and TLS settings); a seam for tests. */
@@ -211,7 +229,7 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
             }
             String json;
             try {
-                json = OpenAiRequestWriter.write(call, forms);
+                json = OpenAiRequestWriter.write(call, forms, settings.openRouter());
             } catch (IllegalArgumentException invalid) {
                 throw new ProviderException(invalid.getMessage(), false);
             }
@@ -225,19 +243,25 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
                 }
                 String error = readErrorBody(response.connection);
                 String refusal = redact(refusalText(error), response.key);
+                Relaxation weaker = null;
                 if (response.status == 400 || response.status == 422) {
-                    Relaxation weaker = OpenAiRequestWriter.relaxationFor(json, forms,
+                    weaker = OpenAiRequestWriter.relaxationFor(json, forms,
                             OpenAiResponseReader.errorParam(error), refusal);
-                    if (weaker != null && forms.add(weaker)) {
-                        weakened = true;
-                        System.err.println("[model-port] " + call.getModel() + ": the OpenAI-compatible API refused "
-                                + weaker.field() + " (HTTP " + response.status + "), sending it again "
-                                + weaker.retry());
-                        continue;
-                    }
+                } else if (response.status == 404 && settings.openRouter() != null) {
+                    weaker = relaxationForNoEndpoint(json, forms, refusal);
+                }
+                if (weaker != null && forms.add(weaker)) {
+                    weakened = true;
+                    System.err.println("[model-port] " + call.getModel() + ": " + settings.serviceName()
+                            + " refused " + weaker.field() + " (HTTP " + response.status + "), sending it again "
+                            + weaker.retry());
+                    continue;
                 }
                 String detail = shorten(refusal.isEmpty() ? redact(error, response.key) : refusal);
-                if (RETRYABLE.contains(response.status) && retry < settings.retries()) {
+                boolean retryable = RETRYABLE.contains(response.status)
+                        || (response.status == 402 && settings.openRouter() != null
+                        && response.connection.getHeaderField("Retry-After") != null); // OpenRouter's in-flight budget
+                if (retryable && retry < settings.retries()) {
                     long wait = retryWait(response.connection, retry);
                     System.err.println("[model-port] " + call.getModel() + ": HTTP " + response.status
                             + ", retry " + (retry + 1) + " of " + settings.retries() + " in " + wait + " ms");
@@ -246,7 +270,7 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
                     continue;
                 }
                 throw new ProviderException(statusMessage(response.status, detail, retry,
-                        response.key != null), false);
+                        response.key != null, settings.serviceName(), settings.keyHint()), false);
             } catch (IOException broken) {
                 if (abort.isAborted()) {
                     throw new ProviderException("the call was aborted", false);
@@ -318,8 +342,8 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
 
     @Override
     public String missingModelMessage(String model, String slot) {
-        return "Model " + model + " for the " + ModelPortSettings.describe(slot) + " is not offered by the "
-                + "OpenAI-compatible API. Pick one of its models under Settings -> AI models -> Model provider.";
+        return "Model " + model + " for the " + ModelPortSettings.describe(slot) + " is not offered by "
+                + settings.serviceName() + ". Pick one of its models under Settings -> AI models -> Model provider.";
     }
 
     /** API model ids name the publisher first ({@code openai/gpt-oss-120b}); the family is read after it. */
@@ -492,24 +516,62 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
     }
 
     static String statusMessage(int status, String detail, int retries, boolean keySent) {
+        return statusMessage(status, detail, retries, keySent, "the OpenAI-compatible API",
+                "Settings -> AI models -> Model provider");
+    }
+
+    static String statusMessage(int status, String detail, int retries, boolean keySent, String service,
+                                String keyHint) {
         String suffix = detail == null || detail.trim().isEmpty() ? "" : ": " + detail;
         if ((status == 401 || status == 403) && !keySent) {
-            return "no API key is set for the OpenAI-compatible API (HTTP " + status + "). Enter it under "
-                    + "Settings -> AI models -> Model provider" + suffix;
+            return "no API key is set for " + service + " (HTTP " + status + "). Enter it under "
+                    + keyHint + suffix;
         }
         if (status == 401 || status == 403) {
-            return "the OpenAI-compatible API refused the API key (HTTP " + status + ")" + suffix;
+            return service + " refused the API key (HTTP " + status + ")" + suffix;
+        }
+        if (status == 402) {
+            return service + " asks for payment (HTTP 402: no credit left, or more calls at once than the credit "
+                    + "covers" + (retries > 0 ? ", after " + retries + " retries" : "") + ")" + suffix;
         }
         if (status == 404) {
-            return "HTTP 404 from the OpenAI-compatible API" + suffix + " (check the base URL, it usually ends "
+            return "HTTP 404 from " + service + suffix + " (check the base URL, it usually ends "
                     + "with /v1, and the model name)";
         }
         if (status == 429) {
-            return "the OpenAI-compatible API is rate limiting (HTTP 429" + (retries > 0 ? ", after " + retries
+            return service + " is rate limiting (HTTP 429" + (retries > 0 ? ", after " + retries
                     + " retries" : "") + ")" + suffix;
         }
-        return "HTTP " + status + " from the OpenAI-compatible API" + (retries > 0 ? " (after " + retries
+        return "HTTP " + status + " from " + service + (retries > 0 ? " (after " + retries
                 + " retries)" : "") + suffix;
+    }
+
+    /**
+     * OpenRouter answers HTTP 404 "No endpoints found that can handle the requested parameters" when no service of
+     * the model honours a field the request demands ({@code provider.require_parameters} with
+     * {@code response_format}), or none fits the routing. The answer form is weakened first (the other JSON form,
+     * then none: the prompt still asks for JSON), then the reasoning object; a 404 of another kind, or one of the
+     * routing (quantization, order), is not answered.
+     */
+    static Relaxation relaxationForNoEndpoint(String sentBody, Set<Relaxation> applied, String refusal) {
+        String text = refusal == null ? "" : refusal.toLowerCase(Locale.ROOT);
+        if (!text.contains("no endpoints found") || !text.contains("parameter")) {
+            return null;
+        }
+        JsonObject sent;
+        try {
+            sent = JsonParser.parseString(sentBody).getAsJsonObject();
+        } catch (JsonParseException | IllegalStateException unreadable) {
+            return null;
+        }
+        if (sent.has("response_format")) {
+            return applied.contains(Relaxation.OTHER_JSON_FORM) ? Relaxation.NO_RESPONSE_FORMAT
+                    : Relaxation.OTHER_JSON_FORM;
+        }
+        if (sent.has("reasoning")) {
+            return Relaxation.NO_REASONING_EFFORT;
+        }
+        return null;
     }
 
     private static String readError(HttpURLConnection connection, String key) {

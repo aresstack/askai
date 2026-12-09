@@ -44,8 +44,8 @@ import java.util.Map;
 import java.util.concurrent.Executor;
 
 /**
- * Which model service fills the model slots (the research roles): Ollama (the default) or an OpenAI-compatible
- * API. For the API: base URL, API key (stored encrypted, never shown again), the concurrent calls per model, the
+ * Which model service fills the model slots (the research roles): Ollama (the default), an OpenAI-compatible
+ * API, or OpenRouter (research slots only, several calls at once, {@link OpenRouterSection}). For the API: base URL, API key (stored encrypted, never shown again), the concurrent calls per model, the
  * context the port plans with, and a model per task (slot), picked from the API's own model list or typed. Nothing
  * names a concrete service. Saved to {@code model-provider.properties}; the model port reads it on every call, so
  * a save applies to the next call. Switching to the API turns on what it allows at once: several calls per model,
@@ -95,6 +95,9 @@ public final class ModelProviderPanel extends JPanel {
     private final Map<String, JComboBox<String>> roleModels = new LinkedHashMap<String, JComboBox<String>>();
     /** The API's model ids, as last listed (EDT only). */
     private List<String> apiModels = Collections.emptyList();
+    /** OpenRouter's part of the page, shown while OpenRouter is chosen. */
+    private OpenRouterSection openRouter;
+    private JPanel apiSlotPanel;
 
     public ModelProviderPanel(ModelProviderSettingsRepository repository, ModelPortSettingsRepository portSettings,
                               OpenAiCompatibleModelProvider.ConnectionOpener connections) {
@@ -128,7 +131,7 @@ public final class ModelProviderPanel extends JPanel {
         setBorder(BorderFactory.createEmptyBorder(0, 10, 10, 10));
 
         JPanel form = new JPanel(new GridBagLayout());
-        form.setBorder(ComicControls.titledBorder("Model provider (Ollama or an OpenAI-compatible API)"));
+        form.setBorder(ComicControls.titledBorder("Model provider (Ollama, an OpenAI-compatible API or OpenRouter)"));
         GridBagConstraints constraints = new GridBagConstraints();
         constraints.insets = new Insets(4, 4, 4, 4);
         constraints.anchor = GridBagConstraints.WEST;
@@ -178,6 +181,7 @@ public final class ModelProviderPanel extends JPanel {
         JScrollPane slotScroll = new JScrollPane(slotTable);
         slotScroll.setPreferredSize(new Dimension(520, 160));
         JPanel slotPanel = new JPanel(new BorderLayout(4, 4));
+        apiSlotPanel = slotPanel;
         slotPanel.setBorder(ComicControls.titledBorder("Model per task on the API (thinking and answer budget: "
                 + "Model resources)"));
         slotPanel.add(slotScroll, BorderLayout.CENTER);
@@ -196,8 +200,13 @@ public final class ModelProviderPanel extends JPanel {
         buttons.add(save);
         buttons.add(status);
 
+        openRouter = new OpenRouterSection(repository, connections, background, ui);
+        JPanel center = new JPanel(new BorderLayout(4, 4));
+        center.add(slotPanel, BorderLayout.CENTER);
+        center.add(openRouter, BorderLayout.SOUTH);
+
         add(form, BorderLayout.NORTH);
-        add(slotPanel, BorderLayout.CENTER);
+        add(center, BorderLayout.CENTER);
         add(buttons, BorderLayout.SOUTH);
     }
 
@@ -238,10 +247,12 @@ public final class ModelProviderPanel extends JPanel {
             fillRole(role.getValue(), configured == null ? "" : configured);
         }
         slots.setRowCount(0);
-        for (String slot : slotNames(portSettings == null ? ModelPortSettings.defaults() : portSettings.load(),
-                settings)) {
+        ModelPortSettings port = portSettings == null ? ModelPortSettings.defaults() : portSettings.load();
+        List<String> names = slotNames(port, settings);
+        for (String slot : names) {
             slots.addRow(new Object[]{slot, settings.apiSlotModel(slot)});
         }
+        openRouter.load(settings, port, names);
         updateEnabled();
     }
 
@@ -342,7 +353,9 @@ public final class ModelProviderPanel extends JPanel {
     /** The slots the model resources show, plus every slot with an API model, in a stable order. */
     static List<String> slotNames(ModelPortSettings port, ModelProviderSettings settings) {
         List<String> names = new ArrayList<String>(port.knownSlotNames());
-        for (String slot : settings.getApiSlotModels().keySet()) {
+        List<String> extra = new ArrayList<String>(settings.getApiSlotModels().keySet());
+        extra.addAll(settings.getOpenRouter().getSlotModels().keySet());
+        for (String slot : extra) {
             if (!names.contains(slot)) {
                 names.add(slot);
             }
@@ -352,6 +365,10 @@ public final class ModelProviderPanel extends JPanel {
 
     private void updateEnabled() {
         boolean api = provider.getSelectedItem() == ModelProviderKind.OPENAI_COMPATIBLE;
+        boolean openRouterChosen = provider.getSelectedItem() == ModelProviderKind.OPENROUTER;
+        openRouter.setFieldsEnabled(openRouterChosen);
+        openRouter.setVisible(openRouterChosen);
+        apiSlotPanel.setVisible(!openRouterChosen);
         for (Component field : Arrays.<Component>asList(keySource, baseUrl, capacity, context, retries,
                 readTimeout, slotTable)) {
             field.setEnabled(api);
@@ -371,6 +388,7 @@ public final class ModelProviderPanel extends JPanel {
             status.setText("Not saved: enter or pick the KeePass entry that holds the API key.");
             return;
         }
+        openRouter.stopEditing();
         ModelProviderSettings current = repository.load();
         Map<String, String> models = tableSlotModels();
         ModelProviderSettings updated = new ModelProviderSettings(
@@ -378,15 +396,20 @@ public final class ModelProviderPanel extends JPanel {
                 ((Number) capacity.getValue()).intValue(), models, ((Number) context.getValue()).intValue(),
                 current.getApiModelContextTokens(), current.getConnectTimeoutSeconds(),
                 ((Number) readTimeout.getValue()).intValue(), ((Number) retries.getValue()).intValue())
-                .withKeePassEntry(keePassChosen() ? entryTitle() : "");
+                .withKeePassEntry(keePassChosen() ? entryTitle() : "")
+                .withOpenRouter(openRouter.settings(current.getOpenRouter()));
         for (Map.Entry<String, JComboBox<String>> role : roleModels.entrySet()) {
             updated = updated.withApiRoleModel(role.getKey(), roleText(role.getValue()));
         }
         char[] typed = apiKey.getPassword();
+        char[] typedOpenRouter = openRouter.typedKey();
         try {
             repository.save(updated);
             if (!keePassChosen() && new String(typed).trim().length() > 0) {
                 repository.storeApiKey(typed);
+            }
+            if (new String(typedOpenRouter).trim().length() > 0) {
+                repository.storeOpenRouterKey(typedOpenRouter);
             }
             load(repository.load());
             status.setText(savedMessage(repository.load()));
@@ -394,6 +417,7 @@ public final class ModelProviderPanel extends JPanel {
             status.setText("Could not save: " + failed.getMessage());
         } finally {
             Arrays.fill(typed, '\0');
+            Arrays.fill(typedOpenRouter, '\0');
         }
     }
 
@@ -411,6 +435,10 @@ public final class ModelProviderPanel extends JPanel {
             if (saved.resolveApiModel(ModelPortSettings.DEFAULT_SLOT).isEmpty()) {
                 return "Saved. Set at least the default slot's model, every task inherits it.";
             }
+        }
+        if (saved.usesOpenRouter()) {
+            return "Saved. The research tasks run on OpenRouter from the next call; embeddings, reranker and the "
+                    + "chat window stay local.";
         }
         return "Saved. Applies to the next model call.";
     }
@@ -490,6 +518,10 @@ public final class ModelProviderPanel extends JPanel {
 
     JTable slotTable() {
         return slotTable;
+    }
+
+    OpenRouterSection openRouterSection() {
+        return openRouter;
     }
 
     String statusText() {

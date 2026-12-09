@@ -8,6 +8,7 @@ import com.aresstack.askai.localmodels.LocalModelNames;
 import com.aresstack.askai.localmodels.LocalModelRuntimeManager;
 import com.aresstack.askai.modelport.provider.ModelProvider;
 import com.aresstack.askai.modelport.provider.OpenAiCompatibleModelProvider;
+import com.aresstack.askai.modelport.provider.OpenRouterRouting;
 import com.aresstack.askai.net.ConfiguredConnections;
 
 import java.io.IOException;
@@ -26,6 +27,9 @@ import java.util.List;
  *   <li>endpoint {@code openai-compatible}: the configured OpenAI-compatible API instead of Ollama, when the user
  *       chose it as the model provider ({@link ModelProviderSettings}); its own model per slot, its own
  *       capacity, many models side by side;</li>
+ *   <li>endpoint {@code openrouter}: OpenRouter instead of Ollama for the research slots, when the user chose it;
+ *       the slots keep their Ollama models, translated ({@link OpenRouterModels}, a substitute shown in the log),
+ *       or their own OpenRouter model; its own capacity, many models and calls side by side;</li>
  *   <li>endpoint {@code local-runtime}: AskAI's local model runtime, started on demand, serving
  *       {@code local/...} models (only when a runtime manager exists), with either provider;</li>
  *   <li>a slot resolves to the model configured for it, else its parent slot's, else the {@code default}
@@ -38,6 +42,7 @@ public final class CentralModelDirectories {
     public static final String OLLAMA = "ollama";
     public static final String LOCAL_RUNTIME = "local-runtime";
     public static final String OPENAI_COMPATIBLE = "openai-compatible";
+    public static final String OPENROUTER = "openrouter";
 
     private CentralModelDirectories() {
     }
@@ -59,29 +64,54 @@ public final class CentralModelDirectories {
                                                               final LocalModelRuntimeManager localRuntime,
                                                               final ModelProviderSettingsRepository providers,
                                                               final ModelProvider api) {
+        return endpoints(central, localRuntime, providers, api, null);
+    }
+
+    /**
+     * The pool with the user's provider choice, OpenRouter included: {@code openrouter} instead of {@code ollama}
+     * while OpenRouter is chosen, served by {@code openRouter}.
+     *
+     * @param openRouter the OpenRouter provider; null = no OpenRouter (the choice then falls back to Ollama)
+     */
+    public static OllamaModelPort.EndpointDirectory endpoints(final AppConfigurationRepository central,
+                                                              final LocalModelRuntimeManager localRuntime,
+                                                              final ModelProviderSettingsRepository providers,
+                                                              final ModelProvider api,
+                                                              final ModelProvider openRouter) {
         return new OllamaModelPort.EndpointDirectory() {
             public List<String> endpointIds() {
-                String main = usesApi(providers, api) ? OPENAI_COMPATIBLE : OLLAMA;
+                String main = usesApi(providers, api) ? OPENAI_COMPATIBLE
+                        : usesOpenRouter(providers, openRouter) ? OPENROUTER : OLLAMA;
                 return localRuntime == null
                         ? Collections.singletonList(main) : Arrays.asList(main, LOCAL_RUNTIME);
             }
 
             public ModelEndpoint.Kind kind(String endpointId) {
-                return OPENAI_COMPATIBLE.equals(endpointId) ? ModelEndpoint.Kind.REMOTE : ModelEndpoint.Kind.LOCAL;
+                return OPENAI_COMPATIBLE.equals(endpointId) || OPENROUTER.equals(endpointId)
+                        ? ModelEndpoint.Kind.REMOTE : ModelEndpoint.Kind.LOCAL;
             }
 
             public String label(String endpointId) {
                 if (OPENAI_COMPATIBLE.equals(endpointId)) {
                     return ModelProviderKind.OPENAI_COMPATIBLE.label();
                 }
+                if (OPENROUTER.equals(endpointId)) {
+                    return "OpenRouter";
+                }
                 return LOCAL_RUNTIME.equals(endpointId) ? "AskAI local model runtime" : "Ollama";
             }
 
             public ModelProvider provider(String endpointId) {
+                if (OPENROUTER.equals(endpointId)) {
+                    return openRouter;
+                }
                 return OPENAI_COMPATIBLE.equals(endpointId) ? api : null;
             }
 
             public String baseUrl(String endpointId) throws IOException {
+                if (OPENROUTER.equals(endpointId)) {
+                    return providers.load().getOpenRouter().getBaseUrl();
+                }
                 if (OPENAI_COMPATIBLE.equals(endpointId)) {
                     String url = providers == null ? "" : providers.load().getApiBaseUrl();
                     if (url.isEmpty()) {
@@ -104,6 +134,9 @@ public final class CentralModelDirectories {
             }
 
             public String baseUrlIfRunning(String endpointId) {
+                if (OPENROUTER.equals(endpointId)) {
+                    return providers == null ? null : providers.load().getOpenRouter().getBaseUrl();
+                }
                 if (OPENAI_COMPATIBLE.equals(endpointId)) {
                     String url = providers == null ? "" : providers.load().getApiBaseUrl();
                     return url.isEmpty() ? null : url;
@@ -116,6 +149,10 @@ public final class CentralModelDirectories {
             }
 
             public String listIdentity(String endpointId) {
+                if (OPENROUTER.equals(endpointId)) {
+                    // OpenRouter's model list is public and the same for every key: the URL is enough
+                    return baseUrlIfRunning(endpointId);
+                }
                 if (!OPENAI_COMPATIBLE.equals(endpointId)) {
                     return baseUrlIfRunning(endpointId);
                 }
@@ -152,7 +189,19 @@ public final class CentralModelDirectories {
                 if (providers == null) {
                     return settings.load().resolveModel(slot.getName());
                 }
-                return providers.load().resolveModel(slot.getName(), settings.load());
+                ModelProviderSettings chosen = providers.load();
+                if (chosen.usesOpenRouter()) {
+                    String ollamaModel = settings.load().resolveModel(slot.getName());
+                    if (chosen.getOpenRouter().ownModel(slot.getName()).isEmpty()
+                            && LocalModelNames.isLocalModelName(ollamaModel)) {
+                        return ollamaModel; // AskAI's local runtime serves it, as with Ollama
+                    }
+                    OpenRouterModels.Translation translation = chosen.getOpenRouter().resolve(slot.getName(),
+                            ollamaModel);
+                    reportSubstitute(slot.getName(), translation);
+                    return translation.getOpenRouterId();
+                }
+                return chosen.resolveModel(slot.getName(), settings.load());
             }
 
             public boolean checksInstalledModels() {
@@ -163,10 +212,21 @@ public final class CentralModelDirectories {
                 if (LocalModelNames.isLocalModelName(model)) {
                     return LOCAL_RUNTIME;
                 }
+                if (providers != null && providers.load().usesOpenRouter()) {
+                    return OPENROUTER;
+                }
                 return providers != null && providers.load().usesApi() ? OPENAI_COMPATIBLE : OLLAMA;
             }
 
             public String noModelMessage(ModelSlot slot) {
+                if (providers != null && providers.load().usesOpenRouter()) {
+                    OpenRouterModels.Translation translation = providers.load().resolveOpenRouter(slot.getName(),
+                            settings.load());
+                    return "No OpenRouter model for the " + ModelPortSettings.describe(slot.getName())
+                            + (translation.getLocalName().isEmpty() ? ""
+                            : ": OpenRouter has no model for " + translation.getLocalName())
+                            + ". Set one under Settings -> AI models -> Model provider (OpenRouter), or a mapping.";
+                }
                 if (providers != null && providers.load().usesApi()) {
                     return "No model of the OpenAI-compatible API for the "
                             + ModelPortSettings.describe(slot.getName()) + ". Set it under Settings -> AI models -> "
@@ -179,7 +239,9 @@ public final class CentralModelDirectories {
                 List<ModelSlot> result = new ArrayList<ModelSlot>();
                 List<String> names = new ArrayList<String>(settings.load().knownSlotNames());
                 if (providers != null) {
-                    for (String name : providers.load().getApiSlotModels().keySet()) {
+                    List<String> extra = new ArrayList<String>(providers.load().getApiSlotModels().keySet());
+                    extra.addAll(providers.load().getOpenRouter().getSlotModels().keySet());
+                    for (String name : extra) {
                         if (!names.contains(name)) {
                             names.add(name);
                         }
@@ -264,8 +326,73 @@ public final class CentralModelDirectories {
                                                  ModelPortSettingsRepository settings,
                                                  ModelProviderSettingsRepository providers) {
         OpenAiCompatibleModelProvider api = apiProvider(providers, central);
-        return new OllamaModelPort(endpoints(central, localRuntime, providers, api),
+        OpenAiCompatibleModelProvider openRouter = openRouterProvider(providers, central);
+        return new OllamaModelPort(endpoints(central, localRuntime, providers, api, openRouter),
                 slots(central, settings, providers), settings, null);
+    }
+
+    /**
+     * The OpenRouter provider: the OpenAI-compatible wire with OpenRouter's additions ({@link OpenRouterRouting}),
+     * its own capacity and key (stored, else {@value OpenRouterModels#KEY_ENVIRONMENT_VARIABLE}), the API's
+     * timeouts and retries, through AskAI's network settings.
+     */
+    public static OpenAiCompatibleModelProvider openRouterProvider(final ModelProviderSettingsRepository providers,
+                                                                   final AppConfigurationRepository central) {
+        return new OpenAiCompatibleModelProvider(new OpenAiCompatibleModelProvider.Settings() {
+            public int defaultCapacity() {
+                return providers.load().getOpenRouter().getCapacity();
+            }
+
+            public int contextTokens(String model) {
+                return providers.load().getOpenRouter().getContextTokens();
+            }
+
+            public int connectTimeoutMillis() {
+                return (int) Math.min(Integer.MAX_VALUE, providers.load().getConnectTimeoutSeconds() * 1000L);
+            }
+
+            public int readTimeoutMillis() {
+                return (int) Math.min(Integer.MAX_VALUE, providers.load().getReadTimeoutSeconds() * 1000L);
+            }
+
+            public int retries() {
+                return Math.max(providers.load().getRetries(), 3); // many calls at once meet 429 more often
+            }
+
+            public char[] apiKey() throws IOException {
+                return providers.openRouterKey();
+            }
+
+            public OpenRouterRouting openRouter() {
+                OpenRouterSettings settings = providers.load().getOpenRouter();
+                return new OpenRouterRouting(settings.getQuantizations(), settings.getProviderOrder(),
+                        settings.isAllowFallbacks());
+            }
+
+            public String serviceName() {
+                return "OpenRouter";
+            }
+
+            public String keyHint() {
+                return "Settings -> AI models -> Model provider, or set the environment variable "
+                        + OpenRouterModels.KEY_ENVIRONMENT_VARIABLE + " and restart AskAI";
+            }
+        }, apiConnections(central));
+    }
+
+    /** The substitutes already reported, so the log names each (slot, model) once per run. */
+    private static final java.util.Set<String> REPORTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Logs once per slot and model when OpenRouter runs another model than the slot's Ollama model. */
+    static void reportSubstitute(String slot, OpenRouterModels.Translation translation) {
+        if (translation.getKind() != OpenRouterModels.Kind.SUBSTITUTE
+                && translation.getKind() != OpenRouterModels.Kind.SAME_MODEL) {
+            return;
+        }
+        if (REPORTED.add(slot + "\n" + translation.getLocalName() + "\n" + translation.getOpenRouterId())) {
+            System.err.println("[model-port] OpenRouter, " + ModelPortSettings.describe(slot) + ": "
+                    + translation.describe());
+        }
     }
 
     /**
@@ -317,5 +444,9 @@ public final class CentralModelDirectories {
 
     private static boolean usesApi(ModelProviderSettingsRepository providers, ModelProvider api) {
         return providers != null && api != null && providers.load().usesApi();
+    }
+
+    private static boolean usesOpenRouter(ModelProviderSettingsRepository providers, ModelProvider openRouter) {
+        return providers != null && openRouter != null && providers.load().usesOpenRouter();
     }
 }

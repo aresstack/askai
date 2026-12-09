@@ -47,6 +47,7 @@ public final class ModelProviderSettings {
     private final int retries;
     private final String keePassEntry;
     private final Map<String, String> apiRoleModels;
+    private final OpenRouterSettings openRouter;
 
     /** The chat window's model on the API (not a research slot). */
     public static final String ROLE_CHAT = "chat";
@@ -81,6 +82,18 @@ public final class ModelProviderSettings {
                                  Map<String, Integer> apiModelContextTokens, int connectTimeoutSeconds,
                                  int readTimeoutSeconds, int retries, String keePassEntry,
                                  Map<String, String> apiRoleModels) {
+        this(provider, apiBaseUrl, encryptedApiKey, apiCapacity, apiSlotModels, apiContextTokens,
+                apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, keePassEntry, apiRoleModels,
+                null);
+    }
+
+    /** @param openRouter the OpenRouter settings; null = {@link OpenRouterSettings#defaults()} */
+    public ModelProviderSettings(ModelProviderKind provider, String apiBaseUrl, String encryptedApiKey,
+                                 int apiCapacity, Map<String, String> apiSlotModels, int apiContextTokens,
+                                 Map<String, Integer> apiModelContextTokens, int connectTimeoutSeconds,
+                                 int readTimeoutSeconds, int retries, String keePassEntry,
+                                 Map<String, String> apiRoleModels, OpenRouterSettings openRouter) {
+        this.openRouter = openRouter == null ? OpenRouterSettings.defaults() : openRouter;
         this.keePassEntry = keePassEntry == null ? "" : keePassEntry.trim();
         Map<String, String> roles = new LinkedHashMap<String, String>();
         if (apiRoleModels != null) {
@@ -136,9 +149,40 @@ public final class ModelProviderSettings {
         return provider;
     }
 
-    /** True when the OpenAI-compatible API fills the model slots. */
+    /**
+     * True when the OpenAI-compatible API fills the model slots, and with them the chat window, embeddings and the
+     * reranker. False for OpenRouter, which fills the research slots only ({@link #usesOpenRouter()}).
+     */
     public boolean usesApi() {
         return provider == ModelProviderKind.OPENAI_COMPATIBLE;
+    }
+
+    /**
+     * True when OpenRouter fills the research slots (parallel calls, for tests). Embeddings, the reranker and the
+     * chat window stay on Ollama and AskAI's local runtime: the stock's vectors are local ones.
+     */
+    public boolean usesOpenRouter() {
+        return provider == ModelProviderKind.OPENROUTER;
+    }
+
+    public OpenRouterSettings getOpenRouter() {
+        return openRouter;
+    }
+
+    /** A copy with other OpenRouter settings. */
+    public ModelProviderSettings withOpenRouter(OpenRouterSettings settings) {
+        return new ModelProviderSettings(provider, apiBaseUrl, encryptedApiKey, apiCapacity, apiSlotModels,
+                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries,
+                keePassEntry, apiRoleModels, settings);
+    }
+
+    /**
+     * What a slot runs on OpenRouter: its own OpenRouter model, else its Ollama model (with the shipped Ollama
+     * defaults) translated, a substitute included ({@link OpenRouterModels}).
+     */
+    public OpenRouterModels.Translation resolveOpenRouter(String slot, ModelPortSettings portSettings) {
+        ModelPortSettings port = portSettings == null ? ModelPortSettings.defaults() : portSettings;
+        return openRouter.resolve(slot, port.resolveModel(slot));
     }
 
     public String getApiBaseUrl() {
@@ -183,12 +227,16 @@ public final class ModelProviderSettings {
     }
 
     /**
-     * The model a slot resolves to with the chosen provider: the API's slot models when the API is chosen,
-     * otherwise the Ollama slot models of the model-port settings (with their shipped defaults).
+     * The model a slot resolves to with the chosen provider: the API's slot models when the API is chosen, the
+     * OpenRouter model (own, or the Ollama model translated; "" when none) with OpenRouter, otherwise the Ollama
+     * slot models of the model-port settings (with their shipped defaults).
      */
     public String resolveModel(String slot, ModelPortSettings portSettings) {
         if (usesApi()) {
             return resolveApiModel(slot);
+        }
+        if (usesOpenRouter()) {
+            return resolveOpenRouter(slot, portSettings).getOpenRouterId();
         }
         return (portSettings == null ? ModelPortSettings.defaults() : portSettings).resolveModel(slot);
     }
@@ -222,7 +270,7 @@ public final class ModelProviderSettings {
     /** A copy with another provider. */
     public ModelProviderSettings withProvider(ModelProviderKind kind) {
         return new ModelProviderSettings(kind, apiBaseUrl, encryptedApiKey, apiCapacity, apiSlotModels,
-                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, keePassEntry, apiRoleModels);
+                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, keePassEntry, apiRoleModels, openRouter);
     }
 
     /**
@@ -238,7 +286,7 @@ public final class ModelProviderSettings {
             models.put(ModelPortSettings.DEFAULT_SLOT, model);
         }
         return new ModelProviderSettings(provider, baseUrl, encryptedApiKey, apiCapacity, models, apiContextTokens,
-                apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, keePassEntry, apiRoleModels);
+                apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, keePassEntry, apiRoleModels, openRouter);
     }
 
     /** The KeePass entry whose password is the API key; "" when the key is stored here (or in the environment). */
@@ -253,7 +301,8 @@ public final class ModelProviderSettings {
     /** A copy that reads the API key from the KeePass entry {@code entry} ("" = the key stored here). */
     public ModelProviderSettings withKeePassEntry(String entry) {
         return new ModelProviderSettings(provider, apiBaseUrl, encryptedApiKey, apiCapacity, apiSlotModels,
-                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, entry, apiRoleModels);
+                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, entry, apiRoleModels,
+                openRouter);
     }
 
     /** The roles' models as configured (a missing role uses the preference, {@link #apiRoleModel}). */
@@ -277,19 +326,19 @@ public final class ModelProviderSettings {
         }
         return new ModelProviderSettings(provider, apiBaseUrl, encryptedApiKey, apiCapacity, apiSlotModels,
                 apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries,
-                keePassEntry, roles);
+                keePassEntry, roles, openRouter);
     }
 
     /** A copy with another stored key ("" removes it). */
     public ModelProviderSettings withEncryptedApiKey(String encrypted) {
         return new ModelProviderSettings(provider, apiBaseUrl, encrypted, apiCapacity, apiSlotModels,
-                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, keePassEntry, apiRoleModels);
+                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, keePassEntry, apiRoleModels, openRouter);
     }
 
     @Override
     public String toString() {
         return "ModelProviderSettings{provider=" + provider.key() + ", apiBaseUrl=" + apiBaseUrl
                 + ", apiKey=" + (usesKeePass() ? "keepass:" + keePassEntry : hasStoredApiKey() ? "stored" : "none") + ", apiCapacity=" + apiCapacity
-                + ", apiSlotModels=" + apiSlotModels + "}";
+                + ", apiSlotModels=" + apiSlotModels + ", openRouter=" + openRouter + "}";
     }
 }

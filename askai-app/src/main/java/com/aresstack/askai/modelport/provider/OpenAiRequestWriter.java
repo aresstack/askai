@@ -56,7 +56,7 @@ final class OpenAiRequestWriter {
         MAX_COMPLETION_TOKENS("max_tokens", "with max_completion_tokens instead"),
         /** No {@code temperature}: the service's default (reasoning models accept no other value). */
         NO_TEMPERATURE("temperature", "without it"),
-        /** No {@code reasoning_effort}: a model without reasoning levels. */
+        /** No {@code reasoning_effort} (OpenRouter: no {@code reasoning} object): a model without reasoning levels. */
         NO_REASONING_EFFORT("reasoning_effort", "without it"),
         /** No {@code stream_options}: the service does not know it, its token usage then stays unreported. */
         NO_STREAM_OPTIONS("stream_options", "without it (token usage stays unreported)"),
@@ -97,6 +97,15 @@ final class OpenAiRequestWriter {
 
     /** The body of {@code call}, with the weaker forms in {@code relaxations}. */
     static String write(ProviderCall call, Set<Relaxation> relaxations) {
+        return write(call, relaxations, null);
+    }
+
+    /**
+     * The body of {@code call} with the weaker forms in {@code relaxations}; for OpenRouter ({@code openRouter} not
+     * null) reasoning goes into OpenRouter's {@code reasoning} object and the {@code provider} routing object is
+     * added ({@link OpenRouterRouting}).
+     */
+    static String write(ProviderCall call, Set<Relaxation> relaxations, OpenRouterRouting openRouter) {
         JsonObject body = new JsonObject();
         body.addProperty("model", call.getModel());
         body.add("messages", messages(call));
@@ -138,10 +147,69 @@ final class OpenAiRequestWriter {
             body.addProperty(relaxations.contains(Relaxation.MAX_COMPLETION_TOKENS) ? "max_completion_tokens"
                     : "max_tokens", budget);
         }
-        if (effort != null && !relaxations.contains(Relaxation.NO_REASONING_EFFORT)) {
+        if (openRouter != null) {
+            JsonObject reasoning = relaxations.contains(Relaxation.NO_REASONING_EFFORT) ? null
+                    : openRouterReasoning(call, effort);
+            if (reasoning != null) {
+                body.add("reasoning", reasoning);
+            }
+            JsonObject provider = openRouterProvider(openRouter, responseFormat != null || body.has("tools"));
+            if (provider != null) {
+                body.add("provider", provider);
+            }
+        } else if (effort != null && !relaxations.contains(Relaxation.NO_REASONING_EFFORT)) {
             body.addProperty("reasoning_effort", effort);
         }
         return body.toString();
+    }
+
+    /**
+     * OpenRouter's {@code reasoning} object: the effort when there is one (Low, Medium, High, and "low" for a model
+     * that cannot turn reasoning off), {@code enabled: false} for Off (as Ollama's {@code think: false}; Gemma 4
+     * on OpenRouter otherwise reasons), {@code enabled: true} for On, nothing for Auto.
+     */
+    static JsonObject openRouterReasoning(ProviderCall call, String effort) {
+        JsonObject reasoning = new JsonObject();
+        if (effort != null) {
+            reasoning.addProperty("effort", effort);
+            return reasoning;
+        }
+        switch (call.effectiveThinking()) {
+            case OFF:
+                reasoning.addProperty("enabled", false);
+                return reasoning;
+            case ON:
+                reasoning.addProperty("enabled", true);
+                return reasoning;
+            default:
+                return null;
+        }
+    }
+
+    /** OpenRouter's {@code provider} object, or null when it would be empty. */
+    static JsonObject openRouterProvider(OpenRouterRouting routing, boolean needsParameters) {
+        JsonObject provider = new JsonObject();
+        if (needsParameters) {
+            provider.addProperty("require_parameters", true); // only services that honour the answer form/tools
+        }
+        if (!routing.getQuantizations().isEmpty()) {
+            JsonArray quantizations = new JsonArray();
+            for (String value : routing.getQuantizations()) {
+                quantizations.add(value);
+            }
+            provider.add("quantizations", quantizations);
+        }
+        if (!routing.getOrder().isEmpty()) {
+            JsonArray order = new JsonArray();
+            for (String value : routing.getOrder()) {
+                order.add(value);
+            }
+            provider.add("order", order);
+        }
+        if (!routing.isAllowFallbacks()) {
+            provider.addProperty("allow_fallbacks", false);
+        }
+        return provider.size() == 0 ? null : provider;
     }
 
     /**
@@ -209,6 +277,10 @@ final class OpenAiRequestWriter {
         }
         if (sent.has("reasoning_effort") && (names(evidence, isParam, "reasoning_effort")
                 || (!isParam && evidence.contains("thinking")))) { // Ollama's /v1: "... does not support thinking"
+            return Relaxation.NO_REASONING_EFFORT;
+        }
+        if (sent.has("reasoning") && (names(evidence, isParam, "reasoning")
+                || (!isParam && evidence.contains("thinking")))) { // OpenRouter's reasoning object
             return Relaxation.NO_REASONING_EFFORT;
         }
         if (sent.has("temperature") && names(evidence, isParam, "temperature")) {
