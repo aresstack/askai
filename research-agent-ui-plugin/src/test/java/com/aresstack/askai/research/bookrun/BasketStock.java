@@ -42,6 +42,8 @@ import java.util.Set;
 final class BasketStock implements BasketReader {
 
     String title = "";
+    /** Whether {@link #title} is the title of the book (the stock of 17 Nov) or only names the test basket. */
+    boolean titleIsBook;
     String language = "de";
     int targetWords;
     ResearchFence fence;
@@ -97,6 +99,7 @@ final class BasketStock implements BasketReader {
         stock.language = text(root, "language").isEmpty() ? "de" : text(root, "language");
         stock.targetWords = targetWords;
         stock.fence = ResearchFence.of(text(root, "mission"));
+        stock.titleIsBook = !stock.title.isEmpty();
         Map<String, SourceBasket.SourceRef> sources = new LinkedHashMap<String, SourceBasket.SourceRef>();
         for (JsonElement element : root.getAsJsonArray("passages")) {
             JsonObject p = element.getAsJsonObject();
@@ -247,7 +250,10 @@ final class BasketStock implements BasketReader {
         json.add("bericht", result.getReport().toJson());
         String pretty = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(json);
         Files.write(new File(out, "ergebnis.json").toPath(), pretty.getBytes(StandardCharsets.UTF_8));
-        Files.write(new File(out, "buch.md").toPath(), result.book().getBytes(StandardCharsets.UTF_8));
+        // the book as a reader gets it (numbers through the whole book, list of sources) and the raw sections
+        Files.write(new File(out, "buch.md").toPath(), BookRunExport.markdown(titleIsBook ? title : "", result,
+                basket, language).getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(out, "buch-roh.md").toPath(), result.book().getBytes(StandardCharsets.UTF_8));
         StringBuilder report = new StringBuilder(result.getReport().text(ZoneId.of("Europe/Berlin")));
         report.append("\n\nFragen aus dem Korb\n");
         for (BookRun.QuestionLine line : result.getQuestionLines()) {

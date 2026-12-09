@@ -192,6 +192,30 @@ public class BookRunTest {
             }
         }
         assertEquals(Script.ANSWERS.size(), answered);
+
+        String book = BookRunExport.markdown("", result, stock.basket, "de");
+        assertTrue(book, book.startsWith("# Regenwasser im eigenen Haus\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n"
+                + "  - 1.1 Aufbau der Anlage\n"));
+        assertTrue(book, book.contains("\n## 3 Kosten und Nutzen\n\n### 3.1 Kosten und Amortisation\n"));
+        int sources = 0;
+        Matcher listed = Pattern.compile("(?m)^\\[(\\d+)] .*<https://[^>]+>$").matcher(book);
+        while (listed.find()) {
+            assertEquals("the sources are numbered in the order the book first cites them", ++sources,
+                    Integer.parseInt(listed.group(1)));
+        }
+        assertTrue("a list of sources with their addresses", sources >= 3);
+        assertTrue(book, book.contains("[1] Regenwasser im Haus nutzen. "));
+        String text = book.substring(0, book.indexOf("## Quellen"));
+        Matcher cited = Pattern.compile("\\[(\\d+)(?:, (\\d+))*]").matcher(text);
+        Set<Integer> used = new LinkedHashSet<Integer>();
+        while (cited.find()) {
+            used.add(Integer.parseInt(cited.group(1)));
+        }
+        assertEquals("every number in the text stands in the list and the other way round", sources, used.size());
+        assertFalse("no marker without a source", text.contains("?]"));
+        assertTrue(book, book.contains("## Offene Fragen\n"));
+        assertTrue("the question the basket does not answer is named as open", book.contains("- " + Script.FUNDING
+                + " (vom Auftrag verlangt"));
     }
 
     @Test
