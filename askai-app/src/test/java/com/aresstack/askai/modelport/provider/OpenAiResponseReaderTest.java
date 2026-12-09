@@ -239,4 +239,41 @@ public class OpenAiResponseReaderTest {
         assertEquals(ChatResult.FinishReason.STOP, OpenAiResponseReader.finishReason(null, false));
         assertEquals(ChatResult.FinishReason.TOOL_CALLS, OpenAiResponseReader.finishReason("stop", true));
     }
+
+    @Test
+    public void anErrorOnTheChoiceInsideTheStreamIsNoCompletion() throws Exception {
+        try {
+            read(data("{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Partial\"}}]}")
+                    + data("{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"error\","
+                    + "\"error\":{\"code\":502,\"message\":\"Provider disconnected\"}}]}")
+                    + "data: [DONE]\n\n", new Deltas());
+            fail("an error on the choice must not end as a completion");
+        } catch (ProviderException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("Provider disconnected"));
+        }
+    }
+
+    @Test
+    public void aFinishReasonErrorWithoutMessageIsNoCompletion() throws Exception {
+        OpenAiResponseReader reader = new OpenAiResponseReader(new Deltas());
+        try {
+            reader.readCompletion("{\"choices\":[{\"index\":0,\"message\":{\"content\":\"half\"},"
+                    + "\"finish_reason\":\"error\"}]}");
+            fail("finish_reason error must not end as a completion");
+        } catch (ProviderException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("generation failed"));
+        }
+    }
+
+    @Test
+    public void anErrorObjectOnTheChoiceOfAOnePieceAnswerIsNoCompletion() throws Exception {
+        OpenAiResponseReader reader = new OpenAiResponseReader(new Deltas());
+        try {
+            reader.readCompletion("{\"choices\":[{\"index\":0,\"message\":{\"content\":\"\"},"
+                    + "\"finish_reason\":\"stop\",\"error\":{\"message\":\"Upstream timeout\"}}]}");
+            fail("an error object on the choice must not end as a completion");
+        } catch (ProviderException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("Upstream timeout"));
+        }
+    }
 }
