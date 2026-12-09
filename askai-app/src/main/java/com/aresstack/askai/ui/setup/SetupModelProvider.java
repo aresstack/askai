@@ -96,8 +96,10 @@ final class SetupModelProvider {
     void save(SetupDraft draft, char[] typedKey) throws IOException {
         try {
             ModelProviderSettings stored = repository.load();
-            repository.save(stored.withProvider(draft.useApi() ? ModelProviderKind.OPENAI_COMPATIBLE
-                    : ModelProviderKind.OLLAMA).withApi(draft.apiBaseUrl(), draft.apiDefaultModel())
+            // OpenRouter is chosen only on the settings page; finishing the wizard without the API keeps it
+            ModelProviderKind kind = draft.useApi() ? ModelProviderKind.OPENAI_COMPATIBLE
+                    : stored.usesOpenRouter() ? ModelProviderKind.OPENROUTER : ModelProviderKind.OLLAMA;
+            repository.save(stored.withProvider(kind).withApi(draft.apiBaseUrl(), draft.apiDefaultModel())
                     .withKeePassEntry(draft.apiKeePassEntry()));
             if (draft.apiKeePassEntry().isEmpty() && typedKey != null && !new String(typedKey).trim().isEmpty()) {
                 char[] trimmed = new String(typedKey).trim().toCharArray();

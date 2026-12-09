@@ -131,7 +131,12 @@ public final class OpenRouterStockWire {
         if (!active()) {
             return localName;
         }
-        String[] translated = translate(localName, System::getProperty);
+        String[] translated;
+        try {
+            translated = translate(localName, System::getProperty);
+        } catch (IllegalStateException none) {
+            return localName + " [kein OpenRouter-Modell]"; // the call itself is refused with the reason
+        }
         return "same".equals(translated[1]) || "given".equals(translated[1]) ? translated[0]
                 : translated[0] + " [statt " + localName + "]";
     }
@@ -199,9 +204,10 @@ public final class OpenRouterStockWire {
         String url = trimmed(properties.apply(P + "url"));
         url = (url.isEmpty() ? BASE_URL : url).replaceAll("/+$", "") + "/chat/completions";
         int retries = intOr(properties.apply(P + "wiederholungen"), 4);
-        long began = System.nanoTime();
         for (int attempt = 0; ; attempt++) {
             HttpURLConnection connection = null;
+            boolean sent = false;
+            long began = System.nanoTime(); // this attempt only: retries and waits are no model time
             try {
                 connection = opener.open(url);
                 connection.setRequestMethod("POST");
@@ -213,9 +219,10 @@ public final class OpenRouterStockWire {
                 try (OutputStream out = connection.getOutputStream()) {
                     out.write(body.getBytes(StandardCharsets.UTF_8));
                 }
+                sent = true;
                 int status = connection.getResponseCode();
                 String text = read(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
-                boolean retryable = status == 429 || status == 502 || status == 503 || status == 504
+                boolean retryable = retryableStatus(status)
                         || (status == 402 && connection.getHeaderField("Retry-After") != null);
                 if (status == 200) {
                     JsonObject answer;
@@ -224,12 +231,14 @@ public final class OpenRouterStockWire {
                     } catch (JsonParseException | IllegalStateException unreadable) {
                         return new Answer(502, "OpenRouter sent no JSON: " + shorten(mask(text, key)));
                     }
-                    JsonObject ollama = ollamaAnswer(answer, model[0], System.nanoTime() - began);
-                    if (ollama != null) {
-                        return new Answer(200, ollama.toString());
+                    String problem = upstreamError(answer);
+                    if (problem == null) {
+                        long nanos = System.nanoTime() - began;
+                        return new Answer(200, ollamaAnswer(answer, model[0], nanos).toString());
                     }
-                    String problem = errorMessage(answer);
-                    retryable = problem.contains("429") || problem.toLowerCase(Locale.ROOT).contains("rate");
+                    // an error inside a 200: the service behind OpenRouter failed (or rate-limited) mid-answer
+                    retryable = retryableStatus(errorCode(answer)) || problem.toLowerCase(Locale.ROOT)
+                            .matches("(?s).*\\brate.?limit.*");
                     if (!retryable || attempt >= retries) {
                         return new Answer(502, "OpenRouter: " + shorten(mask(problem, key)));
                     }
@@ -238,7 +247,9 @@ public final class OpenRouterStockWire {
                 }
                 pause(waitMillis(connection.getHeaderField("Retry-After"), attempt));
             } catch (IOException failed) {
-                if (attempt >= retries) {
+                // once the request is out, a broken or timed-out answer is not sent again: the service may still
+                // be generating (and billing) it, and the caller's time limit is spent
+                if (sent || attempt >= retries) {
                     return new Answer(599, "OpenRouter: " + failed.getClass().getSimpleName() + ": "
                             + shorten(mask(String.valueOf(failed.getMessage()), key)));
                 }
@@ -248,6 +259,46 @@ public final class OpenRouterStockWire {
                     connection.disconnect();
                 }
             }
+        }
+    }
+
+    private static boolean retryableStatus(int status) {
+        return status == 429 || status == 502 || status == 503 || status == 504;
+    }
+
+    /**
+     * The error of an answer that came with HTTP 200 but carries none: a top-level {@code error} without choices,
+     * or a first choice with {@code finish_reason} "error" or its own {@code error}; null for a proper answer.
+     */
+    static String upstreamError(JsonObject answer) {
+        JsonElement choices = answer.get("choices");
+        if (choices == null || !choices.isJsonArray() || choices.getAsJsonArray().size() == 0
+                || !choices.getAsJsonArray().get(0).isJsonObject()) {
+            return errorMessage(answer);
+        }
+        JsonObject choice = choices.getAsJsonArray().get(0).getAsJsonObject();
+        if (choice.has("error") || "error".equals(string(choice, "finish_reason"))) {
+            return choice.has("error") ? errorMessage(choice) : "the answer ended with an error";
+        }
+        return null;
+    }
+
+    /** The numeric code of an answer's error (top level or first choice), or 0. */
+    static int errorCode(JsonObject answer) {
+        JsonObject holder = answer;
+        JsonElement choices = answer.get("choices");
+        if (!answer.has("error") && choices != null && choices.isJsonArray() && choices.getAsJsonArray().size() > 0
+                && choices.getAsJsonArray().get(0).isJsonObject()) {
+            holder = choices.getAsJsonArray().get(0).getAsJsonObject();
+        }
+        JsonElement error = holder.get("error");
+        if (error == null || !error.isJsonObject()) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(string(error.getAsJsonObject(), "code").trim());
+        } catch (NumberFormatException notANumber) {
+            return 0;
         }
     }
 

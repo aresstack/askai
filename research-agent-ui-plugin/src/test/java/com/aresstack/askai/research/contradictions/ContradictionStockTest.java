@@ -1016,7 +1016,7 @@ public class ContradictionStockTest {
         boolean decided = true;
         for (String model : settings.models) {
             OllamaStockChat chat = chat(url, model);
-            JsonObject block = judgePairs(pairs, corpus, chat, settings, new File(out, safe(model)));
+            JsonObject block = judgePairs(pairs, corpus, chat, settings, new File(out, safe(com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model))));
             block.addProperty("aufrufe", chat.calls.get());
             block.addProperty("fehlgeschlageneAufrufe", chat.failures.get());
             block.addProperty("ausgabeTokens", chat.evalTokens.get());

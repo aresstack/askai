@@ -467,7 +467,7 @@ public class TopicFinderStockTest {
             TimedChat chat = new TimedChat(chats.apply(model));
             TopicFinder finder = new TopicFinder(chat, stock.mission, stock.language, settings.options(),
                     line -> System.out.println("[topic-finder] " + model + ": " + line));
-            File dir = new File(out, model.replaceAll("[^A-Za-z0-9._-]", "_"));
+            File dir = new File(out, com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model).replaceAll("[^A-Za-z0-9._-]", "_"));
             TopicProposalLog log = new TopicProposalLog(dir);
             Files.deleteIfExists(log.logFile().toPath());
             try {
@@ -559,7 +559,7 @@ public class TopicFinderStockTest {
         }
 
         JsonObject json = new JsonObject();
-        json.addProperty("modell", model);
+        json.addProperty("modell", com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model));
         JsonObject windows = new JsonObject();
         windows.addProperty("gesamt", latest.size());
         windows.addProperty("fehlerErsterDurchgang", failedFirst);

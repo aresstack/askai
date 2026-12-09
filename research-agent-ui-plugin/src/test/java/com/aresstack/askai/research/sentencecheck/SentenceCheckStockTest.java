@@ -195,7 +195,7 @@ public class SentenceCheckStockTest {
     /** Checks the pairs, writes urteile.jsonl and result.json to {@code <out>/<model>/} and returns the result. */
     static JsonObject run(List<Pair> pairs, MainModelChat chat, String model, File out, Settings settings)
             throws Exception {
-        File folder = new File(out, safe(model));
+        File folder = new File(out, safe(com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model)));
         SentenceVerdicts store = new SentenceVerdicts(new File(folder, "projekt"));
         if (settings.fresh && store.logFile().isFile()) {
             Files.delete(store.logFile().toPath());
@@ -237,7 +237,7 @@ public class SentenceCheckStockTest {
         }
 
         JsonObject json = new JsonObject();
-        json.addProperty("modell", model);
+        json.addProperty("modell", com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model));
         json.addProperty("fassung", SentenceCheck.VERSION);
         json.addProperty("paare", pairs.size());
         json.addProperty("gefragt", result.getAsked());
@@ -471,7 +471,7 @@ public class SentenceCheckStockTest {
         System.out.println("[sentence-check stock] " + model + ": " + result.getAsJsonObject("kriterien")
                 + "; calls " + chat.calls.get() + ", failed calls " + chat.failures.get() + ", tokens "
                 + chat.evalTokens.get() + "; " + result.get("laufzeit"));
-        assertTrue("criteria not met, see " + new File(new File(out, safe(model)), "result.json"),
+        assertTrue("criteria not met, see " + new File(new File(out, safe(com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model))), "result.json"),
                 result.get("bestanden").getAsBoolean());
     }
 

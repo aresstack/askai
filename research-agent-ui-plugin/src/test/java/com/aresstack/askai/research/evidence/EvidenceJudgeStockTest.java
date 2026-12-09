@@ -425,12 +425,12 @@ public class EvidenceJudgeStockTest {
             long start = System.nanoTime();
             List<Outcome> outcomes = judge.judgeAll(asked, Collections.<EvidenceVerdict>emptyList(), 1);
             long wall = System.nanoTime() - start;
-            File dir = new File(out, model.replaceAll("[^A-Za-z0-9._-]", "_"));
+            File dir = new File(out, com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model).replaceAll("[^A-Za-z0-9._-]", "_"));
             Files.createDirectories(dir.toPath());
             writeVerdicts(new File(dir, "urteile.jsonl"), pairs, outcomes, settings.passageChars);
             JsonObject measured = measure(pairs, outcomes, questions, settings);
             JsonObject block = new JsonObject();
-            block.addProperty("modell", model);
+            block.addProperty("modell", com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model));
             for (Map.Entry<String, JsonElement> entry : measured.entrySet()) {
                 block.add(entry.getKey(), entry.getValue());
             }

@@ -213,8 +213,11 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
         // A weaker form is kept for calls of the same kind only: what a refusal means depends on the answer form
         // (the "other" JSON form of a plain JSON call is the schema form) and on the reasoning level (a service may
         // refuse temperature only beside reasoning_effort).
+        OpenRouterRouting routing = settings.openRouter(); // read once: the key and every body use the same
         String formKey = join(baseUrl, "") + "\n" + call.getModel() + "\n" + call.getOutputFormat().getKind()
-                + "\n" + call.effectiveThinking();
+                + "\n" + call.effectiveThinking()
+                + (routing == null ? "" : "\n" + routing.getQuantizations() + routing.getOrder()
+                + routing.isAllowFallbacks());
         Set<Relaxation> forms = EnumSet.noneOf(Relaxation.class);
         Set<Relaxation> accepted = acceptedForms.get(formKey);
         if (accepted != null) {
@@ -229,7 +232,7 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
             }
             String json;
             try {
-                json = OpenAiRequestWriter.write(call, forms, settings.openRouter());
+                json = OpenAiRequestWriter.write(call, forms, routing);
             } catch (IllegalArgumentException invalid) {
                 throw new ProviderException(invalid.getMessage(), false);
             }
@@ -247,7 +250,7 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
                 if (response.status == 400 || response.status == 422) {
                     weaker = OpenAiRequestWriter.relaxationFor(json, forms,
                             OpenAiResponseReader.errorParam(error), refusal);
-                } else if (response.status == 404 && settings.openRouter() != null) {
+                } else if (response.status == 404 && routing != null) {
                     weaker = relaxationForNoEndpoint(json, forms, refusal);
                 }
                 if (weaker != null && forms.add(weaker)) {
@@ -259,7 +262,7 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
                 }
                 String detail = shorten(refusal.isEmpty() ? redact(error, response.key) : refusal);
                 boolean retryable = RETRYABLE.contains(response.status)
-                        || (response.status == 402 && settings.openRouter() != null
+                        || (response.status == 402 && routing != null
                         && response.connection.getHeaderField("Retry-After") != null); // OpenRouter's in-flight budget
                 if (retryable && retry < settings.retries()) {
                     long wait = retryWait(response.connection, retry);
@@ -332,6 +335,10 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
     @Override
     public boolean offers(List<String> names, String model) {
         String wanted = model == null ? "" : model.trim();
+        if (settings.openRouter() != null && wanted.matches(".*:(nitro|floor|online)$")) {
+            // OpenRouter's routing suffixes are valid ids for a call but are not listed in /models
+            wanted = wanted.substring(0, wanted.lastIndexOf(':'));
+        }
         for (String name : names) {
             if (name != null && name.trim().equals(wanted)) {
                 return true;
@@ -399,22 +406,31 @@ public final class OpenAiCompatibleModelProvider implements ModelProvider {
         for (int i = 0; i < token.length(); i++) {
             char c = token.charAt(i);
             if (c < 0x20 || c == 0x7f) {
-                throw new ProviderException(KEY_WITH_CONTROL_CHARACTERS, false);
+                throw new ProviderException(keyWithControlCharacters(), false);
             }
         }
         return token.isEmpty() ? null : token;
     }
 
     /** Sets the bearer header; the JDK's refusal of a header value quotes the value, so its text is never used. */
-    private static void authorize(HttpURLConnection connection, String token) throws ProviderException {
+    private void authorize(HttpURLConnection connection, String token) throws ProviderException {
         if (token == null) {
             return;
         }
         try {
             connection.setRequestProperty("Authorization", "Bearer " + token);
         } catch (IllegalArgumentException refused) {
-            throw new ProviderException(KEY_WITH_CONTROL_CHARACTERS, false);
+            throw new ProviderException(keyWithControlCharacters(), false);
         }
+    }
+
+    /** {@link #KEY_WITH_CONTROL_CHARACTERS}, naming where this service's key is set (OpenRouter: its variable). */
+    private String keyWithControlCharacters() {
+        if (settings.openRouter() == null) {
+            return KEY_WITH_CONTROL_CHARACTERS;
+        }
+        return "the API key for " + settings.serviceName() + " contains a line break or another control character; "
+                + "enter it again under " + settings.keyHint();
     }
 
     private Response send(String url, byte[] body, AbortSignal abort) throws ProviderException {

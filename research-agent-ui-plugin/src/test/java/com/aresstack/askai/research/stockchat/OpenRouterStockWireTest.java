@@ -242,11 +242,39 @@ public class OpenRouterStockWireTest {
     }
 
     @Test
-    public void anErrorInsideA200IsAFailure() {
+    public void anErrorInsideA200IsAFailureAndRetried() {
+        properties.put("askai.stock.openrouter.wiederholungen", "1");
         answer = "{\"error\":{\"code\":502,\"message\":\"provider returned error\"}}";
         OpenRouterStockWire.Answer result = post(ollamaBody("gemma4:12b", null, null));
         assertEquals(502, result.status);
         assertTrue(result.text.contains("provider returned error"));
+        assertEquals("a 502 inside a 200 is tried once more", 2, bodies.size());
+    }
+
+    @Test
+    public void anErrorOfTheFirstChoiceIsNoAnswer() {
+        properties.put("askai.stock.openrouter.wiederholungen", "0");
+        answer = "{\"choices\":[{\"finish_reason\":\"error\",\"error\":{\"code\":400,\"message\":"
+                + "\"upstream broke\"},\"message\":{\"content\":\"hal\"}}]}";
+        OpenRouterStockWire.Answer result = post(ollamaBody("gemma4:12b", null, null));
+        assertEquals(502, result.status);
+        assertTrue(result.text, result.text.contains("upstream broke"));
+        assertEquals("a moderate refusal is no rate limit", 1, bodies.size());
+    }
+
+    @Test
+    public void theShownNameOfAModelWithoutEquivalentDoesNotThrow() {
+        String before = System.getProperty("askai.stock.anbieter");
+        try {
+            System.setProperty("askai.stock.anbieter", "openrouter");
+            assertEquals("qwen3:8b [kein OpenRouter-Modell]", OpenRouterStockWire.shownName("qwen3:8b"));
+        } finally {
+            if (before == null) {
+                System.clearProperty("askai.stock.anbieter");
+            } else {
+                System.setProperty("askai.stock.anbieter", before);
+            }
+        }
     }
 
     @Test
