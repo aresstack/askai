@@ -85,9 +85,8 @@ public class BookRunStockTest {
 
         System.out.println("[book] " + stock.title + ": " + stock.basket.getSources().size() + " sources, "
                 + stock.passageCount() + " passages, model " + model + ", embeddings " + embedModel);
-        BookRun.Result result = new BookRun(research, writer, check, embeddings, settings, Clock.systemUTC(),
-                line -> System.out.println("[book] " + line)).run(stock.fence, stock.basket, stock);
-
+        BookRun bookRun = new BookRun(research, writer, check, embeddings, settings, Clock.systemUTC(),
+                line -> System.out.println("[book " + java.time.LocalTime.now().withNano(0) + "] " + line));
         JsonObject run = new JsonObject();
         run.addProperty("modell", model);
         run.addProperty("schreibModell", writerModel);
@@ -95,6 +94,10 @@ public class BookRunStockTest {
         run.addProperty("einbettung", embedModel);
         run.addProperty("numCtx", numCtx);
         run.addProperty("zielWoerter", stock.targetWords);
+        // the opening is written before the writing starts: a long run that breaks later keeps its questions
+        BookRun.Opening opening = bookRun.open(stock.fence, stock.basket, stock);
+        stock.writeOpening(opening, out, run);
+        BookRun.Result result = bookRun.write(opening);
         JsonObject json = stock.write(result, out, run);
         System.out.println("[book] questions " + json.get("fragenAbdeckung") + ", calls " + json.get("aufrufe")
                 + ", tokens " + json.get("tokens") + ", seconds " + json.get("sekunden") + ", model switches "
