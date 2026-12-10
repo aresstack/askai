@@ -1,8 +1,8 @@
 package com.aresstack.askai.research.bookrun;
 
 import com.aresstack.askai.research.domain.scope.TypedBlacklist;
-import com.aresstack.askai.research.plan.ConceptPlanNodes;
 import com.aresstack.askai.research.plan.SearchHygiene;
+import com.aresstack.askai.research.plan.SearchKeywords;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
@@ -53,7 +53,7 @@ public class FollowUpSearchesTest {
                 SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
 
         assertEquals(2, plan.getSearches().size());
-        assertEquals(ConceptPlanNodes.gapQuery("Welche Normen gelten für Exoskelette am Bau?", SUBJECT,
+        assertEquals(SearchKeywords.gapQuery("Welche Normen gelten für Exoskelette am Bau?", SUBJECT,
                 Collections.<String>emptyList()), plan.getSearches().get(0).getQuery());
         assertEquals("F002", plan.getSearches().get(0).getQuestion().getId());
         assertEquals("F001", plan.getSearches().get(1).getQuestion().getId());
@@ -76,9 +76,70 @@ public class FollowUpSearchesTest {
         String query = plan.getSearches().get(0).getQuery();
         assertTrue(query, query.startsWith("Grenzwerte Körpertemperatur Wearables Baustellen"));
         assertFalse(query, query.contains("Datenschutz"));
-        assertTrue(FollowUpSearches.anchored("Was kostet eine Zisterne?", "Eine Zisterne im Garten"));
+        assertTrue(FollowUpSearches.anchored("Was kostet eine Zisterne im Garten?", "Eine Zisterne im Garten"));
+        assertEquals("only the subject's word the question lacks", "Garten",
+                FollowUpSearches.missingSubject("Was kostet eine Zisterne?", "Eine Zisterne im Garten",
+                        Collections.<String>emptyList()));
         assertFalse("a word like \"welche\" names no subject",
                 FollowUpSearches.anchored("Welche Normen gelten?", "Welche Wege führen nach Rom"));
+    }
+
+    /**
+     * Review of PR #297: a question that shares only one of the title's narrowing words ("Datenschutz") still gets
+     * the title's core ("Wearables Baustellen"), never the narrowing words; another ending of a core word counts as
+     * named ("Baustelle"), a longer word does not ("Daten" is no "Datenschutz").
+     */
+    @Test
+    public void aKeyWordSearchTakesTheTitlesCoreAndNeverItsNarrowingWords() throws IOException {
+        String title = "Wearables auf Baustellen: Sicherheit, Sensorik und Datenschutz";
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F010", "Welche Anforderungen stellt die DSGVO an den Datenschutz von "
+                        + "Beschäftigten?", "NACHRECHERCHE", 0, 0),
+                OpenQuestionsTest.line("F011", "Wie warm wird ein Wearable auf der Baustelle im Sommer?", "OFFEN", 0,
+                        0));
+
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), MISSION, title,
+                Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+
+        String gdpr = searchOf(plan, "F010").getQuery();
+        assertTrue(gdpr, gdpr.endsWith("Wearables Baustellen"));
+        assertFalse(gdpr, gdpr.contains("Sicherheit") || gdpr.contains("Sensorik"));
+        String warm = searchOf(plan, "F011").getQuery();
+        assertFalse(warm, warm.contains("Baustellen") || warm.contains("Wearables"));
+        assertEquals("Wearables auf Baustellen", FollowUpSearches.core(title));
+        assertEquals("Regenwasser im Haus", FollowUpSearches.core("Regenwasser im Haus – Anlage und Pflichten"));
+        assertEquals("Datenschutz", FollowUpSearches.missingSubject("Welche Daten sammelt ein Helm?",
+                "Datenschutz am Bau", Collections.<String>emptyList()));
+    }
+
+    /**
+     * A compound of a core word names it ("Regenwasseranlagen"). When the key-word search with the subject ran before
+     * (an earlier follow-up research of the same run, or the workspace's own plan), a question that names a core word
+     * itself takes its key words alone; one that names none gets no search, since a repeat finds nothing new.
+     */
+    @Test
+    public void aKeyWordSearchThatRanBeforeGivesWayToTheQuestionsKeyWordsAlone() throws IOException {
+        String title = "Regenwasser im eigenen Haus";
+        assertEquals("eigenen Haus", FollowUpSearches.missingSubject("Welche Förderprogramme gibt es für "
+                + "Regenwasseranlagen?", title, Collections.<String>emptyList()));
+        assertEquals("the head of a compound names it too", "",
+                FollowUpSearches.missingSubject("Wer haftet auf der Großbaustelle?", "Baustelle",
+                        Collections.<String>emptyList()));
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F007", "Welche Förderprogramme gibt es für Regenwasseranlagen?",
+                        "NACHRECHERCHE", 0, 0),
+                OpenQuestionsTest.line("F003", "Muss ich die Anlage anzeigen, bevor sie in Betrieb geht?", "OFFEN",
+                        0, 0));
+        List<String> earlier = Arrays.asList("Förderprogramme gibt Regenwasseranlagen eigenen Haus",
+                "muss Anlage anzeigen bevor Betrieb geht Regenwasser eigenen Haus");
+
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), MISSION, title,
+                earlier, TypedBlacklist.empty(), Collections.<String>emptyList());
+
+        assertEquals(1, plan.getSearches().size());
+        assertEquals("Förderprogramme gibt Regenwasseranlagen", searchOf(plan, "F007").getQuery());
+        assertTrue(plan.getNotes().toString(), plan.getNotes().contains("F003 bekommt keine Suche: wiederholt die "
+                + "Suche „muss Anlage anzeigen bevor Betrieb geht Regenwasser eigenen Haus“"));
     }
 
     @Test
@@ -110,7 +171,9 @@ public class FollowUpSearchesTest {
         assertTrue(forOpen, forOpen.contains(MISSION));
         String forSingle = prompt(chat, "F001");
         assertTrue(forSingle, forSingle.contains("Vorgabe: Das Buch beantwortet diese Frage bisher aus nur einer "
-                + "Quelle. Gesucht ist eine zweite, unabhängige Quelle"));
+                + "Quelle (die Zeile zu den Belegen unten kennt nur diese Planung, nicht das Buch). Gesucht ist eine "
+                + "zweite, unabhängige Quelle"));
+        assertFalse("the single-source question is asked in a round of its own", forSingle.contains("- F002 "));
     }
 
     @Test
@@ -177,8 +240,36 @@ public class FollowUpSearchesTest {
 
         assertEquals(FollowUpSearches.MAX_SEARCHES, plan.getSearches().size());
         assertEquals("every question has its first search", 20, plan.questions());
-        assertTrue(plan.getNotes().toString(), plan.getNotes().contains("10 more searches are over the limit of 30 "
-                + "searches per follow-up research."));
+        // the notes are German, as every chat line of the follow-up research
+        assertTrue(plan.getNotes().toString(), plan.getNotes().contains("10 weitere Suchen liegen über der Obergrenze von 30 Suchen je "
+                        + "Nachrecherche."));
+    }
+
+    /**
+     * Review of PR #297: only the first thirty questions can get a search (first every question one), so only they
+     * are planned; the others are named in a note and cost no call of the planner.
+     */
+    @Test
+    public void questionsPastTheLimitAreNotPlannedAndNamedInANote() throws IOException {
+        JsonObject[] lines = new JsonObject[33];
+        for (int i = 0; i < lines.length; i++) {
+            lines[i] = OpenQuestionsTest.line(String.format("F%03d", i + 1), "Welche Prüfnorm gilt für Bauteil "
+                    + "Nummer" + (char) ('A' + i % 26) + (i / 26) + " Varianten" + i + "?", "NACHRECHERCHE", 0, 0);
+        }
+        OpenQuestions.Result open = open(lines);
+        Scripted chat = new Scripted(messages -> MainModelChatResult.ok("{\"suchen\":[]}"));
+
+        FollowUpSearches.Plan plan = new FollowUpSearches(chat, "de", null).plan(open.getQuestions(), MISSION,
+                SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+
+        assertEquals(FollowUpSearches.MAX_SEARCHES, plan.getSearches().size());
+        for (List<ChatMessage> request : chat.requests) {
+            String text = request.get(request.size() - 1).getContent();
+            assertFalse("F031 to F033 are not planned", text.contains("- F031 ") || text.contains("- F033 "));
+        }
+        assertTrue(plan.getNotes().toString(), plan.getNotes().contains("3 Fragen liegen über der Obergrenze von 30 "
+                + "Suchen je Nachrecherche und bekommen keine Suche (F031 bis F033); eine spätere Nachrecherche "
+                + "nimmt sie dran."));
     }
 
     @Test

@@ -7,8 +7,8 @@ import com.aresstack.askai.research.memory.LeadDecision;
 import com.aresstack.askai.research.memory.ResearchMemory;
 import com.aresstack.askai.research.memory.ResearchQuestion;
 import com.aresstack.askai.research.memory.SearchRecord;
-import com.aresstack.askai.research.plan.ConceptPlanNodes;
 import com.aresstack.askai.research.plan.SearchHygiene;
+import com.aresstack.askai.research.plan.SearchKeywords;
 import com.aresstack.askai.research.plan.SourcePreference;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.searchplanner.PlannedSearch;
@@ -37,14 +37,17 @@ import java.util.function.Consumer;
  * the standard strategy and a short instruction (sources that answer the question directly; for a question answered
  * from one source, a second, independent source). It sees every earlier search of the workspace as a search not to
  * repeat. A question without a usable search of the model gets one search from the key words of its wording and the
- * book's subject ({@link ConceptPlanNodes#gapQuery}, as a writer's gap), so a model that is down or answers nothing
+ * book's subject ({@link SearchKeywords#gapQuery}, as a writer's gap), so a model that is down or answers nothing
  * usable still leaves a search per question; the origin of every search is kept ({@link Origin}).</p>
+ *
+ * <p>The notes of a plan are German, as every chat line of the follow-up research.</p>
  *
  * <p>Every search passes the search hygiene against the workspace's earlier searches, the searches taken before it
  * and the blacklist ({@link SearchHygiene}); the search plan checks it once more before it runs. A question without
  * direct evidence gets up to {@link #PER_OPEN_QUESTION} searches, one answered from one source
  * {@link #PER_SINGLE_SOURCE_QUESTION}; first every question gets one, then the second ones follow, until
- * {@link #MAX_SEARCHES}.</p>
+ * {@link #MAX_SEARCHES}. So only the first {@link #MAX_SEARCHES} questions are planned at all; the others are named
+ * in a note.</p>
  */
 public final class FollowUpSearches {
 
@@ -183,8 +186,17 @@ public final class FollowUpSearches {
                      Collection<String> earlier, TypedBlacklist blacklist, List<String> terms) {
         long start = System.currentTimeMillis();
         List<String> notes = new ArrayList<String>();
-        List<OpenQuestions.Question> asked = questions == null ? Collections.<OpenQuestions.Question>emptyList()
+        List<OpenQuestions.Question> all = questions == null ? Collections.<OpenQuestions.Question>emptyList()
                 : questions;
+        // first every question's first search: a question past the budget would never get one, so it is not planned
+        List<OpenQuestions.Question> asked = all.size() <= MAX_SEARCHES ? all : all.subList(0, MAX_SEARCHES);
+        if (all.size() > asked.size()) {
+            int left = all.size() - asked.size();
+            notes.add(left + (left == 1 ? " Frage liegt" : " Fragen liegen") + " über der Obergrenze von "
+                    + MAX_SEARCHES + " Suchen je Nachrecherche und " + (left == 1 ? "bekommt" : "bekommen")
+                    + " keine Suche (" + all.get(asked.size()).getId() + (left == 1 ? ""
+                    : " bis " + all.get(all.size() - 1).getId()) + "); eine spätere Nachrecherche nimmt sie dran.");
+        }
         TypedBlacklist fence = blacklist == null ? TypedBlacklist.empty() : blacklist;
         Map<String, List<Candidate>> proposed = proposals(asked, mission, earlier, notes);
         // the hygiene against everything searched or taken so far, then the key words for a question left without
@@ -198,24 +210,25 @@ public final class FollowUpSearches {
                 }
                 String why = hygiene(candidate.query, seen, fence);
                 if (why != null) {
-                    notes.add(say("„" + candidate.query + "“ (" + question.getId() + ") fällt weg: " + why,
-                            "\"" + candidate.query + "\" (" + question.getId() + ") dropped: " + why));
+                    notes.add("„" + candidate.query + "“ (" + question.getId() + ") fällt weg: " + why);
                     continue;
                 }
                 kept.add(candidate);
                 seen.add(candidate.query);
             }
             if (kept.isEmpty()) {
-                String words = ConceptPlanNodes.gapQuery(question.getText(), anchored(question.getText(), subject)
-                        ? "" : subject, terms);
-                String why = words.isEmpty() ? say("die Frage nennt kein Inhaltswort", "the question names no content word")
-                        : hygiene(words, seen, fence);
-                if (why == null) {
-                    kept.add(new Candidate(words, "", Origin.STICHWORTE));
-                    seen.add(words);
-                } else {
-                    notes.add(say(question.getId() + " bekommt keine Suche: " + why, question.getId()
-                            + " gets no search: " + why));
+                String first = null;
+                for (String words : keyWordQueries(question.getText(), subject, terms)) {
+                    String why = words.isEmpty() ? "die Frage nennt kein Inhaltswort" : hygiene(words, seen, fence);
+                    if (why == null) {
+                        kept.add(new Candidate(words, "", Origin.STICHWORTE));
+                        seen.add(words);
+                        break;
+                    }
+                    first = first == null ? why : first;
+                }
+                if (kept.isEmpty()) {
+                    notes.add(question.getId() + " bekommt keine Suche: " + first);
                 }
             }
             admitted.put(question.getId(), kept);
@@ -238,48 +251,54 @@ public final class FollowUpSearches {
             }
         }
         if (dropped > 0) {
-            notes.add(say(dropped + (dropped == 1 ? " weitere Suche liegt" : " weitere Suchen liegen")
-                    + " über der Obergrenze von " + MAX_SEARCHES + " Suchen je Nachrecherche.", dropped
-                    + (dropped == 1 ? " more search is" : " more searches are") + " over the limit of "
-                    + MAX_SEARCHES + " searches per follow-up research."));
+            notes.add(dropped + (dropped == 1 ? " weitere Suche liegt" : " weitere Suchen liegen")
+                    + " über der Obergrenze von " + MAX_SEARCHES + " Suchen je Nachrecherche.");
         }
         long millis = System.currentTimeMillis() - start;
-        log.accept("follow-up searches: " + searches.size() + " for " + asked.size() + " questions in " + millis
+        log.accept("follow-up searches: " + searches.size() + " for " + all.size() + " questions in " + millis
                 + " ms (" + countOf(searches, Origin.MODELL) + " by the planner, " + countOf(searches, Origin.STICHWORTE)
                 + " from key words)");
         return new Plan(searches, notes, chat == null ? "" : chat.modelName(), millis);
     }
 
-    /** The planner's searches per question id, in its order; empty without a model or when it failed. */
+    /**
+     * The planner's searches per question id, in its order; empty without a model or when it failed. The questions
+     * without direct evidence and the ones answered from one source are planned in two rounds of the planner, each
+     * with its own number of searches per question ({@link #PER_OPEN_QUESTION}, {@link #PER_SINGLE_SOURCE_QUESTION}).
+     */
     private Map<String, List<Candidate>> proposals(List<OpenQuestions.Question> questions, String mission,
                                                    Collection<String> earlier, List<String> notes) {
         Map<String, List<Candidate>> out = new LinkedHashMap<String, List<Candidate>>();
         if (chat == null || questions.isEmpty()) {
             if (!questions.isEmpty()) {
-                notes.add(say("Kein Modell für den Suchplaner: Die Suchen kommen aus den Stichwörtern der Fragen.",
-                        "No model for the search planner: the searches come from the key words of the questions."));
+                notes.add("Kein Modell für den Suchplaner: Die Suchen kommen aus den Stichwörtern der Fragen.");
             }
             return out;
         }
         try {
             long now = System.currentTimeMillis();
             ResearchMemory memory = new ResearchMemory();
-            List<LeadTask> tasks = new ArrayList<LeadTask>();
+            Map<OpenQuestions.Kind, List<LeadTask>> tasks = new LinkedHashMap<OpenQuestions.Kind, List<LeadTask>>();
             for (OpenQuestions.Question question : questions) {
                 ResearchQuestion held = memory.addQuestion(ResearchQuestion.open(question.getId(), question.getText(),
                         "", ResearchQuestion.Origin.BESTAND, now));
                 if (!held.getId().equals(question.getId())) {
                     continue; // worded like another question: that one's task covers it
                 }
-                tasks.add(new LeadTask(1, LeadDecision.Target.FRAGE, question.getId(),
+                List<LeadTask> ofKind = tasks.get(question.getKind());
+                if (ofKind == null) {
+                    ofKind = new ArrayList<LeadTask>();
+                    tasks.put(question.getKind(), ofKind);
+                }
+                ofKind.add(new LeadTask(1, LeadDecision.Target.FRAGE, question.getId(),
                         Collections.singletonList(question.getId()), SearchStrategy.STANDARD, instruction(question),
                         reason(question), LeadTask.Origin.REGEL));
             }
             // the workspace's earlier searches: a repeat of one is rejected and repaired by the planner itself
-            if (earlier != null && !earlier.isEmpty()) {
-                memory.addQuestion(ResearchQuestion.open(EARLIER, say("Bisherige Suchen dieses Arbeitsbereichs",
-                        "Earlier searches of this workspace"), "", ResearchQuestion.Origin.BESTAND, now));
-                int n = 0;
+            memory.addQuestion(ResearchQuestion.open(EARLIER, say("Bisherige Suchen dieses Arbeitsbereichs",
+                    "Earlier searches of this workspace"), "", ResearchQuestion.Origin.BESTAND, now));
+            int n = 0;
+            if (earlier != null) {
                 for (String query : earlier) {
                     if (query != null && !query.trim().isEmpty()) {
                         memory.record(new SearchRecord("bisher-" + (++n), query.trim(),
@@ -288,77 +307,152 @@ public final class FollowUpSearches {
                     }
                 }
             }
-            SearchPlanner planner = new SearchPlanner(chat, german ? "de" : "en",
-                    SearchPlanner.Options.defaults().withSearchesPerTask(PER_OPEN_QUESTION), SourcePreference.NONE,
-                    log);
-            RoundPlan round = planner.plan(memory, tasks, mission == null ? "" : mission,
-                    tasks.size() * PER_OPEN_QUESTION);
-            for (PlannedSearch search : round.getSearches()) {
-                List<Candidate> list = out.get(search.getQuestionId());
-                if (list == null) {
-                    list = new ArrayList<Candidate>();
-                    out.put(search.getQuestionId(), list);
+            for (Map.Entry<OpenQuestions.Kind, List<LeadTask>> kind : tasks.entrySet()) {
+                int perTask = kind.getKey() == OpenQuestions.Kind.EINE_QUELLE ? PER_SINGLE_SOURCE_QUESTION
+                        : PER_OPEN_QUESTION;
+                SearchPlanner planner = new SearchPlanner(chat, german ? "de" : "en",
+                        SearchPlanner.Options.defaults().withSearchesPerTask(perTask), SourcePreference.NONE, log);
+                RoundPlan round = planner.plan(memory, kind.getValue(), mission == null ? "" : mission,
+                        kind.getValue().size() * perTask);
+                for (PlannedSearch search : round.getSearches()) {
+                    List<Candidate> list = out.get(search.getQuestionId());
+                    if (list == null) {
+                        list = new ArrayList<Candidate>();
+                        out.put(search.getQuestionId(), list);
+                    }
+                    list.add(new Candidate(search.getQuery(), search.getPurpose(), Origin.MODELL));
+                    // the next round of the planner knows it as an earlier search: it writes no repeat of it
+                    memory.record(new SearchRecord("bisher-" + (++n), search.getQuery(),
+                            Collections.singletonList(EARLIER), Collections.<String>emptyList(), "standard", "APP",
+                            1, null, now));
                 }
-                list.add(new Candidate(search.getQuery(), search.getPurpose(), Origin.MODELL));
-            }
-            for (TaskPlan task : round.getTasks()) {
-                if (task.getStatus() == TaskPlan.Status.FEHLER) {
-                    notes.add(say("Der Suchplaner schrieb für " + task.getTask().getTargetId()
-                            + " keine brauchbare Suche (" + task.getProblem() + ")", "The search planner wrote no "
-                            + "usable search for " + task.getTask().getTargetId() + " (" + task.getProblem() + ")"));
-                }
-                for (Rejection rejection : task.getRejected()) {
-                    log.accept("follow-up searches: planner rejected \"" + rejection.getQuery() + "\" for "
-                            + task.getTask().getTargetId() + ": " + rejection.getReason());
+                for (TaskPlan task : round.getTasks()) {
+                    if (task.getStatus() == TaskPlan.Status.FEHLER) {
+                        notes.add("Der Suchplaner schrieb für " + task.getTask().getTargetId()
+                                + " keine brauchbare Suche (" + task.getProblem() + ")");
+                    }
+                    for (Rejection rejection : task.getRejected()) {
+                        log.accept("follow-up searches: planner rejected \"" + rejection.getQuery() + "\" for "
+                                + task.getTask().getTargetId() + ": " + rejection.getReason());
+                    }
                 }
             }
         } catch (IOException | RuntimeException failed) {
             log.accept("follow-up searches: the planner failed: " + failed);
-            notes.add(say("Der Suchplaner ist ausgefallen (" + failed.getMessage() + "): Die Suchen kommen aus den "
-                    + "Stichwörtern der Fragen.", "The search planner failed (" + failed.getMessage() + "): the "
-                    + "searches come from the key words of the questions."));
+            notes.add("Der Suchplaner ist ausgefallen (" + failed.getMessage() + "): Die Suchen kommen aus den "
+                    + "Stichwörtern der Fragen.");
             out.clear();
         }
         return out;
     }
 
     /**
-     * Whether a question already names the book's subject (a content word of five letters or more in common): its
-     * key words then stand alone, as the subject's other words would only narrow the search ("Wearables auf
-     * Baustellen" in the question, "Sicherheit Sensorik Datenschutz" from the title).
+     * The words of the book's subject a key-word search adds to a question: the key words of the subject's core (a
+     * title's part before a colon or dash; at most {@link SearchKeywords#gapQuery}'s three) the question does not name
+     * already, a different ending or a compound counted as named ("Baustelle" for "Baustellen" or "Großbaustelle").
+     * {@code ""} when the question names all of them. The title's other words ("Sicherheit, Sensorik und Datenschutz"
+     * after "Wearables auf Baustellen:") only narrow a search and are never added; a question that shares one of them
+     * still gets the core.
      */
+    static String missingSubject(String question, String subject, List<String> terms) {
+        List<String> named = new ArrayList<String>();
+        for (String word : SearchKeywords.missionKeywords(question, terms)) {
+            named.add(word.toLowerCase(java.util.Locale.ROOT));
+        }
+        StringBuilder missing = new StringBuilder();
+        int taken = 0;
+        for (String word : SearchKeywords.missionKeywords(core(subject), terms)) {
+            if (taken++ >= SUBJECT_WORDS) {
+                break;
+            }
+            if (!namedIn(word.toLowerCase(java.util.Locale.ROOT), named)) {
+                missing.append(missing.length() == 0 ? "" : " ").append(word);
+            }
+        }
+        return missing.toString();
+    }
+
+    /**
+     * The key-word searches for a question, the first that passes the hygiene runs: its key words with the subject's
+     * missing core words ({@link #missingSubject}); then, when the question names a word of the core itself, its key
+     * words alone. The second one matters when the first ran before: the workspace's own search plan searched a
+     * question of the same wording with the subject already, and a repeat brings nothing new.
+     */
+    static List<String> keyWordQueries(String question, String subject, List<String> terms) {
+        List<String> out = new ArrayList<String>();
+        String missing = missingSubject(question, subject, terms);
+        out.add(SearchKeywords.gapQuery(question, missing, terms));
+        if (!missing.equals(coreWords(subject, terms))) {
+            String alone = SearchKeywords.gapQuery(question, "", terms);
+            if (!alone.isEmpty() && !out.contains(alone)) {
+                out.add(alone);
+            }
+        }
+        return out;
+    }
+
+    /** The key words of the subject's core a key-word search takes, at most {@link #SUBJECT_WORDS}. */
+    private static String coreWords(String subject, List<String> terms) {
+        StringBuilder out = new StringBuilder();
+        int taken = 0;
+        for (String word : SearchKeywords.missionKeywords(core(subject), terms)) {
+            if (taken++ >= SUBJECT_WORDS) {
+                break;
+            }
+            out.append(out.length() == 0 ? "" : " ").append(word);
+        }
+        return out.toString();
+    }
+
+    /** Whether a question names the book's subject: no word of its core would be added ({@link #missingSubject}). */
     static boolean anchored(String question, String subject) {
-        java.util.Set<String> words = contentWords(question);
-        for (String word : contentWords(subject)) {
-            if (words.contains(word)) {
+        return missingSubject(question, subject, Collections.<String>emptyList()).isEmpty();
+    }
+
+    /** The subject words a key-word search takes at most, as many as a writer's gap search takes. */
+    private static final int SUBJECT_WORDS = 3;
+
+    /** A title's core: the part before a colon or a dash between words; the whole text otherwise. */
+    static String core(String subject) {
+        String text = subject == null ? "" : subject.trim();
+        java.util.regex.Matcher cut = java.util.regex.Pattern.compile(":|\\s[-–—]\\s").matcher(text);
+        if (cut.find() && cut.start() > 0) {
+            return text.substring(0, cut.start()).trim();
+        }
+        return text;
+    }
+
+    private static boolean namedIn(String word, List<String> named) {
+        for (String other : named) {
+            String shorter = word.length() <= other.length() ? word : other;
+            String longer = shorter == word ? other : word;
+            // another ending of the same word ("Baustelle", "Baustellen")
+            if (word.equals(other) || (shorter.length() >= 5 && longer.length() - shorter.length() <= 3
+                    && longer.startsWith(shorter.substring(0, shorter.length() - 1)))) {
+                return true;
+            }
+            // a compound of the subject's word ("Regenwasseranlagen", "Großbaustelle"); a shorter word of the
+            // question does not name a longer word of the subject ("Daten" is not "Datenschutz")
+            if (word.length() >= COMPOUND_PART && other.length() > word.length()
+                    && (other.startsWith(word) || other.endsWith(word))) {
                 return true;
             }
         }
         return false;
     }
 
-    /** Words of five letters or more that name no subject. */
-    private static final java.util.Set<String> FILLERS = new java.util.HashSet<String>(java.util.Arrays.asList(
-            "welche", "welcher", "welches", "werden", "wurden", "können", "durch", "zwischen", "sowie", "unter",
-            "gegen", "nicht", "einer", "eines", "einem", "ihrer", "seine", "seiner", "dieser", "diese", "dieses",
-            "which", "where", "there", "their", "about", "between", "under", "these", "those"));
-
-    private static java.util.Set<String> contentWords(String text) {
-        java.util.Set<String> out = new java.util.HashSet<String>();
-        for (String word : (text == null ? "" : text).toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
-            if (word.length() >= 5 && !FILLERS.contains(word)) {
-                out.add(word);
-            }
-        }
-        return out;
-    }
+    /** The fewest letters a subject word has to count as named inside a compound of the question. */
+    private static final int COMPOUND_PART = 6;
 
     /** What the planner should find for a question. */
     private String instruction(OpenQuestions.Question question) {
         if (question.getKind() == OpenQuestions.Kind.EINE_QUELLE) {
-            return say("Das Buch beantwortet diese Frage bisher aus nur einer Quelle. Gesucht ist eine zweite, "
-                    + "unabhängige Quelle, die dieselbe Frage direkt beantwortet.", "The book answers this question "
-                    + "from one source only. Wanted is a second, independent source that answers it directly.");
+            return say("Das Buch beantwortet diese Frage bisher aus nur einer Quelle (die Zeile zu den Belegen unten "
+                    + "kennt nur diese Planung, nicht das Buch). Gesucht ist eine zweite, unabhängige Quelle, die "
+                    + "dieselbe Frage direkt beantwortet, bei einem anderen Herausgeber.", "The book answers this "
+                    + "question from one source only (the evidence line below knows only this planning, not the "
+                    + "book). Wanted is a second, independent source from another publisher that answers it "
+                    + "directly.");
         }
         return say("Unter den gesammelten Quellen beantwortet keine diese Frage direkt. Gesucht sind Quellen, die "
                 + "sie direkt beantworten: Zahlen, Normen, Gesetze, Studien oder Angaben von Behörden und "
@@ -376,10 +470,26 @@ public final class FollowUpSearches {
         return question.getKind() == OpenQuestions.Kind.EINE_QUELLE ? PER_SINGLE_SOURCE_QUESTION : PER_OPEN_QUESTION;
     }
 
-    /** {@code null} when the query may run, else why not (the hygiene's text). */
+    /** {@code null} when the query may run, else why not (the hygiene's reason, in German). */
     private static String hygiene(String query, Collection<String> earlier, TypedBlacklist blacklist) {
         SearchHygiene.Verdict verdict = SearchHygiene.check(query, earlier, blacklist);
-        return verdict.isAdmitted() ? null : verdict.text();
+        return verdict.isAdmitted() ? null : german(verdict);
+    }
+
+    /** The hygiene's reason in German, for the chat. */
+    static String german(SearchHygiene.Verdict verdict) {
+        switch (verdict.getReason()) {
+            case NO_WORDS:
+                return "kein Suchwort";
+            case TOO_SHORT:
+                return "kürzer als " + SearchHygiene.MIN_LENGTH + " Zeichen";
+            case TOO_LONG:
+                return "länger als " + SearchHygiene.MAX_LENGTH + " Zeichen";
+            case REPEAT:
+                return "wiederholt die Suche „" + verdict.getDetail() + "“";
+            default:
+                return "Sperrliste „" + verdict.getDetail() + "“";
+        }
     }
 
     private static int countOf(List<Search> searches, Origin origin) {
@@ -510,6 +620,11 @@ public final class FollowUpSearches {
         /** The mark of the run's file it was planned for ({@link OpenQuestions.Result#getBasis()}). */
         public String getBasis() {
             return text(json, "basis");
+        }
+
+        /** When it was planned (ISO time), with {@link #getBasis()} the mark of one follow-up research. */
+        public String getTime() {
+            return text(json, "zeit");
         }
 
         /** Whether every search ended and the summary was given. */

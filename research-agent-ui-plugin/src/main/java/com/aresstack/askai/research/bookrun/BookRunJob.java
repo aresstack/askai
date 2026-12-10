@@ -789,12 +789,13 @@ public final class BookRunJob {
                     + "\n" + report.figures + "\n" + where, null);
         }
         String head = "Buchlauf abgeschlossen: „" + report.title + "“\n";
-        String tail = "\n" + report.figures + "\nDaneben im selben Ordner: " + REPORTS
-                + (report.gaps.isEmpty() ? "" : "\n" + report.gaps);
+        String tail = "\n" + report.figures + "\nDaneben im selben Ordner: " + REPORTS;
         try {
             put(folder, report.files);
             File book = new File(folder, BOOK);
-            return new Outcome(Outcome.Kind.FERTIG, head + "Buch: " + book.getAbsolutePath() + tail, book);
+            // the follow-up research reads this folder only: its offer only when the run's files landed here
+            return new Outcome(Outcome.Kind.FERTIG, head + "Buch: " + book.getAbsolutePath() + tail
+                    + (report.gaps.isEmpty() ? "" : "\n" + report.gaps), book);
         } catch (StoreFailure first) {
             log.accept("book run: " + folder + " could not be written: " + first.getCause());
             String why = "Der Ordner " + folder.getAbsolutePath() + " konnte nicht "
@@ -1098,9 +1099,11 @@ public final class BookRunJob {
     static String gapsLine(List<BookRun.QuestionLine> lines) {
         int without = 0;
         int single = 0;
+        java.util.Set<String> seen = new java.util.HashSet<String>();
         for (BookRun.QuestionLine line : lines) {
-            OpenQuestions.Kind kind = OpenQuestions.kindOf(line.getState().name(), line.getDirect(),
-                    line.getDirectSources());
+            // the rule of the command itself: a question of the same wording counts once, one without none
+            OpenQuestions.Kind kind = OpenQuestions.counted(line.getQuestion().getText(), line.getState().name(),
+                    line.getDirect(), line.getDirectSources(), seen);
             if (kind == OpenQuestions.Kind.OHNE_BELEG) {
                 without++;
             } else if (kind == OpenQuestions.Kind.EINE_QUELLE) {

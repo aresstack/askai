@@ -105,6 +105,31 @@ public class OpenQuestionsTest {
         assertEquals(file.lastModified() + ":" + file.length(), result.getBasis());
     }
 
+    @Test
+    public void aRunWithoutATitleGivesNoSubject() throws IOException {
+        File ws = temp.newFolder("ws");
+        JsonArray lines = new JsonArray();
+        lines.add(line("F001", "Welche Normen gelten?", "NACHRECHERCHE", 0, 0));
+        JsonObject json = new JsonObject();
+        json.addProperty("titel", "Buch");
+        json.add("fragen", lines);
+        write(ws, json.toString());
+
+        assertEquals("the stand-in of a run without a title is no subject", "", OpenQuestions.read(ws).getTitle());
+    }
+
+    @Test
+    public void theCountOfTheBookRunAndTheReadListAgree() {
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        assertEquals(OpenQuestions.Kind.OHNE_BELEG, OpenQuestions.counted("Welche Normen gelten?", "OFFEN", 0, 0,
+                seen));
+        assertNull("the same wording in other spacing counts once",
+                OpenQuestions.counted("Welche  Normen gelten ?", "NUR_HINWEISE", 0, 0, seen));
+        assertNull("an empty wording is no question", OpenQuestions.counted(" ", "OFFEN", 0, 0, seen));
+        assertNull("answered from two sources", OpenQuestions.counted("Wer haftet?", "BEANTWORTET", 3, 2, seen));
+        assertEquals(OpenQuestions.Kind.EINE_QUELLE, OpenQuestions.counted("Wer haftet?", "BEANTWORTET", 3, 1, seen));
+    }
+
     static JsonObject line(String id, String text, String state, int direct, int directSources) {
         JsonObject line = new JsonObject();
         line.addProperty("id", id);

@@ -1627,9 +1627,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * that the plan is stopping until the cancelled queries have ended.
      */
     private String searchPlanStillRunningRefusal() {
-        if (bookGapPlanning) {
+        if (bookGapBusy.get()) {
             return "the follow-up research (/research-book-gaps) is still planning its searches. Let it finish: "
-                    + "they run next, then the Sources can be finished.";
+                    + "they run next, then the Sources can be finished. /stop-search-plan cancels it.";
         }
         com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
         if (queue == null || !(queue.isRunning() || queue.hasRunningEntry())) {
@@ -1726,14 +1726,22 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         searchPlanJob = job;
         productiveResources.phaseJobs().register(productiveResources.currentState().getPhaseId(), job);
         if (only == null) {
+            bookGapBounded = false; // the whole plan: the follow-up research's searches run in it by their place
             queue.run();
             return true;
         }
+        // set before the start: a run that ends at once reports to the listener inside runOnly
+        bookGapBounded = !(queue.isRunning() && !queue.isBoundedRun());
+        bookGapSpoke = false;
         return queue.runOnly(only);
     }
 
-    /** "Stop search plan": cancel the current planned query, leave it pending, stop the queue. */
+    /**
+     * "Stop search plan": cancel the current planned query, leave it pending, stop the queue. A follow-up research
+     * that still plans its searches is cancelled: they do not go into the plan.
+     */
     public void stopSearchPlan() {
+        cancelBookGapStart();
         com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
         if (queue != null) {
             queue.stop();
@@ -1985,10 +1993,13 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
                     public void finished(final com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome) {
                         releaseSearchPlanJob();
-                        maybeFinishBookGaps(outcome);
-                        // a bounded run is the follow-up research's: its own summary says what it brought in
-                        final boolean ownSummary = outcome.getReason()
-                                == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.ENTRIES_DONE;
+                        boolean spoke = maybeFinishBookGaps(outcome);
+                        // the follow-up research's own run: its German line says how it ended or paused, and the
+                        // plan's English outcome (concept coverage, "run the plan again") would contradict it. Without
+                        // any line of it (no record) the plan's outcome is the only word on the run.
+                        final boolean ownSummary = (spoke && bookGapBounded) || (outcome.getReason()
+                                == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.ENTRIES_DONE
+                                && bookGapSpoke);
                         uiExecutor.execute(new Runnable() {
                             public void run() {
                                 finishPlanProgress(outcome);
@@ -3555,12 +3566,33 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     /** The reason a pending search of an older follow-up research is dropped when a newer one is planned. */
     static final String BOOK_GAPS_SUPERSEDED = "Replaced by a newer follow-up research (/research-book-gaps)";
     static final String BOOK_GAPS_GONE = "Its searches are no longer in the search plan";
+    /** The reason the searches of a start leave the plan again when their record could not be written. */
+    static final String BOOK_GAPS_ABANDONED = "The follow-up research could not start (/research-book-gaps)";
+    static final String BOOK_GAPS_CANCELLED = "Nachrecherche abgebrochen: /stop-search-plan kam, bevor ihre Suchen "
+            + "liefen; es wurde nichts gesucht. /research-book-gaps beginnt neu.";
+    /** The reply of {@code /stop-search-plan} when it cancelled a start of the follow-up research. */
+    public static final String BOOK_GAPS_CANCELLED_REPLY = "Nachrecherche abgebrochen, bevor ihre Suchen liefen.";
 
     /** The planner's model of the follow-up research a test sets ({@link #setBookGapPlannerChat}). */
     private volatile com.aresstack.askai.research.runtime.team.MainModelChat bookGapPlannerChat;
     private volatile boolean bookGapPlannerChatSet;
-    /** Set while the follow-up research plans its searches (on its own thread). */
-    private volatile boolean bookGapPlanning;
+    /**
+     * Held from the command until the follow-up research's searches are in the plan (the planning, and the wait for a
+     * reopen's effects): one start at a time, also from the composer and an MCP client at once (review of PR #297).
+     */
+    private final java.util.concurrent.atomic.AtomicBoolean bookGapBusy =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    /** Moves on when {@code /stop-search-plan} cancels a start: the cancelled start's late work is dropped. */
+    private final java.util.concurrent.atomic.AtomicInteger bookGapGeneration =
+            new java.util.concurrent.atomic.AtomicInteger();
+    /** The planner's model while it plans, so a cancel can abort its call. */
+    private volatile com.aresstack.askai.research.runtime.team.MainModelChat bookGapChatInFlight;
+    /** Whether the queue's current run is the follow-up research's own bounded run (no whole plan). */
+    private volatile boolean bookGapBounded;
+    /** Whether the follow-up research said in the chat how its current run ended or paused. */
+    private volatile boolean bookGapSpoke;
+    /** The record whose summary was given (time and basis): given once, also when the record cannot be written. */
+    private String bookGapSummarized = "";
     /** Guards the record of the follow-up research: its summary is given once. */
     private final Object bookGapLock = new Object();
 
@@ -3570,9 +3602,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         this.bookGapPlannerChatSet = true;
     }
 
-    /** Whether the follow-up research plans its searches right now. */
+    /** Whether the follow-up research is starting right now: planning its searches or about to start them. */
     public boolean bookGapPlanning() {
-        return bookGapPlanning;
+        return bookGapBusy.get();
     }
 
     /**
@@ -3580,11 +3612,61 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * when the workflow is past it, plans the searches on a thread of its own and puts them into the search plan,
      * which then runs only them. Pending searches of an unfinished follow-up research for the same run are continued
      * instead of planned again. Refused while a book run or the writing job runs, at the Sources gate, in the Concept
-     * phase, without a search plan or without a result of a book run.
+     * phase, without a search plan or without a result of a book run. {@code /stop-search-plan} cancels it until its
+     * searches run ({@link #stopSearchPlan()}).
      *
      * @return {@code null} when it started, else the German reason why it did not
      */
     public String startBookGapResearch() {
+        if (!bookGapBusy.compareAndSet(false, true)) {
+            return BOOK_GAPS_PLANNING;
+        }
+        int generation = bookGapGeneration.get();
+        boolean handedOver = false;
+        try {
+            String refusal = beginBookGapResearch(generation);
+            handedOver = refusal == null;
+            return refusal;
+        } finally {
+            if (!handedOver) {
+                releaseBookGapStart(generation);
+            }
+        }
+    }
+
+    /** Ends a start of the follow-up research, unless a cancel ended it already and a newer one may hold it. */
+    private void releaseBookGapStart(int generation) {
+        if (bookGapGeneration.get() == generation) {
+            bookGapChatInFlight = null;
+            bookGapBusy.set(false);
+        }
+    }
+
+    /**
+     * Cancels a start of the follow-up research before its searches run ({@code /stop-search-plan} while it plans):
+     * the planner's call is aborted, nothing goes into the plan. @return whether there was one
+     */
+    private boolean cancelBookGapStart() {
+        if (!bookGapBusy.get()) {
+            return false;
+        }
+        bookGapGeneration.incrementAndGet();
+        com.aresstack.askai.research.runtime.team.MainModelChat chat = bookGapChatInFlight;
+        bookGapChatInFlight = null;
+        bookGapBusy.set(false);
+        if (chat != null) {
+            try {
+                chat.cancelInFlight();
+            } catch (RuntimeException failed) {
+                technicalLog("book gaps -> planner call not cancelled: " + failed.getMessage());
+            }
+        }
+        postBookGapInfo(BOOK_GAPS_CANCELLED);
+        fireStateChanged();
+        return true;
+    }
+
+    private String beginBookGapResearch(final int generation) {
         final com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
         if (disposed || resources == null || resources.isClosed() || resources.getProjectContext() == null) {
             return BOOK_RUN_NO_WORKSPACE;
@@ -3594,9 +3676,6 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
         if (writingRunning()) {
             return BOOK_GAPS_WRITING_RUNNING;
-        }
-        if (bookGapPlanning) {
-            return BOOK_GAPS_PLANNING;
         }
         final com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
         if (queue == null || !hasPlanRecord(queue)) {
@@ -3613,11 +3692,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return BOOK_GAPS_NO_RESULT;
         }
         if (open.getQuestions().isEmpty()) {
-            return BOOK_GAPS_NOTHING;
+            return open.getFailedChecks() > 0 ? failedChecksOnly(open.getFailedChecks()) : BOOK_GAPS_NOTHING;
         }
         com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded earlier = readBookGapRecord(projectDir);
         java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> entries = planEntries(queue);
-        java.util.List<String> pending = new java.util.ArrayList<String>();
+        final java.util.List<String> pending = new java.util.ArrayList<String>();
         if (earlier != null && !earlier.isFinished()) {
             for (java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain
                     : bookGapChains(earlier, entries).values()) {
@@ -3658,12 +3737,22 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return BOOK_GAPS_NOT_RUNNING;
         }
         final String opening = reopened ? "Die Quellenphase ist wieder offen. " : "";
+        final boolean awaitReopen = reopened;
         if (!pending.isEmpty() && earlier.getBasis().equals(open.getBasis())) {
             // the same run, searches left over (a stop, a paused engine): continue exactly these
-            boolean bounded = startSearchPlanRun(pending);
-            postBookGapInfo(opening + "Nachrecherche setzt fort: " + count(pending.size(), "Suche steht",
-                    "Suchen stehen") + " noch aus und " + (pending.size() == 1 ? "läuft" : "laufen") + " jetzt"
-                    + (bounded ? "" : " im laufenden Suchplan") + ". /stop-search-plan hält sie an.");
+            startBookGapThread(generation, awaitReopen, new Runnable() {
+                public void run() {
+                    // on the UI thread, once the reopen's effects ran (they cancel every job of the left phase)
+                    if (!bookGapStillWanted(generation, opening)) {
+                        return;
+                    }
+                    boolean whole = queue.isRunning() && !queue.isBoundedRun();
+                    postBookGapInfo(opening + "Nachrecherche setzt fort: " + count(pending.size(), "Suche steht",
+                            "Suchen stehen") + " noch aus und " + (pending.size() == 1 ? "läuft" : "laufen")
+                            + " jetzt" + (whole ? " im laufenden Suchplan" : "") + ". /stop-search-plan hält sie an.");
+                    startSearchPlanRun(pending);
+                }
+            }, null);
             return null;
         }
         for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries.values()) {
@@ -3690,19 +3779,26 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         final String language = sessionLanguage.currentLanguage().getCode();
         final com.aresstack.askai.research.runtime.team.MainModelChat chat = bookGapPlannerChatSet
                 ? bookGapPlannerChat : bookGapPlannerOnPort();
-        bookGapPlanning = true;
+        bookGapChatInFlight = chat;
         int without = open.count(com.aresstack.askai.research.bookrun.OpenQuestions.Kind.OHNE_BELEG);
         int single = open.count(com.aresstack.askai.research.bookrun.OpenQuestions.Kind.EINE_QUELLE);
         postBookGapInfo(opening + "Nachrecherche: Der letzte Buchlauf lässt " + count(without, "Frage", "Fragen")
                 + " ohne direkten Beleg und " + count(single, "Frage", "Fragen") + " aus nur einer Quelle zurück. "
                 + "Der Suchplaner schreibt jetzt die Suchen dafür"
                 + (chat == null ? " aus den Stichwörtern der Fragen (kein Modell)" : " (" + chat.modelName() + ")")
-                + "; sie erscheinen danach im Suchplan (Reiter „Sources“).");
-        Thread planning = new Thread(new Runnable() {
+                + "; sie erscheinen danach im Suchplan (Reiter „Sources“). /stop-search-plan bricht ab.");
+        final com.aresstack.askai.research.bookrun.FollowUpSearches.Plan[] planned =
+                new com.aresstack.askai.research.bookrun.FollowUpSearches.Plan[1];
+        startBookGapThread(generation, awaitReopen, new Runnable() {
             public void run() {
-                com.aresstack.askai.research.bookrun.FollowUpSearches.Plan plan;
+                if (bookGapStillWanted(generation, "")) {
+                    applyBookGapPlan(open, planned[0], projectDir);
+                }
+            }
+        }, new Runnable() {
+            public void run() {
                 try {
-                    plan = new com.aresstack.askai.research.bookrun.FollowUpSearches(chat, language,
+                    planned[0] = new com.aresstack.askai.research.bookrun.FollowUpSearches(chat, language,
                             new java.util.function.Consumer<String>() {
                                 public void accept(String line) {
                                     technicalLog("book gaps -> " + line);
@@ -3710,24 +3806,76 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                             }).plan(open.getQuestions(), mission, subject, earlierSearches, blacklist, terms);
                 } catch (RuntimeException failed) {
                     technicalLog("book gaps -> planning failed: " + failed);
-                    plan = null;
+                    planned[0] = null;
                 }
-                final com.aresstack.askai.research.bookrun.FollowUpSearches.Plan planned = plan;
-                uiExecutor.execute(new Runnable() {
-                    public void run() {
+            }
+        });
+        return null;
+    }
+
+    /**
+     * The rest of a start on a thread of its own: the wait for a reopen's effects (the hygiene effect cancels every
+     * registered job, a search plan run started before it would end at once), then the planning, then the UI step.
+     * The start ends in any case, also when the planning throws.
+     */
+    private void startBookGapThread(final int generation, final boolean awaitReopen, final Runnable onUi,
+                                    final Runnable planning) {
+        Thread thread = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    if (awaitReopen) {
                         try {
-                            applyBookGapPlan(open, planned, projectDir);
-                        } finally {
-                            bookGapPlanning = false;
-                            fireStateChanged();
+                            awaitTransitionEffects(30000L);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
                         }
                     }
-                });
+                    if (planning != null && bookGapGeneration.get() == generation) {
+                        planning.run();
+                    }
+                } catch (Throwable failed) {
+                    technicalLog("book gaps -> start failed: " + failed);
+                } finally {
+                    uiExecutor.execute(new Runnable() {
+                        public void run() {
+                            try {
+                                if (bookGapGeneration.get() == generation) {
+                                    onUi.run();
+                                }
+                            } finally {
+                                releaseBookGapStart(generation);
+                                fireStateChanged();
+                            }
+                        }
+                    });
+                }
             }
         }, "research-book-gaps");
-        planning.setDaemon(true);
-        planning.start();
-        return null;
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /** UI thread: whether a start may still put its searches into the plan; says why not in the chat. */
+    private boolean bookGapStillWanted(int generation, String opening) {
+        if (bookGapGeneration.get() != generation) {
+            return false; // cancelled: the cancel said so
+        }
+        if (disposed || productiveResources == null || productiveResources.isClosed() || searchPlanQueue == null) {
+            return false;
+        }
+        if (!researchRunning()) {
+            postBookGapInfo(opening + "Nachrecherche abgebrochen: Die Quellenphase ist nicht mehr offen; es wurde "
+                    + "nichts gesucht. /research-book-gaps beginnt neu.");
+            return false;
+        }
+        return true;
+    }
+
+    /** The refusal when the run left no question to search for, but questions it could not check. */
+    static String failedChecksOnly(int failed) {
+        return "Der letzte Buchlauf lässt keine Frage zurück, für die eine Suche Quellen finden könnte. "
+                + count(failed, "Frage", "Fragen") + " konnte er nicht prüfen (das Modell fiel aus); der nächste "
+                + "/start-book-run prüft sie neu.";
     }
 
     /** UI thread: the planned searches go into the search plan, which runs only them. */
@@ -3735,22 +3883,16 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                   com.aresstack.askai.research.bookrun.FollowUpSearches.Plan plan,
                                   java.io.File projectDir) {
         com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
-        if (disposed || productiveResources == null || productiveResources.isClosed() || queue == null) {
-            return;
-        }
         if (plan == null) {
             postBookGapInfo("Nachrecherche abgebrochen: Das Planen der Suchen ist fehlgeschlagen (siehe Protokoll); "
                     + "es wurde nichts gesucht.");
             return;
         }
-        if (!researchRunning()) {
-            postBookGapInfo("Nachrecherche abgebrochen: Die Quellenphase ist nicht mehr offen; es wurde nichts "
-                    + "gesucht. /research-book-gaps plant neu.");
-            return;
-        }
         if (plan.getSearches().isEmpty()) {
-            postBookGapInfo("Nachrecherche: Für keine der " + open.getQuestions().size() + " Fragen ließ sich eine "
-                    + "zulässige Suche bilden; es wurde nichts gesucht." + notes(plan));
+            int asked = open.getQuestions().size();
+            postBookGapInfo("Nachrecherche: " + (asked == 1 ? "Für die Frage ließ sich keine zulässige Suche bilden"
+                    : "Für keine der " + asked + " Fragen ließ sich eine zulässige Suche bilden")
+                    + "; es wurde nichts gesucht." + notes(plan));
             return;
         }
         String round = Long.toString(System.currentTimeMillis(), 36);
@@ -3766,15 +3908,22 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 ids.add(added == null ? "" : added);
             }
         } catch (Exception failed) {
+            dropBookGapEntries(queue, ids, BOOK_GAPS_ABANDONED);
             postBookGapInfo("Nachrecherche abgebrochen: Die Suchen ließen sich nicht in den Suchplan legen ("
-                    + failed.getMessage() + ").");
+                    + failed.getMessage() + "); es wurde nichts gesucht.");
             return;
         }
         try {
             writeBookGapFile(projectDir, com.aresstack.askai.research.bookrun.FollowUpSearches.record(open, plan, ids,
                     open.getBasis(), null, System.currentTimeMillis()));
         } catch (java.io.IOException failed) {
+            // without its record the searches would run without a summary and come back after a restart unasked
             technicalLog("book gaps -> record not written: " + failed.getMessage());
+            dropBookGapEntries(queue, ids, BOOK_GAPS_ABANDONED);
+            postBookGapInfo("Nachrecherche abgebrochen: Ihre Aufzeichnung "
+                    + com.aresstack.askai.research.bookrun.FollowUpSearches.recordFile(projectDir).getPath()
+                    + " ließ sich nicht schreiben (" + failed.getMessage() + "); es wurde nichts gesucht.");
+            return;
         }
         java.util.List<String> run = new java.util.ArrayList<String>();
         for (String id : ids) {
@@ -3782,21 +3931,42 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 run.add(id);
             }
         }
-        boolean bounded = startSearchPlanRun(run);
-        StringBuilder text = new StringBuilder("Nachrecherche: ").append(count(plan.getSearches().size(), "Suche",
-                "Suchen")).append(" für ").append(plan.questions()).append(" von ").append(open.getQuestions().size())
-                .append(" Fragen geplant (").append(plan.count(
-                        com.aresstack.askai.research.bookrun.FollowUpSearches.Origin.MODELL)).append(" vom Suchplaner, ")
+        int planned = plan.getSearches().size();
+        boolean whole = queue.isRunning() && !queue.isBoundedRun();
+        boolean one = planned == 1;
+        StringBuilder text = new StringBuilder("Nachrecherche: ").append(count(planned, "Suche", "Suchen"))
+                .append(" für ").append(plan.questions()).append(" von ").append(open.getQuestions().size())
+                .append(open.getQuestions().size() == 1 ? " Frage" : " Fragen").append(" geplant (")
+                .append(plan.count(com.aresstack.askai.research.bookrun.FollowUpSearches.Origin.MODELL))
+                .append(" vom Suchplaner, ")
                 .append(plan.count(com.aresstack.askai.research.bookrun.FollowUpSearches.Origin.STICHWORTE))
-                .append(" aus Stichwörtern). Sie laufen jetzt")
-                .append(bounded ? " als eigene Suchen des Suchplans, danach endet er" : " vorne im laufenden Suchplan")
+                .append(" aus Stichwörtern). ").append(one ? "Sie läuft jetzt" : "Sie laufen jetzt")
+                .append(whole ? " vorne im laufenden Suchplan" : one ? " als eigene Suche des Suchplans, danach endet er"
+                        : " als eigene Suchen des Suchplans, danach endet er")
                 .append("; /stop-search-plan hält sie an.");
         for (com.aresstack.askai.research.bookrun.FollowUpSearches.Search search : plan.getSearches()) {
             text.append("\n- ").append(search.getQuestion().getId()).append(": „").append(search.getQuery())
                     .append("“");
         }
         text.append(notes(plan));
+        // said before the start: a run that ends at once (every search held back) gives its summary after it
         postBookGapInfo(text.toString());
+        startSearchPlanRun(run);
+    }
+
+    /** Takes the searches of an abandoned start out of the plan again. */
+    private void dropBookGapEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue,
+                                    java.util.List<String> ids, String why) {
+        for (String id : ids) {
+            if (id.isEmpty()) {
+                continue;
+            }
+            try {
+                queue.drop(id, why);
+            } catch (Exception failed) {
+                technicalLog("book gaps -> entry " + id + " not dropped: " + failed.getMessage());
+            }
+        }
     }
 
     /** The planner's model on the host's model port, or {@code null} without one. */
@@ -3812,19 +3982,25 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * Gives the summary of the follow-up research once none of its searches is pending or running any more: what
      * they found per question, and the user's next steps (the approval, then the book run). A search plan that paused
      * with searches of it pending says how to continue. Called when one of its entries ended and when the plan ended.
+     *
+     * @return whether it said something in the chat
      */
-    private void maybeFinishBookGaps(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome) {
+    private boolean maybeFinishBookGaps(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome) {
         com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
         com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
         if (resources == null || resources.isClosed() || queue == null || resources.getProjectContext() == null) {
-            return;
+            return false;
         }
         java.io.File projectDir = resources.getProjectContext().getProjectDirectory();
         String text;
         synchronized (bookGapLock) {
             com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record = readBookGapRecord(projectDir);
             if (record == null || record.isFinished()) {
-                return;
+                return false;
+            }
+            String mark = record.getTime() + "|" + record.getBasis();
+            if (mark.equals(bookGapSummarized)) {
+                return false; // given already; only the record could not be marked as ended
             }
             java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chains =
                     bookGapChains(record, planEntries(queue));
@@ -3835,7 +4011,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 } catch (java.io.IOException failed) {
                     technicalLog("book gaps -> record not updated: " + failed.getMessage());
                 }
-                return;
+                return false;
             }
             int open = 0;
             for (java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain : chains.values()) {
@@ -3849,7 +4025,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     && outcome.getReason() == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.ENTRIES_DONE;
             if (open > 0 && !capped) {
                 if (outcome == null || queue.isRunning()) {
-                    return; // the rest still runs
+                    return false; // the rest still runs
                 }
                 // the plan paused (the engine failed in a row): the pending searches wait for the user
                 text = "Nachrecherche angehalten: " + count(open, "Suche steht", "Suchen stehen") + " noch aus. "
@@ -3857,6 +4033,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             } else {
                 // all ended; a bounded run that ended with searches pending was held back by its source limit
                 text = bookGapSummary(record, chains);
+                bookGapSummarized = mark;
                 java.util.Map<String, com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult> results =
                         new java.util.LinkedHashMap<String,
                                 com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult>();
@@ -3873,8 +4050,10 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     technicalLog("book gaps -> record not updated: " + failed.getMessage());
                 }
             }
+            bookGapSpoke = true;
         }
         postBookGapInfo(text);
+        return true;
     }
 
     /** The summary of an ended follow-up research and the user's next steps. */

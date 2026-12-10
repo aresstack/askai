@@ -35,6 +35,11 @@ public final class SearchHygiene {
         NO_WORDS, TOO_SHORT, TOO_LONG, REPEAT, BLACKLIST
     }
 
+    /** The fewest characters a query may have. */
+    public static final int MIN_LENGTH = ConceptQueryPlan.MIN_QUERY_LENGTH;
+    /** The most characters a query may have. */
+    public static final int MAX_LENGTH = ConceptQueryPlan.MAX_QUERY_LENGTH;
+
     /** The answer for one query. */
     public static final class Verdict {
         private final Reason reason;

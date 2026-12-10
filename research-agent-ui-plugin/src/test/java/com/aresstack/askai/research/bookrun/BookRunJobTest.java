@@ -158,6 +158,29 @@ public class BookRunJobTest {
      * sentences there are. The sentences are made up.
      */
     @Test
+    public void theGapsLineCountsAQuestionOfTheSameWordingOnceLikeTheCommand() {
+        List<BookRun.QuestionLine> lines = Arrays.asList(
+                gapLine("F001", "Welche Normen gelten?", BookRun.QuestionLine.State.NACHRECHERCHE, 0, 0),
+                gapLine("F002", "Welche  Normen gelten ?", BookRun.QuestionLine.State.NUR_HINWEISE, 0, 0),
+                gapLine("F003", " ", BookRun.QuestionLine.State.OFFEN, 0, 0),
+                gapLine("F004", "Wer haftet?", BookRun.QuestionLine.State.BEANTWORTET, 2, 1),
+                gapLine("F005", "Was kostet es?", BookRun.QuestionLine.State.AUSSERHALB, 0, 0),
+                gapLine("F006", "Wie genau?", BookRun.QuestionLine.State.BEANTWORTET, 4, 2));
+
+        assertEquals("Nachrecherche: 1 Frage ohne direkten Beleg, 1 Frage aus nur einer Quelle. /research-book-gaps "
+                + "sucht Quellen dafür; du gibst die Funde frei, dann schreibt /start-book-run neu.",
+                BookRunJob.gapsLine(lines));
+        assertEquals("nothing open, no offer", "", BookRunJob.gapsLine(Collections.singletonList(
+                gapLine("F001", "Wie genau?", BookRun.QuestionLine.State.BEANTWORTET, 4, 2))));
+    }
+
+    private static BookRun.QuestionLine gapLine(String id, String text, BookRun.QuestionLine.State state, int direct,
+                                                int directSources) {
+        return new BookRun.QuestionLine(new BookRun.Question(id, text, BookRun.Question.Origin.PFLICHT, "", null),
+                state, "", "", direct, 0, 0, directSources);
+    }
+
+    @Test
     public void theReportCountsTheSentencesTheBookDoesNotPrint() {
         String weighs = "Die Weste wiegt 1,2 Kilogramm [1].";
         String releases = "Der Sensor löst den Airbag innerhalb von 80 Millisekunden aus [1].";

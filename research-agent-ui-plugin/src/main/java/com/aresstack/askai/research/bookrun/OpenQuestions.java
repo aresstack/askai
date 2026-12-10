@@ -225,8 +225,8 @@ public final class OpenQuestions {
             if ("PRUEFUNG_FEHLGESCHLAGEN".equalsIgnoreCase(state.trim()) && direct <= 0) {
                 failed++;
             }
-            Kind kind = kindOf(state, direct, number(line, "belegtQuellen"));
-            if (kind == null || !seen.add(wording(questionText))) {
+            Kind kind = counted(questionText, state, direct, number(line, "belegtQuellen"), seen);
+            if (kind == null) {
                 continue;
             }
             Question question = new Question(string(line, "id"), questionText, kind, state.trim(), direct,
@@ -235,7 +235,27 @@ public final class OpenQuestions {
         }
         List<Question> questions = new ArrayList<Question>(without);
         questions.addAll(single);
-        return new Result(file, string(json, "titel").trim(), questions, all, failed);
+        String title = string(json, "titel").trim();
+        // a run without a title writes the stand-in "Buch" (BookRunJob.report): no subject for a search
+        return new Result(file, UNTITLED.equals(title) ? "" : title, questions, all, failed);
+    }
+
+    /** The title a run without one writes into its result ({@code BookRunJob}). */
+    static final String UNTITLED = "Buch";
+
+    /**
+     * Whether a question of a run counts for a follow-up research, by the same rule as {@link #read}: its kind
+     * ({@link #kindOf}), a wording, and none of the same wording counted before ({@code seen} keeps them).
+     *
+     * @return its kind, or {@code null} when it does not count
+     */
+    static Kind counted(String text, String state, int direct, int directSources, Set<String> seen) {
+        String wording = wording(text);
+        Kind kind = kindOf(state, direct, directSources);
+        if (kind == null || wording.isEmpty() || !seen.add(wording)) {
+            return null;
+        }
+        return kind;
     }
 
     /** The wording of a question for matching: lower case, letters and digits only. */

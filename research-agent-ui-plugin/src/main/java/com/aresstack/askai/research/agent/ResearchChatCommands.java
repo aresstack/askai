@@ -254,10 +254,15 @@ public final class ResearchChatCommands {
             if (session == null) {
                 return CommandExecutionResult.unknown();
             }
-            if (!session.searchPlanRunning()) {
+            boolean running = session.searchPlanRunning();
+            boolean starting = session.bookGapPlanning(); // the follow-up research still plans its searches
+            if (!running && !starting) {
                 return CommandExecutionResult.rejected("The search plan is not running.");
             }
             session.stopSearchPlan();
+            if (!running) {
+                return CommandExecutionResult.handled(ResearchAgentSession.BOOK_GAPS_CANCELLED_REPLY);
+            }
             return CommandExecutionResult.handled("Search plan stopped: the running query is cancelled and "
                     + "stays pending with the other planned queries. /finish-sources works once it has ended.");
         }
