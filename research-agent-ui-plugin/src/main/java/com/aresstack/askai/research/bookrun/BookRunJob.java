@@ -1,5 +1,6 @@
 package com.aresstack.askai.research.bookrun;
 
+import com.aresstack.askai.agent.model.port.ModelFailure;
 import com.aresstack.askai.agent.model.port.ModelPort;
 import com.aresstack.askai.agent.model.port.ModelSlot;
 import com.aresstack.askai.agent.model.port.resource.ModelCapacity;
@@ -16,6 +17,7 @@ import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
 import com.aresstack.askai.research.runtime.team.PortMainModelChat;
+import com.aresstack.askai.research.runtime.writer.CitationValidator;
 import com.aresstack.askai.research.sentencecheck.SentenceCheck;
 import com.aresstack.askai.research.store.ResearchProjectContext;
 import com.google.gson.GsonBuilder;
@@ -33,6 +35,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -40,12 +43,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The book run of the app: one {@link BookRun} at a time on one background thread, fed from the workspace of a
  * session ({@link WorkspaceBasket}) and led by the mission ({@link BookRun.Settings#withMissionLed},
- * {@value #EVIDENCE_CALLS} calls of the evidence check per question). The session only delegates: it gives the project, the language and the models, hears
- * the progress as short German lines and the outcome as a German text, and stops the run.
+ * {@value #EVIDENCE_CALLS} calls of the evidence check per question). The session only delegates: it gives the
+ * project, the language and the models, hears the progress as short German lines and the outcome as a German text,
+ * and stops the run.
  * <p>
  * A finished run writes into the folder {@value #FOLDER} of the workspace: {@code buch.md}
  * ({@link BookRunExport#markdown}), {@code fragen.md} (every question with where it is answered or why it stays
@@ -237,7 +243,7 @@ public final class BookRunJob {
     }
 
     /** The run in flight. */
-    private static final class Run {
+    static final class Run {
         final Guarded research;
         final Guarded writer;
         final Guarded check;
@@ -249,7 +255,7 @@ public final class BookRunJob {
         /** The wait between two attempts of a model call; {@code null} sleeps. */
         final BookRun.Pause pause;
         final Consumer<String> log;
-        /** Calls in a row that failed in every attempt; a success sets it back. */
+        /** Calls in a row the model service did not answer in any attempt; a success sets it back. */
         final AtomicInteger givenUp = new AtomicInteger();
         /** Attempts made again after a failed one, over the whole run. */
         final AtomicInteger repeated = new AtomicInteger();
@@ -296,7 +302,10 @@ public final class BookRunJob {
         this(clock, log, null);
     }
 
-    /** @param pause the wait between two attempts of an embedding call ({@link BookRun.Pause}); {@code null} sleeps */
+    /**
+     * @param pause the waits of a run ({@link BookRun.Pause}): between two attempts of an embedding call and before
+     *              a model call the model service did not answer is made again ({@link Guarded}); {@code null} sleeps
+     */
     BookRunJob(Clock clock, Consumer<String> log, BookRun.Pause pause) {
         this.clock = clock == null ? Clock.systemUTC() : clock;
         this.log = log == null ? line -> {
@@ -436,13 +445,9 @@ public final class BookRunJob {
                 }
             }, () -> run.stopped);
             BookRun.Result result = bookRun.run(basket.getFence(), basket.getBasket(), basket.getReader());
-            if (run.repeated.get() > 0) {
-                log.accept("book run: " + run.repeated.get() + " attempts were made again after a failed call");
-                say(listener, "Nach ausgefallenen Modellaufrufen wurde " + run.repeated.get()
-                        + "-mal neu versucht.");
-            }
             // a stop that came after the last section still holds: a stopped run writes nothing
-            outcome = run.stopped ? stopped(run) : store(report(result, basket, settings, models), folder);
+            outcome = run.stopped ? stopped(run)
+                    : store(report(result, basket, settings, models, run.repeated.get()), folder);
         } catch (WorkspaceBasket.NotReadyException notReady) {
             outcome = new Outcome(Outcome.Kind.FEHLGESCHLAGEN, "Buchlauf abgebrochen, bevor er begann: "
                     + notReady.getMessage(), null);
@@ -459,6 +464,12 @@ public final class BookRunJob {
                     ? failed.getClass().getSimpleName() : failed.getMessage().trim())
                     + " Es wurde kein Buch geschrieben.", null);
         } finally {
+            if (run.repeated.get() > 0) {
+                // also of a run that failed or was stopped: part of its time was waiting for the model service
+                log.accept("book run: " + run.repeated.get() + " attempts were made again after a failed call");
+                say(listener, "Nach ausgefallenen Modellaufrufen wurde " + run.repeated.get()
+                        + "-mal neu versucht.");
+            }
             if (outcome == null) {
                 // an Error goes on to the thread's handler; the user still hears that the run is over
                 outcome = new Outcome(Outcome.Kind.FEHLGESCHLAGEN, "Buchlauf fehlgeschlagen (" + run.position
@@ -576,6 +587,50 @@ public final class BookRunJob {
     }
 
     /**
+     * The sentences the sections hold and the book does not print, for the report: those the sentence check left
+     * marked as not covered, and the covered ones taken out with one of them because they point back at it
+     * ({@link BookRunExport#withoutUncovered}). The mission report above is made from the sections as written, so
+     * its words, its counts of sentences and its "behandelt" include them; with this number they can be read
+     * against the book. Printed also with 0, as {@link #singleSourceReport}.
+     */
+    static String unprintedReport(List<WrittenSection> sections) {
+        int uncovered = 0;
+        int withOne = 0;
+        for (WrittenSection section : sections) {
+            if (!section.isOk() || section.getText().trim().isEmpty()) {
+                continue;
+            }
+            Set<String> marked = new LinkedHashSet<String>();
+            for (WrittenSection.Mark mark : section.getMarks()) {
+                if (mark.getKind() == WrittenSection.Mark.Kind.NICHT_GEDECKT) {
+                    marked.add(mark.getSentence().trim());
+                }
+            }
+            List<String> printed = new ArrayList<String>();
+            for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(
+                    BookRunExport.withoutUncovered(section))) {
+                printed.add(sentence.getText());
+            }
+            for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(section.getText().trim())) {
+                if (printed.remove(sentence.getText())) {
+                    continue;
+                }
+                if (marked.contains(sentence.getText().trim())) {
+                    uncovered++;
+                } else {
+                    withOne++;
+                }
+            }
+        }
+        int all = uncovered + withOne;
+        return "\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: " + count(all, "Satz", "Sätze")
+                + (all == 0 ? "." : ", davon " + uncovered + " nicht gedeckt und " + withOne + " gedeckt, aber mit "
+                + "dem nicht gedeckten Satz davor entfernt, auf den " + (withOne == 1 ? "er zurückverweist"
+                : "sie zurückverweisen") + ". Die Zahlen des Auftragsberichts oben (Länge, Themen, Fragen) zählen "
+                + "diese Sätze mit.") + "\n";
+    }
+
+    /**
      * What the book says from one source only, for the report; the export counts both while it makes the book
      * ({@link BookRunExport.Book}), so the mission report, which is written before, cannot hold them. Printed also
      * with 0: beside "als Tatsache wiedergegeben: 0" a missing line would read as "not looked for".
@@ -589,6 +644,46 @@ public final class BookRunJob {
                 + "zuschreibt, aus der sie stammen: " + figureNotes + "\n- Beantwortete Fragen, deren "
                 + "direkte Belege aus nur einer Quelle stammen: " + questions
                 + (questions > 0 ? " (im Buch unter „Offene Fragen“ genannt)" : "") + "\n";
+    }
+
+    /**
+     * The settings that decide how much a run reads, for the report: who leads it, the calls of the evidence check
+     * per question and the context its bundles are sized for. A run of the app and a run of the test harness
+     * differ in them unless the harness is told the app's, so two reports can be compared only when each says them.
+     */
+    static String settingsReport(BookRun.Settings settings) {
+        return "\nEinstellungen des Laufs\n- " + (settings.isMissionLed()
+                ? "Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun). Aufrufe der Belegprüfung "
+                + "je Frage: " + settings.getEvidenceCalls() + "."
+                : "Vom Korb geführt (Fragen aus den Gruppen der Passagen); die Zahl der Aufrufe der Belegprüfung je "
+                + "Frage gilt hier nicht.")
+                + " Kontext, nach dem die Bündel der Belegprüfung bemessen sind: "
+                + settings.getBundleContextTokens() + " Tokens.\n";
+    }
+
+    /**
+     * What stands in {@code bericht.txt} behind the mission report and the question lines: the settings of the run
+     * and what it did to the evidence and to the written text beyond what the mission report counts. The test
+     * harness of the book run writes the same blocks, so its report reads like the app's.
+     *
+     * @param book the book the export made of the result, with what it counted on the way
+     */
+    static String closingReport(BookRun.Result result, SourceBasket basket, BookRun.Settings settings,
+                                BookRunExport.Book book) {
+        StringBuilder report = new StringBuilder(settingsReport(settings));
+        report.append("\nBelege nach Art der Quelle\n- ").append(result.getEvidenceTiers().describe()).append(".\n");
+        if (settings.isMissionLed()) {
+            report.append(settings.isSourceTiers()
+                    ? "- Unter den " + SourceTiers.WINDOW + " nächsten Passagen einer Frage wurden die der besseren "
+                    + "Quellenart zuerst geprüft; die Hälfte jeder Prüfung blieb den nächsten Passagen gleich "
+                    + "welcher Quellenart.\n"
+                    : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
+        }
+        report.append(staleReport(result.getStalePassages(), basket));
+        report.append(duplicatesReport(result.getDuplicates()));
+        report.append(unprintedReport(result.getSections()));
+        report.append(singleSourceReport(book.getFigureNotes(), book.getSingleSourceQuestions()));
+        return report.toString();
     }
 
     /** The most announcements of one source the report quotes. */
@@ -757,9 +852,14 @@ public final class BookRunJob {
         }
     }
 
-    /** The book and its reports as texts and the lines of the summary; nothing is written here. */
+    /**
+     * The book and its reports as texts and the lines of the summary; nothing is written here.
+     *
+     * @param repeated the attempts made again after a failed one ({@link Guarded}); the steps count such a call
+     *                 once, by its last attempt
+     */
     private static Report report(BookRun.Result result, WorkspaceBasket basket, BookRun.Settings settings,
-                                 Models models) {
+                                 Models models, int repeated) {
         Report out = new Report();
         String title = basket.getTitle().isEmpty() ? result.getOpening().getTitle() : basket.getTitle();
         if (title.isEmpty()) {
@@ -868,18 +968,8 @@ public final class BookRunJob {
                     .append(line.getSection().isEmpty() ? "" : " → " + line.getSection())
                     .append(line.getReason().isEmpty() ? "" : " (" + line.getReason() + ")").append('\n');
         }
-        // what the run did to the evidence and to the written text beyond what the mission report counts
-        report.append("\nBelege nach Art der Quelle\n- ").append(result.getEvidenceTiers().describe()).append(".\n");
-        if (settings.isMissionLed()) {
-            report.append(settings.isSourceTiers()
-                    ? "- Unter den " + SourceTiers.WINDOW + " nächsten Passagen einer Frage wurden die der besseren "
-                    + "Quellenart zuerst geprüft; die Hälfte jeder Prüfung blieb den nächsten Passagen gleich "
-                    + "welcher Quellenart.\n"
-                    : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
-        }
-        report.append(staleReport(result.getStalePassages(), basket.getBasket()));
-        report.append(duplicatesReport(result.getDuplicates()));
-        report.append(singleSourceReport(book.getFigureNotes(), book.getSingleSourceQuestions()));
+        // the settings of the run and what it did to the evidence and to the written text
+        report.append(closingReport(result, basket.getBasket(), settings, book));
         out.files.put(REPORT, report.toString());
 
         // ergebnis.json: the figures
@@ -952,6 +1042,7 @@ public final class BookRunJob {
         json.add("schritte", steps);
         json.addProperty("aufrufe", calls);
         json.addProperty("fehlgeschlageneAufrufe", failedCalls);
+        json.addProperty("wiederholteVersuche", repeated);
         json.addProperty("einbettungsVersuche", embeddingAttempts);
         json.addProperty("fehlgeschlageneEinbettungsVersuche", embeddingFailures);
         json.addProperty("arbeitOhneErgebnis", failedTasks);
@@ -984,6 +1075,10 @@ public final class BookRunJob {
             text.append(", ").append(count(result.getModelSwitches(), "Modellwechsel", "Modellwechsel"));
         }
         text.append('.');
+        if (repeated > 0) {
+            // not among the calls: a call made again counts once, so a run that lost none can still have waited
+            text.append(" Wiederholte Versuche nach ausgefallenen Modellaufrufen: ").append(repeated).append('.');
+        }
         out.title = title;
         out.written = written;
         out.figures = text.toString();
@@ -1032,16 +1127,30 @@ public final class BookRunJob {
      * that fails because the model service did not answer is made again, since a local model service that restarts
      * (it does when its host runs out of memory) is back after seconds and a section must not be lost to it: a
      * provider failure up to {@value #PROVIDER_REPEATS} times, after {@value #FIRST_WAIT_MILLIS} and
-     * {@value #SECOND_WAIT_MILLIS} ms; an empty answer once, at once. A time-out and an answer cut off at its budget
-     * are not repeated: the same call would end the same way. After {@value #GIVE_UP_AFTER} calls in a row that
-     * failed in every attempt, nothing is repeated until a call succeeds again, so that a service that is down for
-     * good does not cost the run a minute per call.
+     * {@value #SECOND_WAIT_MILLIS} ms; an empty answer once, at once. The two are counted apart, so a provider
+     * failure behind an empty answer still has both its waits. Not repeated, because the same call would end the
+     * same way: a time-out, an answer cut off at its budget (one whose budget went into reasoning is cut off too),
+     * and a refusal of the model port that no waiting changes ({@link #REFUSALS}). After {@value #GIVE_UP_AFTER}
+     * calls in a row that still ended in a provider failure after their repeats, nothing is repeated until a call
+     * succeeds again, so that a service that is down for good does not cost the run a minute per call; a call that
+     * only came back empty says nothing about the service and is not among them.
      */
-    private static final class Guarded implements MainModelChat {
+    static final class Guarded implements MainModelChat {
         static final int PROVIDER_REPEATS = 2;
+        static final int EMPTY_REPEATS = 1;
         static final long FIRST_WAIT_MILLIS = 10_000L;
         static final long SECOND_WAIT_MILLIS = 45_000L;
         static final int GIVE_UP_AFTER = 3;
+        /**
+         * The refusals of the model port the same call meets again: no model behind the slot, a context the model
+         * does not have, no free place within the port's own wait (which the repeat would wait out again), a closed
+         * port, a cancelled call. Every other kind (the endpoint unreachable, an error of the provider) may pass.
+         */
+        static final Set<ModelFailure.Kind> REFUSALS = EnumSet.of(ModelFailure.Kind.NO_BINDING,
+                ModelFailure.Kind.CONTEXT_TOO_LARGE, ModelFailure.Kind.CAPACITY_TIMEOUT,
+                ModelFailure.Kind.PORT_CLOSED, ModelFailure.Kind.CANCELLED);
+        /** The kind of a failure of the model port as {@link PortMainModelChat} writes it into the detail. */
+        private static final Pattern PORT_KIND = Pattern.compile("^main-model call failed: ([A-Z_]+)(?![A-Za-z_])");
 
         private interface Call {
             MainModelChatResult once();
@@ -1071,33 +1180,60 @@ public final class BookRunJob {
                 return stopped();
             }
             MainModelChatResult result = call.once();
-            int attempt = 1;
+            int providerRepeats = 0;
+            int emptyRepeats = 0;
             while (result != null && !result.isOk() && !run.stopped && run.givenUp.get() < GIVE_UP_AFTER) {
-                boolean provider = result.getStatus() == MainModelChatResult.Status.PROVIDER_FAILURE;
+                boolean provider = result.getStatus() == MainModelChatResult.Status.PROVIDER_FAILURE
+                        && !refused(result);
                 boolean empty = result.getStatus() == MainModelChatResult.Status.INVALID_RESPONSE && !cutOff(result);
-                if (!(provider && attempt <= PROVIDER_REPEATS) && !(empty && attempt <= 1)) {
+                if (!(provider && providerRepeats < PROVIDER_REPEATS) && !(empty && emptyRepeats < EMPTY_REPEATS)) {
                     break;
                 }
-                run.log.accept("book run: a call of " + chat.modelName() + " failed (" + result.getStatus()
-                        + "), attempt " + (attempt + 1) + " follows");
-                if (provider && !run.waited(attempt == 1 ? FIRST_WAIT_MILLIS : SECOND_WAIT_MILLIS)) {
+                if (provider && !run.waited(providerRepeats == 0 ? FIRST_WAIT_MILLIS : SECOND_WAIT_MILLIS)) {
                     return run.stopped ? stopped() : result;
+                }
+                // said once the wait is over: a stop or an interrupt during it means that no attempt follows
+                run.log.accept("book run: a call of " + chat.modelName() + " failed (" + result.getStatus()
+                        + "), attempt " + (providerRepeats + emptyRepeats + 2) + " follows");
+                if (provider) {
+                    providerRepeats++;
+                } else {
+                    emptyRepeats++;
                 }
                 run.repeated.incrementAndGet();
                 result = call.once();
-                attempt++;
             }
             if (result != null && result.isOk()) {
                 run.givenUp.set(0);
-            } else if (attempt > 1) {
+            } else if (providerRepeats > 0 && result != null
+                    && result.getStatus() == MainModelChatResult.Status.PROVIDER_FAILURE) {
                 run.givenUp.incrementAndGet();
             }
             return result;
         }
 
-        /** An answer that ended at its token budget: by its metrics, or by the words of a chat that gives none. */
+        /** Whether a provider failure is a refusal of the model port that the same call meets again. */
+        private static boolean refused(MainModelChatResult result) {
+            Matcher kind = PORT_KIND.matcher(result.getDetail() == null ? "" : result.getDetail());
+            if (!kind.find()) {
+                return false;
+            }
+            for (ModelFailure.Kind refusal : REFUSALS) {
+                if (refusal.name().equals(kind.group(1))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * An answer that ended at its token budget: by its metrics, or by the words of a chat that gives none. The
+         * model port reports an answer whose whole budget went into reasoning as "reasoning only", with no reason
+         * why it ended.
+         */
         private static boolean cutOff(MainModelChatResult result) {
-            return result.isCutOff() || (result.getDetail() != null && result.getDetail().contains("cut off"));
+            String detail = result.getDetail() == null ? "" : result.getDetail();
+            return result.isCutOff() || detail.contains("cut off") || detail.contains("reasoning only");
         }
 
         private static MainModelChatResult stopped() {

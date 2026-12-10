@@ -36,7 +36,8 @@ import java.time.Clock;
  * {@code OLLAMA_NUM_PARALLEL} or a cloud service), {@code auffuellen} (false),
  * {@code auftrag} (false; true: led by the mission, the outline with its questions from mission and fence alone, no
  * clustering and no questions from groups, so the cost follows the book's length and not the basket's size) with
- * {@code belegAufrufe} (1: the calls of the evidence check per question over the passages nearest to it),
+ * {@code belegAufrufe} (2, the app's {@link BookRunJob#EVIDENCE_CALLS}: the calls of the evidence check per question
+ * over the passages nearest to it),
  * {@code quellenrang} (true: in a run led by the mission the 60 nearest passages of a question are put in order by
  * the kind of their source before the evidence check reads them; false: by nearness alone), {@code doppelte}
  * (true: the later of two sentences that say the same from one passage is taken out of the written book; false: the
@@ -49,6 +50,17 @@ import java.time.Clock;
  * {@code model} is then the API's model id and {@code numCtx} only sizes the bundles); the embeddings stay on
  * {@code url}. Output in {@code out}: {@code fragen.json}, {@code fragen.md},
  * {@code ergebnis.json}, {@code buch.md}, {@code bericht.txt}. Nothing of a stock goes into the repository.
+ * <p>
+ * The defaults are not the settings of the app's run ({@link BookRunJob}), so a run with default flags cannot be
+ * read against a book of the app. The app is always led by the mission ({@code auftrag=true}), sizes the bundles of
+ * the evidence check from the context its model port reports ({@code numCtx=} the {@code lauf.kontextTokens} of the
+ * app's {@code ergebnis.json}), plans for the upper end of the length the mission asks for and reports the range
+ * ({@code zielWoerter=} the upper bound, {@code verlangtMin=} the lower one). {@code bericht.txt} of both states the
+ * mode, the calls of the evidence check and that context under "Einstellungen des Laufs". One difference no flag
+ * removes: the app makes a call again that its model service did not answer (twice, after 10 s and 45 s; an empty
+ * answer once) and never one that timed out; the chat of this harness repeats nothing on Ollama, and with
+ * {@code api=openai} up to four times on 429, 5xx and any exception, time-outs included. So failed calls, work
+ * without a result and lost sections of the two are not like for like.
  */
 public class BookRunStockTest {
 
@@ -85,6 +97,22 @@ public class BookRunStockTest {
         BookRun.Settings none = requested(settings, 0, 0);
         org.junit.Assert.assertEquals(9000, none.getRequestedMinWords());
         org.junit.Assert.assertEquals(9000, none.getRequestedMaxWords());
+    }
+
+    /** The calls of the evidence check per question: the flag, else what the app's run makes. */
+    static int evidenceCalls() {
+        return Integer.getInteger(P + "belegAufrufe", BookRunJob.EVIDENCE_CALLS);
+    }
+
+    /**
+     * Needs no model. With the default of 1 a run of the harness read half the passages per question the app
+     * reads, and its book was shorter for that alone.
+     */
+    @Test
+    public void withoutAFlagTheEvidenceCheckMakesAsManyCallsPerQuestionAsTheApp() {
+        Assume.assumeTrue("the flag is set for this run", System.getProperty(P + "belegAufrufe") == null);
+        org.junit.Assert.assertEquals(BookRunJob.EVIDENCE_CALLS, evidenceCalls());
+        org.junit.Assert.assertEquals(2, evidenceCalls());
     }
 
     @Test
@@ -140,7 +168,7 @@ public class BookRunStockTest {
                 PlanSectionWriter.Options.defaults().withLanguage(stock.language)
                         .withTopUp(Boolean.parseBoolean(System.getProperty(P + "auffuellen", "false"))))
                 .withMissionLed(Boolean.parseBoolean(System.getProperty(P + "auftrag", "false")))
-                .withEvidenceCalls(Integer.getInteger(P + "belegAufrufe", 1))
+                .withEvidenceCalls(evidenceCalls())
                 .withSourceTiers(Boolean.parseBoolean(System.getProperty(P + "quellenrang", "true")))
                 .withDuplicatesDropped(Boolean.parseBoolean(System.getProperty(P + "doppelte", "true")))
                 .withStaleDropped(Boolean.parseBoolean(System.getProperty(P + "veraltet", "true")));
@@ -171,7 +199,7 @@ public class BookRunStockTest {
         BookRun.Opening opening = bookRun.open(stock.fence, stock.basket, stock);
         stock.writeOpening(opening, out, run);
         BookRun.Result result = bookRun.write(opening);
-        JsonObject json = stock.write(result, out, run);
+        JsonObject json = stock.write(result, out, run, settings);
         System.out.println("[book] questions " + json.get("fragenAbdeckung") + ", calls " + json.get("aufrufe")
                 + ", tokens " + json.get("tokens") + ", seconds " + json.get("sekunden") + ", model switches "
                 + json.get("modellwechsel") + (json.has("klassen") ? ", classes " + json.get("klassen") : ""));

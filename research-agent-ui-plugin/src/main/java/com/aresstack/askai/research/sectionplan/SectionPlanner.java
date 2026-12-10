@@ -973,7 +973,7 @@ public final class SectionPlanner {
             pieces.add(new Part(sectionId(own), own.name(), own, inSection, first, firstWeight));
             for (int g = 1; g < groups.size(); g++) {
                 List<String> group = groups.get(g);
-                String id = sectionId(own) + "-teil-" + (g + 1);
+                String id = sectionId(own) + Placement.FURTHER_PART + (g + 1);
                 pieces.add(new Part(id, memory.evidenceOf(group.get(0)).getQuestion().getText(), own,
                         Collections.singletonList(own), new LinkedHashSet<String>(group), sum(group, questionWeight)));
                 for (String questionId : group) {

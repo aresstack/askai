@@ -277,6 +277,11 @@ public final class BookRun {
             return evidenceCalls;
         }
 
+        /** The context the bundles of the evidence check are sized for, in tokens. */
+        public int getBundleContextTokens() {
+            return judge.getContextTokens();
+        }
+
         /** The length the book is planned for; 0 or less when none is given. */
         public int getTargetWords() {
             return targetWords;
@@ -326,7 +331,9 @@ public final class BookRun {
 
         /**
          * Those of {@link #getCalls()} that gave no usable answer (transport error, time-out, an answer cut off or
-         * empty, an exception), those a retry or a repair made good included. Never more than the calls: a failed
+         * empty, an exception), those a retry or a repair of the components made good included. A call the model of
+         * the run made again itself before it answered (the app's run does, {@link BookRunJob}) is one call here
+         * and counts by its last attempt; the app reports those attempts apart. Never more than the calls: a failed
          * attempt to embed is counted apart ({@link #getEmbeddingFailures()}).
          */
         public int getFailures() {
@@ -1597,11 +1604,12 @@ public final class BookRun {
     /**
      * Every question with where it is answered or why it stays open or outside. A question is answered where a
      * sentence the book prints cites one of its direct passages: a sentence the sentence check left marked as not
-     * covered is not printed ({@link BookRunExport#withoutUncovered}) and answers nothing, so a question whose only
-     * such sentence it was stays open. A question whose section lost its only sentence on a direct passage because an
-     * earlier section says the same from that passage is answered there: the line names the section that keeps the
-     * sentence, and its reason says that the question's own section does not hold it. That holds only where the kept
-     * sentence cites that passage too; a repeat needs one shared passage, not all of them.
+     * covered is not printed ({@link BookRunExport#withoutUncovered}) and answers nothing, nor does a covered sentence
+     * taken out with it because it points back at it, so a question whose only such sentences they were stays open.
+     * A question whose section lost its only sentence on a direct passage because an earlier section says the same
+     * from that passage is answered there: the line names the section that keeps the sentence, and its reason says
+     * that the question's own section does not hold it. That holds only where the kept sentence cites that passage
+     * too; a repeat needs one shared passage, not all of them.
      */
     static List<QuestionLine> questionLines(List<Question> questions, ResearchMemory memory, SectionPlan plan,
                                             List<WrittenSection> sections, List<EvidenceVerdict> verdicts,
@@ -1710,8 +1718,9 @@ public final class BookRun {
                         : "kein Beleg im Korb")
                         : planned == null ? "nicht im Abschnittsplan"
                         : done == null || !done.isOk() ? "Abschnitt nicht geschrieben"
-                        : uncovered ? "Abschnitt zitiert den direkten Beleg der Frage nur in Sätzen, die nicht "
-                        + "gedeckt sind und nicht im Buch stehen"
+                        // not all of them need be uncovered: a covered one that points back goes with one that is
+                        : uncovered ? "Abschnitt zitiert den direkten Beleg der Frage nur in Sätzen, die nicht im "
+                        + "Buch stehen (nicht gedeckt oder mit einem nicht gedeckten Satz entfernt)"
                         : "Abschnitt zitiert keinen direkten Beleg der Frage";
             }
             out.add(new QuestionLine(question, state, cited ? answeredIn : "", reason, direct, leads, failed,

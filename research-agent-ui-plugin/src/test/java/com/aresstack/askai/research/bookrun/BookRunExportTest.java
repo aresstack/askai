@@ -716,6 +716,43 @@ public class BookRunExportTest {
         assertEquals(after, BookRunExport.withoutUncovered(chain));
     }
 
+    /**
+     * A sentence can point back from behind a speaker formula, which is how the writer is asked to open a sentence
+     * of a maker's source, or with "Dadurch" or "Hierbei". The repeats were already taken out by that reading
+     * ({@link BookDuplicates#pointsBack}); the export read only the opening word, kept the sentence and so let it
+     * point at a sentence the book does not print. The sentences are made up (the review of 61126366).
+     */
+    @Test
+    public void aSentenceThatPointsBackFromBehindASpeakerGoesWithTheUnprintedOneToo() {
+        String weighs = "Die Weste wiegt 1,2 Kilogramm [2].";
+        String releases = "Der Sensor löst den Airbag innerhalb von 80 Millisekunden aus [3].";
+        List<WrittenSection.Mark> marks = Collections.singletonList(new WrittenSection.Mark(
+                WrittenSection.Mark.Kind.NICHT_GEDECKT, releases, "NICHT_GEDECKT", "", false));
+        for (String pointing : new String[]{
+                "Nach Angaben des Herstellers ermöglicht dies eine Auslösung, bevor der Körper aufschlägt [4].",
+                "Dadurch kann der Airbag ausgelöst werden, bevor der Körper aufschlägt [4].",
+                "Hierbei werden die Daten nur lokal auf dem Gerät gespeichert [4].",
+                "Der Arbeitgeber muss dabei den Betriebsrat beteiligen [4]."}) {
+            assertTrue(pointing, BookDuplicates.pointsBack(pointing));
+            WrittenSection section = section("abschnitt-1-1", "Technologien und Sensortypen", "Schutzwesten",
+                    weighs + " " + releases + " " + pointing, marks, cite(2, "hersteller"), cite(3, "hersteller"),
+                    cite(4, "hersteller"));
+            assertEquals("\"dies\" would be said of the weight: " + pointing, weighs,
+                    BookRunExport.withoutUncovered(section));
+            // at the head of a paragraph it would point at nothing
+            WrittenSection head = section("abschnitt-1-1", "Technologien und Sensortypen", "Schutzwesten",
+                    releases + " " + pointing + "\n\n" + weighs, marks, cite(2, "hersteller"),
+                    cite(3, "hersteller"), cite(4, "hersteller"));
+            assertEquals(pointing, weighs, BookRunExport.withoutUncovered(head));
+        }
+        // a sentence that points at nothing before it stays
+        String plain = "Nach Angaben des Herstellers hält der Akku der Weste acht Stunden [4].";
+        WrittenSection stays = section("abschnitt-1-1", "Technologien und Sensortypen", "Schutzwesten",
+                weighs + " " + releases + " " + plain, marks, cite(2, "hersteller"), cite(3, "hersteller"),
+                cite(4, "hersteller"));
+        assertEquals(weighs + " " + plain, BookRunExport.withoutUncovered(stays));
+    }
+
     // -------------------------------------------------------------------------------------------- the frame
 
     /**

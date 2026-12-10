@@ -437,8 +437,10 @@ public final class BookRunExport {
      * ({@link WrittenSection.Mark.Kind#NICHT_GEDECKT}): no passage the sentence cites carries it, and the writer's one
      * attempt to write it again did not help. The mark stays in the section and in the mission report. A sentence
      * without a marker of its own stays: it is the text that joins the others. A sentence that follows in the same
-     * paragraph and opens by pointing back ("Dies", "Diese", "Dabei", {@link BookDuplicates#POINTS_BACK}) goes with
-     * the one it points at: alone it would say "this" of the sentence before, which is another one now.
+     * paragraph and points back ({@link BookDuplicates#pointsBack}: it opens with "Dies", "Diese", "Dabei", or
+     * "dies", "dabei", "hierbei" or "dadurch" stands before its first comma, as behind a speaker: "Nach Angaben des
+     * Herstellers ermöglicht dies …") goes with the one it points at: alone it would say "this" of the sentence
+     * before, which is another one now. The repeats are taken out by the same reading ({@link BookDuplicates#drop}).
      */
     static String withoutUncovered(WrittenSection section) {
         String text = section.getText().trim();
@@ -454,8 +456,7 @@ public final class BookRunExport {
             int paragraphEnd = text.indexOf("\n\n", end);
             for (CitationValidator.Sentence next : CitationValidator.sentencesOf(text.substring(end,
                     paragraphEnd < 0 ? text.length() : paragraphEnd))) {
-                if (!BookDuplicates.POINTS_BACK.matcher(next.getText()).find()
-                        || !text.startsWith(next.getText(), end)) {
+                if (!BookDuplicates.pointsBack(next.getText()) || !text.startsWith(next.getText(), end)) {
                     break;
                 }
                 end = blanks(text, end + next.getText().length());

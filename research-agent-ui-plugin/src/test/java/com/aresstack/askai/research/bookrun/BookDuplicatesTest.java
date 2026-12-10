@@ -179,6 +179,46 @@ public class BookDuplicatesTest {
         assertEquals(not, same.getDropped().get(0).getSentence());
     }
 
+    /**
+     * The export takes a covered sentence that points back out together with the uncovered one before it. Such a
+     * sentence stood for a later repeat all the same: the later one went, then the export removed the earlier pair,
+     * and the book held the statement in neither section while its question was reported as answered. The three
+     * sentences are made up (the review of 61126366).
+     */
+    @Test
+    public void aCoveredSentenceThatGoesWithAnUnprintedOneStandsForNoLaterOne() {
+        String detects = "Der Sensor erkennt jeden Sturz zuverlässig [3].";
+        String leads = "Dies führt nach einer Studie zu weniger Fehlalarmen und geringerer Alarmmüdigkeit [4].";
+        String again = "Weniger Fehlalarme führen nach einer Studie zu geringerer Alarmmüdigkeit [2].";
+        WrittenSection.Mark uncovered = new WrittenSection.Mark(WrittenSection.Mark.Kind.NICHT_GEDECKT, detects,
+                "NICHT_GEDECKT", "die Passage nennt keine Zuverlässigkeit", false);
+        WrittenSection first = section("abschnitt-1-2", "Umweltsensorik in Wearables", detects + " " + leads,
+                map(3, "p-sensor", 4, "p-studie"), Collections.singletonList(uncovered));
+        WrittenSection later = section("abschnitt-4-3", "Praxisbeispiele und Fallstudien", again,
+                map(2, "p-studie"), Collections.<WrittenSection.Mark>emptyList());
+
+        BookDuplicates.Result result = BookDuplicates.drop(Arrays.asList(first, later));
+
+        assertEquals("the book prints neither sentence of the first section", "",
+                BookRunExport.withoutUncovered(result.getSections().get(0)));
+        assertTrue("so the later sentence is the only place of the statement and stays: "
+                + droppedSentences(result), result.getDropped().isEmpty());
+        assertSame(later, result.getSections().get(1));
+
+        // where the first sentence is printed, the one behind it stands in the book and the later one goes
+        WrittenSection printed = section("abschnitt-1-2", "Umweltsensorik in Wearables", detects + " " + leads,
+                map(3, "p-sensor", 4, "p-studie"), Collections.<WrittenSection.Mark>emptyList());
+        assertEquals(Collections.singletonList(again), droppedSentences(BookDuplicates.drop(Arrays.asList(printed,
+                later))));
+        // and a sentence behind an unprinted one that does not point back is printed and stands for a later one
+        String plain = "Nach einer Studie führt das zu weniger Fehlalarmen und geringerer Alarmmüdigkeit [4].";
+        WrittenSection apart = section("abschnitt-1-2", "Umweltsensorik in Wearables", detects + " " + plain,
+                map(3, "p-sensor", 4, "p-studie"), Collections.singletonList(uncovered));
+        assertEquals(plain, BookRunExport.withoutUncovered(apart));
+        assertEquals(Collections.singletonList(again), droppedSentences(BookDuplicates.drop(Arrays.asList(apart,
+                later))));
+    }
+
     /** Two sections, one sentence each from the same passage: the later one is not taken out. */
     private static void assertKept(String earlier, String later) {
         WrittenSection one = section("abschnitt-1", "Früher", earlier);

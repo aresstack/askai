@@ -22,6 +22,13 @@ public final class Placement {
         NICHT_AUFGENOMMEN
     }
 
+    /**
+     * What the id of a further part of a split section adds to the id of its first part ("abschnitt-…-teil-2").
+     * The placement of a topic with a section of its own names the first part; its further parts hold questions of
+     * the same topic, so their sentences are the topic's too.
+     */
+    public static final String FURTHER_PART = "-teil-";
+
     private final String topicId;
     private final Fate fate;
     private final String sectionId;

@@ -207,9 +207,19 @@ final class BasketStock implements BasketReader {
         return json;
     }
 
-    /** The whole run as {@code fragen.*}, {@code ergebnis.json}, {@code buch.md} and {@code bericht.txt}. */
-    JsonObject write(BookRun.Result result, File out, JsonObject run) throws IOException {
+    /**
+     * The whole run as {@code fragen.*}, {@code ergebnis.json}, {@code buch.md} and {@code bericht.txt}. The book is
+     * the app's export, and behind the question lines the report holds the blocks the app writes there
+     * ({@link BookRunJob#closingReport}): a missing block would read as "not looked for".
+     *
+     * @param settings the settings the run was made with; the report states those that decide how much it read
+     */
+    JsonObject write(BookRun.Result result, File out, JsonObject run, BookRun.Settings settings)
+            throws IOException {
         writeOpening(result.getOpening(), out, run);
+        // the book as a reader gets it (numbers through the whole book, list of sources), with what the export
+        // counted while it made it
+        BookRunExport.Book book = BookRunExport.book(titleIsBook ? title : "", result, basket, language);
         JsonObject json = new JsonObject();
         json.addProperty("korb", title);
         json.add("lauf", run);
@@ -217,6 +227,8 @@ final class BasketStock implements BasketReader {
         json.addProperty("modellwechsel", result.getModelSwitches());
         json.addProperty("zitiertAusserhalbWeidezaun", result.getCitedOutsideFence());
         json.addProperty("doppelteSaetzeEntfernt", result.getDuplicates().size());
+        json.addProperty("prozentangabenMitQuellenzusatz", book.getFigureNotes());
+        json.addProperty("fragenAusEinerQuelle", book.getSingleSourceQuestions());
         json.addProperty("passagenVeraltet", result.getStalePassages().size());
         JsonArray stale = new JsonArray();
         for (StalePassages.Dropped dropped : result.getStalePassages()) {
@@ -275,9 +287,8 @@ final class BasketStock implements BasketReader {
         json.add("bericht", result.getReport().toJson());
         String pretty = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(json);
         Files.write(new File(out, "ergebnis.json").toPath(), pretty.getBytes(StandardCharsets.UTF_8));
-        // the book as a reader gets it (numbers through the whole book, list of sources) and the raw sections
-        Files.write(new File(out, "buch.md").toPath(), BookRunExport.markdown(titleIsBook ? title : "", result,
-                basket, language).getBytes(StandardCharsets.UTF_8));
+        // the book and the raw sections
+        Files.write(new File(out, "buch.md").toPath(), book.getMarkdown().getBytes(StandardCharsets.UTF_8));
         Files.write(new File(out, "buch-roh.md").toPath(), result.book().getBytes(StandardCharsets.UTF_8));
         StringBuilder report = new StringBuilder(result.getReport().text(ZoneId.of("Europe/Berlin")));
         report.append("\n\nFragen aus dem Korb\n");
@@ -287,7 +298,7 @@ final class BasketStock implements BasketReader {
                     .append(line.getSection().isEmpty() ? "" : " → " + line.getSection())
                     .append(line.getReason().isEmpty() ? "" : " (" + line.getReason() + ")").append('\n');
         }
-        report.append(BookRunJob.staleReport(result.getStalePassages(), basket));
+        report.append(BookRunJob.closingReport(result, basket, settings, book));
         Files.write(new File(out, "bericht.txt").toPath(), report.toString().getBytes(StandardCharsets.UTF_8));
         return json;
     }

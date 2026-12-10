@@ -38,6 +38,16 @@ import java.util.regex.Pattern;
  * Verordnung wird im Mai 2018 wirksam", "will apply in May 2018") or, where the date opens its clause, after it
  * ("Im Mai 2018 wird …", "In May 2018 the regulation will apply").
  * <p>
+ * A date inside a noun phrase announces nothing either: it says of a thing when it was made, and the verb of the
+ * clause belongs to the thing ("Die am 1. Januar 2023 eingeführte Regelung gilt für …", "Der am 13.09.2022 ergangene
+ * Beschluss wird kritisiert", "Für bis zum 31.12.2021 geschlossene Verträge gilt …"; "The regulation adopted on 14
+ * April 2016 applies to …"). German: an article or a preposition stands right before the lead-in, an inflected
+ * participle right behind the date and a word with a capital behind that; or a German lead-in opens the clause and
+ * an inflected adjective with such a word follows where the verb would stand ("Bis zum 31.12.2021 geschlossene
+ * Verträge bleiben …", and the amount of "Ab 2000 gleichzeitigen Nutzern wird …"). English: the word right before the
+ * lead-in ends in "-ed" and is no part of the verb, that is, no form of "be", "get" or "have" stands before it ("will
+ * be enforced from 25 May 2018" still announces).
+ * <p>
  * "Seit dem 25.05.2018 gilt …" announces nothing: it says what holds, and so does a clause in which "seit" or
  * "since" stands anywhere before the date ("Seit dem Inkrafttreten am 25.05.2018 gilt …"). A span of years is no
  * date either ("von 2015 bis 2020 werden jährlich …", "from 2019 until 2021"), nor is the year a study or a figure
@@ -49,7 +59,11 @@ import java.util.regex.Pattern;
  * <p>
  * What this does not see: a source that is old without saying so, and a law that changed after a dated passage was
  * written; an announcement whose verb stands further from its date than {@link #VERB_REACH} words (a long German
- * subordinate clause), with "ist", or with a year alone ("2018 tritt …"). A text that tells history in the present
+ * subordinate clause), with "ist", or with a year alone ("2018 tritt …"); an announcement in a relative clause whose
+ * date a participle with a noun follows ("für die ab 2018 verschärfte Grenzwerte gelten"), which reads as a noun
+ * phrase. A date in a noun phrase of another form still announces ("Die am 1.1.2023 neu eingeführte Regelung gilt"),
+ * and so does a sentence that looks back and then says what holds from a past day ("Sie trat 2016 in Kraft und gilt
+ * ab dem 25. Mai 2018"): written before that day it is an announcement. A text that tells history in the present
  * tense ("ab 1989 wird …", "Im Jahr 1989 wird …") loses that passage, and so does a statute's own passage on when
  * it comes into force. No word of any subject is in here, only the language of dates and tenses.
  */
@@ -160,7 +174,7 @@ public final class StalePassages {
                     continue;
                 }
                 Found found = dates.get(Integer.parseInt(word.substring(1, word.length() - 1)));
-                if (found.date.isBefore(today) && !since(words, at)
+                if (found.date.isBefore(today) && !since(words, at) && !inNounPhrase(words, at, found.phrase)
                         && (found.point ? future(words, at) : coming(words, at))) {
                     return new Announcement(found.phrase, found.date);
                 }
@@ -227,6 +241,45 @@ public final class StalePassages {
         for (int i = 0; i < at; i++) {
             if (SINCE.contains(letters(words.get(i)))) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the date at {@code at} stands inside a noun phrase: it then tells of a thing when it was made, and
+     * the verbs around it say what holds for the thing. See the class comment for the three forms.
+     */
+    private static boolean inNounPhrase(List<String> words, int at, String phrase) {
+        if (at + 2 < words.size() && small(words.get(at + 1)) && capital(words.get(at + 2))) {
+            String next = letters(words.get(at + 1));
+            if (!COMING.contains(next) && !PAST.contains(next)) {
+                if (at == 0 ? GERMAN_LEAD.matcher(phrase).find() && ADJECTIVE.matcher(next).matches()
+                        : OPENS_NOUN_PHRASE.contains(letters(words.get(at - 1)))
+                        && PARTICIPLE.matcher(next).matches()) {
+                    return true;
+                }
+            }
+        }
+        return at >= 1 && small(words.get(at - 1)) && PARTICIPLE_EN.matcher(letters(words.get(at - 1))).matches()
+                && (at < 2 || !AUXILIARY.contains(letters(words.get(at - 2))));
+    }
+
+    /** Whether the first letter of the word is a small one. */
+    private static boolean small(String word) {
+        for (int i = 0; i < word.length(); i++) {
+            if (Character.isLetter(word.charAt(i))) {
+                return Character.isLowerCase(word.charAt(i));
+            }
+        }
+        return false;
+    }
+
+    /** Whether the first letter of the word is a capital. */
+    private static boolean capital(String word) {
+        for (int i = 0; i < word.length(); i++) {
+            if (Character.isLetter(word.charAt(i))) {
+                return Character.isUpperCase(word.charAt(i));
             }
         }
         return false;
@@ -481,6 +534,24 @@ public final class StalePassages {
             "ends", "expires", "replaces"));
     /** The plain future: the only forms that announce a point in time ("im Mai 2018 wird", "in 2018 it will"). */
     private static final Set<String> FUTURE = new HashSet<String>(Arrays.asList("wird", "werden", "will", "shall"));
+    /** German articles and prepositions: right before a lead-in they open the noun phrase the date stands in. */
+    private static final Set<String> OPENS_NOUN_PHRASE = new HashSet<String>(Arrays.asList(
+            "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "eines", "diese",
+            "dieser", "dieses", "diesen", "diesem", "jene", "jener", "jenes", "jenen", "jenem", "alle", "allen",
+            "aller", "für", "von", "vom", "mit", "bei", "beim", "nach", "aus", "zu", "zur", "in", "im", "an", "auf",
+            "über", "unter", "durch", "gegen", "ohne", "wegen"));
+    /** An inflected German participle: "eingeführte", "ergangenen", "geltende". */
+    private static final Pattern PARTICIPLE = Pattern.compile("\\p{L}{4,}(?:t|en|nd)(?:e|en|er|es|em)");
+    /** A German word with the ending of an inflected adjective: "geschlossene", "gleichzeitigen". */
+    private static final Pattern ADJECTIVE = Pattern.compile("\\p{L}{3,}(?:e|en|er|es|em)");
+    /** A lead-in of German, by its first word. */
+    private static final Pattern GERMAN_LEAD = Pattern.compile("^(?:ab|bis|zum|am|im|mit|spätestens)(?!\\p{L})",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    /** An English participle by its ending ("adopted", "published"); not "need", "exceed". */
+    private static final Pattern PARTICIPLE_EN = Pattern.compile("\\p{L}{2,}(?<!e)ed");
+    /** Before a participle these make it part of the verb (a passive, a perfect), not a word that tells of a noun. */
+    private static final Set<String> AUXILIARY = new HashSet<String>(Arrays.asList("be", "been", "being", "is", "are",
+            "am", "was", "were", "get", "gets", "got", "have", "has", "had", "having"));
     /** In a clause with one of these before its date, the date is where something began that still holds. */
     private static final Set<String> SINCE = new HashSet<String>(Arrays.asList("seit", "seitdem", "since"));
     /** Verbs of the past and of what is only supposed: beside a date they tell, they do not announce. */

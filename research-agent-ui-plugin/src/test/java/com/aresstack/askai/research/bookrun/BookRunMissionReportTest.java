@@ -196,8 +196,8 @@ public class BookRunMissionReportTest {
         assertEquals("not answered by a sentence the book leaves out", BookRun.QuestionLine.State.OFFEN,
                 open.getState());
         assertEquals("", open.getSection());
-        assertEquals("Abschnitt zitiert den direkten Beleg der Frage nur in Sätzen, die nicht gedeckt sind und nicht "
-                + "im Buch stehen", open.getReason());
+        assertEquals("Abschnitt zitiert den direkten Beleg der Frage nur in Sätzen, die nicht im Buch stehen (nicht "
+                + "gedeckt oder mit einem nicht gedeckten Satz entfernt)", open.getReason());
         List<BookRun.QuestionLine> openLines = new ArrayList<BookRun.QuestionLine>(lines);
         openLines.set(at, open);
         String printed = BookRunExport.markdown("", result.getOpening(), result.getSections(), lines, stock.basket,

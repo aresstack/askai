@@ -126,7 +126,7 @@ public class BookRunTest {
         assertTrue(result.book(), result.book().startsWith("# "));
 
         File out = scratch.newFolder("out");
-        JsonObject json = stock.write(result, out, new JsonObject());
+        JsonObject json = stock.write(result, out, new JsonObject(), settings);
         for (String name : new String[]{"fragen.json", "fragen.md", "ergebnis.json", "buch.md", "bericht.txt"}) {
             assertTrue(name, new File(out, name).isFile());
         }
@@ -627,13 +627,31 @@ public class BookRunTest {
                 + "- Regenwasseranlagen anmelden: 1 Passage („Ab dem 01.01.2019“)\n";
         assertEquals(named, BookRunJob.staleReport(result.getStalePassages(), stock.basket));
         File out = scratch.newFolder("veraltet");
-        JsonObject json = stock.write(result, out, new JsonObject());
+        JsonObject json = stock.write(result, out, new JsonObject(), settings);
         assertEquals(1, json.get("passagenVeraltet").getAsInt());
         assertEquals("p-alt", json.getAsJsonArray("veraltetePassagen").get(0).getAsJsonObject().get("passage")
                 .getAsString());
         String report = new String(java.nio.file.Files.readAllBytes(new File(out, "bericht.txt").toPath()),
                 java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue(report, report.endsWith(named));
+        assertTrue(report, report.contains(named));
+        // behind it the blocks the app writes too, down to the last one; of this run nothing went as a repeat
+        assertTrue(report, report.contains("\n\nFragen aus dem Korb\n- ") && report.contains("\nEinstellungen des "
+                + "Laufs\n- Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun). Aufrufe der "
+                + "Belegprüfung je Frage: 2. Kontext, nach dem die Bündel der Belegprüfung bemessen sind: "
+                + settings.getBundleContextTokens() + " Tokens.\n\nBelege nach Art der Quelle\n- "));
+        assertTrue(report, report.contains(named + BookRunJob.duplicatesReport(result.getDuplicates())
+                + BookRunJob.unprintedReport(result.getSections())));
+        assertTrue(report, report.endsWith(BookRunJob.singleSourceReport(json.get("prozentangabenMitQuellenzusatz")
+                .getAsInt(), json.get("fragenAusEinerQuelle").getAsInt())));
+        String bookOfRun = new String(java.nio.file.Files.readAllBytes(new File(out, "buch.md").toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        int single = 0;
+        int listed = bookOfRun.indexOf("Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n");
+        for (String line : listed < 0 ? new String[0] : bookOfRun.substring(listed).split("\n\n")[1].split("\n")) {
+            single += line.startsWith("- ") ? 1 : 0;
+        }
+        assertTrue("the run answers a question from one source", single > 0);
+        assertEquals("as many as its book lists", single, json.get("fragenAusEinerQuelle").getAsInt());
 
         // switched off, the passage is read like every other and answers the question
         BookRun.Result unchecked = runWithAnnouncement(settings.withStaleDropped(false), DECEMBER_2026);
@@ -812,7 +830,7 @@ public class BookRunTest {
         assertEquals("no direct evidence, no source", 0, sources.get(Script.FUNDING).intValue());
 
         File out = scratch.newFolder("quellen");
-        JsonObject json = stock.write(result, out, new JsonObject());
+        JsonObject json = stock.write(result, out, new JsonObject(), settings);
         for (com.google.gson.JsonElement line : json.getAsJsonArray("fragen")) {
             JsonObject q = line.getAsJsonObject();
             assertEquals(q.get("frage").getAsString(), sources.get(q.get("frage").getAsString()).intValue(),

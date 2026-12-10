@@ -1,5 +1,8 @@
 package com.aresstack.askai.research.bookrun;
 
+import com.aresstack.askai.agent.model.port.ChatListener;
+import com.aresstack.askai.agent.model.port.ModelCall;
+import com.aresstack.askai.agent.model.port.ModelFailure;
 import com.aresstack.askai.agent.model.port.ModelPort;
 import com.aresstack.askai.agent.model.port.ModelSlot;
 import com.aresstack.askai.agent.model.port.resource.ModelCapacity;
@@ -11,9 +14,11 @@ import com.aresstack.askai.research.domain.scope.ResearchScopeDraft;
 import com.aresstack.askai.research.domain.scope.SynthesisPolicy;
 import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
 import com.aresstack.askai.research.knowledge.EmbeddingPort;
+import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
+import com.aresstack.askai.research.runtime.team.PortMainModelChat;
 import com.aresstack.askai.research.store.ResearchProjectContext;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -26,6 +31,7 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -146,6 +152,41 @@ public class BookRunJobTest {
     }
 
     /**
+     * The mission report counts the sections as written, so its words, its sentences and its "behandelt" include
+     * what the book does not print: a sentence left marked as not covered and a covered one that went with it. A
+     * topic read "behandelt, 1 gedeckter Satz" for a sentence no reader finds; the report now says how many such
+     * sentences there are. The sentences are made up.
+     */
+    @Test
+    public void theReportCountsTheSentencesTheBookDoesNotPrint() {
+        String weighs = "Die Weste wiegt 1,2 Kilogramm [1].";
+        String releases = "Der Sensor löst den Airbag innerhalb von 80 Millisekunden aus [1].";
+        String pointing = "Nach Angaben des Herstellers ermöglicht dies eine Auslösung, bevor der Körper aufschlägt "
+                + "[1].";
+        String alone = "Der Akku hält acht Stunden [1].";
+        List<WrittenSection.Citation> cited = Collections.singletonList(new WrittenSection.Citation(1, "p-1",
+                "hersteller", "Passage"));
+        List<WrittenSection.Mark> marks = Arrays.asList(
+                new WrittenSection.Mark(WrittenSection.Mark.Kind.NICHT_GEDECKT, releases, "NICHT_GEDECKT", "", false),
+                new WrittenSection.Mark(WrittenSection.Mark.Kind.NICHT_GEDECKT, alone, "NICHT_GEDECKT", "", false),
+                new WrittenSection.Mark(WrittenSection.Mark.Kind.ALS_TATSACHE, weighs, "GEDECKT", "", false));
+        WrittenSection section = new WrittenSection("abschnitt-1-1", "Schutzwesten", "Technik", 400,
+                WrittenSection.Status.OK, "", weighs + " " + releases + " " + pointing + "\n\n" + alone, 40, cited,
+                null, marks, null, null, "modell", "hash", 4, 0L, 0L);
+        WrittenSection failed = new WrittenSection("abschnitt-1-2", "Helme", "Technik", 400,
+                WrittenSection.Status.FEHLER, "Zeitüberschreitung", "", 0, null, null, null, null, null, "modell",
+                "hash", 4, 0L, 0L);
+
+        assertEquals("\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 3 Sätze, davon 2 nicht "
+                + "gedeckt und 1 gedeckt, aber mit dem nicht gedeckten Satz davor entfernt, auf den er "
+                + "zurückverweist. Die Zahlen des Auftragsberichts oben (Länge, Themen, Fragen) zählen diese Sätze "
+                + "mit.\n", BookRunJob.unprintedReport(Arrays.asList(section, failed)));
+        assertEquals("printed also with 0: a missing line would read as not looked for",
+                "\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 0 Sätze.\n",
+                BookRunJob.unprintedReport(Collections.singletonList(failed)));
+    }
+
+    /**
      * The mission of the second real book asked for 20 to 30 pages; its report said "Verlangt: 9.000 Wörter". The
      * run states the range the scope asks for; the plan keeps its one target, the upper end of the range.
      */
@@ -230,6 +271,13 @@ public class BookRunJobTest {
                 + "Quellenart.\n"));
         assertFalse("nothing was said twice, so nothing is listed as taken out", report.contains("Doppelte Aussagen"));
         assertFalse("no passage of this basket announces a date", report.contains("Veraltete Passagen"));
+        assertTrue("what the sections hold and the book does not print is counted: " + report, report.contains(
+                "\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: "));
+        // what decides how much the run read stands in the report, not only in the figures
+        assertTrue(report, report.contains("\nEinstellungen des Laufs\n- Vom Auftrag geführt (Gliederung und Fragen "
+                + "aus Auftrag und Weidezaun). Aufrufe der Belegprüfung je Frage: 2. Kontext, nach dem die Bündel "
+                + "der Belegprüfung bemessen sind: " + EvidenceBundleJudge.Options.defaults().getContextTokens()
+                + " Tokens.\n\nBelege nach Art der Quelle\n- "));
 
         JsonObject json = JsonParser.parseString(read(new File(out, "ergebnis.json"))).getAsJsonObject();
         JsonObject run = json.getAsJsonObject("lauf");
@@ -560,6 +608,14 @@ public class BookRunJobTest {
         assertTrue(heard.lines.toString(), heard.lines.contains("Nach ausgefallenen Modellaufrufen wurde 4-mal neu "
                 + "versucht."));
         assertTrue(log.toString(), log.contains("book run: 4 attempts were made again after a failed call"));
+        // the steps count a call made again once, so the repeats stand apart in the figures and in the summary
+        JsonObject json = JsonParser.parseString(read(new File(project.getProjectDirectory(), BookRunJob.FOLDER
+                + "/ergebnis.json"))).getAsJsonObject();
+        assertEquals(4, json.get("wiederholteVersuche").getAsInt());
+        assertEquals("only the sentence rewrite the script refuses failed in every attempt", 1,
+                json.get("fehlgeschlageneAufrufe").getAsInt());
+        assertTrue(outcome.getText(), outcome.getText().contains(" Wiederholte Versuche nach ausgefallenen "
+                + "Modellaufrufen: 4.\nDaneben im selben Ordner: "));
     }
 
     /** A time-out and a cut-off answer would end the same way again; a service that is down for good is left. */
@@ -596,6 +652,220 @@ public class BookRunJobTest {
         assertTrue("at most three calls are repeated, twice each: " + pauses, pauses.size() <= 6);
         assertTrue("and the calls after them are made once: " + (downProse.get() + downJson.get()),
                 downProse.get() + downJson.get() <= once + 6);
+        // a run that gave no book still says that part of its time was waiting for the service
+        assertEquals(6, pauses.size());
+        assertTrue(downHeard.lines.toString(), downHeard.lines.contains("Nach ausgefallenen Modellaufrufen wurde "
+                + "6-mal neu versucht."));
+        for (String line : heard.lines) {
+            assertFalse("a run without a repeat says nothing of one: " + line, line.contains("neu versucht"));
+        }
+    }
+
+    // ------------------------------------------------------------------------------- the repeat of a model call
+
+    private static final List<ChatMessage> ASK = Collections.singletonList(ChatMessage.user("Frage"));
+    private static final MainModelChatResult EMPTY = MainModelChatResult.failure(
+            MainModelChatResult.Status.INVALID_RESPONSE, "the model answered with no text content");
+    private static final MainModelChatResult DOWN = MainModelChatResult.failure(
+            MainModelChatResult.Status.PROVIDER_FAILURE, "HTTP 500: llama runner process has terminated");
+
+    /** A chat that gives the results in their order, the last one for every further call. */
+    private static MainModelChat answering(final AtomicInteger calls, final MainModelChatResult... results) {
+        return new MainModelChat() {
+            public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+                return results[Math.min(calls.getAndIncrement(), results.length - 1)];
+            }
+
+            public String modelName() {
+                return "scripted";
+            }
+        };
+    }
+
+    /** The chat of the app over a model port whose every call fails at once with the given failure. */
+    private static MainModelChat onPort(final ModelFailure.Kind kind, final String detail,
+                                        final AtomicInteger calls) {
+        ModelPort port = (ModelPort) Proxy.newProxyInstance(ModelPort.class.getClassLoader(),
+                new Class<?>[]{ModelPort.class}, (proxy, method, args) -> {
+                    if ("resources".equals(method.getName())) {
+                        return null;
+                    }
+                    if ("chat".equals(method.getName()) && args.length == 2) {
+                        calls.incrementAndGet();
+                        ((ChatListener) args[1]).onFailed(new ModelFailure(kind, detail));
+                        return new ModelCall() {
+                            public void cancel() {
+                            }
+
+                            public boolean isDone() {
+                                return true;
+                            }
+                        };
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        return new PortMainModelChat(port, ModelSlot.of("default"), Duration.ofSeconds(5));
+    }
+
+    /**
+     * A refusal of the model port ends the same way however often the call is made: with no model behind the slot
+     * the first source profile of a run waited 2 x 55 s, and a slot that stayed busy waited out the port's own
+     * 600 s three times per call. The failures are those of the app's chat over the port, as it words them.
+     */
+    @Test
+    public void aRefusalOfTheModelPortThatNoWaitingChangesIsNotRepeated() {
+        for (ModelFailure.Kind kind : new ModelFailure.Kind[]{ModelFailure.Kind.NO_BINDING,
+                ModelFailure.Kind.CONTEXT_TOO_LARGE, ModelFailure.Kind.CAPACITY_TIMEOUT,
+                ModelFailure.Kind.PORT_CLOSED, ModelFailure.Kind.CANCELLED}) {
+            for (String detail : new String[]{"no model is configured for the slot", ""}) {
+                List<Long> pauses = new ArrayList<Long>();
+                AtomicInteger calls = new AtomicInteger();
+                BookRunJob.Run run = new BookRunJob.Run(ScriptedBookRun.models(onPort(kind, detail, calls)),
+                        pauses::add, line -> {
+                });
+
+                MainModelChatResult result = run.research.completeJson(ASK, 0, 512, "");
+
+                assertEquals(kind + " " + result.getDetail(), MainModelChatResult.Status.PROVIDER_FAILURE,
+                        result.getStatus());
+                assertEquals(kind + ": the call is made once", 1, calls.get());
+                assertTrue(kind + ": nothing is waited for " + pauses, pauses.isEmpty());
+                assertEquals(0, run.repeated.get());
+                assertEquals("a refusal says nothing about a service that restarts", 0, run.givenUp.get());
+            }
+        }
+        // what may pass the next time is still made again: an endpoint that is not reachable, an error of the provider
+        for (ModelFailure.Kind kind : new ModelFailure.Kind[]{ModelFailure.Kind.ENDPOINT_UNAVAILABLE,
+                ModelFailure.Kind.PROVIDER_ERROR}) {
+            List<Long> pauses = new ArrayList<Long>();
+            AtomicInteger calls = new AtomicInteger();
+            BookRunJob.Run run = new BookRunJob.Run(ScriptedBookRun.models(onPort(kind, "connection refused", calls)),
+                    pauses::add, line -> {
+            });
+            assertFalse(run.research.complete(ASK, 0.3, 512).isOk());
+            assertEquals(kind.name(), 3, calls.get());
+            assertEquals(kind.name(), Arrays.asList(10_000L, 45_000L), pauses);
+            assertEquals(1, run.givenUp.get());
+        }
+    }
+
+    /**
+     * A thinking model that spends its whole budget on reasoning is cut off, though the port reports it without a
+     * reason why the answer ended: the same call gives the same again. An answer that is plainly empty is still
+     * asked for once more.
+     */
+    @Test
+    public void anAnswerOfReasoningOnlyIsNotAskedForAgainAnEmptyOneOnce() {
+        List<Long> pauses = new ArrayList<Long>();
+        AtomicInteger calls = new AtomicInteger();
+        BookRunJob.Run run = new BookRunJob.Run(ScriptedBookRun.models(onPort(ModelFailure.Kind.INVALID_RESPONSE,
+                "the model answered with reasoning only, no answer (4096 reasoning chars)", calls)), pauses::add,
+                line -> {
+                });
+        assertEquals(MainModelChatResult.Status.INVALID_RESPONSE, run.research.completeJson(ASK, 0, 512, "")
+                .getStatus());
+        assertEquals("the same call would spend its budget the same way", 1, calls.get());
+        assertEquals(0, run.repeated.get());
+
+        AtomicInteger emptyCalls = new AtomicInteger();
+        run = new BookRunJob.Run(ScriptedBookRun.models(onPort(ModelFailure.Kind.INVALID_RESPONSE,
+                "the model answered with no text content", emptyCalls)), pauses::add, line -> {
+        });
+        assertFalse(run.research.completeJson(ASK, 0, 512, "").isOk());
+        assertEquals(2, emptyCalls.get());
+        assertEquals(1, run.repeated.get());
+        assertTrue("an empty answer is asked for again at once: " + pauses, pauses.isEmpty());
+    }
+
+    /**
+     * Calls that came back empty twice say nothing about the model service: after three of them in a row a call the
+     * service drops is still made again. Before, they counted like a service that is down, and the next section
+     * was lost to a restart although the service had answered every call.
+     */
+    @Test
+    public void callsThatOnlyCameBackEmptyDoNotSwitchOffTheRepeatOfACallTheServiceDrops() {
+        List<Long> pauses = new ArrayList<Long>();
+        AtomicInteger calls = new AtomicInteger();
+        MainModelChatResult ok = MainModelChatResult.ok("Antwort");
+        // three calls empty in both attempts, then a call that meets a restart twice and is answered
+        BookRunJob.Run run = new BookRunJob.Run(ScriptedBookRun.models(answering(calls, EMPTY, EMPTY, EMPTY, EMPTY,
+                EMPTY, EMPTY, DOWN, DOWN, ok)), pauses::add, line -> {
+        });
+        for (int i = 0; i < 3; i++) {
+            assertFalse(run.check.completeJson(ASK, 0, 512, "").isOk());
+        }
+        assertEquals(6, calls.get());
+        assertEquals(0, run.givenUp.get());
+
+        assertTrue("the writer's call is made again until the service is back", run.writer.complete(ASK, 0.3, 512)
+                .isOk());
+        assertEquals(9, calls.get());
+        assertEquals(Arrays.asList(10_000L, 45_000L), pauses);
+
+        // a service that stays down is still given up on: three calls in a row, each with both its repeats
+        AtomicInteger downCalls = new AtomicInteger();
+        run = new BookRunJob.Run(ScriptedBookRun.models(answering(downCalls, DOWN)), new ArrayList<Long>()::add,
+                line -> {
+                });
+        for (int i = 0; i < 5; i++) {
+            assertFalse(run.research.complete(ASK, 0.3, 512).isOk());
+        }
+        assertEquals("three calls with two repeats each, then two made once", 3 * 3 + 2, downCalls.get());
+        assertEquals(3, run.givenUp.get());
+    }
+
+    /**
+     * The waits follow the provider failures, not the number of the attempt: behind an empty answer the first
+     * provider failure still waits the short time and has both its repeats.
+     */
+    @Test
+    public void aProviderFailureBehindAnEmptyAnswerStillHasBothItsWaits() {
+        List<Long> pauses = new ArrayList<Long>();
+        List<String> log = new ArrayList<String>();
+        AtomicInteger calls = new AtomicInteger();
+        BookRunJob.Run run = new BookRunJob.Run(ScriptedBookRun.models(answering(calls, EMPTY, DOWN, DOWN,
+                MainModelChatResult.ok("Antwort"))), pauses::add, log::add);
+
+        MainModelChatResult result = run.research.complete(ASK, 0.3, 512);
+
+        assertTrue(result.getDetail(), result.isOk());
+        assertEquals(4, calls.get());
+        assertEquals(Arrays.asList(10_000L, 45_000L), pauses);
+        assertEquals(Arrays.asList(
+                "book run: a call of scripted failed (INVALID_RESPONSE), attempt 2 follows",
+                "book run: a call of scripted failed (PROVIDER_FAILURE), attempt 3 follows",
+                "book run: a call of scripted failed (PROVIDER_FAILURE), attempt 4 follows"), log);
+        assertEquals(3, run.repeated.get());
+        assertEquals(0, run.givenUp.get());
+
+        // an empty answer is asked for once more only, also behind a provider failure
+        AtomicInteger again = new AtomicInteger();
+        run = new BookRunJob.Run(ScriptedBookRun.models(answering(again, DOWN, EMPTY, EMPTY)),
+                new ArrayList<Long>()::add, line -> {
+        });
+        assertEquals(MainModelChatResult.Status.INVALID_RESPONSE, run.research.complete(ASK, 0.3, 512).getStatus());
+        assertEquals(3, again.get());
+        assertEquals("the service answered: no call it dropped for good", 0, run.givenUp.get());
+    }
+
+    /** A stop during the wait ends the call: no attempt follows, so the log announces none. */
+    @Test
+    public void aStopDuringTheWaitMakesNoFurtherAttemptAndTheLogAnnouncesNone() {
+        List<String> log = new ArrayList<String>();
+        AtomicInteger calls = new AtomicInteger();
+        final BookRunJob.Run[] holder = new BookRunJob.Run[1];
+        BookRunJob.Run run = new BookRunJob.Run(ScriptedBookRun.models(answering(calls, DOWN,
+                MainModelChatResult.ok("Antwort"))), millis -> holder[0].stopped = true, log::add);
+        holder[0] = run;
+
+        MainModelChatResult result = run.research.complete(ASK, 0.3, 512);
+
+        assertEquals("book run stopped", result.getDetail());
+        assertEquals("nothing after the stop", 1, calls.get());
+        assertEquals(0, run.repeated.get());
+        assertTrue("no attempt follows, none is announced: " + log, log.isEmpty());
+        assertEquals("book run stopped", run.research.complete(ASK, 0.3, 512).getDetail());
+        assertEquals(1, calls.get());
     }
 
     @Test
@@ -794,6 +1064,19 @@ public class BookRunJobTest {
     public void theSettingsOfTheAppAreLedByTheMissionWithTheCapacityAndContextOfTheModel() throws Exception {
         WorkspaceBasket basket = WorkspaceBasket.read(workspace(), "de");
         MainModelChat model = ScriptedBookRun.model();
+
+        // the report of a run says them: the context of the model sizes the bundles, a run led by the basket has
+        // no calls per question
+        BookRun.Settings ofModel = BookRunJob.settings(basket, new BookRunJob.Models(model, model, null,
+                ScriptedBookRun.vectors(), 2, 32768));
+        assertEquals(32768, ofModel.getBundleContextTokens());
+        assertEquals("\nEinstellungen des Laufs\n- Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und "
+                + "Weidezaun). Aufrufe der Belegprüfung je Frage: 2. Kontext, nach dem die Bündel der Belegprüfung "
+                + "bemessen sind: 32768 Tokens.\n", BookRunJob.settingsReport(ofModel));
+        assertEquals("\nEinstellungen des Laufs\n- Vom Korb geführt (Fragen aus den Gruppen der Passagen); die Zahl "
+                + "der Aufrufe der Belegprüfung je Frage gilt hier nicht. Kontext, nach dem die Bündel der "
+                + "Belegprüfung bemessen sind: 32768 Tokens.\n", BookRunJob.settingsReport(
+                ofModel.withMissionLed(false)));
 
         BookRun.Settings settings = BookRunJob.settings(basket, new BookRunJob.Models(model, model, null,
                 ScriptedBookRun.vectors(), 0, 16384));

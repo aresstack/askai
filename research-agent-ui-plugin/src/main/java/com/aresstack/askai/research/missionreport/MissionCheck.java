@@ -226,8 +226,10 @@ public final class MissionCheck {
 
     /**
      * The section the plan gave each question (question id to section id). With it the report counts for a question,
-     * and for a topic with a place in the plan, the sentences of that section only. Without it every sentence of the
-     * text that cites one of their passages counts, which is right while a passage belongs to one question, and
+     * and for a topic with a place in the plan, the sentences of that section only; for a topic with a section of
+     * its own also those of the further parts the plan split that section into ({@link Placement#FURTHER_PART}).
+     * Without it every sentence of the text that cites one of their passages counts, which is right while a passage
+     * belongs to one question, and
      * wrong when the same passage is evidence for questions of several sections: each of them would be credited with
      * the sentences of all the others. A topic the plan gave no section then counts no sentence: it has no section
      * of its own, and the sentences that cite its passages (a lead of it that is direct evidence of another topic)
@@ -375,9 +377,15 @@ public final class MissionCheck {
                     : placement.getSectionId();
             // counted by sections, a topic without a section has no sentence of its own
             boolean nowhere = sectionOfQuestion != null && own == null;
+            // a section the plan split by its questions: the further parts are the topic's as the first one is.
+            // A topic that went into another one's section sits in the first part only
+            String furtherParts = own == null || placement.getFate() != Placement.Fate.EIGENER_ABSCHNITT ? null
+                    : own + Placement.FURTHER_PART;
             MissionReport.Counts counts = new MissionReport.Counts();
             for (CitedSentence sentence : cited) {
-                if (!nowhere && sentence.in(own) && !Collections.disjoint(sentence.keys, keys)) {
+                if (!nowhere && (sentence.in(own) || (furtherParts != null
+                        && sentence.sectionId.startsWith(furtherParts)))
+                        && !Collections.disjoint(sentence.keys, keys)) {
                     counts.add(sentence.verdict, true);
                 }
             }

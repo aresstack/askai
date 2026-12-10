@@ -683,6 +683,57 @@ public class MissionCheckTest {
         assertTrue(topic(whole.getFoundTopics(), "thema-3-4").isTreated());
     }
 
+    /**
+     * The plan splits a long section by its questions; the placement of the topic names the first part. Counted by
+     * sections the topic lost every sentence of its further parts: with the first part not written its line read
+     * "nicht behandelt, kein gedeckter Satz" beside a question of the same topic that was answered in the second.
+     */
+    @Test
+    public void aTopicWhoseSectionThePlanSplitCountsTheSentencesOfEveryPart() throws Exception {
+        ResearchMemory memory = new ResearchMemory();
+        for (String[] topic : new String[][]{{"thema-2-1", "Prävention von Sturzunfällen"},
+                {"thema-2-2", "Schutzhelme"}}) {
+            memory.addTopic(ResearchTopic.found(topic[0], topic[1], "", null, "m", TIME)
+                    .withFence(ResearchTopic.Fence.INNEN, "", "m", TIME));
+        }
+        memory.addQuestion(ResearchQuestion.open("F011", "Inwiefern können Wearables die Reaktionszeit bei Stürzen "
+                + "aus der Höhe verkürzen?", "thema-2-1", ResearchQuestion.Origin.BESTAND, TIME));
+        String second = "Welche Warnmeldungen lösen intelligente Schutzhelme aus?";
+        memory.addQuestion(ResearchQuestion.open("F012", second, "thema-2-1", ResearchQuestion.Origin.BESTAND, TIME));
+        memory.addQuestion(ResearchQuestion.open("F013", "Wie erkennen Schutzhelme einen Aufprall?", "thema-2-2",
+                ResearchQuestion.Origin.BESTAND, TIME));
+        memory.record(EvidenceVerdict.judged("F011", "p-sturz", "s-fachpresse", "https://presse.example/sturz", FALL,
+                EvidenceVerdict.Kind.BELEGT, "lösen einen am Rücken getragenen Airbag aus", "nennt es", "m", 1, TIME));
+        for (String question : new String[]{"F012", "F013"}) {
+            memory.record(EvidenceVerdict.judged(question, "p-helm", "s-hersteller", "https://helm.example", HELMET,
+                    EvidenceVerdict.Kind.BELEGT, "lösen automatisch Warnmeldungen aus", "nennt es", "m", 1, TIME));
+        }
+        // the first part was not written; the second one holds the covered sentence on the helmets
+        List<BookSection> book = Collections.singletonList(new BookSection("abschnitt-thema-2-1-teil-2", second, 474,
+                B4.replace("[2]", "[1]"), Collections.singletonList(new BookSection.Citation(1, "p-helm",
+                "s-hersteller", HELMET))));
+        Map<String, String> sectionOfQuestion = new HashMap<String, String>();
+        sectionOfQuestion.put("F011", "abschnitt-thema-2-1");
+        sectionOfQuestion.put("F012", "abschnitt-thema-2-1-teil-2");
+        sectionOfQuestion.put("F013", "abschnitt-thema-2-1");
+
+        MissionReport report = new MissionCheck(memory).sections(book)
+                .sentences((sentence, cited) -> new SentenceLookup.State(Verdict.GEDECKT, false, false))
+                .placements(Arrays.asList(Placement.ownSection("thema-2-1", "abschnitt-thema-2-1", null),
+                        Placement.mergedInto("thema-2-2", "abschnitt-thema-2-1", "zu wenig Stoff", null)))
+                .questionSections(sectionOfQuestion).withoutConcept(true).lastRound(true).report(TIME);
+
+        MissionReport.TopicLine split = topic(report.getFoundTopics(), "thema-2-1");
+        assertTrue("the sentence of the second part is the topic's", split.isTreated());
+        assertEquals(1, split.getCounts().getCovered());
+        String text = report.text(ZoneId.of("Europe/Berlin"));
+        assertTrue(text, text.contains("  Prävention von Sturzunfällen: behandelt, 1 gedeckter Satz "));
+        // a topic that went into that section sits in its first part: the sentence of the second is not its own
+        MissionReport.TopicLine hosted = topic(report.getFoundTopics(), "thema-2-2");
+        assertFalse(hosted.isTreated());
+        assertEquals(0, hosted.getCounts().getCovered());
+    }
+
     @Test
     public void aPlanEntryNeedsItsSectionOrItsReason() {
         for (Runnable bad : new Runnable[]{

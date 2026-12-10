@@ -47,7 +47,8 @@ import java.util.regex.Pattern;
  * <li>and the earlier one stands unmarked in the book, or the later one is marked too: a sentence the check did not
  * let pass is no reason to take out one it did. An earlier sentence marked as not covered by its passages never
  * stands for a later one, marked or not: the book does not print it ({@link BookRunExport#withoutUncovered}), so the
- * statement would be in neither place.</li>
+ * statement would be in neither place. The same holds for a covered sentence that follows it in its paragraph and
+ * points back ({@link #pointsBack}): the export takes it out with the one it points at.</li>
  * </ul>
  * The sentences that stay keep their wording to the letter, so the verdicts of the sentence check, which are found by
  * the text of a sentence, still belong to them. A paragraph that would read as other sentences without the dropped one
@@ -275,13 +276,19 @@ public final class BookDuplicates {
             boolean changed = false;
             for (String raw : section.getText().split("\\n\\s*\\n")) {
                 List<CitationValidator.Sentence> sentences = CitationValidator.sentencesOf(raw);
+                // what the book will not print: a sentence marked as not covered, and the sentences behind it that
+                // point back, which the export takes out with it
+                boolean[] unprinted = new boolean[sentences.size()];
+                for (int i = 0; i < unprinted.length; i++) {
+                    String text = sentences.get(i).getText();
+                    unprinted[i] = uncovered.contains(text.trim()) || (i > 0 && unprinted[i - 1] && pointsBack(text));
+                }
                 List<Seen> seenHere = new ArrayList<Seen>();
                 List<String> kept = new ArrayList<String>();
                 List<Dropped> droppedHere = new ArrayList<Dropped>();
                 for (int i = 0; i < sentences.size(); i++) {
                     CitationValidator.Sentence sentence = sentences.get(i);
-                    Seen now = new Seen(section, sentence, marked.contains(sentence.getText().trim()),
-                            uncovered.contains(sentence.getText().trim()));
+                    Seen now = new Seen(section, sentence, marked.contains(sentence.getText().trim()), unprinted[i]);
                     boolean pointedAt = i + 1 < sentences.size() && pointsBack(sentences.get(i + 1).getText());
                     Seen same = pointedAt ? null : repeated(now, earlier, seenHere);
                     if (same == null) {
@@ -295,9 +302,10 @@ public final class BookDuplicates {
                 if (droppedHere.isEmpty() || !readsAs(kept)) {
                     // nothing to take out, or the rest would not read as the same sentences: the paragraph stays
                     paragraphs.add(raw);
-                    for (CitationValidator.Sentence sentence : sentences) {
+                    for (int i = 0; i < sentences.size(); i++) {
+                        CitationValidator.Sentence sentence = sentences.get(i);
                         earlier.add(new Seen(section, sentence, marked.contains(sentence.getText().trim()),
-                                uncovered.contains(sentence.getText().trim())));
+                                unprinted[i]));
                     }
                     continue;
                 }
@@ -361,7 +369,10 @@ public final class BookDuplicates {
                 && held(earlier.content, later.content) * 100 >= CONTAINED_PERCENT * earlier.content.size();
     }
 
-    /** Whether a sentence points back at the one before it, which then cannot go without it. */
+    /**
+     * Whether a sentence points back at the one before it, which then cannot go without it; and without which it
+     * does not stay, so the export asks the same ({@link BookRunExport#withoutUncovered}).
+     */
     static boolean pointsBack(String next) {
         return POINTS_BACK.matcher(next).find() || POINTS_BACK_INSIDE.matcher(next).find();
     }
@@ -447,7 +458,10 @@ public final class BookDuplicates {
         final String sectionTitle;
         final String sentence;
         final boolean marked;
-        /** Marked as not covered by any passage it cites: the book does not print it. */
+        /**
+         * The book does not print it: marked as not covered by any passage it cites, or taken out with such a
+         * sentence it points back at.
+         */
         final boolean uncovered;
         final Set<String> passages = new LinkedHashSet<String>();
         final Set<String> content = new LinkedHashSet<String>();

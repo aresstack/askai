@@ -119,6 +119,41 @@ public class StalePassagesTest {
         }
     }
 
+    /**
+     * A date inside a noun phrase says of a thing when it was made; the verb of the clause belongs to the thing.
+     * Every sentence here was read as an announcement and cost its whole passage (the review of 61126366); they
+     * are made up, as are the announcements below them.
+     */
+    @Test
+    public void aDateInsideANounPhraseAnnouncesNothing() {
+        for (String told : new String[]{
+                "Die am 1. Januar 2023 eingeführte Regelung gilt für alle Unternehmen mit mehr als 3.000 "
+                        + "Beschäftigten.",
+                "Der am 13.09.2022 ergangene Beschluss wird in der Literatur kritisiert.",
+                "Dabei wird die im Jahr 2019 eingeführte Schnittstelle genutzt.",
+                "Für bis zum 31.12.2021 geschlossene Verträge gilt das alte Recht.",
+                "The regulation adopted on 14 April 2016 applies to all controllers in the Union.",
+                "The standard published on 1 March 2019 must be applied to all new devices.",
+                // an amount, not a year: an adjective with its noun stands where the verb of a date would
+                "Ab 2000 gleichzeitigen Nutzern wird ein zweiter Server benötigt."}) {
+            assertNull(told, StalePassages.announced(told, RUN));
+        }
+        // the same words around a date that is no part of a noun phrase still announce
+        for (String announced : new String[]{
+                ANNOUNCED,
+                "Ab 2018 gelten Regeln für alle Betriebe.",
+                "Es gelten ab dem 25. Mai 2018 neue Regeln.",
+                "Es gelten ab dem 25. Mai 2018 verschärfte Regeln.",
+                "Betriebe, für die ab dem 25. Mai 2018 neue Regeln gelten, brauchen ein Verzeichnis.",
+                "Die Regel wird ab 2018 strengere Grenzwerte setzen.",
+                "Im Jahr 2018 werden neue Regeln gelten.",
+                "The rules will be enforced from 25 May 2018.",
+                "The obligations will have changed by 2020.",
+                "In May 2018 the GDPR will apply."}) {
+            assertTrue(announced, StalePassages.outOfDate(announced, RUN));
+        }
+    }
+
     @Test
     public void theDateMustLieBeforeTheDayOfTheRun() {
         assertFalse("read before the date, the passage is right", StalePassages.outOfDate(ANNOUNCED,
