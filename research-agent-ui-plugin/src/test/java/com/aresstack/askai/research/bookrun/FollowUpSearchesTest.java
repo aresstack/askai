@@ -173,7 +173,9 @@ public class FollowUpSearchesTest {
         assertTrue(forSingle, forSingle.contains("Vorgabe: Das Buch beantwortet diese Frage bisher aus nur einer "
                 + "Quelle (die Zeile zu den Belegen unten kennt nur diese Planung, nicht das Buch). Gesucht ist eine "
                 + "zweite, unabhängige Quelle"));
-        assertFalse("the single-source question is asked in a round of its own", forSingle.contains("- F002 "));
+        // each kind in a round of its own, with its own number of searches per question
+        assertTrue(forSingle, forSingle.contains("Schreibe 1 bis 1 Websuchen"));
+        assertTrue(forOpen, forOpen.contains("Schreibe 1 bis 2 Websuchen"));
     }
 
     @Test
@@ -268,8 +270,54 @@ public class FollowUpSearchesTest {
             assertFalse("F031 to F033 are not planned", text.contains("- F031 ") || text.contains("- F033 "));
         }
         assertTrue(plan.getNotes().toString(), plan.getNotes().contains("3 Fragen liegen über der Obergrenze von 30 "
-                + "Suchen je Nachrecherche und bekommen keine Suche (F031 bis F033); eine spätere Nachrecherche "
-                + "nimmt sie dran."));
+                + "Suchen je Nachrecherche und bekommen keine Suche: F031, F032, F033."));
+    }
+
+    /**
+     * Review of PR #297: a question within the first thirty that gets no search (every search of it ran before)
+     * leaves its place to the next one, so the thirty-first question is planned and no note names it.
+     */
+    @Test
+    public void aQuestionLeftWithoutASearchLeavesItsPlaceToTheNext() throws IOException {
+        JsonObject[] lines = new JsonObject[31];
+        for (int i = 0; i < lines.length; i++) {
+            lines[i] = OpenQuestionsTest.line(String.format("F%03d", i + 1), "Welche Prüfnorm gilt für Bauteil "
+                    + "Nummer" + (char) ('A' + i % 26) + (i / 26) + " Varianten" + i + "?", "NACHRECHERCHE", 0, 0);
+        }
+        OpenQuestions.Result open = open(lines);
+        List<String> earlier = FollowUpSearches.keyWordQueries(open.getQuestions().get(4).getText(), SUBJECT,
+                Collections.<String>emptyList());
+
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), MISSION,
+                SUBJECT, earlier, TypedBlacklist.empty(), Collections.<String>emptyList());
+
+        assertEquals(30, plan.getSearches().size());
+        assertTrue(plan.getNotes().toString(), plan.getNotes().contains("F005 bekommt keine Suche: wiederholt die "
+                + "Suche „" + earlier.get(0) + "“"));
+        assertEquals("F031", plan.getSearches().get(29).getQuestion().getId());
+        for (String note : plan.getNotes()) {
+            assertFalse(note, note.contains("Obergrenze"));
+        }
+    }
+
+    /**
+     * Review of PR #297: a title's core that only names the kind of text ("Ratgeber:") gives no subject; the whole
+     * title's words stand in. A mission's quoted title is its subject.
+     */
+    @Test
+    public void aTitleThatStartsWithItsKindStillGivesItsSubject() {
+        assertEquals("[Regenwasser, eigenen, Haus]", FollowUpSearches.subjectWords(
+                "Ratgeber: Regenwasser im eigenen Haus", Collections.<String>emptyList()).toString());
+        assertEquals("[Regenwasser, eigenen, Haus]", FollowUpSearches.subjectWords(
+                "Praxisleitfaden: Regenwasser im eigenen Haus", Collections.<String>emptyList()).toString());
+        assertEquals("[Regenwasser, eigenen, Haus]", FollowUpSearches.subjectWords(
+                "Schreibe ein Buch: „Regenwasser im eigenen Haus“", Collections.<String>emptyList()).toString());
+        assertEquals("[Wearables, Baustellen]", FollowUpSearches.subjectWords(
+                "Wearables auf Baustellen: Sicherheit, Sensorik und Datenschutz", Collections.<String>emptyList())
+                .toString());
+        List<String> queries = FollowUpSearches.keyWordQueries("Muss ich die Anlage anzeigen, bevor sie in Betrieb "
+                + "geht?", "Ratgeber: Regenwasser im eigenen Haus", Collections.<String>emptyList());
+        assertTrue(queries.toString(), queries.get(0).endsWith("Regenwasser eigenen Haus"));
     }
 
     @Test

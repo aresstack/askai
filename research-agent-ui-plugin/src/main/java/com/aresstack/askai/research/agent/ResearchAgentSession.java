@@ -738,6 +738,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return;
         }
         disposed = true;
+        cancelBookGapStart(false); // a closed session plans no searches; the planner's calls end at once
         planProgress.close();
         outlineProgress.close();
         writingProgress.close();
@@ -1738,15 +1739,32 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /**
      * "Stop search plan": cancel the current planned query, leave it pending, stop the queue. A follow-up research
-     * that still plans its searches is cancelled: they do not go into the plan.
+     * that still plans its searches is cancelled: they do not go into the plan, and the chat says so.
+     *
+     * @return whether it cancelled such a start
      */
-    public void stopSearchPlan() {
-        cancelBookGapStart();
-        com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
-        if (queue != null) {
-            queue.stop();
+    public boolean stopSearchPlan() {
+        final boolean[] cancelled = {false};
+        Runnable stop = new Runnable() {
+            public void run() {
+                cancelled[0] = cancelBookGapStart(true);
+                com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
+                if (queue != null) {
+                    queue.stop();
+                }
+                releaseSearchPlanJob();
+            }
+        };
+        try {
+            // on the UI thread, like a start's last step (its searches go into the plan and start there in one go):
+            // a cancel from an MCP client comes before that step, which then drops the start, or after it, and
+            // the stop then ends the run it started
+            onUiAndWait(stop);
+        } catch (IllegalStateException uiBusy) {
+            technicalLog("search plan -> stop off the UI thread: " + uiBusy.getMessage());
+            stop.run();
         }
-        releaseSearchPlanJob();
+        return cancelled[0];
     }
 
     private void releaseSearchPlanJob() {
@@ -3570,8 +3588,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     static final String BOOK_GAPS_ABANDONED = "The follow-up research could not start (/research-book-gaps)";
     static final String BOOK_GAPS_CANCELLED = "Nachrecherche abgebrochen: /stop-search-plan kam, bevor ihre Suchen "
             + "liefen; es wurde nichts gesucht. /research-book-gaps beginnt neu.";
-    /** The reply of {@code /stop-search-plan} when it cancelled a start of the follow-up research. */
-    public static final String BOOK_GAPS_CANCELLED_REPLY = "Nachrecherche abgebrochen, bevor ihre Suchen liefen.";
+    /** The refusal of a start that {@code /stop-search-plan} cancelled while the Sources phase opened again. */
+    static final String BOOK_GAPS_CANCELLED_REPLY = "Nachrecherche abgebrochen, bevor ihre Suchen liefen.";
 
     /** The planner's model of the follow-up research a test sets ({@link #setBookGapPlannerChat}). */
     private volatile com.aresstack.askai.research.runtime.team.MainModelChat bookGapPlannerChat;
@@ -3595,6 +3613,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     private String bookGapSummarized = "";
     /** Guards the record of the follow-up research: its summary is given once. */
     private final Object bookGapLock = new Object();
+    /** Guards a start's claim and its cancel: a cancel between the claim and its generation is never lost. */
+    private final Object bookGapStartLock = new Object();
 
     /** Replace the planner's model of the follow-up research ({@code null}: searches from key words only). */
     public void setBookGapPlannerChat(com.aresstack.askai.research.runtime.team.MainModelChat chat) {
@@ -3618,10 +3638,14 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * @return {@code null} when it started, else the German reason why it did not
      */
     public String startBookGapResearch() {
-        if (!bookGapBusy.compareAndSet(false, true)) {
-            return BOOK_GAPS_PLANNING;
+        final int generation;
+        synchronized (bookGapStartLock) {
+            if (bookGapBusy.get()) {
+                return BOOK_GAPS_PLANNING;
+            }
+            bookGapBusy.set(true);
+            generation = bookGapGeneration.incrementAndGet();
         }
-        int generation = bookGapGeneration.get();
         boolean handedOver = false;
         try {
             String refusal = beginBookGapResearch(generation);
@@ -3636,24 +3660,33 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /** Ends a start of the follow-up research, unless a cancel ended it already and a newer one may hold it. */
     private void releaseBookGapStart(int generation) {
-        if (bookGapGeneration.get() == generation) {
-            bookGapChatInFlight = null;
-            bookGapBusy.set(false);
+        synchronized (bookGapStartLock) {
+            if (bookGapGeneration.get() == generation) {
+                bookGapChatInFlight = null;
+                bookGapBusy.set(false);
+            }
         }
     }
 
     /**
-     * Cancels a start of the follow-up research before its searches run ({@code /stop-search-plan} while it plans):
-     * the planner's call is aborted, nothing goes into the plan. @return whether there was one
+     * Cancels a start of the follow-up research before its searches run ({@code /stop-search-plan} while it plans,
+     * or the session closes): the planner's call is aborted and every later one fails at once ({@link StartChat}),
+     * nothing goes into the plan.
+     *
+     * @param say whether the chat hears of it (not when the session closes)
+     * @return whether there was one
      */
-    private boolean cancelBookGapStart() {
-        if (!bookGapBusy.get()) {
-            return false;
+    private boolean cancelBookGapStart(boolean say) {
+        com.aresstack.askai.research.runtime.team.MainModelChat chat;
+        synchronized (bookGapStartLock) {
+            if (!bookGapBusy.get()) {
+                return false;
+            }
+            bookGapGeneration.incrementAndGet();
+            chat = bookGapChatInFlight;
+            bookGapChatInFlight = null;
+            bookGapBusy.set(false);
         }
-        bookGapGeneration.incrementAndGet();
-        com.aresstack.askai.research.runtime.team.MainModelChat chat = bookGapChatInFlight;
-        bookGapChatInFlight = null;
-        bookGapBusy.set(false);
         if (chat != null) {
             try {
                 chat.cancelInFlight();
@@ -3661,9 +3694,64 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 technicalLog("book gaps -> planner call not cancelled: " + failed.getMessage());
             }
         }
-        postBookGapInfo(BOOK_GAPS_CANCELLED);
-        fireStateChanged();
+        if (say) {
+            postBookGapInfo(BOOK_GAPS_CANCELLED);
+            fireStateChanged();
+        }
         return true;
+    }
+
+    /**
+     * The planner's model for one start: once the start is cancelled ({@link #bookGapGeneration} moved on), every
+     * call fails at once without reaching the model, so the planner's retries, its queued tasks and its next round
+     * cost nothing. A cancel aborts the call in flight ({@link #cancelInFlight}).
+     */
+    private static final class StartChat implements com.aresstack.askai.research.runtime.team.MainModelChat {
+        private final com.aresstack.askai.research.runtime.team.MainModelChat model;
+        private final java.util.function.BooleanSupplier cancelled;
+
+        StartChat(com.aresstack.askai.research.runtime.team.MainModelChat model,
+                  java.util.function.BooleanSupplier cancelled) {
+            this.model = model;
+            this.cancelled = cancelled;
+        }
+
+        @Override
+        public com.aresstack.askai.research.runtime.team.MainModelChatResult complete(
+                java.util.List<com.aresstack.askai.research.runtime.team.ChatMessage> messages, double temperature,
+                int maxOutputTokens) {
+            return cancelled.getAsBoolean() ? cancelledResult() : model.complete(messages, temperature,
+                    maxOutputTokens);
+        }
+
+        @Override
+        public com.aresstack.askai.research.runtime.team.MainModelChatResult completeJson(
+                java.util.List<com.aresstack.askai.research.runtime.team.ChatMessage> messages, double temperature,
+                int maxOutputTokens, String schemaJson) {
+            return cancelled.getAsBoolean() ? cancelledResult() : model.completeJson(messages, temperature,
+                    maxOutputTokens, schemaJson);
+        }
+
+        private static com.aresstack.askai.research.runtime.team.MainModelChatResult cancelledResult() {
+            return com.aresstack.askai.research.runtime.team.MainModelChatResult.failure(
+                    com.aresstack.askai.research.runtime.team.MainModelChatResult.Status.PROVIDER_FAILURE,
+                    "cancelled by /stop-search-plan");
+        }
+
+        @Override
+        public int contextTokens() {
+            return model.contextTokens();
+        }
+
+        @Override
+        public String modelName() {
+            return model.modelName();
+        }
+
+        @Override
+        public void cancelInFlight() {
+            model.cancelInFlight();
+        }
     }
 
     private String beginBookGapResearch(final int generation) {
@@ -3736,6 +3824,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         if (!researchRunning()) {
             return BOOK_GAPS_NOT_RUNNING;
         }
+        if (bookGapGeneration.get() != generation) {
+            return BOOK_GAPS_CANCELLED_REPLY; // /stop-search-plan came while the Sources opened: the cancel said so
+        }
         final String opening = reopened ? "Die Quellenphase ist wieder offen. " : "";
         final boolean awaitReopen = reopened;
         if (!pending.isEmpty() && earlier.getBasis().equals(open.getBasis())) {
@@ -3777,8 +3868,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 com.aresstack.askai.research.domain.scope.TypedBlacklist.of(currentScopeDraft());
         final java.util.List<String> terms = gapBlacklist();
         final String language = sessionLanguage.currentLanguage().getCode();
-        final com.aresstack.askai.research.runtime.team.MainModelChat chat = bookGapPlannerChatSet
+        final com.aresstack.askai.research.runtime.team.MainModelChat model = bookGapPlannerChatSet
                 ? bookGapPlannerChat : bookGapPlannerOnPort();
+        final java.util.function.BooleanSupplier cancelled = new java.util.function.BooleanSupplier() {
+            public boolean getAsBoolean() {
+                return bookGapGeneration.get() != generation;
+            }
+        };
+        final com.aresstack.askai.research.runtime.team.MainModelChat chat = model == null ? null
+                : new StartChat(model, cancelled);
         bookGapChatInFlight = chat;
         int without = open.count(com.aresstack.askai.research.bookrun.OpenQuestions.Kind.OHNE_BELEG);
         int single = open.count(com.aresstack.askai.research.bookrun.OpenQuestions.Kind.EINE_QUELLE);
@@ -3803,7 +3901,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                 public void accept(String line) {
                                     technicalLog("book gaps -> " + line);
                                 }
-                            }).plan(open.getQuestions(), mission, subject, earlierSearches, blacklist, terms);
+                            }, cancelled).plan(open.getQuestions(), mission, subject, earlierSearches, blacklist,
+                            terms);
                 } catch (RuntimeException failed) {
                     technicalLog("book gaps -> planning failed: " + failed);
                     planned[0] = null;
@@ -4105,7 +4204,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             }
         }
         text.append(". ").append(count(all.size(), "neue Quelle", "neue Quellen")).append(" für ").append(answered)
-                .append(" von ").append(found.size()).append(" Fragen.");
+                .append(" von ").append(found.size()).append(found.size() == 1 ? " Frage." : " Fragen.");
         StringBuilder with = new StringBuilder();
         StringBuilder without = new StringBuilder();
         for (java.util.Map.Entry<String, java.util.Set<String>> question : found.entrySet()) {

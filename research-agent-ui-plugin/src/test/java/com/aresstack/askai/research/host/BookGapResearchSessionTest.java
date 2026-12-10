@@ -1,7 +1,7 @@
 package com.aresstack.askai.research.host;
 
 import com.aresstack.askai.plugin.api.agent.command.ChatCommandContribution;
-import com.aresstack.askai.research.agent.ResearchAgentSession;
+import com.aresstack.askai.plugin.api.service.WorkspaceStateStore;
 import com.aresstack.askai.research.agent.ResearchChatCommands;
 import com.aresstack.askai.research.agent.ResearchLanguage;
 import com.aresstack.askai.research.bookrun.BookRunJob;
@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.aresstack.askai.research.host.ProductiveBookJourneyTest.Fx;
 import static com.aresstack.askai.research.host.ProductiveBookJourneyTest.assertHandled;
@@ -54,7 +55,10 @@ public class BookGapResearchSessionTest {
     }
 
     private static Fx sessionWithApprovedSources() throws Exception {
-        Fx fx = new Fx();
+        return sessionWithApprovedSources(new Fx());
+    }
+
+    private static Fx sessionWithApprovedSources(Fx fx) throws Exception {
         fx.session.changeLanguage(ResearchLanguage.GERMAN);
         firstMessage(fx, "Ein Ratgeber über Regenwasser im eigenen Haus");
         assertEquals(null, fx.session.editMission(MISSION));
@@ -353,6 +357,12 @@ public class BookGapResearchSessionTest {
         assertHandled(slash(fx, "/research-book-gaps"));
         assertEquals("Nachrecherche setzt fort: 2 Suchen stehen noch aus und laufen jetzt. /stop-search-plan hält "
                 + "sie an.", awaitInfoStarting(fx, "Nachrecherche setzt fort: "));
+        // the line comes before the run starts: the start is over once the run is
+        long started = System.currentTimeMillis() + 10000L;
+        while (fx.session.bookGapPlanning() && System.currentTimeMillis() < started) {
+            Thread.sleep(10L);
+        }
+        assertFalse(fx.session.bookGapPlanning());
         assertTrue(fx.session.searchPlanQueue().isBoundedRun());
         List<String> after = new ArrayList<String>();
         for (SearchPlanEntry entry : followUps(fx)) {
@@ -537,14 +547,21 @@ public class BookGapResearchSessionTest {
     @Test
     public void stopSearchPlanWhileTheSearchesArePlannedCancelsTheStart() throws Exception {
         Fx fx = sessionWithApprovedSources();
+        // one question of each kind: the planner plans them in two rounds
         writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0,
-                0));
+                0) + "," + question("F002", "Welche Filter reinigen das Regenwasser vor dem Speicher?", "BEANTWORTET",
+                2, 1));
         final CountDownLatch asked = new CountDownLatch(1);
         final CountDownLatch released = new CountDownLatch(1);
         final AtomicBoolean cancelled = new AtomicBoolean();
+        final AtomicInteger afterCancel = new AtomicInteger();
         fx.session.setBookGapPlannerChat(new MainModelChat() {
             @Override
             public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxTokens) {
+                if (cancelled.get()) {
+                    afterCancel.incrementAndGet(); // a retry, a queued task or the next round reached the model
+                    return MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE, "late");
+                }
                 asked.countDown();
                 try {
                     released.await(30L, TimeUnit.SECONDS);
@@ -568,19 +585,126 @@ public class BookGapResearchSessionTest {
         assertHandled(slash(fx, "/research-book-gaps"));
         assertTrue("the planner was asked", asked.await(30L, TimeUnit.SECONDS));
         assertTrue(fx.session.bookGapPlanning());
+        assertTrue("one start at a time", slash(fx, "/research-book-gaps").startsWith("rejected: Die Nachrecherche "
+                + "plant gerade ihre Suchen."));
 
-        assertEquals("handled: " + ResearchAgentSession.BOOK_GAPS_CANCELLED_REPLY, slash(fx, "/stop-search-plan"));
+        // the chat says it once: the cancel's own line, no reply beside it
+        assertEquals("handled", slash(fx, "/stop-search-plan"));
         assertTrue("the planner's call is aborted", cancelled.get());
         assertFalse(fx.session.bookGapPlanning());
         awaitInfoStarting(fx, "Nachrecherche abgebrochen: /stop-search-plan kam, bevor ihre Suchen liefen; es wurde "
                 + "nichts gesucht.");
         awaitPlanningThreadGone();
+        assertEquals("no later call of the cancelled start reaches the model", 0, afterCancel.get());
+        int cancelLines = 0;
+        synchronized (fx.host.infos) {
+            for (String info : fx.host.infos) {
+                cancelLines += info.startsWith("Nachrecherche abgebrochen") ? 1 : 0;
+            }
+        }
+        assertEquals(1, cancelLines);
         assertTrue("nothing went into the plan", followUps(fx).isEmpty());
         assertFalse(fx.session.searchPlanQueue().isRunning());
         assertFalse(FollowUpSearches.recordFile(projectDir(fx)).exists());
-        assertFalse(anyInfoStarting(fx, "Nachrecherche: 1 Suche"));
+        assertFalse(anyInfoStarting(fx, "Nachrecherche: 2 Suchen"));
         assertEquals("the Sources stay open, as /reopen-sources leaves them", "research/running", phase(fx));
         assertEquals("rejected: The search plan is not running.", slash(fx, "/stop-search-plan"));
+
+        // the command works again
+        fx.session.setBookGapPlannerChat(null);
+        int before = infoCount(fx);
+        assertHandled(slash(fx, "/research-book-gaps"));
+        awaitInfoStarting(fx, "Nachrecherche: 2 Suchen für 2 von 2 Fragen geplant", before);
+        awaitPlanningThreadGone();
+        assertEquals(2, followUps(fx).size());
+    }
+
+    /**
+     * Review of PR #297: a run whose searches are all held back at once (the follow-up research's source limit is
+     * spent) ends inside its start; its summary comes after the line that announces the searches, in the singular.
+     */
+    @Test
+    public void aRunThatEndsAtOnceAnnouncesItsSearchBeforeItsSummary() throws Exception {
+        MemoryStore store = new MemoryStore();
+        Fx fx = sessionWithApprovedSources(new Fx(ProductiveBookJourneyTest.newTempDir(), store));
+        writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0,
+                0));
+        fx.session.setBookGapPlannerChat(null);
+        assertHandled(slash(fx, "/research-book-gaps"));
+        awaitPlanned(fx);
+        // its search finds one source: the follow-up research's phase has used one
+        SearchPlanQueue queue = fx.session.searchPlanQueue();
+        long deadline = System.currentTimeMillis() + 30000L;
+        while (!anyInfoStarting(fx, "Nachrecherche beendet: ") && System.currentTimeMillis() < deadline) {
+            for (SearchPlanEntry entry : queue.entriesInOrder()) {
+                if (entry.getStatus() == SearchPlanEntry.Status.RUNNING
+                        && entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                    StringBuilder text = new StringBuilder();
+                    while (text.length() < 2000) {
+                        text.append("Eine Zisterne für Regenwasser braucht eine Genehmigung der Gemeinde. ");
+                    }
+                    fx.resources.getProjectContext().getFileSourceRepository().put(
+                            ResearchSourceRecord.builder("src-held-1").title("Regenwasser und Gemeinde")
+                                    .url("https://example.org/zisterne").status(SourceStatus.NEW)
+                                    .fullText(text.toString()).checksum("sum-held").capturedAt(2L)
+                                    .searchQuery(entry.getQuery()).searchRequestId(entry.getRequestId()).build());
+                    queue.onSearchEvent(entry.getRequestId(), "completed", "", false);
+                }
+            }
+            Thread.sleep(20L);
+        }
+        assertTrue(awaitInfoStarting(fx, "Nachrecherche beendet: "), awaitInfoStarting(fx, "Nachrecherche beendet: ")
+                .contains("1 neue Quelle für 1 von 1 Frage."));
+
+        // one source is the limit now: the next follow-up research's search is held back as soon as it starts
+        store.putInt(ResearchRuntimeSettings.KEY_PLAN_PHASE_SOURCES, 1);
+        writeResult(fx, question("F009", "Welche Pumpe fördert Regenwasser in das Haus?", "OFFEN", 0, 0));
+        int before = infoCount(fx);
+        assertHandled(slash(fx, "/research-book-gaps"));
+        String done = awaitInfoStarting(fx, "Nachrecherche beendet: ", before);
+        awaitPlanningThreadGone();
+        String planned = awaitInfoStarting(fx, "Nachrecherche: 1 Suche für 1 von 1 Frage geplant (0 vom Suchplaner, 1 "
+                + "aus Stichwörtern). Sie läuft jetzt als eigene Suche des Suchplans, danach endet er; "
+                + "/stop-search-plan hält sie an.", before);
+        synchronized (fx.host.infos) {
+            assertTrue("the plan's line first, then its summary: " + fx.host.infos,
+                    fx.host.infos.indexOf(planned) < fx.host.infos.indexOf(done));
+        }
+        assertFalse(queue.isRunning());
+        assertFalse("the plan's English outcome is not posted beside it",
+                anyInfoStarting(fx, "Follow-up searches finished", before));
+    }
+
+    /** The host's settings, in memory. */
+    private static final class MemoryStore implements WorkspaceStateStore {
+        private final java.util.Map<String, String> values = new java.util.HashMap<String, String>();
+
+        public String get(String key, String defaultValue) {
+            String value = values.get(key);
+            return value == null ? defaultValue : value;
+        }
+
+        public boolean getBoolean(String key, boolean defaultValue) {
+            String value = values.get(key);
+            return value == null ? defaultValue : Boolean.parseBoolean(value);
+        }
+
+        public int getInt(String key, int defaultValue) {
+            String value = values.get(key);
+            return value == null ? defaultValue : Integer.parseInt(value);
+        }
+
+        public void put(String key, String value) {
+            values.put(key, value);
+        }
+
+        public void putBoolean(String key, boolean value) {
+            values.put(key, Boolean.toString(value));
+        }
+
+        public void putInt(String key, int value) {
+            values.put(key, Integer.toString(value));
+        }
     }
 
     /**

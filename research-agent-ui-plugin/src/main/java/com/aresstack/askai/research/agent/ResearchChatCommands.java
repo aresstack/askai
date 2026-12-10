@@ -259,9 +259,8 @@ public final class ResearchChatCommands {
             if (!running && !starting) {
                 return CommandExecutionResult.rejected("The search plan is not running.");
             }
-            session.stopSearchPlan();
-            if (!running) {
-                return CommandExecutionResult.handled(ResearchAgentSession.BOOK_GAPS_CANCELLED_REPLY);
+            if (session.stopSearchPlan() && !running) {
+                return CommandExecutionResult.handled(); // the chat says it already, once
             }
             return CommandExecutionResult.handled("Search plan stopped: the running query is cancelled and "
                     + "stays pending with the other planned queries. /finish-sources works once it has ended.");

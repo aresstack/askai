@@ -158,18 +158,33 @@ public final class FollowUpSearches {
     private final MainModelChat chat;
     private final boolean german;
     private final Consumer<String> log;
+    private final java.util.function.BooleanSupplier stopped;
 
     /**
      * @param chat     the planner's model ({@code null}: key-word searches only)
      * @param language the run's language ({@code de} unless it starts with {@code en})
      */
     public FollowUpSearches(MainModelChat chat, String language, Consumer<String> log) {
+        this(chat, language, log, null);
+    }
+
+    /**
+     * @param stopped whether the start was cancelled: the planner's next round is not asked then ({@code null}:
+     *                never)
+     */
+    public FollowUpSearches(MainModelChat chat, String language, Consumer<String> log,
+                            java.util.function.BooleanSupplier stopped) {
         this.chat = chat;
         this.german = language == null || !language.trim().toLowerCase(java.util.Locale.ROOT).startsWith("en");
         this.log = log == null ? new Consumer<String>() {
             public void accept(String line) {
             }
         } : log;
+        this.stopped = stopped == null ? new java.util.function.BooleanSupplier() {
+            public boolean getAsBoolean() {
+                return false;
+            }
+        } : stopped;
     }
 
     /**
@@ -188,21 +203,22 @@ public final class FollowUpSearches {
         List<String> notes = new ArrayList<String>();
         List<OpenQuestions.Question> all = questions == null ? Collections.<OpenQuestions.Question>emptyList()
                 : questions;
-        // first every question's first search: a question past the budget would never get one, so it is not planned
-        List<OpenQuestions.Question> asked = all.size() <= MAX_SEARCHES ? all : all.subList(0, MAX_SEARCHES);
-        if (all.size() > asked.size()) {
-            int left = all.size() - asked.size();
-            notes.add(left + (left == 1 ? " Frage liegt" : " Fragen liegen") + " über der Obergrenze von "
-                    + MAX_SEARCHES + " Suchen je Nachrecherche und " + (left == 1 ? "bekommt" : "bekommen")
-                    + " keine Suche (" + all.get(asked.size()).getId() + (left == 1 ? ""
-                    : " bis " + all.get(all.size() - 1).getId()) + "); eine spätere Nachrecherche nimmt sie dran.");
-        }
         TypedBlacklist fence = blacklist == null ? TypedBlacklist.empty() : blacklist;
-        Map<String, List<Candidate>> proposed = proposals(asked, mission, earlier, notes);
-        // the hygiene against everything searched or taken so far, then the key words for a question left without
+        // the planner is asked for the first questions only: past the budget's first searches none of its would run
+        Map<String, List<Candidate>> proposed = proposals(all.size() <= MAX_SEARCHES ? all
+                : all.subList(0, MAX_SEARCHES), mission, earlier, notes);
+        // the hygiene against everything searched or taken so far, then the key words for a question left without;
+        // a question gets its turn until the budget's first searches are taken, so a question left without one
+        // (every search of it ran before) leaves its place to the next
         Map<String, List<Candidate>> admitted = new LinkedHashMap<String, List<Candidate>>();
         List<String> seen = new ArrayList<String>(earlier == null ? Collections.<String>emptyList() : earlier);
-        for (OpenQuestions.Question question : asked) {
+        List<OpenQuestions.Question> asked = new ArrayList<OpenQuestions.Question>();
+        int firsts = 0;
+        for (OpenQuestions.Question question : all) {
+            if (firsts >= MAX_SEARCHES) {
+                break;
+            }
+            asked.add(question);
             List<Candidate> kept = new ArrayList<Candidate>();
             for (Candidate candidate : proposed.getOrDefault(question.getId(), Collections.<Candidate>emptyList())) {
                 if (kept.size() >= quota(question)) {
@@ -232,6 +248,10 @@ public final class FollowUpSearches {
                 }
             }
             admitted.put(question.getId(), kept);
+            firsts += kept.isEmpty() ? 0 : 1;
+        }
+        if (asked.size() < all.size()) {
+            notes.add(pastTheLimit(all.subList(asked.size(), all.size())));
         }
         // first every question's first search, then the second ones, until the budget is spent
         List<Search> searches = new ArrayList<Search>();
@@ -259,6 +279,20 @@ public final class FollowUpSearches {
                 + " ms (" + countOf(searches, Origin.MODELL) + " by the planner, " + countOf(searches, Origin.STICHWORTE)
                 + " from key words)");
         return new Plan(searches, notes, chat == null ? "" : chat.modelName(), millis);
+    }
+
+    /** The note on the questions that found no place within the limit: their ids, at most ten. */
+    static String pastTheLimit(List<OpenQuestions.Question> left) {
+        StringBuilder ids = new StringBuilder();
+        for (int i = 0; i < left.size() && i < 10; i++) {
+            ids.append(i == 0 ? "" : ", ").append(left.get(i).getId());
+        }
+        if (left.size() > 10) {
+            ids.append(" und ").append(left.size() - 10).append(" weitere");
+        }
+        return left.size() + (left.size() == 1 ? " Frage liegt" : " Fragen liegen") + " über der Obergrenze von "
+                + MAX_SEARCHES + " Suchen je Nachrecherche und " + (left.size() == 1 ? "bekommt" : "bekommen")
+                + " keine Suche: " + ids + ".";
     }
 
     /**
@@ -308,6 +342,10 @@ public final class FollowUpSearches {
                 }
             }
             for (Map.Entry<OpenQuestions.Kind, List<LeadTask>> kind : tasks.entrySet()) {
+                if (stopped.getAsBoolean()) {
+                    log.accept("follow-up searches: cancelled, the planner's next round is not asked");
+                    break;
+                }
                 int perTask = kind.getKey() == OpenQuestions.Kind.EINE_QUELLE ? PER_SINGLE_SOURCE_QUESTION
                         : PER_OPEN_QUESTION;
                 SearchPlanner planner = new SearchPlanner(chat, german ? "de" : "en",
@@ -328,8 +366,11 @@ public final class FollowUpSearches {
                 }
                 for (TaskPlan task : round.getTasks()) {
                     if (task.getStatus() == TaskPlan.Status.FEHLER) {
+                        // the planner's problem is English and technical: the log keeps it, the chat says what it means
+                        log.accept("follow-up searches: the planner wrote no usable search for "
+                                + task.getTask().getTargetId() + ": " + task.getProblem());
                         notes.add("Der Suchplaner schrieb für " + task.getTask().getTargetId()
-                                + " keine brauchbare Suche (" + task.getProblem() + ")");
+                                + " keine brauchbare Suche (Einzelheiten im Protokoll).");
                     }
                     for (Rejection rejection : task.getRejected()) {
                         log.accept("follow-up searches: planner rejected \"" + rejection.getQuery() + "\" for "
@@ -339,7 +380,7 @@ public final class FollowUpSearches {
             }
         } catch (IOException | RuntimeException failed) {
             log.accept("follow-up searches: the planner failed: " + failed);
-            notes.add("Der Suchplaner ist ausgefallen (" + failed.getMessage() + "): Die Suchen kommen aus den "
+            notes.add("Der Suchplaner ist ausgefallen (Einzelheiten im Protokoll): Die Suchen kommen aus den "
                     + "Stichwörtern der Fragen.");
             out.clear();
         }
@@ -360,11 +401,7 @@ public final class FollowUpSearches {
             named.add(word.toLowerCase(java.util.Locale.ROOT));
         }
         StringBuilder missing = new StringBuilder();
-        int taken = 0;
-        for (String word : SearchKeywords.missionKeywords(core(subject), terms)) {
-            if (taken++ >= SUBJECT_WORDS) {
-                break;
-            }
+        for (String word : subjectWords(subject, terms)) {
             if (!namedIn(word.toLowerCase(java.util.Locale.ROOT), named)) {
                 missing.append(missing.length() == 0 ? "" : " ").append(word);
             }
@@ -391,18 +428,43 @@ public final class FollowUpSearches {
         return out;
     }
 
-    /** The key words of the subject's core a key-word search takes, at most {@link #SUBJECT_WORDS}. */
+    /** The key words of the subject a key-word search takes ({@link #subjectWords}), joined. */
     private static String coreWords(String subject, List<String> terms) {
-        StringBuilder out = new StringBuilder();
-        int taken = 0;
-        for (String word : SearchKeywords.missionKeywords(core(subject), terms)) {
-            if (taken++ >= SUBJECT_WORDS) {
-                break;
-            }
-            out.append(out.length() == 0 ? "" : " ").append(word);
-        }
-        return out.toString();
+        return String.join(" ", subjectWords(subject, terms));
     }
+
+    /**
+     * The subject's words a key-word search may add, at most {@link #SUBJECT_WORDS}: the key words of its core (a
+     * mission's quoted title first), without words that only name the kind of text ("Ratgeber", "Leitfaden",
+     * "Thema"); the whole subject's when its core has none ("Ratgeber: Regenwasser im eigenen Haus").
+     */
+    static List<String> subjectWords(String subject, List<String> terms) {
+        String quoted = subject == null ? null : SearchKeywords.quotedTitle(subject);
+        String base = quoted != null ? quoted : subject == null ? "" : subject;
+        List<String> words = withoutLabels(SearchKeywords.missionKeywords(core(base), terms));
+        if (words.isEmpty()) {
+            words = withoutLabels(SearchKeywords.missionKeywords(base, terms));
+        }
+        return words.size() <= SUBJECT_WORDS ? words : words.subList(0, SUBJECT_WORDS);
+    }
+
+    private static List<String> withoutLabels(List<String> words) {
+        List<String> out = new ArrayList<String>();
+        for (String word : words) {
+            String lower = word.toLowerCase(java.util.Locale.ROOT);
+            if (!LABELS.contains(lower) && !lower.endsWith("leitfaden") && !lower.endsWith("ratgeber")
+                    && !lower.endsWith("handbuch")) {
+                out.add(word);
+            }
+        }
+        return out;
+    }
+
+    /** Words that name the kind of a text or its label, not its subject ("Ratgeber:", "Thema:"). */
+    private static final java.util.Set<String> LABELS = new java.util.HashSet<String>(java.util.Arrays.asList(
+            "ratgeber", "leitfaden", "handbuch", "sachbuch", "fachbuch", "buch", "einführung", "überblick",
+            "grundlagen", "praxis", "titel", "thema", "auftrag", "guide", "handbook", "introduction", "overview",
+            "book", "title", "topic", "mission"));
 
     /** Whether a question names the book's subject: no word of its core would be added ({@link #missingSubject}). */
     static boolean anchored(String question, String subject) {
