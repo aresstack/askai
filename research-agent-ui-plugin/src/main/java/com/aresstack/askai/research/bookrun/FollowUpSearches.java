@@ -206,7 +206,8 @@ public final class FollowUpSearches {
                 seen.add(candidate.query);
             }
             if (kept.isEmpty()) {
-                String words = ConceptPlanNodes.gapQuery(question.getText(), subject, terms);
+                String words = ConceptPlanNodes.gapQuery(question.getText(), anchored(question.getText(), subject)
+                        ? "" : subject, terms);
                 String why = words.isEmpty() ? say("die Frage nennt kein Inhaltswort", "the question names no content word")
                         : hygiene(words, seen, fence);
                 if (why == null) {
@@ -317,6 +318,37 @@ public final class FollowUpSearches {
                     + "Stichwörtern der Fragen.", "The search planner failed (" + failed.getMessage() + "): the "
                     + "searches come from the key words of the questions."));
             out.clear();
+        }
+        return out;
+    }
+
+    /**
+     * Whether a question already names the book's subject (a content word of five letters or more in common): its
+     * key words then stand alone, as the subject's other words would only narrow the search ("Wearables auf
+     * Baustellen" in the question, "Sicherheit Sensorik Datenschutz" from the title).
+     */
+    static boolean anchored(String question, String subject) {
+        java.util.Set<String> words = contentWords(question);
+        for (String word : contentWords(subject)) {
+            if (words.contains(word)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Words of five letters or more that name no subject. */
+    private static final java.util.Set<String> FILLERS = new java.util.HashSet<String>(java.util.Arrays.asList(
+            "welche", "welcher", "welches", "werden", "wurden", "können", "durch", "zwischen", "sowie", "unter",
+            "gegen", "nicht", "einer", "eines", "einem", "ihrer", "seine", "seiner", "dieser", "diese", "dieses",
+            "which", "where", "there", "their", "about", "between", "under", "these", "those"));
+
+    private static java.util.Set<String> contentWords(String text) {
+        java.util.Set<String> out = new java.util.HashSet<String>();
+        for (String word : (text == null ? "" : text).toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
+            if (word.length() >= 5 && !FILLERS.contains(word)) {
+                out.add(word);
+            }
         }
         return out;
     }

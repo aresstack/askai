@@ -65,6 +65,23 @@ public class FollowUpSearchesTest {
     }
 
     @Test
+    public void aKeyWordSearchLeavesTheSubjectOutWhenTheQuestionNamesIt() throws IOException {
+        OpenQuestions.Result open = open(OpenQuestionsTest.line("F016", "Welche Grenzwerte für die Körpertemperatur "
+                + "werden durch Wearables auf Baustellen überwacht?", "NACHRECHERCHE", 0, 0));
+        String title = "Wearables auf Baustellen: Sicherheit, Sensorik und Datenschutz";
+
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), MISSION, title,
+                Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+
+        String query = plan.getSearches().get(0).getQuery();
+        assertTrue(query, query.startsWith("Grenzwerte Körpertemperatur Wearables Baustellen"));
+        assertFalse(query, query.contains("Datenschutz"));
+        assertTrue(FollowUpSearches.anchored("Was kostet eine Zisterne?", "Eine Zisterne im Garten"));
+        assertFalse("a word like \"welche\" names no subject",
+                FollowUpSearches.anchored("Welche Normen gelten?", "Welche Wege führen nach Rom"));
+    }
+
+    @Test
     public void thePlannersSearchesComeFirstEveryQuestionOnceThenTheSecondOnes() throws IOException {
         OpenQuestions.Result open = open(
                 OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0),
