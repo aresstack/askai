@@ -17,11 +17,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * How a German book names who speaks, put right in the finished text ({@link BookRunExport}), paragraph by paragraph
- * and without a model call. The writer names the speaker in every sentence that takes a claim from a source with an
+ * How a book names who speaks, put right in the finished text ({@link BookRunExport}), paragraph by paragraph and
+ * without a model call. The writer names the speaker in every sentence that takes a claim from a source with an
  * interest of its own, as it is asked to; the book run of 9.12.2026 showed what that reads like: "Nach Angaben des
  * Herstellers Android …" seven sentences in a row, a role word before the name also where the source makes nothing,
- * and a nameless "nach Angaben des Herstellers" beside it. Four rules, each only where it is sure:
+ * and a nameless "nach Angaben des Herstellers" beside it. Four rules for a German book, each only where it is
+ * sure:
  * <ul>
  * <li>a role word before a name of a source the sentence cites goes: "des Herstellers Compdocs" becomes "von
  * Compdocs", "der Hersteller Compdocs" becomes "Compdocs", "nach Angaben der Hersteller Compdocs und Univio" becomes
@@ -37,9 +38,15 @@ import java.util.regex.Pattern;
  * second place; a sentence that does not go on with its verb right after the opener (a comma, an apposition, a second
  * speaker) is left as it is.</li>
  * </ul>
- * The names come from the sources of the run (address, rated publisher), never from a list. The text changes after
+ * A fifth rule holds in a German and in an English book ({@link #withFigureNote}): a percentage that rests on one
+ * source which is not of the first tier ({@link SourceTiers}) says whose figure it is, in a fixed bracket before the
+ * marker: "um 40 % senkte (Angabe von baumeister.de) [8]". The book of 10.12.2026 printed its only two figures of
+ * effect, 40 % from a magazine and 41 % from a post on a network, as plain facts; the rule labels such a figure, it
+ * does not verify it. {@link #figureNotes()} counts the brackets for the run's report.
+ *
+ * <p>The names come from the sources of the run (address, rated publisher), never from a list. The text changes after
  * the sentence check, so only the export applies it: the written sections and the mission report keep the sentences
- * as they were judged. A book in another language than German is left alone.
+ * as they were judged. A book in another language than German or English gets the English bracket and nothing else.
  */
 final class AttributionStyle {
 
@@ -49,14 +56,18 @@ final class AttributionStyle {
         private final String spelling;
         private final List<String> names;
         private final boolean ownInterest;
+        private final int tier;
+        private final String label;
+        private final List<String> mentions;
 
         /**
          * @param url         the address of the source; its site gives the name the writer was shown
          * @param publisher   the publisher as the source list prints it ({@link BookRunExport#publisher}), {@code ""}
          *                    when it has none or only its address
          * @param ownInterest whether the book attributes its claims (a maker, a seller, an association)
+         * @param tier        the tier of the source by its kind ({@link SourceTiers#tierOf}), 1 the first
          */
-        Source(String url, String publisher, boolean ownInterest) {
+        Source(String url, String publisher, boolean ownInterest, int tier) {
             this.name = VisibleAttribution.nameOf(url);
             String given = publisher == null ? "" : publisher.trim();
             // only a spelling, never another name: the letters must be the same
@@ -73,6 +84,26 @@ final class AttributionStyle {
             Collections.sort(sorted, (a, b) -> b.length() - a.length());
             this.names = Collections.unmodifiableList(sorted);
             this.ownInterest = ownInterest;
+            this.tier = tier;
+            // the publisher without what stands in brackets behind it ("Matt Vanture (via LinkedIn)"); a source
+            // without one is called by its host: a site's own name is often a word of the language ("Betriebsrat",
+            // "Baumeister"), and "Angabe von Baumeister" would name a person
+            int bracket = given.indexOf('(');
+            String front = (bracket > 0 ? given.substring(0, bracket) : given).trim();
+            this.label = !front.isEmpty() ? front : VisibleAttribution.hostOf(url);
+            Set<String> said = new LinkedHashSet<String>(sorted);
+            said.add(label);
+            said.remove("");
+            this.mentions = Collections.unmodifiableList(new ArrayList<String>(said));
+        }
+
+        /**
+         * The name a figure's bracket calls the source by ({@link AttributionStyle#withFigureNote}): its publisher as
+         * the source list prints it, without a bracket behind it; its host when the list shows no publisher;
+         * {@code ""} when neither is known.
+         */
+        String label() {
+            return label;
         }
 
         /** The name the book calls the source by: its site's own name, in the publisher's spelling when it has one. */
@@ -82,10 +113,10 @@ final class AttributionStyle {
     }
 
     /** The words for a source with an interest of its own, as the writer's prompt and the check use them. */
-    private static final String ROLE = "(?:Hersteller|Anbieter|Händler|Verkäufer|Verband)";
-    private static final String ROLE_GENITIVE = "(?:Herstellers|Anbieters|Händlers|Verkäufers|Verbands|Verbandes)";
+    static final String ROLE = "(?:Hersteller|Anbieter|Händler|Verkäufer|Verband)";
+    static final String ROLE_GENITIVE = "(?:Herstellers|Anbieters|Händlers|Verkäufers|Verbands|Verbandes)";
     /** What a speaker gives: "nach Angaben", "laut Darstellung". */
-    private static final String SAID = "(?:Angaben|Aussage|Aussagen|Auskunft|Darstellung|Einschätzung|Ansicht"
+    static final String SAID = "(?:Angaben|Aussage|Aussagen|Auskunft|Darstellung|Einschätzung|Ansicht"
             + "|Auffassung)";
     private static final String NO_WORD_BEFORE = "(?<![\\p{L}\\d-])";
     private static final String NO_WORD_AFTER = "(?![\\p{L}\\d]|-[\\p{L}\\d])";
@@ -130,11 +161,37 @@ final class AttributionStyle {
             "kann", "muss", "darf", "soll", "will", "mag", "wird", "wurde", "gab", "lag", "kam", "stieg", "sank",
             "fiel", "ging", "stand", "blieb", "ließ", "gilt", "gibt"));
 
-    private final Map<Integer, Source> sources;
+    /** A percentage in digits: "40 %", "41%", "99 Prozent", "5 percent", "5 per cent"; not the adjective "100%ig". */
+    private static final Pattern FIGURE = Pattern.compile("\\d\\s*(?:%(?!\\p{L})|Prozent|percent|per\\s+cent)");
+    /** A marker group of the book: the numbers of sources, and {@code ?} for a passage the section does not know. */
+    private static final Pattern GROUP = Pattern.compile("\\[((?:\\d{1,3}|\\?)(?:, (?:\\d{1,3}|\\?))*)\\]");
 
-    /** @param sources the sources of the book by the number the book cites them with */
+    private final Map<Integer, Source> sources;
+    private final boolean german;
+    private int figureNotes;
+
+    /**
+     * The style of a German book.
+     *
+     * @param sources the sources of the book by the number the book cites them with
+     */
     AttributionStyle(Map<Integer, Source> sources) {
+        this(sources, true);
+    }
+
+    /**
+     * @param sources the sources of the book by the number the book cites them with
+     * @param german  whether the book is German: then all rules hold and the figure's bracket is German; otherwise
+     *                only the figure's bracket, in English
+     */
+    AttributionStyle(Map<Integer, Source> sources, boolean german) {
         this.sources = new LinkedHashMap<Integer, Source>(sources);
+        this.german = german;
+    }
+
+    /** The brackets {@link #withFigureNote} has put into the paragraphs this style was given so far. */
+    int figureNotes() {
+        return figureNotes;
     }
 
     /** One paragraph of the book, its markers already the book's numbers; the same paragraph where no rule is sure. */
@@ -149,9 +206,14 @@ final class AttributionStyle {
         int run = 0;
         for (BookRunExport.Span span : spans) {
             out.append(paragraph, at, span.start);
-            String sentence = named(paragraph.substring(span.start, span.end), span.cited, paragraph);
+            String sentence = paragraph.substring(span.start, span.end);
+            if (german) {
+                sentence = named(sentence, span.cited, paragraph);
+            }
+            // before "Demnach" takes the place of an opener: a sentence that opens with its source names it
+            sentence = withFigureNote(sentence);
             Matcher opener = OPENER.matcher(sentence);
-            if (opener.find() && verb(opener.group(3))) {
+            if (german && opener.find() && verb(opener.group(3))) {
                 String key = letters(opener.group(2));
                 run = key.equals(speaker) ? run + 1 : 1;
                 speaker = key;
@@ -166,6 +228,86 @@ final class AttributionStyle {
             at = span.end;
         }
         return out.append(paragraph, at, paragraph.length()).toString();
+    }
+
+    /**
+     * The fifth rule on one sentence: when it holds a percentage in digits, all its markers name one and the same
+     * source, that source is not of the first tier and the sentence does not name it as its speaker (by its site, its
+     * publisher or the name the bracket would give it, {@link #namesAsSpeaker}), the bracket "(Angabe von …)", in English "(as stated by …)", is set before
+     * the first marker that follows the percentage, else before the last marker. A source of which neither publisher
+     * nor address is known is "eine einzelne Quelle", "a single source". The sentence as it is otherwise: a figure of
+     * a statute, an authority, an accident insurer or a study, a figure two sources give, a sentence with a marker of
+     * an unknown passage.
+     */
+    String withFigureNote(String sentence) {
+        Matcher figure = FIGURE.matcher(sentence);
+        if (!figure.find()) {
+            return sentence;
+        }
+        Set<Integer> cited = new LinkedHashSet<Integer>();
+        int at = -1;
+        int last = -1;
+        Matcher group = GROUP.matcher(sentence);
+        while (group.find()) {
+            for (String part : group.group(1).split(", ")) {
+                if ("?".equals(part)) {
+                    return sentence;
+                }
+                cited.add(Integer.valueOf(part));
+            }
+            if (at < 0 && group.start() >= figure.end()) {
+                at = group.start();
+            }
+            last = group.start();
+        }
+        if (cited.size() != 1) {
+            return sentence;
+        }
+        Source source = sources.get(cited.iterator().next());
+        if (source == null || source.tier <= 1) {
+            return sentence;
+        }
+        if (namesAsSpeaker(sentence, source)) {
+            return sentence;
+        }
+        int place = at >= 0 ? at : last;
+        int end = place;
+        while (end > 0 && (sentence.charAt(end - 1) == ' ' || sentence.charAt(end - 1) == '\t')) {
+            end--;
+        }
+        if (end == 0) {
+            return sentence;
+        }
+        figureNotes++;
+        return sentence.substring(0, end) + " " + figureNote(source.label, german) + " " + sentence.substring(place);
+    }
+
+    /**
+     * Whether the sentence names the source as the one who speaks: one of its names, also with a genitive ending
+     * ("des Handwerksblatts"), in a sentence that reports what somebody says ({@link VisibleAttribution#reported}:
+     * "laut …", "nach Angaben …", "… stellt fest, dass"). A name that is a word of the language and stands as that
+     * word names nobody: "wird der Betriebsrat informiert" of betriebsrat.com, "eine sichere Arbeit" of the magazine
+     * "Sichere Arbeit".
+     */
+    private static boolean namesAsSpeaker(String sentence, Source source) {
+        if (!VisibleAttribution.reported(sentence)) {
+            return false;
+        }
+        for (String name : source.mentions) {
+            if (Pattern.compile(NO_WORD_BEFORE + "(?iu:" + Pattern.quote(name) + ")(?:e?s)?" + NO_WORD_AFTER)
+                    .matcher(sentence).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The bracket that says whose figure a sentence gives; the same wording every time. */
+    static String figureNote(String label, boolean german) {
+        if (label == null || label.trim().isEmpty()) {
+            return german ? "(Angabe einer einzelnen Quelle)" : "(as stated by a single source)";
+        }
+        return (german ? "(Angabe von " : "(as stated by ") + label.trim() + ")";
     }
 
     /** The first three rules on one sentence: the role word before a name, the nameless speaker, the spelling. */

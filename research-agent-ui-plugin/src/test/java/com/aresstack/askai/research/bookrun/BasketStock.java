@@ -217,6 +217,17 @@ final class BasketStock implements BasketReader {
         json.addProperty("modellwechsel", result.getModelSwitches());
         json.addProperty("zitiertAusserhalbWeidezaun", result.getCitedOutsideFence());
         json.addProperty("doppelteSaetzeEntfernt", result.getDuplicates().size());
+        json.addProperty("passagenVeraltet", result.getStalePassages().size());
+        JsonArray stale = new JsonArray();
+        for (StalePassages.Dropped dropped : result.getStalePassages()) {
+            JsonObject s = new JsonObject();
+            s.addProperty("passage", dropped.getPassageId());
+            s.addProperty("quelle", dropped.getSourceId());
+            s.addProperty("ankuendigung", dropped.getPhrase());
+            s.addProperty("datum", dropped.getDate().toString());
+            stale.add(s);
+        }
+        json.add("veraltetePassagen", stale);
         JsonObject tiers = new JsonObject();
         tiers.addProperty("direkteBelege", result.getEvidenceTiers().total());
         for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {
@@ -235,6 +246,7 @@ final class BasketStock implements BasketReader {
             q.addProperty("abschnitt", line.getSection());
             q.addProperty("grund", line.getReason());
             q.addProperty("belegt", line.getDirect());
+            q.addProperty("belegtQuellen", line.getDirectSources());
             q.addProperty("hinweise", line.getLeads());
             q.addProperty("ohneUrteil", line.getFailed());
             questionLines.add(q);
@@ -275,6 +287,7 @@ final class BasketStock implements BasketReader {
                     .append(line.getSection().isEmpty() ? "" : " → " + line.getSection())
                     .append(line.getReason().isEmpty() ? "" : " (" + line.getReason() + ")").append('\n');
         }
+        report.append(BookRunJob.staleReport(result.getStalePassages(), basket));
         Files.write(new File(out, "bericht.txt").toPath(), report.toString().getBytes(StandardCharsets.UTF_8));
         return json;
     }

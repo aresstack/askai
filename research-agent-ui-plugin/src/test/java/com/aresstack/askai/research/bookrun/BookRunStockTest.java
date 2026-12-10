@@ -38,9 +38,12 @@ import java.time.Clock;
  * clustering and no questions from groups, so the cost follows the book's length and not the basket's size) with
  * {@code belegAufrufe} (1: the calls of the evidence check per question over the passages nearest to it),
  * {@code quellenrang} (true: in a run led by the mission the 60 nearest passages of a question are put in order by
- * the kind of their source before the evidence check reads them; false: by nearness alone) and {@code doppelte}
+ * the kind of their source before the evidence check reads them; false: by nearness alone), {@code doppelte}
  * (true: the later of two sentences that say the same from one passage is taken out of the written book; false: the
- * book stays as the writer left it).
+ * book stays as the writer left it) and {@code veraltet} (true: a passage that announces a date before the day of the
+ * run as coming is left out of the evidence check and counted in the report; false: every passage is a candidate).
+ * {@code verlangtMin} and {@code verlangtMax} (0: both are {@code zielWoerter}) give the length the mission asks for
+ * as a range; the report states it, the plan keeps {@code zielWoerter}.
  * {@code api=openai} sends the chat calls to an OpenAI-compatible API instead of Ollama ({@code apiUrl}, default
  * OpenRouter; the key from the environment variable named by {@code apiKeyEnv}, default {@code OPENROUTER};
  * {@code model} is then the API's model id and {@code numCtx} only sizes the bundles); the embeddings stay on
@@ -50,6 +53,39 @@ import java.time.Clock;
 public class BookRunStockTest {
 
     private static final String P = "askai.stock.book.";
+
+    /**
+     * The settings with the range the flags give: a bound that is not given (0) is the target of the run, as the
+     * class comment says, not the other bound.
+     */
+    static BookRun.Settings requested(BookRun.Settings settings, int min, int max) {
+        if (min <= 0 && max <= 0) {
+            return settings;
+        }
+        return settings.withRequestedWords(min > 0 ? min : settings.getTargetWords(),
+                max > 0 ? max : settings.getTargetWords());
+    }
+
+    /**
+     * Needs no model. The second book replayed with {@code zielWoerter=9000} and {@code verlangtMin=6000} alone gave
+     * the range 6,000 to 6,000: the report said "Verlangt: 6.000 Wörter" for a plan of 9,000.
+     */
+    @Test
+    public void oneBoundAloneLeavesTheOtherAtTheTarget() {
+        BookRun.Settings settings = new BookRun.Settings("de", 9000, 0, 1, null, null, null, null);
+        BookRun.Settings lower = requested(settings, 6000, 0);
+        org.junit.Assert.assertEquals(6000, lower.getRequestedMinWords());
+        org.junit.Assert.assertEquals(9000, lower.getRequestedMaxWords());
+        BookRun.Settings upper = requested(settings, 0, 12000);
+        org.junit.Assert.assertEquals(9000, upper.getRequestedMinWords());
+        org.junit.Assert.assertEquals(12000, upper.getRequestedMaxWords());
+        BookRun.Settings both = requested(settings, 6000, 9000);
+        org.junit.Assert.assertEquals(6000, both.getRequestedMinWords());
+        org.junit.Assert.assertEquals(9000, both.getRequestedMaxWords());
+        BookRun.Settings none = requested(settings, 0, 0);
+        org.junit.Assert.assertEquals(9000, none.getRequestedMinWords());
+        org.junit.Assert.assertEquals(9000, none.getRequestedMaxWords());
+    }
 
     @Test
     public void run() throws Exception {
@@ -106,7 +142,10 @@ public class BookRunStockTest {
                 .withMissionLed(Boolean.parseBoolean(System.getProperty(P + "auftrag", "false")))
                 .withEvidenceCalls(Integer.getInteger(P + "belegAufrufe", 1))
                 .withSourceTiers(Boolean.parseBoolean(System.getProperty(P + "quellenrang", "true")))
-                .withDuplicatesDropped(Boolean.parseBoolean(System.getProperty(P + "doppelte", "true")));
+                .withDuplicatesDropped(Boolean.parseBoolean(System.getProperty(P + "doppelte", "true")))
+                .withStaleDropped(Boolean.parseBoolean(System.getProperty(P + "veraltet", "true")));
+        settings = requested(settings, Integer.getInteger(P + "verlangtMin", 0),
+                Integer.getInteger(P + "verlangtMax", 0));
 
         System.out.println("[book] " + stock.title + ": " + stock.basket.getSources().size() + " sources, "
                 + stock.passageCount() + " passages, model " + model + ", embeddings " + embedModel);
@@ -121,9 +160,13 @@ public class BookRunStockTest {
         run.addProperty("einbettung", embedModel);
         run.addProperty("numCtx", numCtx);
         run.addProperty("zielWoerter", stock.targetWords);
+        run.addProperty("verlangtMinWoerter", settings.getRequestedMinWords());
+        run.addProperty("verlangtMaxWoerter", settings.getRequestedMaxWords());
         run.addProperty("auftragsgefuehrt", settings.isMissionLed());
+        run.addProperty("belegAufrufe", settings.getEvidenceCalls());
         run.addProperty("quellenrang", settings.isSourceTiers());
         run.addProperty("doppelteEntfernen", settings.isDuplicatesDropped());
+        run.addProperty("veralteteAuslassen", settings.isStaleDropped());
         // the opening is written before the writing starts: a long run that breaks later keeps its questions
         BookRun.Opening opening = bookRun.open(stock.fence, stock.basket, stock);
         stock.writeOpening(opening, out, run);

@@ -428,11 +428,14 @@ public class SectionPlannerTest {
         SectionPlan.Chapter fuss = plan.getChapters().get(1);
         assertEquals(1500, rad.getWords());
         assertEquals(1500, fuss.getWords());
-        // Helmpflicht: two texts of direct evidence and one lead hold 210 words, under the floor of 350; the card's
-        // section takes the words it gives up, as its 30 texts hold 2100.
+        // Helmpflicht: two texts of direct evidence hold 140 words, under the floor of 350; the card's section takes
+        // the words it gives up, as its 30 texts hold 2100. The lead of its other question, which has no direct
+        // evidence, is no material since 10.12.2026 (it held 70 words more until then): the writer of the plan does
+        // not get it.
         SectionPlan.Section helm = plan.section("abschnitt-t-helm");
-        assertEquals(210, helm.getWords());
-        assertEquals(1290, plan.section("abschnitt-karte-rad").getWords());
+        assertEquals(140, helm.getWords());
+        assertEquals(1, helm.getLeads().size());
+        assertEquals(1360, plan.section("abschnitt-karte-rad").getWords());
         assertEquals(1500, rad.getPlannedWords());
         assertEquals(0, rad.getShortfall());
         // Fußverkehr: three texts hold 210 of its 1500 words; the other chapter does not get them.
@@ -446,8 +449,7 @@ public class SectionPlannerTest {
         assertTrue(plan.getNotes().toString(), plan.getNotes().contains("Nach Stoff begrenzt (höchstens 70 Wörter "
                 + "je Passage mit Text): geplant sind 1710 von 3000 Wörtern, es fehlen 1290."));
         for (SectionPlan.Section section : plan.getSections()) {
-            int material = section.getEvidence().size() + section.getLeads().size();
-            assertTrue(section.getId(), section.getWords() <= SectionPlanner.WORDS_PER_PASSAGE * material);
+            assertTrue(section.getId(), section.getWords() <= SectionPlanner.WORDS_PER_PASSAGE * material(section));
         }
         assertEquals(1290, plan.toJson().get("fehlendeWoerter").getAsInt());
         assertEquals(1290, plan.toJson().getAsJsonArray("kapitel").get(1).getAsJsonObject()
@@ -890,9 +892,8 @@ public class SectionPlannerTest {
             assertEquals("one topic per section", Collections.singletonList(section.getTopicId()),
                     section.getTopicIds());
             assertEquals("both questions of the outline stay with their section", 2, section.getQuestions().size());
-            int material = section.getEvidence().size() + section.getLeads().size();
             assertTrue("bound by its material: " + section.getTitle(),
-                    section.getWords() <= SectionPlanner.WORDS_PER_PASSAGE * material);
+                    section.getWords() <= SectionPlanner.WORDS_PER_PASSAGE * material(section));
         }
         for (String id : parents.keySet()) {
             assertEquals(id, Placement.Fate.EIGENER_ABSCHNITT, placement(plan, id).getFate());
@@ -906,8 +907,10 @@ public class SectionPlannerTest {
             chapterWords.add(chapter.getWords());
         }
         assertEquals(Arrays.asList(2369, 2368, 2368, 1895), chapterWords);
-        // A thin section is short, not padded: one text of direct evidence and one lead hold 140 words.
-        assertEquals(140, plan.section("abschnitt-thema-4-1").getWords());
+        // A thin section is short, not padded: one text of direct evidence holds 70 words. The lead of its other
+        // question, which nothing answers, held 70 more until 10.12.2026; the writer does not get it.
+        assertEquals(70, plan.section("abschnitt-thema-4-1").getWords());
+        assertEquals(1, plan.section("abschnitt-thema-4-1").getLeads().size());
         assertEquals("Kosten-Nutzen-Analyse", plan.section("abschnitt-thema-4-1").getTitle());
         for (String note : plan.getNotes()) {
             assertFalse(note, note.contains("kein eigener Abschnitt") || note.contains("bildet aber nur"));
@@ -924,7 +927,8 @@ public class SectionPlannerTest {
     /**
      * The same outline with fewer words than the floor of 350 for each of its 19 sections (6,000 words are 316 per
      * section). An outline keeps every section, so the floor cannot hold; without any floor the words went by the
-     * evidence alone and "Positions- und Bewegungserfassung" got 52 words though its material holds 140.
+     * evidence alone and "Positions- und Bewegungserfassung" got 52 words though its material held 140 (70 since
+     * 10.12.2026: the lead of its question without direct evidence is no material).
      */
     @Test
     public void anOutlineWithLessThanTheFloorPerSectionStillGivesEverySectionHalfTheAverage() throws IOException {
@@ -940,24 +944,28 @@ public class SectionPlannerTest {
                 int average = chapter.getWords() / chapter.getSections().size();
                 assertTrue("the case of this test: " + average, average < SectionPlanner.SECTION_FLOOR);
                 for (SectionPlan.Section section : chapter.getSections()) {
-                    int material = SectionPlanner.WORDS_PER_PASSAGE * (section.getEvidence().size()
-                            + section.getLeads().size());
+                    int material = SectionPlanner.WORDS_PER_PASSAGE * material(section);
                     assertTrue(total + " words, " + section.getTitle() + ": " + section.getWords(),
                             section.getWords() >= Math.min(material, average / 2));
                     assertTrue(section.getTitle(), section.getWords() <= material);
                 }
             }
             if (total == 6000) {
-                assertEquals("its one text of direct evidence and its one lead hold 140 words", 140,
+                assertEquals("its one text of direct evidence holds 70 words", 70,
                         plan.section("abschnitt-thema-1-3").getWords());
                 assertEquals("Positions- und Bewegungserfassung", plan.section("abschnitt-thema-1-3").getTitle());
-                assertEquals(140, plan.section("abschnitt-thema-4-1").getWords());
+                assertEquals(70, plan.section("abschnitt-thema-4-1").getWords());
             }
         }
     }
 
+    /**
+     * Leads are no content (the review of the second real book, 10.12.2026): a section of the outline whose
+     * questions only have leads is not planned, as any topic without direct evidence. Before, it kept its place and
+     * was written from the leads.
+     */
     @Test
-    public void anOutlineSectionWithLeadsAloneKeepsItsPlaceAndOneWithoutAnyEvidenceStaysOut() throws IOException {
+    public void anOutlineSectionWithLeadsAloneIsNotPlannedAndNeitherIsOneWithoutAnyEvidence() throws IOException {
         found("teil-1", "Implementierung und Praxis", ResearchTopic.Fence.INNEN);
         found("thema-1", "Technische Integration", ResearchTopic.Fence.INNEN);
         found("thema-2", "Kosten-Nutzen-Analyse", ResearchTopic.Fence.INNEN);
@@ -976,26 +984,86 @@ public class SectionPlannerTest {
         SectionPlan plan = bounded(2000).parents(id -> parents.getOrDefault(id, ""))
                 .outlineChapters(Collections.singletonList("teil-1")).givenOrder(true).plan(TIME);
 
-        assertEquals(Arrays.asList("Technische Integration", "Kosten-Nutzen-Analyse"), titles(plan.getSections()));
-        SectionPlan.Section leads = plan.section("abschnitt-thema-2");
-        assertTrue("no direct evidence", leads.getEvidence().isEmpty());
-        assertEquals("the leads are its material", 2, leads.getLeads().size());
-        assertEquals("two leads hold 140 words: short, not padded", 140, leads.getWords());
-        assertEquals(QuestionEvidence.LABEL_LEAD, leads.getQuestions().get(0).getStanding());
-        assertEquals(Placement.Fate.EIGENER_ABSCHNITT, placement(plan, "thema-2").getFate());
+        assertEquals(Collections.singletonList("Technische Integration"), titles(plan.getSections()));
+        Placement leads = placement(plan, "thema-2");
+        assertEquals("leads alone are nothing to write a section from", Placement.Fate.NICHT_AUFGENOMMEN,
+                leads.getFate());
+        assertEquals("keine direkten Belege, nur weiterführende Hinweise", leads.getReason());
         Placement none = placement(plan, "thema-3");
         assertEquals("nothing to write from", Placement.Fate.NICHT_AUFGENOMMEN, none.getFate());
         assertEquals(QuestionEvidence.LABEL_NONE, none.getReason());
+        for (SectionPlan.Section section : plan.getSections()) {
+            for (SectionPlan.Question listed : section.getQuestions()) {
+                assertFalse("no section takes the question that only has leads", listed.getId().equals(roi));
+            }
+        }
 
-        // The same memory without a given outline: a topic with leads alone is left out, as it always was.
+        // The same memory without a given outline: the same fate, as it always was.
         SectionPlan free = bounded(2000).parents(id -> parents.getOrDefault(id, "")).plan(TIME);
         assertEquals(Collections.singletonList("Technische Integration"), titles(free.getSections()));
         assertEquals("keine direkten Belege, nur weiterführende Hinweise", placement(free, "thema-2").getReason());
         assertEquals("noch keine Frage zu diesem Thema gestellt", placement(free, "teil-1").getReason());
     }
 
+    /**
+     * Chapters 3 and 4 of the second real book (10.12.2026) with what its run found, in the form of
+     * {@link #WEARABLES}. "Dokumentationspflichten" had no direct evidence, ten leads, and was written from them: six
+     * sentences, none on its subject.
+     */
+    static final String[][] SECOND_BOOK = {
+            {"Recht, Datenschutz und Betriebsrat in Deutschland",
+                    "Datenschutzrechtliche Grundlagen", "2/2", "4/1",
+                    "Mitbestimmung des Betriebsrats", "2/2", "8/4",
+                    "Arbeitsrechtliche Grenzen", "6/2", "1/1",
+                    "Dokumentationspflichten", "0/0", "0/0",
+                    "Transparenz und Information", "3/3", "2/1"},
+            {"Implementierung, Kosten und Praxis",
+                    "Kosten-Nutzen-Analyse", "1/1", "1/1",
+                    "Implementierungsstrategien", "1/1", "1/1",
+                    "Praxisbeispiele und Fallstudien", "3/3", "2/1",
+                    "Grenzen der Technologie", "1/1", "1/1",
+                    "Zukunftsausblick", "4/2", "1/1"}};
+
     @Test
-    public void anOutlineWhoseStockOnlyHoldsLeadsIsStillABookOfShortSections() throws IOException {
+    public void theWordsOfAnOutlineSectionWithLeadsAloneGoToTheOtherSectionsOfItsChapter() throws IOException {
+        final Map<String, String> parents = outline(SECOND_BOOK);
+        List<String> chapters = Arrays.asList("teil-1", "teil-2");
+
+        SectionPlan plan = bounded(3000).parents(id -> parents.getOrDefault(id, "")).outlineChapters(chapters)
+                .givenOrder(true).plan(TIME);
+
+        assertEquals("the outline without the section that only has leads", Arrays.asList(
+                "Datenschutzrechtliche Grundlagen", "Mitbestimmung des Betriebsrats", "Arbeitsrechtliche Grenzen",
+                "Transparenz und Information", "Kosten-Nutzen-Analyse", "Implementierungsstrategien",
+                "Praxisbeispiele und Fallstudien", "Grenzen der Technologie", "Zukunftsausblick"),
+                titles(plan.getSections()));
+        Placement out = placement(plan, "thema-1-4");
+        assertEquals(Placement.Fate.NICHT_AUFGENOMMEN, out.getFate());
+        assertEquals("keine direkten Belege, nur weiterführende Hinweise", out.getReason());
+        for (SectionPlan.Section section : plan.getSections()) {
+            for (SectionPlan.Question listed : section.getQuestions()) {
+                assertFalse("its questions stand in no section: " + listed.getId(),
+                        "thema-1-4".equals(listed.getTopicId()));
+            }
+        }
+        // Both chapters have five sections in the outline, so each keeps half the book: the chapter with four
+        // planned sections is not cut to four ninths, and its four sections share what the fifth would have had.
+        SectionPlan.Chapter law = plan.getChapters().get(0);
+        SectionPlan.Chapter practice = plan.getChapters().get(1);
+        assertEquals(1500, law.getWords());
+        assertEquals(1500, practice.getWords());
+        assertEquals(4, law.getSections().size());
+        int planned = 0;
+        for (SectionPlan.Section section : law.getSections()) {
+            planned += section.getWords();
+            assertTrue(section.getTitle() + ": " + section.getWords(), section.getWords() > 1500 / 5);
+        }
+        assertEquals("the material of the four sections holds the chapter's words", 1500, planned);
+        assertEquals(0, law.getShortfall());
+    }
+
+    @Test
+    public void anOutlineWhoseStockOnlyHoldsLeadsGivesNoSectionAndThePlanSaysSo() throws IOException {
         found("teil-1", "Implementierung und Praxis", ResearchTopic.Fence.INNEN);
         found("teil-2", "Kosten", ResearchTopic.Fence.INNEN);
         found("thema-1", "Schulung und Akzeptanz", ResearchTopic.Fence.INNEN);
@@ -1010,11 +1078,132 @@ public class SectionPlannerTest {
         SectionPlan plan = bounded(3000).parents(id -> parents.getOrDefault(id, ""))
                 .outlineChapters(Arrays.asList("teil-1", "teil-2")).givenOrder(true).plan(TIME);
 
-        assertEquals(Arrays.asList("Schulung und Akzeptanz", "Kosten-Nutzen-Analyse"), titles(plan.getSections()));
-        assertEquals("one lead holds 70 words", 70, plan.getSections().get(0).getWords());
-        assertEquals(140, plan.getSections().get(1).getWords());
-        assertEquals("the chapters share the book by their sections", plan.getChapters().get(0).getWords(),
-                plan.getChapters().get(1).getWords());
+        assertTrue("leads are no content: no section", plan.getSections().isEmpty());
+        assertTrue(plan.getChapters().isEmpty());
+        assertEquals(Collections.singletonList("Kein Thema hat direkte Belege; die Gliederung ist leer."),
+                plan.getNotes());
+        for (String id : parents.keySet()) {
+            assertEquals("keine direkten Belege, nur weiterführende Hinweise", placement(plan, id).getReason());
+        }
+    }
+
+    /**
+     * The second real book told one passage on geofencing in three sections: it was direct evidence of one question
+     * and only a lead of two others, and the sections with the lead come first in the book. A text that answers a
+     * question in one planned section is no lead of another.
+     */
+    @Test
+    public void aTextThatIsDirectEvidenceOfOneSectionIsNoLeadOfAnother() throws IOException {
+        String geofencing = "Mittels GPS-Tracking und Geofencing kann sichergestellt werden, dass Beschäftigte in "
+                + "festgelegten Sicherheitszonen verbleiben.";
+        found("teil-1", "Technologien und Sensortypen", ResearchTopic.Fence.INNEN);
+        found("teil-2", "Arbeitsschutz-Gefährdungen und praktische Wirksamkeit", ResearchTopic.Fence.INNEN);
+        found("thema-1-1", "Sensorische Grundlagen", ResearchTopic.Fence.INNEN);
+        found("thema-2-1", "Physische Gefährdungen", ResearchTopic.Fence.INNEN);
+        found("thema-2-3", "Umgebungsmonitoring", ResearchTopic.Fence.INNEN);
+        final Map<String, String> parents = new HashMap<String, String>();
+        parents.put("thema-1-1", "teil-1");
+        parents.put("thema-2-1", "teil-2");
+        parents.put("thema-2-3", "teil-2");
+        String sensors = question("thema-1-1");
+        verdict(sensors, "p-sensor", "quelle-1", text(1), EvidenceVerdict.Kind.BELEGT);
+        verdict(sensors, "p-geo", "quelle-2", geofencing, EvidenceVerdict.Kind.HINWEIS);
+        verdict(sensors, "p-eigen", "quelle-4", text(2), EvidenceVerdict.Kind.HINWEIS);
+        verdict(sensors, "p-beide", "quelle-5", text(3), EvidenceVerdict.Kind.HINWEIS);
+        String hazards = question("thema-2-1");
+        verdict(hazards, "p-gefahr", "quelle-3", text(4), EvidenceVerdict.Kind.BELEGT);
+        verdict(hazards, "p-geo", "quelle-2", geofencing, EvidenceVerdict.Kind.HINWEIS);
+        verdict(hazards, "p-beide", "quelle-5", text(3), EvidenceVerdict.Kind.HINWEIS);
+        String zones = question("thema-2-3");
+        verdict(zones, "p-geo", "quelle-2", geofencing, EvidenceVerdict.Kind.BELEGT);
+
+        SectionPlan plan = bounded(3000).parents(id -> parents.getOrDefault(id, ""))
+                .outlineChapters(Arrays.asList("teil-1", "teil-2")).givenOrder(true).plan(TIME);
+
+        assertEquals(Arrays.asList("Sensorische Grundlagen", "Physische Gefährdungen", "Umgebungsmonitoring"),
+                titles(plan.getSections()));
+        SectionPlan.Section first = plan.section("abschnitt-thema-1-1");
+        SectionPlan.Section second = plan.section("abschnitt-thema-2-1");
+        SectionPlan.Section third = plan.section("abschnitt-thema-2-3");
+        assertEquals("the section it answers a question in keeps it", Collections.singletonList("p-geo"),
+                passageIds(third.getEvidence()));
+        assertTrue(third.getLeads().isEmpty());
+        assertEquals("its own lead and the one it shares with another section, not the text told elsewhere",
+                Arrays.asList("p-eigen", "p-beide"), passageIds(first.getLeads()));
+        assertEquals("a lead that is direct evidence nowhere stays a lead of every section that has it",
+                Collections.singletonList("p-beide"), passageIds(second.getLeads()));
+        assertEquals(Collections.singletonList("p-sensor"), passageIds(first.getEvidence()));
+        // the text left out is no material of the section: three and two texts, not four and three
+        assertEquals(3 * SectionPlanner.WORDS_PER_PASSAGE, first.getWords());
+        assertEquals(2 * SectionPlanner.WORDS_PER_PASSAGE, second.getWords());
+        assertEquals(SectionPlanner.WORDS_PER_PASSAGE, third.getWords());
+    }
+
+    /**
+     * The writer of the plan leaves out the leads of a question without direct evidence wherever the section has an
+     * answered question. The plan counted them as material all the same: a section with two direct passages and ten
+     * such leads was planned with 840 words, of which the writer got two passages, and the report then read "Ziel
+     * 840" against some 150 written. The section's words follow what is handed over; a lead of the answered question
+     * still counts.
+     */
+    @Test
+    public void theLeadsOfAQuestionWithoutDirectEvidenceAreNoMaterialOfItsSection() throws IOException {
+        found("teil-1", "Technologien und Sensortypen", ResearchTopic.Fence.INNEN);
+        found("thema-1-1", "Sensorische Grundlagen", ResearchTopic.Fence.INNEN);
+        found("thema-1-2", "Datenübertragung", ResearchTopic.Fence.INNEN);
+        final Map<String, String> parents = new HashMap<String, String>();
+        parents.put("thema-1-1", "teil-1");
+        parents.put("thema-1-2", "teil-1");
+        String answered = question("thema-1-1");
+        verdict(answered, "p-d1", "quelle-1", text(1), EvidenceVerdict.Kind.BELEGT);
+        verdict(answered, "p-d2", "quelle-2", text(2), EvidenceVerdict.Kind.BELEGT);
+        verdict(answered, "p-own-lead", "quelle-3", text(3), EvidenceVerdict.Kind.HINWEIS);
+        String open = question("thema-1-1");
+        for (int i = 0; i < 10; i++) {
+            verdict(open, "p-l" + i, "quelle-" + (10 + i), text(10 + i), EvidenceVerdict.Kind.HINWEIS);
+        }
+        // a lead both questions share counts once, through the answered one
+        verdict(answered, "p-shared", "quelle-4", text(30), EvidenceVerdict.Kind.HINWEIS);
+        verdict(open, "p-shared", "quelle-4", text(30), EvidenceVerdict.Kind.HINWEIS);
+        String radio = question("thema-1-2");
+        for (int i = 0; i < 8; i++) {
+            verdict(radio, "p-r" + i, "quelle-" + (40 + i), text(40 + i), EvidenceVerdict.Kind.BELEGT);
+        }
+
+        SectionPlan plan = bounded(3000).parents(id -> parents.getOrDefault(id, ""))
+                .outlineChapters(Collections.singletonList("teil-1")).givenOrder(true).plan(TIME);
+
+        SectionPlan.Section first = plan.section("abschnitt-thema-1-1");
+        SectionPlan.Section second = plan.section("abschnitt-thema-1-2");
+        assertEquals("two direct passages, the answered question's own lead and the shared one: not 14 texts",
+                4 * SectionPlanner.WORDS_PER_PASSAGE, first.getWords());
+        assertEquals(8 * SectionPlanner.WORDS_PER_PASSAGE, second.getWords());
+        assertEquals("the plan still lists the leads; the writer decides what it hands over", 12,
+                first.getLeads().size());
+    }
+
+    /**
+     * The passages of a section the writer of the plan is handed: its direct evidence and the leads that serve a
+     * question with direct evidence. The leads of a question nothing answers stay in the plan and are left out there.
+     */
+    static int material(SectionPlan.Section section) {
+        java.util.Set<String> answered = new java.util.HashSet<String>();
+        for (SectionPlan.Evidence direct : section.getEvidence()) {
+            answered.addAll(direct.getQuestionIds());
+        }
+        int passages = section.getEvidence().size();
+        for (SectionPlan.Evidence lead : section.getLeads()) {
+            passages += Collections.disjoint(lead.getQuestionIds(), answered) ? 0 : 1;
+        }
+        return passages;
+    }
+
+    static List<String> passageIds(List<SectionPlan.Evidence> entries) {
+        List<String> ids = new ArrayList<String>();
+        for (SectionPlan.Evidence entry : entries) {
+            ids.add(entry.getPassageId());
+        }
+        return ids;
     }
 
     /** A card beside the chapters of an outline keeps the words its weight earns; only the outline shares anew. */

@@ -1,7 +1,6 @@
 package com.aresstack.askai.research.bookrun;
 
 import com.aresstack.askai.research.domain.basket.SourceBasket;
-import com.aresstack.askai.research.domain.scope.ResearchFence;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.planwriter.VisibleAttribution;
 import com.aresstack.askai.research.planwriter.WrittenSection;
@@ -12,6 +11,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -41,14 +41,18 @@ import java.util.regex.Pattern;
  * one sentence a group that the next group repeats is left out.</li>
  * <li>A sentence the sentence check left marked as not covered by any passage it cites is not printed.</li>
  * <li>"§ 35 DSGVO" is written "Art. 35 DSGVO": the regulation has articles only.</li>
- * <li>Who speaks is named as a reader expects ({@link AttributionStyle}).</li>
+ * <li>Who speaks is named as a reader expects, and a percentage that rests on one source below the first tier says
+ * whose figure it is ({@link AttributionStyle}).</li>
  * <li>The list of sources: titles without the tail a search hit carries, publishers without the rater's remarks,
  * dates in one form and "o. J." where a source shows none, the legal space where it is not the book's, and the day
  * the sources were evaluated.</li>
- * <li>The open questions stand in a reader's words, by chapter; why the run left each open is in its report.</li>
+ * <li>The open questions stand in a reader's words, by chapter; why the run left each open is in its report. After
+ * them stand the questions the book answers from one independent source only, each with its section.</li>
  * </ul>
- * The frame is built from the run's own figures and titles (mission, sources evaluated and cited, the sections of a
- * chapter); it states nothing the run cannot back.
+ * The frame is built from the run's own figures (sources evaluated and cited, the day, the cited sources of another
+ * legal space than the book's); it states nothing the run cannot back. The book of 10.12.2026 opened with the mission
+ * as it was typed, an instruction to a program in nested quotation marks, and every chapter with a line that said the
+ * contents list again: neither is printed any more.
  */
 public final class BookRunExport {
 
@@ -80,8 +84,39 @@ public final class BookRunExport {
     private static final Pattern ISO_DATE = Pattern.compile("(\\d{4})(?:-(\\d{2})(?:-(\\d{2}))?)?");
     private static final DateTimeFormatter DAY_DE = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.ROOT);
     private static final DateTimeFormatter DAY_EN = DateTimeFormatter.ISO_LOCAL_DATE;
-    /** The mission is shown as given, up to this length. */
-    static final int MISSION_CHARS = 600;
+    /** The legal spaces a source can come from that are not the book's; the EU's law holds in each of them. */
+    private static final List<String> COUNTRIES = Arrays.asList("DE", "AT", "CH", "ANDERE");
+
+    /** The book and what the export counted while it made it. */
+    public static final class Book {
+        private final String markdown;
+        private final int figureNotes;
+        private final int singleSourceQuestions;
+
+        Book(String markdown, int figureNotes, int singleSourceQuestions) {
+            this.markdown = markdown;
+            this.figureNotes = figureNotes;
+            this.singleSourceQuestions = singleSourceQuestions;
+        }
+
+        /** The book as one Markdown document. */
+        public String getMarkdown() {
+            return markdown;
+        }
+
+        /**
+         * The sentences with a percentage that got a bracket naming their one source, which is not of the first tier
+         * ("(Angabe von …)", {@link AttributionStyle#withFigureNote}).
+         */
+        public int getFigureNotes() {
+            return figureNotes;
+        }
+
+        /** The answered questions the book lists as answered from one independent source only. */
+        public int getSingleSourceQuestions() {
+            return singleSourceQuestions;
+        }
+    }
 
     private BookRunExport() {
     }
@@ -105,14 +140,35 @@ public final class BookRunExport {
      */
     public static String markdown(String title, BookRun.Result result, SourceBasket basket, String language,
                                   ZoneId zone, String legalSpace) {
-        return markdown(title, result.getOpening(), result.getSections(), result.getQuestionLines(), basket,
-                language, zone, legalSpace);
+        return book(title, result, basket, language, zone, legalSpace).getMarkdown();
+    }
+
+    /** The book as {@link #markdown(String, BookRun.Result, SourceBasket, String)}, with what the export counted. */
+    public static Book book(String title, BookRun.Result result, SourceBasket basket, String language) {
+        return book(title, result, basket, language, ZoneId.systemDefault(),
+                PlanSectionWriter.Options.defaults().getLegalSpace());
+    }
+
+    /**
+     * The book as {@link #markdown(String, BookRun.Result, SourceBasket, String, ZoneId, String)}, with what the
+     * export counted.
+     */
+    public static Book book(String title, BookRun.Result result, SourceBasket basket, String language, ZoneId zone,
+                            String legalSpace) {
+        return book(title, result.getOpening(), result.getSections(), result.getQuestionLines(), basket, language,
+                zone, legalSpace);
     }
 
     /** The book from the parts of a run's result it is made of: the opening, the sections, the question lines. */
     static String markdown(String title, BookRun.Opening opening, List<WrittenSection> written,
                            List<BookRun.QuestionLine> lines, SourceBasket basket, String language, ZoneId zone,
                            String legalSpace) {
+        return book(title, opening, written, lines, basket, language, zone, legalSpace).getMarkdown();
+    }
+
+    static Book book(String title, BookRun.Opening opening, List<WrittenSection> written,
+                     List<BookRun.QuestionLine> lines, SourceBasket basket, String language, ZoneId zone,
+                     String legalSpace) {
         boolean german = !"en".equalsIgnoreCase(language == null ? "" : language.trim());
         String bookTitle = title == null || title.trim().isEmpty() ? opening.getTitle() : title.trim();
         if (bookTitle.isEmpty()) {
@@ -153,6 +209,11 @@ public final class BookRunExport {
 
         Map<String, Integer> numbers = new LinkedHashMap<String, Integer>();
         Map<Integer, AttributionStyle.Source> speakers = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        // the number the book prints each section with, by the section's id and in the order of the book; by its
+        // title only for a question line that knows no id (of two sections with one title, the first)
+        Map<String, String> labelsById = new LinkedHashMap<String, String>();
+        Map<String, String> labelsByTitle = new LinkedHashMap<String, String>();
+        int figureNotes = 0;
         StringBuilder contents = new StringBuilder();
         StringBuilder body = new StringBuilder();
         for (int c = 0; c < chapterTitles.size(); c++) {
@@ -160,46 +221,54 @@ public final class BookRunExport {
             contents.append("- ").append(c + 1).append(' ').append(chapter).append('\n');
             body.append("## ").append(c + 1).append(' ').append(chapter).append("\n\n");
             List<WrittenSection> sections = byChapter.get(chapter);
-            body.append(chapterLine(sections, german)).append("\n\n");
             for (int i = 0; i < sections.size(); i++) {
                 WrittenSection section = sections.get(i);
                 String label = (c + 1) + "." + (i + 1);
+                labelsById.put(section.getSectionId(), label);
+                if (!labelsByTitle.containsKey(section.getTitle())) {
+                    labelsByTitle.put(section.getTitle(), label);
+                }
                 contents.append("  - ").append(label).append(' ').append(section.getTitle()).append('\n');
                 body.append("### ").append(label).append(' ').append(section.getTitle()).append("\n\n");
                 String text = articles(renumber(texts.get(section.getSectionId()), section.getCitations(), numbers));
-                if (german) {
-                    for (Map.Entry<String, Integer> entry : numbers.entrySet()) {
-                        if (!speakers.containsKey(entry.getValue())) {
-                            speakers.put(entry.getValue(), speaker(refs.get(entry.getKey()),
-                                    profiles.get(entry.getKey())));
-                        }
+                for (Map.Entry<String, Integer> entry : numbers.entrySet()) {
+                    if (!speakers.containsKey(entry.getValue())) {
+                        speakers.put(entry.getValue(), speaker(refs.get(entry.getKey()),
+                                profiles.get(entry.getKey())));
                     }
-                    AttributionStyle style = new AttributionStyle(speakers);
-                    StringBuilder styled = new StringBuilder();
-                    for (String paragraph : PARAGRAPHS.split(text)) {
-                        styled.append(styled.length() == 0 ? "" : "\n\n").append(style.paragraph(paragraph));
-                    }
-                    text = styled.toString();
                 }
-                body.append(text).append("\n\n");
+                // the rules of style of a German book; in any language, whose figure a percentage of one source is
+                AttributionStyle style = new AttributionStyle(speakers, german);
+                StringBuilder styled = new StringBuilder();
+                for (String paragraph : PARAGRAPHS.split(text)) {
+                    styled.append(styled.length() == 0 ? "" : "\n\n").append(style.paragraph(paragraph));
+                }
+                figureNotes += style.figureNotes();
+                body.append(styled).append("\n\n");
             }
         }
 
         List<BookRun.QuestionLine> open = new ArrayList<BookRun.QuestionLine>();
+        List<BookRun.QuestionLine> single = new ArrayList<BookRun.QuestionLine>();
         for (BookRun.QuestionLine line : lines) {
             if (line.getState() != BookRun.QuestionLine.State.BEANTWORTET
                     && line.getState() != BookRun.QuestionLine.State.AUSSERHALB) {
                 open.add(line);
+            } else if (line.getState() == BookRun.QuestionLine.State.BEANTWORTET && line.getDirectSources() == 1) {
+                // 0 is "not known": only a question known to rest on one source is listed
+                single.add(line);
             }
         }
-        boolean appendix = !open.isEmpty() || !notWritten.isEmpty();
+        boolean unanswered = !open.isEmpty() || !notWritten.isEmpty();
+        boolean appendix = unanswered || !single.isEmpty();
 
         StringBuilder out = new StringBuilder();
         out.append("# ").append(bookTitle).append("\n\n");
         if (chapterTitles.isEmpty()) {
             out.append(german ? "Kein Abschnitt wurde geschrieben.\n\n" : "No section was written.\n\n");
         } else {
-            out.append(frame(opening, basket, numbers.size(), day, appendix, german)).append("\n\n");
+            out.append(frame(opening, basket, numbers.size(), day, elsewhere(numbers, profiles, legalSpace, german),
+                    unanswered, !single.isEmpty(), german)).append("\n\n");
             out.append(german ? "## Inhalt\n\n" : "## Contents\n\n").append(contents).append('\n').append(body);
         }
 
@@ -217,28 +286,32 @@ public final class BookRunExport {
         if (appendix) {
             out.append(german ? "## Offene Fragen\n\n" : "## Open questions\n\n");
             out.append(openQuestions(open, opening.getGroups(), chapterTitles, german));
+            out.append(singleSource(single, labelsById, labelsByTitle, german));
             out.append(missing(notWritten, german));
         }
-        return out.toString();
+        return new Book(out.toString(), figureNotes, single.size());
     }
 
     // ------------------------------------------------------------------------------------------------ the frame
 
     /**
-     * What the book is, in one paragraph under its title: the mission as given, how many sources the run evaluated
-     * and how many the book cites, the day of the evaluation, what the numbers in brackets are and where the open
-     * questions stand. Every figure is the run's own; a part the run has no figure for is left out.
+     * What the book is, in one paragraph under its title: how many sources the run evaluated and how many the book
+     * cites, the day of the evaluation, which cited sources speak for another legal space, what the numbers in
+     * brackets are and where the open questions stand. Every figure is the run's own; a part the run has no figure
+     * for is left out. The mission is not printed: it is an instruction to the program, not a sentence for a reader.
+     *
+     * @param elsewhere  the sentence on the cited sources of another legal space ({@link #elsewhere}), {@code ""}
+     *                   when the book cites none
+     * @param unanswered whether the appendix lists questions the book does not answer or sections it lacks
+     * @param single     whether the appendix lists questions the book answers from one source only
      */
-    static String frame(BookRun.Opening opening, SourceBasket basket, int cited, String day, boolean appendix,
-                        boolean german) {
+    static String frame(BookRun.Opening opening, SourceBasket basket, int cited, String day, String elsewhere,
+                        boolean unanswered, boolean single, boolean german) {
         Set<String> read = new LinkedHashSet<String>();
         for (BookRun.BasketPassage passage : opening.getPassages()) {
             read.add(passage.getSourceId());
         }
         int evaluated = !read.isEmpty() ? read.size() : basket == null ? 0 : basket.getSources().size();
-        ResearchFence fence = opening.getFence();
-        String mission = fence == null || fence.getMission() == null ? ""
-                : ResearchFence.cut(fence.getMission().replaceAll("\\s+", " ").trim(), MISSION_CHARS);
         StringBuilder text = new StringBuilder();
         if (evaluated >= cited && cited > 0) {
             text.append(german ? "Dieses Buch ist aus " + evaluated + (evaluated == 1 ? " ausgewerteten Quelle"
@@ -253,37 +326,108 @@ public final class BookRunExport {
             text.append(text.length() == 0 ? "" : " ").append(german ? "Stand der Auswertung: " + day + "."
                     : "The sources were evaluated on " + day + ".");
         }
-        if (!mission.isEmpty()) {
-            boolean closed = mission.matches("(?s).*[.!?…]$");
-            text.append(text.length() == 0 ? "" : " ").append(german ? "Der Auftrag lautete: „" + mission + "“"
-                    : "The mission was: \"" + mission + "\"").append(closed ? "" : ".");
-        }
         if (cited > 0) {
             text.append(text.length() == 0 ? "" : " ").append(german ? "Die Ziffern in eckigen Klammern nennen die "
                     + "Quelle einer Aussage; das Verzeichnis steht unter „Quellen“."
                     : "The numbers in square brackets name the source of a statement; the list stands under "
                     + "\"Sources\".");
         }
-        if (appendix) {
-            text.append(text.length() == 0 ? "" : " ").append(german ? "Was das Buch nicht beantwortet, steht am Ende "
-                    + "unter „Offene Fragen“." : "What the book does not answer stands at the end under \"Open "
-                    + "questions\".");
+        if (elsewhere != null && !elsewhere.isEmpty()) {
+            text.append(text.length() == 0 ? "" : " ").append(elsewhere);
+        }
+        if (unanswered || single) {
+            String what = german
+                    ? (unanswered && single ? "Was das Buch nicht oder aus nur einer Quelle beantwortet, steht"
+                    : unanswered ? "Was das Buch nicht beantwortet, steht"
+                    : "Welche Fragen das Buch aus nur einer Quelle beantwortet, steht")
+                    + " am Ende unter „Offene Fragen“."
+                    : (unanswered && single ? "What the book does not answer, or answers from one source only, stands"
+                    : unanswered ? "What the book does not answer stands"
+                    : "Which questions the book answers from one source only stands")
+                    + " at the end under \"Open questions\".";
+            text.append(text.length() == 0 ? "" : " ").append(what);
         }
         return text.toString();
     }
 
-    /** What a chapter covers, in one line under its heading: the titles of its sections in their order. */
-    static String chapterLine(List<WrittenSection> sections, boolean german) {
-        List<String> titles = new ArrayList<String>();
-        for (WrittenSection section : sections) {
-            titles.add(section.getTitle());
+    /**
+     * One sentence on the cited sources that speak for another legal space than the book's, by the numbers the book
+     * cites them with: "Die Quelle [2] bezieht sich auf Österreich; was sie zu Pflichten und Grenzwerten sagt, gilt
+     * dort." It says what the source profile knows: whose law and authorities the source speaks for, not where it
+     * was published (a page at a German address that explains Austrian law is rated AT).
+     * The writer does not say so in the text (its note would put "in Österreich" into every sentence of such a
+     * source, technical facts included), and the list of sources says it only at the end. A source counts when its
+     * profile names a country that is not the book's ({@link #COUNTRIES}); the EU's law holds in the book's country
+     * too, and a source without a legal space or without a profile says nothing on it. {@code ""} when the book cites
+     * no such source.
+     *
+     * @param numbers  the cited sources with the numbers of the book, in the order of their numbers
+     * @param profiles the source profiles of the run by source id
+     */
+    static String elsewhere(Map<String, Integer> numbers, Map<String, SourceRating> profiles, String legalSpace,
+                            boolean german) {
+        String own = legalSpace == null ? "" : legalSpace.trim().toUpperCase(Locale.ROOT);
+        Map<String, List<Integer>> bySpace = new LinkedHashMap<String, List<Integer>>();
+        for (String space : COUNTRIES) {
+            bySpace.put(space, new ArrayList<Integer>());
         }
-        String list = String.join("; ", titles);
-        String head = titles.size() == 1 ? (german ? "Dieses Kapitel behandelt in einem Abschnitt: "
-                : "This chapter covers in one section: ")
-                : (german ? "Dieses Kapitel behandelt in " + titles.size() + " Abschnitten: "
-                : "This chapter covers in " + titles.size() + " sections: ");
-        return head + list + (list.matches("(?s).*[.!?…]$") ? "" : ".");
+        int count = 0;
+        for (Map.Entry<String, Integer> entry : numbers.entrySet()) {
+            SourceRating profile = profiles == null ? null : profiles.get(entry.getKey());
+            String space = profile == null || !profile.isOk() || profile.getJurisdiction() == null ? ""
+                    : profile.getJurisdiction().name();
+            if (bySpace.containsKey(space) && !space.equals(own)) {
+                bySpace.get(space).add(entry.getValue());
+                count++;
+            }
+        }
+        if (count == 0) {
+            return "";
+        }
+        List<String> parts = new ArrayList<String>();
+        for (Map.Entry<String, List<Integer>> space : bySpace.entrySet()) {
+            List<Integer> its = space.getValue();
+            if (its.isEmpty()) {
+                continue;
+            }
+            Collections.sort(its);
+            boolean one = its.size() == 1;
+            boolean first = parts.isEmpty();
+            parts.add(german ? (first ? "Die " : "die ") + (one ? "Quelle " : "Quellen ") + listed(its, " und ")
+                    + (one ? " bezieht sich " : " beziehen sich ") + origin(space.getKey(), true)
+                    : (first ? (one ? "Source " : "Sources ") : (one ? "source " : "sources ")) + listed(its, " and ")
+                    + (one ? " relates " : " relate ") + origin(space.getKey(), false));
+        }
+        boolean several = parts.size() > 1;
+        return String.join(", ", parts) + (german
+                ? "; was " + (count == 1 ? "sie zu Pflichten und Grenzwerten sagt" : "sie zu Pflichten und "
+                + "Grenzwerten sagen") + ", gilt " + (several ? "jeweils dort." : "dort.")
+                : "; what " + (count == 1 ? "it says" : "they say") + " on duties and limit values holds there"
+                + (several ? " in each case." : "."));
+    }
+
+    /** The numbers as markers in a row: "[2]", "[2] und [7]", "[2], [7] und [9]". */
+    private static String listed(List<Integer> numbers, String and) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < numbers.size(); i++) {
+            out.append(i == 0 ? "" : i == numbers.size() - 1 ? and : ", ").append('[').append(numbers.get(i))
+                    .append(']');
+        }
+        return out.toString();
+    }
+
+    /** The legal space a source speaks for, as the frame says it: "auf Österreich", "to Austria". */
+    private static String origin(String space, boolean german) {
+        switch (space) {
+            case "DE":
+                return german ? "auf Deutschland" : "to Germany";
+            case "AT":
+                return german ? "auf Österreich" : "to Austria";
+            case "CH":
+                return german ? "auf die Schweiz" : "to Switzerland";
+            default:
+                return german ? "auf einen anderen Rechtsraum" : "to another legal space";
+        }
     }
 
     // ----------------------------------------------------------------------------------------------- the text
@@ -486,12 +630,15 @@ public final class BookRunExport {
 
     // ------------------------------------------------------------------------------------------- the sources
 
-    /** What {@link AttributionStyle} knows of a source: its address, its publisher as the list prints it, its kind. */
+    /**
+     * What {@link AttributionStyle} knows of a source: its address, its publisher as the list prints it, whether it
+     * speaks for itself, and its tier by its kind ({@link SourceTiers#tierOf}).
+     */
     private static AttributionStyle.Source speaker(SourceBasket.SourceRef ref, SourceRating profile) {
         boolean rated = profile != null && profile.isOk();
         String url = address(ref, profile);
         return new AttributionStyle.Source(url, rated ? publisher(profile.getPublisher(), url) : "",
-                rated && profile.needsAttribution());
+                rated && profile.needsAttribution(), SourceTiers.tierOf(profile));
     }
 
     private static String address(SourceBasket.SourceRef ref, SourceRating profile) {
@@ -798,6 +945,61 @@ public final class BookRunExport {
             out.append('\n');
         }
         return out.toString();
+    }
+
+    /**
+     * The questions the book answers from one independent source only, after the open ones: each question with the
+     * number and title of the section that answers it, in the order of the book. A question counts as answered as
+     * soon as one printed sentence cites one of its direct passages; where all of them come from one source, the
+     * reader should know that the answer has one witness. The book of 10.12.2026 listed 11 open questions and counted
+     * 14 more as answered that rest on one source each.
+     *
+     * @param single        the answered questions whose direct evidence comes from exactly one independent source
+     * @param labelsById    the number of each section of the book by its id, in the order of the book
+     * @param labelsByTitle the number of the first section of each title, for a line that knows no section id: two
+     *                      chapters can each hold a section "Grundlagen", and the title alone would send a question
+     *                      of 3.1 to 1.1
+     */
+    static String singleSource(List<BookRun.QuestionLine> single, Map<String, String> labelsById,
+                               Map<String, String> labelsByTitle, boolean german) {
+        if (single.isEmpty()) {
+            return "";
+        }
+        List<String> inOrder = new ArrayList<String>(labelsById.values());
+        final Map<BookRun.QuestionLine, String> labels = new java.util.IdentityHashMap<BookRun.QuestionLine, String>();
+        List<BookRun.QuestionLine> ordered = new ArrayList<BookRun.QuestionLine>();
+        List<BookRun.QuestionLine> elsewhere = new ArrayList<BookRun.QuestionLine>();
+        for (BookRun.QuestionLine line : single) {
+            String label = line.getSectionId().isEmpty() ? labelsByTitle.get(line.getSection())
+                    : labelsById.get(line.getSectionId());
+            if (label == null) {
+                elsewhere.add(line);
+            } else {
+                labels.put(line, label);
+            }
+        }
+        for (String label : inOrder) {
+            for (BookRun.QuestionLine line : single) {
+                if (label.equals(labels.get(line))) {
+                    ordered.add(line);
+                }
+            }
+        }
+        ordered.addAll(elsewhere);
+        StringBuilder out = new StringBuilder();
+        out.append(german ? "Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n"
+                : "The book answers these questions from one source only:\n\n");
+        for (BookRun.QuestionLine line : ordered) {
+            String question = line.getQuestion().getText().replaceAll("\\s+", " ").trim();
+            String label = labels.get(line);
+            out.append("- ").append(question);
+            if (label != null) {
+                out.append(german ? " (Abschnitt " + label + " „" + line.getSection() + "“)"
+                        : " (section " + label + " \"" + line.getSection() + "\")");
+            }
+            out.append('\n');
+        }
+        return out.append('\n').toString();
     }
 
     private static String questionLine(BookRun.QuestionLine line, boolean german) {

@@ -38,6 +38,8 @@ import com.aresstack.askai.research.sentencecheck.SentenceVerdicts;
 
 import java.io.IOException;
 import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -64,7 +66,9 @@ import java.util.function.Consumer;
  * pursued. A demanded question goes to the group whose passages lie nearest to it.</li>
  * <li>{@link #write}: per question one evidence check ({@link EvidenceBundleJudge}, applicability against the
  * fence) over the passages of its group, for a demanded question over the passages nearest to it, as many as one call
- * of the check holds (the vectors only choose the candidates, the context window how many); the groups as topics, their questions and the verdicts in the research memory;
+ * of the check holds (the vectors only choose the candidates, the context window how many); a passage that is out of
+ * date by its own words ({@link StalePassages}) is no candidate; the groups as topics, their questions and the
+ * verdicts in the research memory;
  * the section plan from questions and evidence ({@link SectionPlanner}); the sections in order with the writing
  * memory and the bundled sentence check ({@link PlanSectionWriter}); the mission report ({@link MissionCheck}) and
  * per question where it is answered or why it stays open; a demanded question without evidence in the basket is a
@@ -139,8 +143,13 @@ public final class BookRun {
         private int evidenceCalls = 1;
         private boolean sourceTiers = true;
         private boolean duplicatesDropped = true;
+        private boolean staleDropped = true;
+        private int requestedMinWords;
+        private int requestedMaxWords;
 
         /**
+         * @param targetWords   the length the book is planned for; also the length asked for, unless
+         *                      {@link #withRequestedWords} gives a range
          * @param groupDistance passages joined at or below this cosine distance form one group (the setting of the
          *                      topic analysis, {@link TopicClusterer#DEFAULT_TOPIC_DISTANCE})
          * @param capacity      the concurrent calls the research model takes, as the host's model port gives it (at
@@ -151,6 +160,8 @@ public final class BookRun {
                         PlanSectionWriter.Options writer) {
             this.language = language == null || language.trim().isEmpty() ? "de" : language.trim();
             this.targetWords = targetWords;
+            this.requestedMinWords = Math.max(0, targetWords);
+            this.requestedMaxWords = Math.max(0, targetWords);
             this.groupDistance = groupDistance > 0 ? groupDistance : TopicClusterer.DEFAULT_TOPIC_DISTANCE;
             this.capacity = Math.max(1, capacity);
             SourceRater.Options r = rater == null ? SourceRater.Options.defaults() : rater;
@@ -207,6 +218,31 @@ public final class BookRun {
             return copy;
         }
 
+        /**
+         * Whether a passage that announces a date before the day of the run as coming is left out of the evidence
+         * check ({@link StalePassages}): it becomes neither evidence nor lead, and the run counts it; on unless
+         * switched off.
+         */
+        public Settings withStaleDropped(boolean value) {
+            Settings copy = copy();
+            copy.staleDropped = value;
+            return copy;
+        }
+
+        /**
+         * The length the mission asks for as a range ("20 bis 30 Seiten" are 6,000 to 9,000 words). The report
+         * states it; the plan keeps the one target of the constructor. Without this call both bounds are that
+         * target. A bound of 0 or less is taken from the other; the two are put in order.
+         */
+        public Settings withRequestedWords(int minWords, int maxWords) {
+            Settings copy = copy();
+            int low = minWords > 0 ? minWords : maxWords;
+            int high = maxWords > 0 ? maxWords : minWords;
+            copy.requestedMinWords = Math.max(0, Math.min(low, high));
+            copy.requestedMaxWords = Math.max(0, Math.max(low, high));
+            return copy;
+        }
+
         private Settings copy() {
             Settings copy = new Settings(language, targetWords, groupDistance, capacity, rater, questions, judge,
                     writer);
@@ -214,6 +250,9 @@ public final class BookRun {
             copy.evidenceCalls = evidenceCalls;
             copy.sourceTiers = sourceTiers;
             copy.duplicatesDropped = duplicatesDropped;
+            copy.staleDropped = staleDropped;
+            copy.requestedMinWords = requestedMinWords;
+            copy.requestedMaxWords = requestedMaxWords;
             return copy;
         }
 
@@ -227,6 +266,30 @@ public final class BookRun {
 
         public boolean isDuplicatesDropped() {
             return duplicatesDropped;
+        }
+
+        public boolean isStaleDropped() {
+            return staleDropped;
+        }
+
+        /** The calls of the evidence check a question demanded by the mission gets. */
+        public int getEvidenceCalls() {
+            return evidenceCalls;
+        }
+
+        /** The length the book is planned for; 0 or less when none is given. */
+        public int getTargetWords() {
+            return targetWords;
+        }
+
+        /** The lower bound of the length asked for, in words; the target when no range was given. */
+        public int getRequestedMinWords() {
+            return requestedMinWords;
+        }
+
+        /** The upper bound of the length asked for, in words; the target when no range was given. */
+        public int getRequestedMaxWords() {
+            return requestedMaxWords;
         }
 
         public static Settings of(String language, int targetWords) {
@@ -495,9 +558,26 @@ public final class BookRun {
         private final int direct;
         private final int leads;
         private final int failed;
+        private final int directSources;
+        private final String sectionId;
 
         QuestionLine(Question question, State state, String section, String reason, int direct, int leads,
                      int failed) {
+            this(question, state, section, reason, direct, leads, failed, 0);
+        }
+
+        /** @param directSources the independent sources of the question's direct evidence; 0 when unknown */
+        QuestionLine(Question question, State state, String section, String reason, int direct, int leads,
+                     int failed, int directSources) {
+            this(question, state, section, reason, direct, leads, failed, directSources, "");
+        }
+
+        /**
+         * @param directSources the independent sources of the question's direct evidence; 0 when unknown
+         * @param sectionId     the id of the section that answers it; {@code ""} when none does or it is not known
+         */
+        QuestionLine(Question question, State state, String section, String reason, int direct, int leads,
+                     int failed, int directSources, String sectionId) {
             this.question = question;
             this.state = state;
             this.section = section;
@@ -505,6 +585,8 @@ public final class BookRun {
             this.direct = direct;
             this.leads = leads;
             this.failed = failed;
+            this.directSources = Math.max(0, directSources);
+            this.sectionId = sectionId == null ? "" : sectionId;
         }
 
         public Question getQuestion() {
@@ -520,6 +602,14 @@ public final class BookRun {
             return section;
         }
 
+        /**
+         * The id of the section that answers it: two sections of a book can carry one title, their ids differ.
+         * {@code ""} when no section answers it, and for a line that only knows the title.
+         */
+        public String getSectionId() {
+            return sectionId;
+        }
+
         /** Why it stays open, only has leads or lies outside; {@code ""} when answered. */
         public String getReason() {
             return reason;
@@ -531,6 +621,15 @@ public final class BookRun {
 
         public int getLeads() {
             return leads;
+        }
+
+        /**
+         * The independent sources of the question's direct evidence
+         * ({@link QuestionEvidence#getIndependentSources()}): an answered question with 1 rests on a single source.
+         * 0 without direct evidence and when the number is not known.
+         */
+        public int getDirectSources() {
+            return directSources;
         }
 
         /** The passages of the question the evidence check gave no verdict on (failed calls), whatever its state. */
@@ -551,12 +650,15 @@ public final class BookRun {
         private final int citedOutsideFence;
         private final List<BookDuplicates.Dropped> duplicates;
         private final SourceTiers.Shares evidenceTiers;
+        private final List<StalePassages.Dropped> stale;
 
         Result(Opening opening, List<EvidenceVerdict> verdicts, SectionPlan plan, List<WrittenSection> sections,
                MissionReport report, List<QuestionLine> lines, List<Step> steps, int citedOutsideFence,
-               List<BookDuplicates.Dropped> duplicates, SourceTiers.Shares evidenceTiers) {
+               List<BookDuplicates.Dropped> duplicates, SourceTiers.Shares evidenceTiers,
+               List<StalePassages.Dropped> stale) {
             this.duplicates = Collections.unmodifiableList(new ArrayList<BookDuplicates.Dropped>(duplicates));
             this.evidenceTiers = evidenceTiers;
+            this.stale = Collections.unmodifiableList(new ArrayList<StalePassages.Dropped>(stale));
             this.opening = opening;
             this.verdicts = Collections.unmodifiableList(new ArrayList<EvidenceVerdict>(verdicts));
             this.plan = plan;
@@ -625,6 +727,15 @@ public final class BookRun {
          */
         public SourceTiers.Shares getEvidenceTiers() {
             return evidenceTiers;
+        }
+
+        /**
+         * The passages of the basket left out of the evidence check because they announce a date before the day of
+         * the run as coming ({@link StalePassages}), in reading order; they are neither evidence nor lead. Empty
+         * when the setting is off or no passage is out of date.
+         */
+        public List<StalePassages.Dropped> getStalePassages() {
+            return stale;
         }
 
         /** The book as Markdown: chapter and section headings, the written text with its markers. */
@@ -1019,6 +1130,23 @@ public final class BookRun {
         // 4 evidence check per pursued question over the passages of its group
         Step judgeStep = begin(steps, "belegpruefung");
         long began = clock.millis();
+        // a passage that announces a date before today as coming is out of date by its own words: no question gets
+        // it as a candidate, so it is neither evidence nor lead and no sentence of the book rests on it
+        Map<String, StalePassages.Dropped> stale = new LinkedHashMap<String, StalePassages.Dropped>();
+        if (settings.staleDropped) {
+            LocalDate today = dayOfRun(clock, ZoneId.systemDefault());
+            for (BasketPassage passage : opening.passages) {
+                StalePassages.Announcement announced = StalePassages.announced(passage.text, today);
+                if (announced != null) {
+                    stale.put(passage.passageId, new StalePassages.Dropped(passage.passageId,
+                            passage.getSourceId(), announced));
+                }
+            }
+            if (!stale.isEmpty()) {
+                log.accept("book run: " + stale.size() + " of " + opening.passages.size() + " passages left out as "
+                        + "out of date: they announce a date before " + today + " as coming");
+            }
+        }
         EvidenceBundleJudge judge = new EvidenceBundleJudge(new Metered(researchChat, judgeStep, switches),
                 opening.fence, settings.language, settings.judge, log);
         Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> work =
@@ -1036,6 +1164,9 @@ public final class BookRun {
                     : nearest(question.vector, opening);
             List<EvidenceBundleJudge.Candidate> candidates = new ArrayList<EvidenceBundleJudge.Candidate>();
             for (String id : ids) {
+                if (stale.containsKey(id)) {
+                    continue;
+                }
                 BasketPassage passage = byId.get(id);
                 candidates.add(new EvidenceBundleJudge.Candidate(new EvidenceJudge.Passage(passage.passageId,
                         passage.getSourceId(), passage.source.getUrl(), passage.domain, passage.text),
@@ -1187,7 +1318,8 @@ public final class BookRun {
             }
         }
         // the report of a run that has no concept and no later round: the chapters of the outline are headings, the
-        // target of the run is the length asked for, and a question counts the sentences of its own section
+        // length asked for is the run's (a range where the mission gives one, else the target), and a question
+        // counts the sentences of its own section
         Map<String, String> sectionOfQuestion = new LinkedHashMap<String, String>();
         for (SectionPlan.Section section : plan.getSections()) {
             for (SectionPlan.Question listed : section.getQuestions()) {
@@ -1196,7 +1328,7 @@ public final class BookRun {
         }
         MissionReport report = new MissionCheck(memory).sections(book).sentences(writer.sentenceLookup())
                 .placements(plan.getPlacements()).sources(sourceInfo)
-                .requested(Math.max(0, settings.targetWords), Math.max(0, settings.targetWords))
+                .requested(settings.requestedMinWords, settings.requestedMaxWords)
                 .headings(chapters).questionSections(sectionOfQuestion).withoutConcept(true).lastRound(true)
                 .report(clock.millis());
         List<QuestionLine> lines = questionLines(opening.questions, memory, plan, sections, verdicts,
@@ -1204,7 +1336,8 @@ public final class BookRun {
         log.accept("book run: " + sections.size() + " sections" + failedNote(writeStep) + ", " + switches.count
                 + " model switches");
         return new Result(opening, verdicts, plan, sections, report, lines, steps,
-                citedOutside(sections, opening.profiles), duplicates.getDropped(), evidenceTiers);
+                citedOutside(sections, opening.profiles), duplicates.getDropped(), evidenceTiers,
+                new ArrayList<StalePassages.Dropped>(stale.values()));
     }
 
     // ------------------------------------------------------------------------------------------------- helpers
@@ -1425,6 +1558,15 @@ public final class BookRun {
         return out;
     }
 
+    /**
+     * The day of the run as the book and its report date it: in the zone they are written in, not in the clock's.
+     * The app's clock is UTC, and a run half an hour after midnight in Berlin dated its book the 11th and compared
+     * its passages against the 10th.
+     */
+    static LocalDate dayOfRun(Clock clock, ZoneId zone) {
+        return LocalDate.now(zone == null ? clock : clock.withZone(zone));
+    }
+
     /** The profile of a source in one line for the evidence check; {@code ""} without a usable profile. */
     static String profileLine(SourceRating profile) {
         if (profile == null || !profile.isOk()) {
@@ -1458,7 +1600,8 @@ public final class BookRun {
      * covered is not printed ({@link BookRunExport#withoutUncovered}) and answers nothing, so a question whose only
      * such sentence it was stays open. A question whose section lost its only sentence on a direct passage because an
      * earlier section says the same from that passage is answered there: the line names the section that keeps the
-     * sentence, and its reason says that the question's own section does not hold it.
+     * sentence, and its reason says that the question's own section does not hold it. That holds only where the kept
+     * sentence cites that passage too; a repeat needs one shared passage, not all of them.
      */
     static List<QuestionLine> questionLines(List<Question> questions, ResearchMemory memory, SectionPlan plan,
                                             List<WrittenSection> sections, List<EvidenceVerdict> verdicts,
@@ -1509,6 +1652,7 @@ public final class BookRun {
             boolean cited = false;
             boolean uncovered = false;
             String answeredIn = planned == null ? "" : planned.getTitle();
+            String answeredInId = planned == null ? "" : planned.getId();
             String elsewhere = "";
             if (done != null && done.isOk()) {
                 Set<Integer> printed = new LinkedHashSet<Integer>();
@@ -1523,10 +1667,15 @@ public final class BookRun {
                     }
                 }
                 for (BookDuplicates.Dropped dropped : duplicates) {
+                    // the kept sentence must cite that passage itself: one shared passage makes a repeat, so a
+                    // dropped sentence on "[4, 9]" can stand behind one on "[4]", which says nothing from passage 9
+                    Set<String> both = new LinkedHashSet<String>(dropped.getPassageIds());
+                    both.retainAll(dropped.getKeptPassageIds());
                     if (!cited && dropped.getSectionId().equals(done.getSectionId())
-                            && !Collections.disjoint(directIds, dropped.getPassageIds())) {
+                            && !Collections.disjoint(directIds, both)) {
                         cited = true;
                         answeredIn = dropped.getKeptSectionTitle();
+                        answeredInId = dropped.getKeptSectionId();
                         elsewhere = "im eigenen Abschnitt „" + done.getTitle() + "“ als Wiederholung entfernt, die "
                                 + "Aussage steht in „" + dropped.getKeptSectionTitle() + "“";
                     }
@@ -1565,7 +1714,9 @@ public final class BookRun {
                         + "gedeckt sind und nicht im Buch stehen"
                         : "Abschnitt zitiert keinen direkten Beleg der Frage";
             }
-            out.add(new QuestionLine(question, state, cited ? answeredIn : "", reason, direct, leads, failed));
+            out.add(new QuestionLine(question, state, cited ? answeredIn : "", reason, direct, leads, failed,
+                    evidence == null || direct == 0 ? 0 : evidence.getIndependentSources(),
+                    cited ? answeredInId : ""));
         }
         return out;
     }

@@ -199,11 +199,13 @@ public class BookRunTest {
         assertEquals(Script.ANSWERS.size(), answered);
 
         String book = BookRunExport.markdown("", result, stock.basket, "de");
+        // the wording of the frame is the export's (BookRunExportTest); here: the run gives it title, outline and
+        // sections in the order of the mission
         assertTrue(book, book.startsWith("# Regenwasser im eigenen Haus\n\nDieses Buch ist aus "));
-        assertTrue(book, book.contains("“ Die Ziffern in eckigen Klammern nennen die Quelle einer Aussage; das "
-                + "Verzeichnis steht unter „Quellen“. Was das Buch nicht beantwortet, steht am Ende unter „Offene "
-                + "Fragen“.\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n  - 1.1 Aufbau der Anlage\n"));
-        assertTrue(book, book.contains("\n## 3 Kosten und Nutzen\n\nDieses Kapitel behandelt in "));
+        assertTrue(book, book.contains(" Die Ziffern in eckigen Klammern nennen die Quelle einer Aussage; das "
+                + "Verzeichnis steht unter „Quellen“. "));
+        assertTrue(book, book.contains("\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n  - 1.1 Aufbau der Anlage\n"));
+        assertTrue(book, book.contains("\n## 3 Kosten und Nutzen\n\n"));
         assertTrue(book, book.contains("\n\n### 3.1 Kosten und Amortisation\n"));
         int sources = 0;
         Matcher listed = Pattern.compile("(?m)^\\[(\\d+)] .*<https://[^>]+>$").matcher(book);
@@ -570,6 +572,252 @@ public class BookRunTest {
                     BookRun.QuestionLine.State.BEANTWORTET, line.getState());
         }
         assertEquals(4, result.getSections().size());
+    }
+
+    /** The day of the run that wrote the second real book. */
+    private static final Clock DECEMBER_2026 = Clock.fixed(Instant.parse("2026-12-10T08:00:00Z"), ZoneOffset.UTC);
+    /** A made-up passage that answers the question about the notice and is out of date by its own words. */
+    private static final String ANNOUNCED = "Ab dem 01.01.2019 wird die Anzeige beim Gesundheitsamt für jede Anlage "
+            + "zur Pflicht. Bis dahin genügt eine formlose Mitteilung.";
+
+    /**
+     * The second real book printed "Ab dem 25.05.2018 wird jedoch der § 26 BDSG (neu) maßgeblich" in 2026: the
+     * passage was judged like any other. A passage that announces a date before the day of the run as coming is no
+     * candidate of any question, so it is neither evidence nor lead, and the run names it.
+     */
+    @Test
+    public void aPassageThatAnnouncesAPastDateAsComingIsNeitherEvidenceNorLeadAndTheRunNamesIt() throws Exception {
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null, null,
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(2);
+        assertTrue("on unless switched off", settings.isStaleDropped());
+        assertFalse(settings.withStaleDropped(false).isStaleDropped());
+        assertFalse("the switch survives every other setting",
+                settings.withStaleDropped(false).withSourceTiers(false).withEvidenceCalls(3).isStaleDropped());
+
+        BookRun.Result result = runWithAnnouncement(settings, DECEMBER_2026);
+
+        assertEquals(1, result.getStalePassages().size());
+        StalePassages.Dropped dropped = result.getStalePassages().get(0);
+        assertEquals("p-alt", dropped.getPassageId());
+        assertEquals("q2", dropped.getSourceId());
+        assertEquals("Ab dem 01.01.2019", dropped.getPhrase());
+        assertEquals(java.time.LocalDate.of(2019, 1, 1), dropped.getDate());
+        assertTrue("it stays a passage of the basket", passageIds(result.getOpening()).contains("p-alt"));
+        for (EvidenceVerdict verdict : result.getVerdicts()) {
+            assertFalse("no question read it: neither evidence nor lead", "p-alt".equals(verdict.getPassageId()));
+        }
+        for (WrittenSection section : result.getSections()) {
+            for (WrittenSection.Citation citation : section.getCitations().values()) {
+                assertFalse(section.getTitle(), "p-alt".equals(citation.getPassageId()));
+            }
+            assertFalse(section.getText(), section.getText().contains("01.01.2019"));
+        }
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            if (line.getQuestion().getText().startsWith("Wem muss man die Anlage anzeigen")) {
+                assertEquals("the passage that is not out of date still answers the question",
+                        BookRun.QuestionLine.State.BEANTWORTET, line.getState());
+            }
+        }
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        String named = "\nVeraltete Passagen\n- 1 Passage kündigt ein Datum als bevorstehend an, das vor dem Tag des "
+                + "Laufs liegt. Sie wurde nicht geprüft und ist weder Beleg noch Hinweis:\n"
+                + "- Regenwasseranlagen anmelden: 1 Passage („Ab dem 01.01.2019“)\n";
+        assertEquals(named, BookRunJob.staleReport(result.getStalePassages(), stock.basket));
+        File out = scratch.newFolder("veraltet");
+        JsonObject json = stock.write(result, out, new JsonObject());
+        assertEquals(1, json.get("passagenVeraltet").getAsInt());
+        assertEquals("p-alt", json.getAsJsonArray("veraltetePassagen").get(0).getAsJsonObject().get("passage")
+                .getAsString());
+        String report = new String(java.nio.file.Files.readAllBytes(new File(out, "bericht.txt").toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(report, report.endsWith(named));
+
+        // switched off, the passage is read like every other and answers the question
+        BookRun.Result unchecked = runWithAnnouncement(settings.withStaleDropped(false), DECEMBER_2026);
+        assertTrue(unchecked.getStalePassages().isEmpty());
+        assertEquals(EvidenceVerdict.Kind.BELEGT, verdictOn(unchecked, "p-alt"));
+        assertEquals("", BookRunJob.staleReport(unchecked.getStalePassages(), stock.basket));
+
+        // read before the date it announces, the passage is right: the clock of the run decides
+        BookRun.Result early = runWithAnnouncement(settings, Clock.fixed(Instant.parse("2018-06-01T08:00:00Z"),
+                ZoneOffset.UTC));
+        assertTrue(early.getStalePassages().isEmpty());
+        assertEquals(EvidenceVerdict.Kind.BELEGT, verdictOn(early, "p-alt"));
+    }
+
+    /**
+     * The stale check reads the day the book is dated with. The app's clock is UTC and the book's date is the
+     * computer's: at 00:30 on 11.12.2026 in Berlin the book said 11.12. and the check compared against 10.12., so
+     * "Ab dem 10.12.2026 gilt …" was not stale in a book dated the day after.
+     */
+    @Test
+    public void theDayOfTheRunIsTheDayTheBookIsDatedWith() {
+        Clock app = Clock.fixed(Instant.parse("2026-12-10T23:30:00Z"), ZoneOffset.UTC);
+        java.time.ZoneId berlin = java.time.ZoneId.of("Europe/Berlin");
+        assertEquals(java.time.LocalDate.of(2026, 12, 11), BookRun.dayOfRun(app, berlin));
+        assertEquals(java.time.LocalDate.of(2026, 12, 10), BookRun.dayOfRun(app, ZoneOffset.UTC));
+        assertEquals("without a zone the clock's own", java.time.LocalDate.of(2026, 12, 10),
+                BookRun.dayOfRun(app, null));
+        String due = "Ab dem 10.12.2026 gilt die neue Fassung der Verordnung.";
+        assertTrue(StalePassages.outOfDate(due, BookRun.dayOfRun(app, berlin)));
+        assertFalse(StalePassages.outOfDate(due, BookRun.dayOfRun(app, ZoneOffset.UTC)));
+    }
+
+    /** The controlled basket with {@link #ANNOUNCED} as one more passage of the source on the notice. */
+    private static BookRun.Result runWithAnnouncement(BookRun.Settings settings, Clock clock) throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        stock.bySource.get("q2").add(new BasketReader.Passage("p-alt", "", ANNOUNCED));
+        Script script = new Script();
+        return new BookRun(script, script, script, new WordVectors(), settings, clock, null)
+                .run(stock.fence, stock.basket, stock);
+    }
+
+    private static List<String> passageIds(BookRun.Opening opening) {
+        List<String> ids = new ArrayList<String>();
+        for (BookRun.BasketPassage passage : opening.getPassages()) {
+            ids.add(passage.getPassageId());
+        }
+        return ids;
+    }
+
+    /** The kind of the first verdict on a passage, {@code null} when no question read it. */
+    private static EvidenceVerdict.Kind verdictOn(BookRun.Result result, String passageId) {
+        EvidenceVerdict.Kind best = null;
+        for (EvidenceVerdict verdict : result.getVerdicts()) {
+            if (passageId.equals(verdict.getPassageId()) && (best == null
+                    || verdict.getKind() == EvidenceVerdict.Kind.BELEGT)) {
+                best = verdict.getKind();
+            }
+        }
+        return best;
+    }
+
+    /**
+     * The second real book wrote "Dokumentationspflichten" from ten leads and no direct evidence: six sentences,
+     * none on its subject, for questions the book itself lists as open. A section of the outline whose questions
+     * only have leads is not written; its questions stand under the open questions.
+     */
+    @Test
+    public void aSectionOfTheOutlineWithLeadsAloneIsNotWrittenAndItsQuestionStaysOpen() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        // the evidence check calls two passages a lead for the question on funding and finds no direct evidence
+        Faulty model = new Faulty((script, messages, schema) -> {
+            String prompt = messages.get(messages.size() - 1).getContent();
+            if (!messages.get(0).getContent().startsWith("Du prüfst für ein Sachbuch, welche Passagen")
+                    || !prompt.contains("Frage, die das Buch beantworten muss:\n" + Script.FUNDING)) {
+                return null;
+            }
+            JsonArray list = new JsonArray();
+            Matcher block = Script.BLOCK.matcher(prompt);
+            int leads = 0;
+            while (block.find()) {
+                boolean lead = block.group(2).contains("3.000 und 6.000") || block.group(2).contains("Gesundheitsamt");
+                leads += lead ? 1 : 0;
+                JsonObject o = new JsonObject();
+                o.addProperty("nr", block.group(1));
+                o.addProperty("zitat", "");
+                o.addProperty("aussage", lead ? "Berührt die Frage nur am Rand." : "nichts");
+                o.addProperty("anwendbar", "JA");
+                o.addProperty("urteil", lead ? "HINWEIS" : "KEIN");
+                list.add(o);
+            }
+            assertEquals("the case of this test", 2, leads);
+            JsonObject top = new JsonObject();
+            top.add("urteile", list);
+            return MainModelChatResult.ok(top.toString());
+        });
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null, null,
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(2);
+
+        BookRun.Result result = new BookRun(model, model, model, new WordVectors(), settings, CLOCK, null)
+                .run(stock.fence, stock.basket, stock);
+
+        List<String> titles = new ArrayList<String>();
+        for (WrittenSection section : result.getSections()) {
+            assertEquals(section.getFailure(), WrittenSection.Status.OK, section.getStatus());
+            titles.add(section.getTitle());
+        }
+        assertEquals("the section with leads alone is not written", Arrays.asList("Aufbau der Anlage",
+                "Verwendung im Haushalt", "Anzeige der Anlage", "Trennung der Leitungen", "Kosten und Amortisation",
+                "Einsparung"), titles);
+        assertEquals("nicht aufgenommen, with the reason of every topic without direct evidence",
+                "keine direkten Belege, nur weiterführende Hinweise",
+                result.getPlan().topic("thema-3-3").getPlacement().getReason());
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            if (line.getQuestion().getText().equals(Script.FUNDING)) {
+                assertEquals(BookRun.QuestionLine.State.NACHRECHERCHE, line.getState());
+                assertEquals("vom Auftrag verlangt, aber kein direkter Beleg im Korb (nur weiterführende Hinweise): "
+                        + "Nachrecherche oder ehrliche Lücke", line.getReason());
+                assertEquals(0, line.getDirect());
+                assertEquals(2, line.getLeads());
+                assertEquals("", line.getSection());
+                assertEquals(0, line.getDirectSources());
+            } else {
+                assertEquals(line.getQuestion().getText(), BookRun.QuestionLine.State.BEANTWORTET, line.getState());
+            }
+        }
+        String book = BookRunExport.markdown("", result, stock.basket, "de");
+        int open = book.indexOf("## Offene Fragen\n");
+        assertTrue(book, open > 0);
+        assertTrue("the question stands under the open questions", book.indexOf(Script.FUNDING, open) > open);
+        assertFalse("no heading for the section", book.contains("Förderung\n"));
+        String report = result.getReport().text(ZoneId.of("Europe/Berlin"));
+        assertTrue(report, report.contains("  Förderung: nicht behandelt, kein gedeckter Satz")
+                && report.contains("Nicht aufgenommen: keine direkten Belege, nur weiterführende Hinweise."));
+    }
+
+    /**
+     * The second real book counted 29 questions as answered; 14 of them rested on one source, and nothing said so.
+     * A question line carries the independent sources of its direct evidence, for the book's list of what rests
+     * on one source.
+     */
+    @Test
+    public void aQuestionLineCarriesTheIndependentSourcesOfItsDirectEvidence() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        Script script = new Script();
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null, null,
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(2);
+
+        BookRun.Result result = new BookRun(script, script, script, new WordVectors(), settings, CLOCK, null)
+                .run(stock.fence, stock.basket, stock);
+
+        Map<String, Integer> sources = new LinkedHashMap<String, Integer>();
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            Set<String> direct = new LinkedHashSet<String>();
+            for (EvidenceVerdict verdict : result.getVerdicts()) {
+                if (verdict.getQuestionId().equals(line.getQuestion().getId())
+                        && verdict.getKind() == EvidenceVerdict.Kind.BELEGT) {
+                    direct.add(verdict.getSourceId());
+                }
+            }
+            assertEquals(line.getQuestion().getText(), direct.size(), line.getDirectSources());
+            sources.put(line.getQuestion().getText(), line.getDirectSources());
+        }
+        assertEquals("one source says whom to notify", 1,
+                sources.get("Wem muss man die Anlage anzeigen, bevor sie in Betrieb geht?").intValue());
+        assertTrue("several sources name the cost", sources.get("Was kostet eine Anlage und wann rechnet sie sich?")
+                > 1);
+        assertEquals("no direct evidence, no source", 0, sources.get(Script.FUNDING).intValue());
+
+        File out = scratch.newFolder("quellen");
+        JsonObject json = stock.write(result, out, new JsonObject());
+        for (com.google.gson.JsonElement line : json.getAsJsonArray("fragen")) {
+            JsonObject q = line.getAsJsonObject();
+            assertEquals(q.get("frage").getAsString(), sources.get(q.get("frage").getAsString()).intValue(),
+                    q.get("belegtQuellen").getAsInt());
+        }
     }
 
     /** An outline as the model answers it: per row the chapter, then section title and its questions ("|" between). */

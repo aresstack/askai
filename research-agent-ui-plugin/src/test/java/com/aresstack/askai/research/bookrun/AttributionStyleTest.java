@@ -52,9 +52,17 @@ public class AttributionStyleTest {
         return new AttributionStyle(sources);
     }
 
-    /** A source as the export hands it over: the publisher as the source list prints it. */
+    /**
+     * A source as the export hands it over: the publisher as the source list prints it, and the tier of its kind. In
+     * that book the sources with an interest of their own were makers and sellers (third tier), the others trade
+     * press (second).
+     */
     private static AttributionStyle.Source source(String url, String ratedPublisher, boolean ownInterest) {
-        return new AttributionStyle.Source(url, BookRunExport.publisher(ratedPublisher, url), ownInterest);
+        return source(url, ratedPublisher, ownInterest, ownInterest ? 3 : 2);
+    }
+
+    private static AttributionStyle.Source source(String url, String ratedPublisher, boolean ownInterest, int tier) {
+        return new AttributionStyle.Source(url, BookRunExport.publisher(ratedPublisher, url), ownInterest, tier);
     }
 
     /** Section 1.3, second paragraph: seven sentences, each opening with its speaker. */
@@ -322,5 +330,161 @@ public class AttributionStyleTest {
                 style.paragraph("Nach Angaben des Herstellers unterliegen biometrische Daten zur eindeutigen "
                         + "Identifizierung einer natürlichen Person gemäß Art. 9 Abs. 1 DSGVO einem erhöhten "
                         + "gesetzlichen Schutz [1, 10, 22]."));
+    }
+
+    // --------------------------------------------------- whose figure it is (the book of 10.12.2026, or2)
+
+    private static final String BAUMEISTER_URL = "https://www.baumeister.de/sicherheit-auf-der-baustelle-"
+            + "arbeitssicherheit/";
+    /** Section 2.1: the figure of a magazine. */
+    private static final String CANADA = "Die praktische Wirksamkeit solcher Maßnahmen lässt sich an einem Beispiel "
+            + "aus Kanada zeigen, wo der Einsatz von Geofencing und smarten Helmen die Unfallquote bei Sturzunfällen "
+            + "um 40 % senkte [8].";
+    /** Sections 2.2 and 4.1: the figure of a post on a network, told twice. */
+    private static final String SINGAPORE = "In Singapur führte die Einführung intelligenter Geräte dazu, dass "
+            + "Beinahe-Unfälle innerhalb von drei Monaten um 41 % reduziert wurden [13].";
+    private static final String SINGAPORE_AGAIN = "Ein praktisches Beispiel für die Wirksamkeit solcher Technologien "
+            + "findet sich in Singapur, wo die Einführung intelligenter Geräte dazu führte, dass Beinahe-Unfälle "
+            + "innerhalb von drei Monaten um 41 % reduziert wurden [13].";
+    /** Section 1.1: the figure of an authority. */
+    private static final String SALES = "Im Bereich der Gesundheitsüberwachung zeigt sich ein deutlicher "
+            + "Wachstumstrend bei Funktionen wie der Bestimmung des Blutsauerstoffgehalts, dessen Verkaufszahlen "
+            + "sich im Jahr 2021 im Vergleich zum Vorjahr nahezu verdoppelt haben (+99 Prozent) [4].";
+
+    /**
+     * The sources of the second book these sentences cite, with the numbers, addresses and publishers of its list.
+     * The tiers follow the kinds its report counts: the authorities [3] and [4] first, the magazines [2] and [8] and
+     * the post [13] second, the maker [9] third. The list shows no publisher for [8].
+     */
+    private static AttributionStyle secondBook(boolean german) {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(2, source("https://www.sicherearbeit.at/ausgaben/2025/ausgabe-1-2025/wearables-steigerung-der-"
+                + "arbeitssicherheit", "Sichere Arbeit", false, 2));
+        sources.put(3, source("https://forum.dguv.de/ausgabe-9-2020/einsatz-von-wearables-im-arbeitsschutz/",
+                "Deutsche Gesetzliche Unfallversicherung (DGUV)", false, 1));
+        sources.put(4, source("https://www.bsi.bund.de/SharedDocs/Downloads/DE/BSI/DigitaleGesellschaft/"
+                + "SiWamed_Abschlussbericht.pdf", "Bundesamt für Sicherheit in der Informationstechnik (BSI)", false,
+                1));
+        sources.put(8, source(BAUMEISTER_URL, "", false, 2));
+        sources.put(9, source("https://www.compdocs.de/blog/wearables-iot-arbeitsschutz", "CompDocs", true, 3));
+        sources.put(13, source("https://de.linkedin.com/posts/matt-vanture_iot-isnt-just-a-flashy-upgradeits-quietly-"
+                + "activity-7355918769795256320-NzzN?tl=de", "Matt Vanture (via LinkedIn)", false, 2));
+        return new AttributionStyle(sources, german);
+    }
+
+    /**
+     * The book printed its only two figures of effect as plain facts: 40 % from a magazine, 41 % from a post on a
+     * network. Each now says whose figure it is, by the publisher the list of sources prints, or by the site where
+     * the list prints none; a figure of an authority stays as it is.
+     */
+    @Test
+    public void aPercentageOfOneSourceBelowTheFirstTierSaysWhoseFigureItIs() {
+        AttributionStyle style = secondBook(true);
+
+        assertEquals("Die praktische Wirksamkeit solcher Maßnahmen lässt sich an einem Beispiel aus Kanada zeigen, wo "
+                + "der Einsatz von Geofencing und smarten Helmen die Unfallquote bei Sturzunfällen um 40 % senkte "
+                + "(Angabe von baumeister.de) [8].", style.paragraph(CANADA));
+        assertEquals("In Singapur führte die Einführung intelligenter Geräte dazu, dass Beinahe-Unfälle innerhalb von "
+                + "drei Monaten um 41 % reduziert wurden (Angabe von Matt Vanture) [13].", style.paragraph(SINGAPORE));
+        assertEquals("the same wording every time", SINGAPORE_AGAIN.replace(" [13].", " (Angabe von Matt Vanture) "
+                + "[13]."), style.paragraph(SINGAPORE_AGAIN));
+        assertEquals("the figure of an authority stands as it is", SALES, style.paragraph(SALES));
+        assertEquals("the brackets are counted for the report", 3, style.figureNotes());
+
+        // the other sentences of such a source stay as they are: only a percentage is labelled
+        String helmets = "Smarte Helme oder Sicherheitswesten, die mit Bewegungssensoren ausgestattet sind, erkennen "
+                + "Anzeichen eines Sturzes und können die Bauleitung oder Rettungsteams unmittelbar alarmieren [8].";
+        assertEquals(helmets, style.paragraph(helmets));
+        // section 1.2 names its source already; the percentage in it is the test's
+        String named = "Laut Baumeister wird die Einführung von 5G die Übertragung von Sicherheitsdaten in Echtzeit "
+                + "um 30 % verbessern und somit die Sicherheit auf Baustellen erhöhen [8].";
+        assertEquals(named, style.paragraph(named));
+        String byPublisher = "CompDocs stellt fest, dass durch 5G-Konnektivität bereits im Jahr 2026 bei 90 % der "
+                + "Einsätze eine Echtzeit-Datenübertragung möglich sein wird [9].";
+        assertEquals(byPublisher, style.paragraph(byPublisher));
+        // made up from the sentence of 2.1: two sources give the figure, or the section does not know one passage
+        assertEquals(CANADA.replace("[8]", "[2, 8]"), style.paragraph(CANADA.replace("[8]", "[2, 8]")));
+        assertEquals(CANADA.replace("[8]", "[8, ?]"), style.paragraph(CANADA.replace("[8]", "[8, ?]")));
+        // "Prozent" without a figure before it is no percentage (the sentence of the first book, section 1.2)
+        String unit = "Ein Sensor für die relative Luftfeuchtigkeit gibt den Wert der Umgebung in Prozent zurück [8].";
+        assertEquals(unit, style.paragraph(unit));
+        assertEquals("none of these got a bracket", 3, style.figureNotes());
+
+        // the bracket stands before the marker that follows the figure; a maker without a name in the sentence
+        // gets it as well (both sentences made up from those above)
+        assertEquals("In Kanada sank die Unfallquote um 40 % (Angabe von baumeister.de) [8], seit smarte Helme im "
+                + "Einsatz sind [8].", style.paragraph("In Kanada sank die Unfallquote um 40 % [8], seit smarte Helme "
+                + "im Einsatz sind [8]."));
+        assertEquals("Durch 5G sinkt die Verzögerung der Übertragung um 80 Prozent (Angabe von CompDocs) [9].",
+                style.paragraph("Durch 5G sinkt die Verzögerung der Übertragung um 80 Prozent [9]."));
+        assertEquals(5, style.figureNotes());
+    }
+
+    /**
+     * What the review of the bracket found (10.12.2026). The sources are real ones of the books ([2] "Sichere
+     * Arbeit" and [18] betriebsrat.com of the second, handwerksblatt.de of "lokal1", here as [10]); the sentences are
+     * made up, none of the four books holds these forms.
+     */
+    @Test
+    public void aNameThatStandsAsAWordNamesNobodyAndAnInflectedNameNamesItsSource() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(2, source("https://www.sicherearbeit.at/ausgaben/2025/ausgabe-1-2025/wearables-steigerung-der-"
+                + "arbeitssicherheit", "Sichere Arbeit", false, 2));
+        sources.put(8, source(BAUMEISTER_URL, "", false, 2));
+        sources.put(10, source("https://www.handwerksblatt.de/themen-specials/arbeitsschutz/wearables", "", false,
+                2));
+        sources.put(18, source("https://www.betriebsrat.com/wissen/datenschutz", "betriebsrat.com", false, 2));
+        AttributionStyle style = new AttributionStyle(sources, true);
+
+        // the site's name is a word of the language, and the sentence uses it as that word
+        assertEquals("In 60 % der Betriebe wird der Betriebsrat erst nach der Einführung informiert (Angabe von "
+                + "betriebsrat.com) [18].", style.paragraph("In 60 % der Betriebe wird der Betriebsrat erst nach der "
+                + "Einführung informiert [18]."));
+        assertEquals("Wearables ermöglichen eine sichere Arbeit und senken die Unfallzahlen um 30 % (Angabe von "
+                + "Sichere Arbeit) [2].", style.paragraph("Wearables ermöglichen eine sichere Arbeit und senken die "
+                + "Unfallzahlen um 30 % [2]."));
+        assertEquals(2, style.figureNotes());
+        // the name in the genitive is the name: the sentence says whose figure it is, no second time
+        for (String named : new String[]{
+                "Nach Angaben des Handwerksblatts sank die Unfallquote um 25 % [10].",
+                "Laut betriebsrat.com wird der Betriebsrat in 60 % der Betriebe erst nachträglich informiert [18].",
+                "Die Zeitschrift Sichere Arbeit berichtet, dass die Unfallzahlen um 30 % sanken [2]."}) {
+            assertEquals(named, style.paragraph(named));
+        }
+        // "100%ig" is an adjective, no percentage
+        String adjective = "Smarte Helme bieten jedoch keinen 100%igen Schutz vor Unfällen [8].";
+        assertEquals(adjective, style.paragraph(adjective));
+        assertEquals("none of these got a bracket", 2, style.figureNotes());
+        assertEquals("Smarte Helme senken die Unfallquote um 40% (Angabe von baumeister.de) [8].",
+                style.paragraph("Smarte Helme senken die Unfallquote um 40% [8]."));
+    }
+
+    @Test
+    public void theBracketOfAnEnglishBookAndOfASourceWithoutAName() {
+        AttributionStyle english = secondBook(false);
+        assertEquals("In Singapore, near misses fell by 41 percent within three months (as stated by Matt Vanture) "
+                + "[13].", english.paragraph("In Singapore, near misses fell by 41 percent within three months [13]."));
+        assertEquals("Smart helmets cut the rate of falls by 40% (as stated by baumeister.de) [8].",
+                english.paragraph("Smart helmets cut the rate of falls by 40% [8]."));
+        // no German rule of style in an English book: the role word stays
+        String role = "Nach Angaben des Herstellers CompDocs sind Consumer-Smartwatches nicht zugelassen [9].";
+        assertEquals(role, english.paragraph(role));
+        assertEquals(2, english.figureNotes());
+
+        assertEquals("(Angabe von Sichere Arbeit)", AttributionStyle.figureNote(" Sichere Arbeit ", true));
+        assertEquals("(as stated by Sichere Arbeit)", AttributionStyle.figureNote("Sichere Arbeit", false));
+        assertEquals("(Angabe einer einzelnen Quelle)", AttributionStyle.figureNote("", true));
+        assertEquals("(as stated by a single source)", AttributionStyle.figureNote(null, false));
+        // the name the bracket gives: the publisher without its bracket, else the host
+        assertEquals("Matt Vanture", source("https://de.linkedin.com/posts/x", "Matt Vanture (via LinkedIn)", false,
+                2).label());
+        assertEquals("baumeister.de", source(BAUMEISTER_URL, "", false, 2).label());
+        assertEquals("a publisher that is only the address is none", "betriebsrat.com",
+                source("https://www.betriebsrat.com/wissen/datenschutz", "betriebsrat.com", false, 2).label());
+        assertEquals("", source("", "", false, 2).label());
+        Map<Integer, AttributionStyle.Source> nameless = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        nameless.put(1, source("", "", false, 2));
+        assertEquals("Die Unfallquote sank um 40 % (Angabe einer einzelnen Quelle) [1].",
+                new AttributionStyle(nameless).paragraph("Die Unfallquote sank um 40 % [1]."));
     }
 }

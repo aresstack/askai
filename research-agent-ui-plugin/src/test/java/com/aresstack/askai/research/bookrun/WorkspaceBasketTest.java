@@ -32,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -89,7 +90,13 @@ public class WorkspaceBasketTest {
                 basket.getFence().getExcluded());
         assertEquals("Deutschland und Österreich", basket.getFence().getPlace());
         assertEquals("seit 2015", basket.getFence().getTime());
-        assertEquals("20 to 30 pages: 25 pages of 300 words", 7500, basket.getTargetWords());
+        assertEquals("20 to 30 pages: the upper end, 30 pages of 300 words", 9000, basket.getTargetWords());
+        assertEquals("the range the scope asks for: 20 pages", 6000, basket.getRequestedMinWords());
+        assertEquals("and 30 pages", 9000, basket.getRequestedMaxWords());
+        assertEquals("a title changes nothing of the length", 6000,
+                basket.withTitle("Sichere Schulwege").getRequestedMinWords());
+        assertEquals(9000, basket.withTitle("Sichere Schulwege").getRequestedMaxWords());
+        assertEquals(9000, basket.withTitle("Sichere Schulwege").getTargetWords());
 
         List<SourceBasket.SourceRef> sources = basket.getBasket().getSources();
         assertEquals(2, sources.size());
@@ -203,11 +210,25 @@ public class WorkspaceBasketTest {
                 ResearchScopeDraft.builder().mission(MISSION + " Umfang: 40 Seiten.")
                         .deliverable(new ResearchDeliverable(10, 10, ResearchDeliverable.LengthUnit.PAGES,
                                 SynthesisPolicy.defaults())).build()));
-        assertEquals("the mission names the length when the deliverable has none", 7500,
+        assertEquals("the mission names the length when the deliverable has none", 9000,
                 WorkspaceBasket.targetWords(ResearchScopeDraft.builder()
                         .mission(MISSION + " Das Buch soll 20 bis 30 Seiten haben.").build()));
         assertEquals("no length: the run takes its default", 0,
                 WorkspaceBasket.targetWords(ResearchScopeDraft.builder().mission(MISSION).build()));
+
+        // the bounds of a range: the report states the range, the plan works with its upper end
+        assertArrayEquals("the mission of the second real book: 20 to 30 pages", new int[]{6000, 9000, 9000},
+                WorkspaceBasket.lengthWords(ResearchScopeDraft.builder()
+                        .mission(MISSION + " Das Buch soll 20 bis 30 Seiten haben.").build()));
+        assertArrayEquals(new int[]{5000, 8000, 8000}, WorkspaceBasket.lengthWords(ResearchScopeDraft.builder()
+                .mission(MISSION).deliverable(new ResearchDeliverable(5000, 8000,
+                        ResearchDeliverable.LengthUnit.WORDS, SynthesisPolicy.defaults())).build()));
+        assertArrayEquals("one number is both bounds", new int[]{3000, 3000, 3000},
+                WorkspaceBasket.lengthWords(ResearchScopeDraft.builder().mission(MISSION)
+                        .deliverable(new ResearchDeliverable(10, 10, ResearchDeliverable.LengthUnit.PAGES,
+                                SynthesisPolicy.defaults())).build()));
+        assertArrayEquals("no length, no bounds", new int[]{0, 0, 0},
+                WorkspaceBasket.lengthWords(ResearchScopeDraft.builder().mission(MISSION).build()));
     }
 
     @Test

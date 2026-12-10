@@ -23,15 +23,27 @@ import java.util.regex.Pattern;
  *
  * <p>The rule is narrow on purpose and needs no model. Of two sentences the later one goes when
  * <ul>
- * <li>every passage it cites is cited by the earlier one as well,</li>
- * <li>it has at least {@link #MIN_CONTENT_WORDS} content words and {@link #SHARE_PERCENT} % of them occur in the
- * earlier one (inflected forms and the infinitive with "zu" of a separable verb count as the same word),</li>
+ * <li>both cite one passage at least (the second real book, 10.12.2026: the later sentence cited a second passage
+ * beside the shared one, "[5, 15]" after "[15]", and stayed),</li>
+ * <li>it has at least {@link #MIN_CONTENT_WORDS} content words and says what the earlier one says (inflected forms and
+ * the infinitive with "zu" of a separable verb count as the same word), which is one of three:
+ * {@link #SHARE_PERCENT} % of its content words occur in the earlier one; or both hold the same numbers, at least one
+ * of them a figure of its own (the 2 of "CO2" is part of a name), and {@link #SAME_NUMBERS_PERCENT} % of its content
+ * words occur in the earlier one (the figure is the statement); or both hold the same numbers or none,
+ * {@link #CONTAINED_PERCENT} % of the content words of the earlier one, which has {@link #MIN_CONTENT_WORDS} itself,
+ * occur in the later one, and {@link #SAME_NUMBERS_PERCENT} % of the later one's own occur in the earlier one (the
+ * later one is the earlier one with a frame around it: "Ein praktisches Beispiel … findet sich in Singapur, wo …";
+ * a long sentence that holds a short earlier one and goes on with facts of its own is no frame),</li>
+ * <li>who speaks is no content: "Nach Angaben des Herstellers Hinte-Messe" in both sentences is no word they share
+ * ({@link #SPEAKER}; two sentences of one source that both name it, as the writer is asked to, would otherwise share
+ * three or four words before they say anything),</li>
  * <li>it holds no number the earlier one lacks ("8 Stunden" and "bei Kälte 5 Stunden" are two statements),</li>
  * <li>both deny and restrict with the same words or with none ("ist zulässig" and "ist nicht zulässig", "mit" and
  * "ohne Betriebsvereinbarung" say the opposite with the same content words), and no word of the one is a word of the
  * other with "un" before it ("zulässig", "unzulässig"),</li>
- * <li>the next sentence of its paragraph does not open with a word that points back at it ("Dies", "Diese",
- * "Dabei"),</li>
+ * <li>the next sentence of its paragraph does not point back at it: it opens with "Dies", "Diese", "Dabei", or
+ * "dies", "dabei", "hierbei" or "dadurch" stands before its first comma ("Nach Angaben des Herstellers ermöglicht
+ * dies …"),</li>
  * <li>and the earlier one stands unmarked in the book, or the later one is marked too: a sentence the check did not
  * let pass is no reason to take out one it did. An earlier sentence marked as not covered by its passages never
  * stands for a later one, marked or not: the book does not print it ({@link BookRunExport#withoutUncovered}), so the
@@ -45,8 +57,19 @@ public final class BookDuplicates {
 
     /** A later sentence with fewer content words is too short to be called a repeat. */
     public static final int MIN_CONTENT_WORDS = 4;
-    /** The share of the later sentence's content words the earlier one must hold. */
-    public static final int SHARE_PERCENT = 70;
+    /**
+     * The share of the later sentence's content words the earlier one must hold. 70 until the book of 10.12.2026: a
+     * repeat with a framing clause before it reached 67 % and stayed.
+     */
+    public static final int SHARE_PERCENT = 60;
+    /** That share when both sentences hold the same numbers and at least one. */
+    public static final int SAME_NUMBERS_PERCENT = 50;
+    /**
+     * The share of the earlier sentence's content words the later one must hold to be the earlier one with a frame
+     * around it; both hold the same numbers or none, and {@link #SAME_NUMBERS_PERCENT} % of the later one's own
+     * content words stand in the earlier one.
+     */
+    public static final int CONTAINED_PERCENT = 80;
     /** A content word has at least this many letters. */
     static final int CONTENT_LETTERS = 4;
     /** Two forms of one word: the shorter has at least this many letters and the longer adds at most {@link #ENDING}. */
@@ -55,10 +78,39 @@ public final class BookDuplicates {
 
     private static final Pattern MARKER = Pattern.compile("\\[\\d{1,3}(?:\\s*[,;]\\s*\\d{1,3})*\\]");
     private static final Pattern NUMBER = Pattern.compile("\\d+(?:[.,]\\d+)*");
+    /** A number that stands for itself: no letter touches it, so not the 2 of "CO2" or the 19 of "Covid-19". */
+    private static final Pattern FIGURE = Pattern.compile(
+            "(?<![\\p{L}\\d.,])(?<!\\p{L}-)\\d++(?:[.,]\\d++)*+(?!\\p{L})");
     private static final Pattern NOT_A_WORD = Pattern.compile("[^\\p{L}\\p{N}]+");
     /** A sentence that opens so points back at the one before it; without that one it points at nothing. */
     static final Pattern POINTS_BACK = Pattern.compile(
             "^[\"'„“”»«(]*(?:Dies(?:e|er|es|em|en)?|Dabei|This|These)(?![\\p{L}\\p{N}])");
+    /**
+     * The same further in: the pointing word as a word of its own before the first comma, behind a speaker or a verb
+     * ("Nach Angaben eines Anbieters gilt dies für …", "… werden dabei insbesondere …"), and "Hierbei" or "Dadurch"
+     * as the opening word.
+     */
+    static final Pattern POINTS_BACK_INSIDE = Pattern.compile(
+            "^[^,]*(?<![\\p{L}\\p{N}-])(?:[Dd]ies|[Dd]abei|[Hh]ierbei|[Dd]adurch)(?![\\p{L}\\p{N}-])");
+    /**
+     * Who speaks, as the writer names it: "Nach Angaben des Herstellers Hinte-Messe", "laut dem Verband
+     * Sicherearbeit", "der Hersteller Compdocs", "laut Compdocs", "according to the vendor Acme". The words of saying
+     * and the role words are those of {@link AttributionStyle}; the name is the one word in capitals behind them. It is
+     * no content of the sentence.
+     */
+    static final Pattern SPEAKER;
+
+    static {
+        String role = "(?:" + AttributionStyle.ROLE_GENITIVE + "|" + AttributionStyle.ROLE + ")(?![\\p{L}\\p{N}])";
+        String name = "(?:\\s+\\p{Lu}[\\p{L}\\p{N}&'’]*(?:-[\\p{L}\\p{N}]+)*)";
+        String article = "(?:\\s+(?:von|vom|des|der|dem|den|eines|einer|einem))?";
+        SPEAKER = Pattern.compile("(?<![\\p{L}\\p{N}-])(?:"
+                + "(?:[Nn]ach|[Ll]aut)\\s+" + AttributionStyle.SAID + "(?![\\p{L}\\p{N}])" + article + "(?:\\s+" + role
+                + ")?" + name + "?"
+                + "|[Ll]aut(?![\\p{L}\\p{N}])" + article + "(?:\\s+" + role + ")?" + name + "?"
+                + "|" + role + name
+                + "|[Aa]ccording\\s+to(?:\\s+the)?(?:\\s+(?:manufacturer|vendor|association))?" + name + "?)");
+    }
 
     /** Words that carry no content of their own (articles, pronouns, prepositions, conjunctions, auxiliaries). */
     private static final Set<String> FUNCTION_WORDS = new HashSet<String>(Arrays.asList(
@@ -110,9 +162,17 @@ public final class BookDuplicates {
         private final String keptSectionId;
         private final String keptSectionTitle;
         private final String keptSentence;
+        private final List<String> keptPassageIds;
 
+        /** A sentence whose passages the kept sentence cites all. */
         Dropped(String sectionId, String sectionTitle, String sentence, Set<String> passageIds, String keptSectionId,
                 String keptSectionTitle, String keptSentence) {
+            this(sectionId, sectionTitle, sentence, passageIds, keptSectionId, keptSectionTitle, keptSentence,
+                    passageIds);
+        }
+
+        Dropped(String sectionId, String sectionTitle, String sentence, Set<String> passageIds, String keptSectionId,
+                String keptSectionTitle, String keptSentence, Set<String> keptPassageIds) {
             this.sectionId = sectionId;
             this.sectionTitle = sectionTitle;
             this.sentence = sentence;
@@ -120,6 +180,7 @@ public final class BookDuplicates {
             this.keptSectionId = keptSectionId;
             this.keptSectionTitle = keptSectionTitle;
             this.keptSentence = keptSentence;
+            this.keptPassageIds = Collections.unmodifiableList(new ArrayList<String>(keptPassageIds));
         }
 
         /** The section the sentence was taken out of. */
@@ -152,6 +213,15 @@ public final class BookDuplicates {
 
         public String getKeptSentence() {
             return keptSentence;
+        }
+
+        /**
+         * The passages the kept sentence cites. One of them is one of {@link #getPassageIds()}; the others need not
+         * be: a dropped sentence on "[4, 9]" can stand behind a kept one on "[4]", and then nothing printed cites
+         * passage 9 for it.
+         */
+        public List<String> getKeptPassageIds() {
+            return keptPassageIds;
         }
     }
 
@@ -212,15 +282,14 @@ public final class BookDuplicates {
                     CitationValidator.Sentence sentence = sentences.get(i);
                     Seen now = new Seen(section, sentence, marked.contains(sentence.getText().trim()),
                             uncovered.contains(sentence.getText().trim()));
-                    boolean pointedAt = i + 1 < sentences.size()
-                            && POINTS_BACK.matcher(sentences.get(i + 1).getText()).find();
+                    boolean pointedAt = i + 1 < sentences.size() && pointsBack(sentences.get(i + 1).getText());
                     Seen same = pointedAt ? null : repeated(now, earlier, seenHere);
                     if (same == null) {
                         kept.add(sentence.getText());
                         seenHere.add(now);
                     } else {
                         droppedHere.add(new Dropped(section.getSectionId(), section.getTitle(), sentence.getText(),
-                                now.passages, same.sectionId, same.sectionTitle, same.sentence));
+                                now.passages, same.sectionId, same.sectionTitle, same.sentence, same.passages));
                     }
                 }
                 if (droppedHere.isEmpty() || !readsAs(kept)) {
@@ -266,16 +335,44 @@ public final class BookDuplicates {
     }
 
     static boolean same(Seen earlier, Seen later) {
-        if (!earlier.passages.containsAll(later.passages) || (earlier.marked && !later.marked) || earlier.uncovered
-                || !earlier.numbers.containsAll(later.numbers) || !earlier.limits.equals(later.limits)
-                || opposite(earlier.content, later.content)) {
+        if (Collections.disjoint(earlier.passages, later.passages) || (earlier.marked && !later.marked)
+                || earlier.uncovered || !earlier.numbers.containsAll(later.numbers)
+                || !earlier.limits.equals(later.limits) || opposite(earlier.content, later.content)) {
             return false;
         }
-        int found = 0;
-        for (String word : later.content) {
-            found += occurs(word, earlier.content) ? 1 : 0;
+        int found = held(later.content, earlier.content);
+        if (found * 100 >= SHARE_PERCENT * later.content.size()) {
+            return true;
         }
-        return found * 100 >= SHARE_PERCENT * later.content.size();
+        if (!later.numbers.containsAll(earlier.numbers)) {
+            return false;
+        }
+        // from here on both hold the same numbers
+        if (found * 100 < SAME_NUMBERS_PERCENT * later.content.size()) {
+            return false;
+        }
+        // from here on half of what the later sentence says stands in the earlier one
+        if (later.figure) {
+            return true;
+        }
+        // the earlier sentence stands in the later one, which only adds a frame; a later sentence most of whose
+        // words are its own says more than a frame does
+        return earlier.content.size() >= MIN_CONTENT_WORDS
+                && held(earlier.content, later.content) * 100 >= CONTAINED_PERCENT * earlier.content.size();
+    }
+
+    /** Whether a sentence points back at the one before it, which then cannot go without it. */
+    static boolean pointsBack(String next) {
+        return POINTS_BACK.matcher(next).find() || POINTS_BACK_INSIDE.matcher(next).find();
+    }
+
+    /** How many of the words occur among the others, in any of their forms. */
+    private static int held(Set<String> words, Set<String> others) {
+        int found = 0;
+        for (String word : words) {
+            found += occurs(word, others) ? 1 : 0;
+        }
+        return found;
     }
 
     /** Whether a word of the one sentence is a word of the other with "un" before it: one says the opposite. */
@@ -355,6 +452,8 @@ public final class BookDuplicates {
         final Set<String> passages = new LinkedHashSet<String>();
         final Set<String> content = new LinkedHashSet<String>();
         final Set<String> numbers = new LinkedHashSet<String>();
+        /** Whether one of the numbers stands for itself ({@link #FIGURE}) or is written as a word. */
+        final boolean figure;
         /** The words that deny or restrict ({@link #LIMIT_WORDS}), every form of "kein" as "kein". */
         final Set<String> limits = new LinkedHashSet<String>();
 
@@ -376,9 +475,13 @@ public final class BookDuplicates {
             while (number.find()) {
                 numbers.add(number.group());
             }
+            boolean own = FIGURE.matcher(plain).find();
+            // who speaks is no content: two sentences of one source share its name before they say anything
+            plain = SPEAKER.matcher(plain).replaceAll(" ");
             for (String word : NOT_A_WORD.split(plain.toLowerCase(Locale.ROOT))) {
                 if (NUMBER_WORDS.contains(word)) {
                     numbers.add(word);
+                    own = true;
                 } else if (LIMIT_WORDS.contains(word)) {
                     limits.add(word.startsWith("kein") ? "kein" : word);
                 } else if (word.length() >= CONTENT_LETTERS && !FUNCTION_WORDS.contains(word)
@@ -386,6 +489,7 @@ public final class BookDuplicates {
                     content.add(word);
                 }
             }
+            this.figure = own;
         }
     }
 }

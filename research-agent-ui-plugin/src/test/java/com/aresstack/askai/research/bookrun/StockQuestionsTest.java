@@ -120,6 +120,33 @@ public class StockQuestionsTest {
                 + "the subject of the book by its name, also in chapters on law and cost.\n"));
     }
 
+    /**
+     * The second real book (10.12.2026) spent a section on "Zukunftsausblick", which its mission had not ordered,
+     * and planned sections that asked about the same matter ("Einschränkungen der Wirksamkeit" and "Grenzen der
+     * Technologie"), which then told the same passages twice. Two general clauses, in both languages; no word of
+     * any subject.
+     */
+    @Test
+    public void theOutlineHasNoOutlookTheMissionDidNotOrderAndEveryMatterInOneSection() {
+        Answers german = new Answers(OUTLINE);
+        new StockQuestions(german, FENCE, "de", null, null).draftOutline(4);
+        String prompt = german.prompts.get(0);
+        // the condition stands in brackets: as "…, wenn der Auftrag keinen verlangt, kein Abschnitt …" it also read
+        // as a condition on the bans behind it
+        assertTrue(prompt, prompt.contains("\n- Keine Einleitung, kein Fazit, kein Ausblick (außer der Auftrag "
+                + "verlangt einen), kein Abschnitt über das Buch selbst, keine Meinungsfrage, keine Frage zweimal.\n"
+                + "- Jede Sache gehört in genau einen Abschnitt; zwei Abschnitte fragen nie nach demselben.\n"
+                + "Antworte nur mit JSON: "));
+
+        Answers english = new Answers(OUTLINE);
+        new StockQuestions(english, FENCE, "en", null, null).draftOutline(4);
+        prompt = english.prompts.get(0);
+        assertTrue(prompt, prompt.contains("\n- No introduction, no conclusion, no outlook unless the mission asks "
+                + "for one, no section about the book itself, no question of opinion, no question twice.\n"
+                + "- Every matter belongs to exactly one section; two sections never ask about the same thing.\n"
+                + "Answer only with JSON: "));
+    }
+
     @Test
     public void anOutlineThatWasCutOffIsAskedAgainWithTwiceTheRoomForTheAnswer() {
         // The same request at temperature 0 in the same budget would be cut off at the same place once more.

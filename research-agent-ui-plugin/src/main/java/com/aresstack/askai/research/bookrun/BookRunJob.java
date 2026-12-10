@@ -38,12 +38,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
  * The book run of the app: one {@link BookRun} at a time on one background thread, fed from the workspace of a
- * session ({@link WorkspaceBasket}) and led by the mission ({@link BookRun.Settings#withMissionLed}, one call of the
- * evidence check per question). The session only delegates: it gives the project, the language and the models, hears
+ * session ({@link WorkspaceBasket}) and led by the mission ({@link BookRun.Settings#withMissionLed},
+ * {@value #EVIDENCE_CALLS} calls of the evidence check per question). The session only delegates: it gives the project, the language and the models, hears
  * the progress as short German lines and the outcome as a German text, and stops the run.
  * <p>
  * A finished run writes into the folder {@value #FOLDER} of the workspace: {@code buch.md}
@@ -80,8 +81,13 @@ public final class BookRunJob {
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     /** The time limit of one model call: the one the stock runs of the book run were made with. */
     public static final Duration CALL_TIMEOUT = Duration.ofSeconds(900);
-    /** The calls of the evidence check per question: what is fast enough on one local model. */
-    static final int EVIDENCE_CALLS = 1;
+    /**
+     * The calls of the evidence check per question. Two since the review of the second real book (10.12.2026): with
+     * one call a question read about 33 passages and the book reached 64 % of its length, because the writer had
+     * too little direct evidence; the second call reads the next nearest passages. It costs one more call of the
+     * research model per pursued question and changes nothing else unless evidence is found.
+     */
+    static final int EVIDENCE_CALLS = 2;
     /** The most calls at once the components of the run take ({@link PlanSectionWriter.Options}). */
     static final int MAX_CAPACITY = 16;
     /** Below this a context cannot size a bundle; the components then keep their own default. */
@@ -240,11 +246,39 @@ public final class BookRunJob {
         volatile String stopReason = "";
         volatile String position = "Korb wird gelesen";
 
-        Run(Models models) {
+        /** The wait between two attempts of a model call; {@code null} sleeps. */
+        final BookRun.Pause pause;
+        final Consumer<String> log;
+        /** Calls in a row that failed in every attempt; a success sets it back. */
+        final AtomicInteger givenUp = new AtomicInteger();
+        /** Attempts made again after a failed one, over the whole run. */
+        final AtomicInteger repeated = new AtomicInteger();
+
+        Run(Models models, BookRun.Pause pause, Consumer<String> log) {
+            this.pause = pause;
+            this.log = log;
             this.research = new Guarded(models.research, this);
             this.writer = models.writer == models.research ? research : new Guarded(models.writer, this);
             this.check = models.check == models.research ? research
                     : models.check == models.writer ? writer : new Guarded(models.check, this);
+        }
+
+        /** Waits between two attempts; ends early, with {@code false}, when the run is stopped meanwhile. */
+        boolean waited(long millis) {
+            try {
+                if (pause != null) {
+                    pause.millis(millis);
+                    return !stopped;
+                }
+                long end = System.nanoTime() + millis * 1_000_000L;
+                while (!stopped && System.nanoTime() < end) {
+                    Thread.sleep(Math.min(250L, Math.max(1L, (end - System.nanoTime()) / 1_000_000L)));
+                }
+                return !stopped;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         }
     }
 
@@ -295,7 +329,7 @@ public final class BookRunJob {
         if (listener == null) {
             throw new IllegalArgumentException("a book run needs a listener");
         }
-        final Run run = new Run(models);
+        final Run run = new Run(models, pause, log);
         final Models used = models;
         current = run;
         Thread thread = new Thread(new Runnable() {
@@ -381,6 +415,8 @@ public final class BookRunJob {
                     + (without == 0 ? "" : " (" + count(without, "weitere Quelle", "weitere Quellen")
                     + " ohne Passagen " + (without == 1 ? "bleibt" : "bleiben") + " außen vor)")
                     + (basket.getTargetWords() > 0 ? ", Zielumfang " + basket.getTargetWords() + " Wörter"
+                    + (basket.getRequestedMinWords() == basket.getRequestedMaxWords() ? "" : " (verlangt: "
+                    + basket.getRequestedMinWords() + " bis " + basket.getRequestedMaxWords() + ")")
                     : ", kein Umfang vorgegeben") + ".");
             BookRun.Settings settings = settings(basket, models);
             BookRun bookRun = new BookRun(run.research, run.writer, run.check, models.embeddings, settings, clock,
@@ -400,6 +436,11 @@ public final class BookRunJob {
                 }
             }, () -> run.stopped);
             BookRun.Result result = bookRun.run(basket.getFence(), basket.getBasket(), basket.getReader());
+            if (run.repeated.get() > 0) {
+                log.accept("book run: " + run.repeated.get() + " attempts were made again after a failed call");
+                say(listener, "Nach ausgefallenen Modellaufrufen wurde " + run.repeated.get()
+                        + "-mal neu versucht.");
+            }
             // a stop that came after the last section still holds: a stopped run writes nothing
             outcome = run.stopped ? stopped(run) : store(report(result, basket, settings, models), folder);
         } catch (WorkspaceBasket.NotReadyException notReady) {
@@ -443,9 +484,10 @@ public final class BookRunJob {
     }
 
     /**
-     * The settings of the app's run: led by the mission, one call of the evidence check per question, the capacity
-     * and the context of the research model, the length the workspace states. Top-ups of short sections are off, as in
-     * the stock runs the mode was measured with.
+     * The settings of the app's run: led by the mission, {@value #EVIDENCE_CALLS} calls of the evidence check per
+     * question, the capacity and the context of the research model, the length the workspace states (the target the
+     * plan works with and the range the mission asks for, which the report states). Top-ups of short sections are
+     * off, as in the stock runs the mode was measured with.
      */
     static BookRun.Settings settings(WorkspaceBasket basket, Models models) {
         StockQuestions.Options questions = StockQuestions.Options.defaults();
@@ -457,7 +499,8 @@ public final class BookRunJob {
         return new BookRun.Settings(basket.getLanguage(), basket.getTargetWords(), 0, models.capacity,
                 SourceRater.Options.defaults(), questions, judge,
                 PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage()).withTopUp(false))
-                .withMissionLed(true).withEvidenceCalls(EVIDENCE_CALLS);
+                .withMissionLed(true).withEvidenceCalls(EVIDENCE_CALLS)
+                .withRequestedWords(basket.getRequestedMinWords(), basket.getRequestedMaxWords());
     }
 
     private void say(Listener listener, String line) {
@@ -528,6 +571,68 @@ public final class BookRunJob {
             String sentence = dropped.getSentence().replaceAll("\\s*\\[\\d{1,3}(?:\\s*[,;]\\s*\\d{1,3})*\\]", "");
             report.append("- ").append('„').append(dropped.getSectionTitle()).append("“: ").append(sentence)
                     .append(" (steht in „").append(dropped.getKeptSectionTitle()).append("“)\n");
+        }
+        return report.toString();
+    }
+
+    /**
+     * What the book says from one source only, for the report; the export counts both while it makes the book
+     * ({@link BookRunExport.Book}), so the mission report, which is written before, cannot hold them. Printed also
+     * with 0: beside "als Tatsache wiedergegeben: 0" a missing line would read as "not looked for".
+     *
+     * @param figureNotes the percentages the book labels with the one source they come from ("(Angabe von …)",
+     *                    in an English book "(as stated by …)")
+     * @param questions   the answered questions whose direct evidence comes from one independent source
+     */
+    static String singleSourceReport(int figureNotes, int questions) {
+        return "\nAngaben aus nur einer Quelle\n- Prozentangaben, die das Buch in einer Klammer der einen Quelle "
+                + "zuschreibt, aus der sie stammen: " + figureNotes + "\n- Beantwortete Fragen, deren "
+                + "direkte Belege aus nur einer Quelle stammen: " + questions
+                + (questions > 0 ? " (im Buch unter „Offene Fragen“ genannt)" : "") + "\n";
+    }
+
+    /** The most announcements of one source the report quotes. */
+    private static final int STALE_PHRASES = 3;
+
+    /**
+     * The passages left out as out of date, for the report; {@code ""} when none was. Per source its title (else
+     * its id), the number of its passages and the words that announce the date, so that a reader can see why.
+     */
+    static String staleReport(List<StalePassages.Dropped> stale, SourceBasket basket) {
+        if (stale.isEmpty()) {
+            return "";
+        }
+        Map<String, String> titles = new LinkedHashMap<String, String>();
+        for (SourceBasket.SourceRef source : basket == null ? new ArrayList<SourceBasket.SourceRef>()
+                : basket.getSources()) {
+            titles.put(source.getSourceId(), source.getTitle() == null ? "" : source.getTitle().trim());
+        }
+        Map<String, List<StalePassages.Dropped>> bySource = new LinkedHashMap<String, List<StalePassages.Dropped>>();
+        for (StalePassages.Dropped dropped : stale) {
+            List<StalePassages.Dropped> list = bySource.get(dropped.getSourceId());
+            if (list == null) {
+                list = new ArrayList<StalePassages.Dropped>();
+                bySource.put(dropped.getSourceId(), list);
+            }
+            list.add(dropped);
+        }
+        boolean one = stale.size() == 1;
+        StringBuilder report = new StringBuilder("\nVeraltete Passagen\n- ").append(stale.size())
+                .append(one ? " Passage kündigt" : " Passagen kündigen")
+                .append(" ein Datum als bevorstehend an, das vor dem Tag des Laufs liegt. ")
+                .append(one ? "Sie wurde nicht geprüft und ist" : "Sie wurden nicht geprüft und sind")
+                .append(" weder Beleg noch Hinweis:\n");
+        for (Map.Entry<String, List<StalePassages.Dropped>> source : bySource.entrySet()) {
+            String title = titles.get(source.getKey());
+            Set<String> phrases = new LinkedHashSet<String>();
+            for (StalePassages.Dropped dropped : source.getValue()) {
+                if (phrases.size() < STALE_PHRASES) {
+                    phrases.add('„' + dropped.getPhrase() + '“');
+                }
+            }
+            report.append("- ").append(title == null || title.isEmpty() ? source.getKey() : title).append(": ")
+                    .append(count(source.getValue().size(), "Passage", "Passagen")).append(" (")
+                    .append(String.join(", ", phrases)).append(")\n");
         }
         return report.toString();
     }
@@ -719,8 +824,9 @@ public final class BookRunJob {
         }
 
         // buch.md: the book as a reader gets it
-        out.files.put(BOOK, BookRunExport.markdown(basket.getTitle(), result, basket.getBasket(),
-                basket.getLanguage()));
+        BookRunExport.Book book = BookRunExport.book(basket.getTitle(), result, basket.getBasket(),
+                basket.getLanguage());
+        out.files.put(BOOK, book.getMarkdown());
 
         // fragen.md: every question with where it is answered or why it stays open
         StringBuilder questions = new StringBuilder("# Fragen des Buchs: ").append(title).append("\n\n");
@@ -739,6 +845,10 @@ public final class BookRunJob {
                         .append(line.getQuestion().getText());
                 if (!line.getSection().isEmpty()) {
                     questions.append(" → Abschnitt „").append(line.getSection()).append('“');
+                }
+                if (line.getDirectSources() > 0) {
+                    questions.append(", direkte Belege aus ").append(count(line.getDirectSources(), "Quelle",
+                            "Quellen"));
                 }
                 if (!line.getReason().isEmpty()) {
                     questions.append(" (").append(line.getReason()).append(')');
@@ -767,7 +877,9 @@ public final class BookRunJob {
                     + "welcher Quellenart.\n"
                     : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
         }
+        report.append(staleReport(result.getStalePassages(), basket.getBasket()));
         report.append(duplicatesReport(result.getDuplicates()));
+        report.append(singleSourceReport(book.getFigureNotes(), book.getSingleSourceQuestions()));
         out.files.put(REPORT, report.toString());
 
         // ergebnis.json: the figures
@@ -775,11 +887,14 @@ public final class BookRunJob {
         json.addProperty("titel", title);
         json.addProperty("sprache", basket.getLanguage());
         json.addProperty("zielWoerter", basket.getTargetWords());
+        json.addProperty("verlangtMinWoerter", settings.getRequestedMinWords());
+        json.addProperty("verlangtMaxWoerter", settings.getRequestedMaxWords());
         JsonObject run = new JsonObject();
         run.addProperty("auftragsgefuehrt", settings.isMissionLed());
-        run.addProperty("belegAufrufe", EVIDENCE_CALLS);
+        run.addProperty("belegAufrufe", settings.getEvidenceCalls());
         run.addProperty("quellenrang", settings.isSourceTiers());
         run.addProperty("doppelteEntfernen", settings.isDuplicatesDropped());
+        run.addProperty("veralteteAuslassen", settings.isStaleDropped());
         run.addProperty("kapazitaet", models.capacity);
         run.addProperty("kontextTokens", models.contextTokens);
         run.addProperty("modell", models.research.modelName());
@@ -790,6 +905,7 @@ public final class BookRunJob {
         stock.addProperty("quellen", basket.getBasket().getSources().size());
         stock.addProperty("passagen", basket.getPassageCount());
         stock.addProperty("passagenAusserhalbWeidezaun", result.getOpening().getSetAside().size());
+        stock.addProperty("passagenVeraltet", result.getStalePassages().size());
         JsonArray without = new JsonArray();
         for (SourceBasket.SourceRef source : basket.getSourcesWithoutPassages()) {
             without.add(source.getSourceId());
@@ -803,6 +919,8 @@ public final class BookRunJob {
         figures.addProperty("zitierteQuellen", cited.size());
         figures.addProperty("zitiertAusserhalbWeidezaun", result.getCitedOutsideFence());
         figures.addProperty("doppelteSaetzeEntfernt", result.getDuplicates().size());
+        figures.addProperty("prozentangabenMitQuellenzusatz", book.getFigureNotes());
+        figures.addProperty("fragenAusEinerQuelle", book.getSingleSourceQuestions());
         JsonObject tiers = new JsonObject();
         tiers.addProperty("direkteBelege", result.getEvidenceTiers().total());
         for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {
@@ -825,6 +943,7 @@ public final class BookRunJob {
             q.addProperty("abschnitt", line.getSection());
             q.addProperty("grund", line.getReason());
             q.addProperty("belegt", line.getDirect());
+            q.addProperty("belegtQuellen", line.getDirectSources());
             q.addProperty("hinweise", line.getLeads());
             q.addProperty("ohneUrteil", line.getFailed());
             lines.add(q);
@@ -908,8 +1027,26 @@ public final class BookRunJob {
 
     // ------------------------------------------------------------------------------------------------- stopping
 
-    /** A model of a run: once the run is stopped it answers every call at once as failed, without the model. */
+    /**
+     * A model of a run. Once the run is stopped it answers every call at once as failed, without the model. A call
+     * that fails because the model service did not answer is made again, since a local model service that restarts
+     * (it does when its host runs out of memory) is back after seconds and a section must not be lost to it: a
+     * provider failure up to {@value #PROVIDER_REPEATS} times, after {@value #FIRST_WAIT_MILLIS} and
+     * {@value #SECOND_WAIT_MILLIS} ms; an empty answer once, at once. A time-out and an answer cut off at its budget
+     * are not repeated: the same call would end the same way. After {@value #GIVE_UP_AFTER} calls in a row that
+     * failed in every attempt, nothing is repeated until a call succeeds again, so that a service that is down for
+     * good does not cost the run a minute per call.
+     */
     private static final class Guarded implements MainModelChat {
+        static final int PROVIDER_REPEATS = 2;
+        static final long FIRST_WAIT_MILLIS = 10_000L;
+        static final long SECOND_WAIT_MILLIS = 45_000L;
+        static final int GIVE_UP_AFTER = 3;
+
+        private interface Call {
+            MainModelChatResult once();
+        }
+
         private final MainModelChat chat;
         private final Run run;
 
@@ -920,13 +1057,47 @@ public final class BookRunJob {
 
         @Override
         public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
-            return run.stopped ? stopped() : chat.complete(messages, temperature, maxOutputTokens);
+            return repeated(() -> chat.complete(messages, temperature, maxOutputTokens));
         }
 
         @Override
         public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
                                                 String schemaJson) {
-            return run.stopped ? stopped() : chat.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+            return repeated(() -> chat.completeJson(messages, temperature, maxOutputTokens, schemaJson));
+        }
+
+        private MainModelChatResult repeated(Call call) {
+            if (run.stopped) {
+                return stopped();
+            }
+            MainModelChatResult result = call.once();
+            int attempt = 1;
+            while (result != null && !result.isOk() && !run.stopped && run.givenUp.get() < GIVE_UP_AFTER) {
+                boolean provider = result.getStatus() == MainModelChatResult.Status.PROVIDER_FAILURE;
+                boolean empty = result.getStatus() == MainModelChatResult.Status.INVALID_RESPONSE && !cutOff(result);
+                if (!(provider && attempt <= PROVIDER_REPEATS) && !(empty && attempt <= 1)) {
+                    break;
+                }
+                run.log.accept("book run: a call of " + chat.modelName() + " failed (" + result.getStatus()
+                        + "), attempt " + (attempt + 1) + " follows");
+                if (provider && !run.waited(attempt == 1 ? FIRST_WAIT_MILLIS : SECOND_WAIT_MILLIS)) {
+                    return run.stopped ? stopped() : result;
+                }
+                run.repeated.incrementAndGet();
+                result = call.once();
+                attempt++;
+            }
+            if (result != null && result.isOk()) {
+                run.givenUp.set(0);
+            } else if (attempt > 1) {
+                run.givenUp.incrementAndGet();
+            }
+            return result;
+        }
+
+        /** An answer that ended at its token budget: by its metrics, or by the words of a chat that gives none. */
+        private static boolean cutOff(MainModelChatResult result) {
+            return result.isCutOff() || (result.getDetail() != null && result.getDetail().contains("cut off"));
         }
 
         private static MainModelChatResult stopped() {

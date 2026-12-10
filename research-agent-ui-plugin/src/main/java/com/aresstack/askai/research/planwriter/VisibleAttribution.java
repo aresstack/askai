@@ -422,7 +422,7 @@ public final class VisibleAttribution {
     }
 
     /** Whether the sentence, without its markers, reports what anyone says ({@link #REPORTED}). */
-    static boolean reported(String sentence) {
+    public static boolean reported(String sentence) {
         if (sentence == null) {
             return false;
         }

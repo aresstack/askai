@@ -229,7 +229,10 @@ public final class MissionCheck {
      * and for a topic with a place in the plan, the sentences of that section only. Without it every sentence of the
      * text that cites one of their passages counts, which is right while a passage belongs to one question, and
      * wrong when the same passage is evidence for questions of several sections: each of them would be credited with
-     * the sentences of all the others.
+     * the sentences of all the others. A topic the plan gave no section then counts no sentence: it has no section
+     * of its own, and the sentences that cite its passages (a lead of it that is direct evidence of another topic)
+     * stand in the sections of other topics and count there. Its line would else read "behandelt" beside "nicht
+     * aufgenommen". A question without a section still counts through the whole text, and its line says so.
      */
     public MissionCheck questionSections(Map<String, String> sectionByQuestionId) {
         sectionOfQuestion = new HashMap<String, String>(sectionByQuestionId);
@@ -370,9 +373,11 @@ public final class MissionCheck {
             Placement placement = placementOf.get(topic.getId());
             String own = sectionOfQuestion == null || placement == null || placement.getSectionId().isEmpty() ? null
                     : placement.getSectionId();
+            // counted by sections, a topic without a section has no sentence of its own
+            boolean nowhere = sectionOfQuestion != null && own == null;
             MissionReport.Counts counts = new MissionReport.Counts();
             for (CitedSentence sentence : cited) {
-                if (sentence.in(own) && !Collections.disjoint(sentence.keys, keys)) {
+                if (!nowhere && sentence.in(own) && !Collections.disjoint(sentence.keys, keys)) {
                     counts.add(sentence.verdict, true);
                 }
             }

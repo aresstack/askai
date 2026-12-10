@@ -12,6 +12,7 @@ import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
 import com.aresstack.askai.research.runtime.writer.CitationValidator;
 import com.aresstack.askai.research.runtime.writer.EvidencePassage;
+import com.aresstack.askai.research.runtime.writer.PartContextCriteria;
 import com.aresstack.askai.research.runtime.writer.SectionAssignment;
 import com.aresstack.askai.research.runtime.writer.SectionDraft;
 import com.aresstack.askai.research.runtime.writer.SectionWriter;
@@ -58,8 +59,8 @@ import java.util.regex.Pattern;
  *
  * <p>The write order comes from the plan: one key point per question of the section, in the plan's order, with the
  * passages that answer it bound to it, direct evidence ("Belegt") first, then leads ("Weiterführender Hinweis"); a
- * question with leads only is a gap {@code NUR_HINWEISE} and no key point, its leads go to the point under the
- * section's title (only a section without any direct evidence keeps such questions as key points that say so); a
+ * question with leads only is a gap {@code NUR_HINWEISE} and no key point, and its leads are not handed to the writer
+ * (only a section without any direct evidence keeps such questions as key points that say so, with their leads); a
  * question without evidence ("Kein Beleg gefunden") is no key point but a gap {@code FRAGE_OHNE_BELEG}, so the section
  * says nothing on it. Every passage carries a note next to it in the prompt: direct evidence or only a lead; a maker,
  * seller or association speaks (component 16: attribute its claims, by the name the pack shows, „laut Sturzwacht“); a
@@ -98,13 +99,25 @@ public final class PlanSectionWriter {
      * 22.11.2026); the sentence check gets the source's names, so a number inside one is no claim. 4 (book run of
      * 9.12.2026): the example of an attribution names the source as the pack shows it („laut Sturzwacht“) and offers
      * no role word, which the writer copied into every sentence ("Nach Angaben des Herstellers Android"); a question
-     * with leads only is a gap and no key point as long as the section has direct evidence for another.
+     * with leads only is a gap and no key point as long as the section has direct evidence for another. 5 (book run
+     * of 10.12.2026): in a section with an answered question, the leads of a question without direct evidence are not
+     * handed to the writer at all and make no key point under the section's title; the parts of a section know their
+     * section ({@link Options#withPartContext}).
      */
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
 
     static final double REWRITE_TEMPERATURE = 0.3;
     static final int CONTEXT_TOKENS = 8192;
     private static final int REASON_CHARS = 300;
+    /**
+     * Characters of the section's text so far a later part of the section reads at most: its end, about the last 200
+     * words. 2,500 at first, which did not cut a first part of 300 words; but a later part with a full pack (ten
+     * passages of 1,500 characters) then stood at the writer's {@link #CONTEXT_TOKENS} with its answer, before any
+     * note on a speaker or line of the writing memory (the review of 10.12.2026), and a local model drops the start
+     * of a prompt that does not fit without a failure. What a later part must not start again is what stands right
+     * before it.
+     */
+    public static final int PART_CONTEXT_CHARS = 1500;
     /** A key point is split for more parts only when each half keeps this many passages. */
     static final int MIN_SPLIT_PASSAGES = 3;
     /** Words in a row a rewrite may share with another sentence of the section before it counts as a repeat. */
@@ -166,10 +179,12 @@ public final class PlanSectionWriter {
         private final boolean topUp;
         private final boolean attributionTail;
         private final boolean checkBundled;
+        private final PartContextCriteria partContext;
 
         private Options(String language, String legalSpace, int wordsPerCall, int answerTokens, int passagesPerCall,
                         int passageChars, int parallel, int checkParallel, boolean rewrite, int rewriteTokens,
-                        double underTarget, boolean topUp, boolean attributionTail, boolean checkBundled) {
+                        double underTarget, boolean topUp, boolean attributionTail, boolean checkBundled,
+                        PartContextCriteria partContext) {
             String code = language == null ? "" : language.trim().toLowerCase(Locale.ROOT);
             String space = legalSpace == null ? "" : legalSpace.trim().toUpperCase(Locale.ROOT);
             if (code.isEmpty() || !Arrays.asList("DE", "AT", "CH").contains(space)
@@ -194,83 +209,98 @@ public final class PlanSectionWriter {
             this.topUp = topUp;
             this.attributionTail = attributionTail;
             this.checkBundled = checkBundled;
+            this.partContext = partContext == null ? PartContextCriteria.off() : partContext;
         }
 
         /**
          * A German book for Germany: 450 words and 1,400 answer tokens per call, 10 passages per call, the first
          * 1,500 characters of a passage, 1 section (in order, with the writing memory) and 2 checked pairs at a time, one rewrite of 300 tokens, a gap
-         * below 60 % of the planned words, top-ups on, the speaker named where a claim still stands as a fact.
+         * below 60 % of the planned words, top-ups on, the speaker named where a claim still stands as a fact, the
+         * parts of a section know their section and the text so far up to {@link #PART_CONTEXT_CHARS} characters.
          */
         public static Options defaults() {
-            return new Options("de", "DE", 450, 1400, 10, 1500, 1, 2, true, 300, 0.6, true, true, false);
+            return new Options("de", "DE", 450, 1400, 10, 1500, 1, 2, true, 300, 0.6, true, true, false,
+                    new PartContextCriteria(true, PART_CONTEXT_CHARS));
         }
 
         /** The book's language as the plan's mission names it ({@code de}, {@code en}, ...). */
         public Options withLanguage(String value) {
             return new Options(value, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
-                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled);
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         /** The legal space the book is written for: DE, AT or CH. */
         public Options withLegalSpace(String value) {
             return new Options(language, value, wordsPerCall, answerTokens, passagesPerCall, passageChars,
-                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled);
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         public Options withWordsPerCall(int value) {
             return new Options(language, legalSpace, value, answerTokens, passagesPerCall, passageChars,
-                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled);
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         public Options withAnswerTokens(int value) {
             return new Options(language, legalSpace, wordsPerCall, value, passagesPerCall, passageChars,
-                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled);
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         /** Passages one call gets at most; 0 = all of its key points. */
         public Options withPassagesPerCall(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, value, passageChars,
-                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled);
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         public Options withPassageChars(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, value,
-                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled);
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         /** Sections written at a time. */
         public Options withParallel(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
-                    value, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled);
+                    value, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         /** Pairs of sentence and passage one section checks at a time. */
         public Options withCheckParallel(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
-                    parallel, value, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled);
+                    parallel, value, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         /** Whether a sentence the check does not let pass goes back to the writer once. */
         public Options withRewrite(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
-                    parallel, checkParallel, value, rewriteTokens, underTarget, topUp, attributionTail, checkBundled);
+                    parallel, checkParallel, value, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         public Options withRewriteTokens(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
-                    parallel, checkParallel, rewrite, value, underTarget, topUp, attributionTail, checkBundled);
+                    parallel, checkParallel, rewrite, value, underTarget, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         /** The share of the planned words below which the section reports a gap {@code UNTER_ZIEL}. */
         public Options withUnderTarget(double value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
-                    parallel, checkParallel, rewrite, rewriteTokens, value, topUp, attributionTail, checkBundled);
+                    parallel, checkParallel, rewrite, rewriteTokens, value, topUp, attributionTail, checkBundled,
+                    partContext);
         }
 
         /** Whether a call that stays short continues from the passages it has not cited ({@link TopUpCriteria}). */
         public Options withTopUp(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
-                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, value, attributionTail, checkBundled);
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, value, attributionTail, checkBundled,
+                    partContext);
         }
 
         /**
@@ -279,17 +309,37 @@ public final class PlanSectionWriter {
          */
         public Options withAttributionTail(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
-                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, value, checkBundled);
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, value, checkBundled,
+                    partContext);
         }
 
         /** Sentences that cite the same passage are checked in one call ({@link SentenceCheck.Options#withBundles}). */
         public Options withCheckBundled(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
-                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, value);
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, value,
+                    partContext);
         }
 
         public boolean isCheckBundled() {
             return checkBundled;
+        }
+
+        /**
+         * Whether the calls of a section written in several parts know their section ({@link PartContextCriteria}):
+         * their place, the plan of all key points and the text of the parts before them, with the order to continue
+         * it. Without it every part is told to write "the section", and the book of 10.12.2026 started its subject
+         * again in about twelve places ("Die Integration von Wearables in die persönliche Schutzausrüstung (PSA)
+         * bietet …" as the third paragraph of that very section). {@code null} is {@link PartContextCriteria#off()}:
+         * the prompts as they were before.
+         */
+        public Options withPartContext(PartContextCriteria value) {
+            return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    value);
+        }
+
+        public PartContextCriteria getPartContext() {
+            return partContext;
         }
 
         public String getLanguage() {
@@ -568,10 +618,12 @@ public final class PlanSectionWriter {
         final List<String> withoutText;
         final int contradictions;
         final int contradictionsWithoutPassage;
+        /** The leads of questions without direct evidence that were not handed to the writer. */
+        final int leadsLeftOut;
 
         Prepared(SectionPlan.Section section, String chapterTitle, List<Entry> entries, List<KeyPoint> keyPoints,
                  SectionAssignment assignment, List<WrittenSection.Gap> gaps, List<String> withoutText,
-                 int contradictions, int contradictionsWithoutPassage) {
+                 int contradictions, int contradictionsWithoutPassage, int leadsLeftOut) {
             this.section = section;
             this.chapterTitle = chapterTitle;
             this.entries = entries;
@@ -581,12 +633,13 @@ public final class PlanSectionWriter {
             this.withoutText = withoutText;
             this.contradictions = contradictions;
             this.contradictionsWithoutPassage = contradictionsWithoutPassage;
+            this.leadsLeftOut = leadsLeftOut;
         }
 
         /** The same with another assignment (the writing memory added). */
         Prepared with(SectionAssignment other) {
             return new Prepared(section, chapterTitle, entries, keyPoints, other, gaps, withoutText, contradictions,
-                    contradictionsWithoutPassage);
+                    contradictionsWithoutPassage, leadsLeftOut);
         }
 
         Entry entryOf(String passageId) {
@@ -611,6 +664,13 @@ public final class PlanSectionWriter {
      * The section as the plan gives it to the writer: the pack (direct evidence in the plan's order, then the leads;
      * each passage once, without the ones the stock has no text for), the key points with their passages, the notes,
      * and the gaps the plan already shows. The assignment is {@code null} when no passage has a text.
+     *
+     * <p>In a section with a question that has direct evidence, a lead stays in the pack only when it serves such a
+     * question; the leads that serve only questions without direct evidence are left out. The book of 10.12.2026
+     * handed them over as a key point of their own under the section's title, with half of the section's words, and
+     * got a paragraph for a question the book itself lists as open (section 1.1: the sales figures of a function
+     * that measures blood oxygen, "+99 Prozent"). The question keeps its gap {@code NUR_HINWEISE}, so it still stands
+     * among the open questions. A section without any direct evidence keeps its leads and says what they are.</p>
      */
     static Prepared prepare(SectionPlan.Section section, String chapterTitle, PassageLookup lookup, Options options) {
         List<Entry> entries = new ArrayList<Entry>();
@@ -631,6 +691,32 @@ public final class PlanSectionWriter {
                 continue;
             }
             entries.add(new Entry(evidence, i < section.getEvidence().size(), passage, text));
+        }
+        // the questions of the section that direct evidence answers; with one of them, only their leads are written
+        Set<String> answeredIds = new HashSet<String>();
+        for (SectionPlan.Question question : section.getQuestions()) {
+            if (question.getId().isEmpty() || QuestionEvidence.LABEL_NONE.equals(question.getStanding())) {
+                continue;
+            }
+            for (Entry entry : entries) {
+                if (entry.direct && entry.evidence.getQuestionIds().contains(question.getId())) {
+                    answeredIds.add(question.getId());
+                }
+            }
+        }
+        boolean answered = !answeredIds.isEmpty();
+        Set<String> onlyLeadsLeftOut = new HashSet<String>();
+        int leadsLeftOut = 0;
+        if (answered) {
+            for (java.util.Iterator<Entry> each = entries.iterator(); each.hasNext(); ) {
+                Entry entry = each.next();
+                if (entry.direct || !Collections.disjoint(entry.evidence.getQuestionIds(), answeredIds)) {
+                    continue;
+                }
+                onlyLeadsLeftOut.addAll(entry.evidence.getQuestionIds());
+                leadsLeftOut++;
+                each.remove();
+            }
         }
         int contradictions = 0;
         int withoutPassage = 0;
@@ -701,18 +787,9 @@ public final class PlanSectionWriter {
             }
         }
         // a question without direct evidence is a gap and no key point: the writer made a paragraph around a question
-        // nothing answers (book run of 9.12.2026). Its leads fall into the point under the section's title. Only a
-        // section without any question that has direct evidence keeps them as key points, or it would have none.
-        boolean answered = false;
-        for (SectionPlan.Question question : section.getQuestions()) {
-            if (QuestionEvidence.LABEL_NONE.equals(question.getStanding())) {
-                continue;
-            }
-            for (Entry entry : entries) {
-                answered |= entry.direct && !question.getId().isEmpty()
-                        && entry.evidence.getQuestionIds().contains(question.getId());
-            }
-        }
+        // nothing answers (book run of 9.12.2026), and again from its leads under the section's title (10.12.2026),
+        // so those are left out above. Only a section without any question that has direct evidence keeps such
+        // questions as key points, or it would have none.
         List<KeyPoint> points = new ArrayList<KeyPoint>();
         List<WrittenSection.Gap> gaps = new ArrayList<WrittenSection.Gap>();
         Set<String> asked = new HashSet<String>();
@@ -731,6 +808,15 @@ public final class PlanSectionWriter {
                 if (entry.evidence.getQuestionIds().contains(question.getId())) {
                     (entry.direct ? direct : leads).add(entry);
                 }
+            }
+            if (direct.isEmpty() && leads.isEmpty() && (onlyLeadsLeftOut.contains(question.getId())
+                    || QuestionEvidence.LABEL_LEAD.equals(question.getStanding()))) {
+                // its leads were left out, here or by the plan (a lead whose text is direct evidence of another
+                // section is told there): the question stays a gap of that kind, so it still reaches the open
+                // questions, and nothing says that the stock has no text
+                gaps.add(new WrittenSection.Gap(WrittenSection.Gap.Kind.NUR_HINWEISE, question.getId(),
+                        question.getText()));
+                continue;
             }
             if (direct.isEmpty() && leads.isEmpty()) {
                 gaps.add(new WrittenSection.Gap(WrittenSection.Gap.Kind.FRAGE_OHNE_BELEG, question.getId(),
@@ -758,6 +844,7 @@ public final class PlanSectionWriter {
             }
         }
         if (!rest.isEmpty()) {
+            // with an answered question the rest holds direct evidence only: every lead left serves such a question
             boolean onlyLeads = true;
             for (Entry entry : rest) {
                 onlyLeads &= !entry.direct;
@@ -766,7 +853,7 @@ public final class PlanSectionWriter {
         }
         if (points.isEmpty()) {
             return new Prepared(section, chapterTitle, entries, points, null, gaps, withoutText, contradictions,
-                    withoutPassage);
+                    withoutPassage, leadsLeftOut);
         }
         spread(points, entries, section.getWords(), options.wordsPerCall);
         List<EvidencePassage> pack = new ArrayList<EvidencePassage>();
@@ -793,9 +880,10 @@ public final class PlanSectionWriter {
                 .topUp(options.topUp ? TopUpCriteria.defaults() : TopUpCriteria.off())
                 .keyPointPassages(binding)
                 .sourceNames(names)
+                .partContext(options.partContext)
                 .build();
         return new Prepared(section, chapterTitle, entries, points, assignment, gaps, withoutText, contradictions,
-                withoutPassage);
+                withoutPassage, leadsLeftOut);
     }
 
     /** The passages of one side of a contradiction: its source, within the question or topic when asked to. */
@@ -1148,6 +1236,7 @@ public final class PlanSectionWriter {
         counts.put("passagen", prepared.entries.size());
         counts.put("belegt", prepared.count(true));
         counts.put("hinweise", prepared.count(false));
+        counts.put("hinweiseAusgelassen", prepared.leadsLeftOut);
         counts.put("kernpunkte", prepared.keyPoints.size());
         counts.put("widersprueche", prepared.contradictions);
         counts.put("widerspruchOhneStelle", prepared.contradictionsWithoutPassage);

@@ -94,16 +94,20 @@ public final class WorkspaceBasket {
     private final String language;
     private final ResearchFence fence;
     private final int targetWords;
+    private final int requestedMinWords;
+    private final int requestedMaxWords;
     private final SourceBasket basket;
     private final Stock reader;
     private final List<SourceBasket.SourceRef> withoutPassages;
 
-    private WorkspaceBasket(String title, String language, ResearchFence fence, int targetWords, SourceBasket basket,
+    private WorkspaceBasket(String title, String language, ResearchFence fence, int[] words, SourceBasket basket,
                             Stock reader, List<SourceBasket.SourceRef> withoutPassages) {
         this.title = title;
         this.language = language;
         this.fence = fence;
-        this.targetWords = targetWords;
+        this.requestedMinWords = words[0];
+        this.targetWords = words[1];
+        this.requestedMaxWords = words[2];
         this.basket = basket;
         this.reader = reader;
         this.withoutPassages = withoutPassages;
@@ -238,27 +242,43 @@ public final class WorkspaceBasket {
                     + " Die Quellen müssen zuerst verarbeitet (in Passagen zerlegt) sein; warte, bis die "
                     + "Verarbeitung abgeschlossen ist, und starte dann erneut.", null);
         }
-        return new WorkspaceBasket("", language(language, languages), fence, targetWords(scope),
+        return new WorkspaceBasket("", language(language, languages), fence, lengthWords(scope),
                 new SourceBasket(in), new Stock(read), Collections.unmodifiableList(without));
     }
 
     /**
      * The length of the book in words: the length the scope's deliverable states, else the one its mission names
-     * ("20 bis 30 Seiten", read by {@link DeliverableLengthText}); the middle of a range, a page as
-     * {@link #WORDS_PER_PAGE} words. {@code 0} when neither states one: the run then takes its default.
+     * ("20 bis 30 Seiten", read by {@link DeliverableLengthText}); the upper end of a range, a page as
+     * {@link #WORDS_PER_PAGE} words. {@code 0} when neither states one: the run then takes its default. The plan
+     * aims at the upper end because a section is written from what its evidence holds and so stays under its plan:
+     * a plan for the middle of the range ends under the range's lower end.
      */
     static int targetWords(ResearchScopeDraft scope) {
+        return lengthWords(scope)[1];
+    }
+
+    /**
+     * The length the scope asks for in words, as {@code {lower bound, target, upper bound}}: the two bounds of a
+     * range ("20 bis 30 Seiten" are 6,000 and 9,000 words) and the target of {@link #targetWords}, its upper one.
+     * A length that is one number gives it three times; no length gives three times {@code 0}.
+     */
+    static int[] lengthWords(ResearchScopeDraft scope) {
         ResearchDeliverable length = scope.getDeliverable();
         if (length == null || !length.hasTargetLength()) {
             length = DeliverableLengthText.read(scope.getMission());
         }
         if (length == null || !length.hasTargetLength()) {
-            return 0;
+            return new int[]{0, 0, 0};
         }
-        long middle = ((long) length.getTargetLengthMin() + length.getTargetLengthMax()) / 2;
-        long words = length.getLengthUnit() == ResearchDeliverable.LengthUnit.PAGES ? middle * WORDS_PER_PAGE
-                : middle;
-        return (int) Math.min(Integer.MAX_VALUE, words);
+        long perUnit = length.getLengthUnit() == ResearchDeliverable.LengthUnit.PAGES ? WORDS_PER_PAGE : 1;
+        // a stated length always has both ends, the lower one first (ResearchDeliverable)
+        long low = length.getTargetLengthMin();
+        long high = length.getTargetLengthMax();
+        return new int[]{words(low * perUnit), words(high * perUnit), words(high * perUnit)};
+    }
+
+    private static int words(long words) {
+        return (int) Math.max(0, Math.min(Integer.MAX_VALUE, words));
     }
 
     /** The language given, else the one most passages carry (the first of equals), else German. */
@@ -289,8 +309,8 @@ public final class WorkspaceBasket {
 
     /** This basket under a title the user gave the book. */
     public WorkspaceBasket withTitle(String bookTitle) {
-        return new WorkspaceBasket(bookTitle == null ? "" : bookTitle.trim(), language, fence, targetWords, basket,
-                reader, withoutPassages);
+        return new WorkspaceBasket(bookTitle == null ? "" : bookTitle.trim(), language, fence,
+                new int[]{requestedMinWords, targetWords, requestedMaxWords}, basket, reader, withoutPassages);
     }
 
     /** The language of the book: {@code "de"} or {@code "en"}. */
@@ -311,6 +331,19 @@ public final class WorkspaceBasket {
     /** The length of the book in words, {@code 0} when the scope states none ({@link BookRun.Settings}). */
     public int getTargetWords() {
         return targetWords;
+    }
+
+    /**
+     * The lower bound of the length the scope asks for, in words: of "20 bis 30 Seiten" the 20 pages. The same as
+     * {@link #getTargetWords()} when the scope names one number, {@code 0} when it states no length.
+     */
+    public int getRequestedMinWords() {
+        return requestedMinWords;
+    }
+
+    /** The upper bound of the length the scope asks for, in words; see {@link #getRequestedMinWords()}. */
+    public int getRequestedMaxWords() {
+        return requestedMaxWords;
     }
 
     /** The sources that count and have passages, with the title and address the Sources list shows. */

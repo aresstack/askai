@@ -478,6 +478,19 @@ public final class StockQuestions {
     static final String OUTLINE_SUBJECT_EN =
             "Every question names the subject of the book by its name, also in chapters on law and cost.";
 
+    /**
+     * What keeps the outline to what the mission orders and every matter in one place (the review of the second real
+     * book, 10.12.2026): the outline spent its second largest section of a chapter on an outlook no one had asked
+     * for, and it planned sections that asked about the same matter, which then drew the same passages and told them
+     * twice.
+     */
+    static final String OUTLINE_NO_OUTLOOK_DE = "kein Ausblick (außer der Auftrag verlangt einen)";
+    static final String OUTLINE_NO_OUTLOOK_EN = "no outlook unless the mission asks for one";
+    static final String OUTLINE_ONE_PLACE_DE =
+            "Jede Sache gehört in genau einen Abschnitt; zwei Abschnitte fragen nie nach demselben.";
+    static final String OUTLINE_ONE_PLACE_EN =
+            "Every matter belongs to exactly one section; two sections never ask about the same thing.";
+
     String outlinePrompt(int sections) {
         StringBuilder text = new StringBuilder(fence.describe(german, MISSION_CHARS));
         if (german) {
@@ -490,8 +503,9 @@ public final class StockQuestions {
                     + "Jede Frage ist ein vollständiger Fragesatz, der für sich allein verständlich ist und nach "
                     + "Tatsachen fragt, die sich mit Quellen belegen lassen. " + OUTLINE_SUBJECT_DE + "\n"
                     + "- Alles bleibt innerhalb von Rand, Ausschlüssen, räumlichem und zeitlichem Rahmen.\n"
-                    + "- Keine Einleitung, kein Fazit, kein Abschnitt über das Buch selbst, keine Meinungsfrage, "
-                    + "keine Frage zweimal.\n"
+                    + "- Keine Einleitung, kein Fazit, " + OUTLINE_NO_OUTLOOK_DE + ", kein Abschnitt über das Buch "
+                    + "selbst, keine Meinungsfrage, keine Frage zweimal.\n"
+                    + "- " + OUTLINE_ONE_PLACE_DE + "\n"
                     + "Antworte nur mit JSON: \"titel\" (der Titel des Buchs) und \"kapitel\" (Liste; je Kapitel "
                     + "\"titel\" und \"abschnitte\"; je Abschnitt \"titel\" und \"fragen\").");
         } else {
@@ -504,8 +518,9 @@ public final class StockQuestions {
                     + "is a complete question that stands on its own and asks for facts that sources can support. "
                     + OUTLINE_SUBJECT_EN + "\n"
                     + "- Everything stays within the edge, the exclusions, place and time.\n"
-                    + "- No introduction, no conclusion, no section about the book itself, no question of opinion, no "
-                    + "question twice.\n"
+                    + "- No introduction, no conclusion, " + OUTLINE_NO_OUTLOOK_EN + ", no section about the book "
+                    + "itself, no question of opinion, no question twice.\n"
+                    + "- " + OUTLINE_ONE_PLACE_EN + "\n"
                     + "Answer only with JSON: \"titel\" (the title of the book) and \"kapitel\" (a list; per chapter "
                     + "\"titel\" and \"abschnitte\"; per section \"titel\" and \"fragen\").");
         }

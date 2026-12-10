@@ -631,6 +631,58 @@ public class MissionCheckTest {
                                 new BookSection.Citation(2, "p-helm", "s-hersteller", HELMET))));
     }
 
+    /**
+     * A section of the outline whose questions only have leads is not planned (the review of the second real book,
+     * 10.12.2026). Its lead is direct evidence of another section and cited there: counted through the whole text
+     * its line read "behandelt, 1 gedeckter Satz ... Nicht aufgenommen". Counted by sections a topic without a
+     * section has no sentence of its own.
+     */
+    @Test
+    public void aTopicWithoutASectionCountsNoSentenceOfAnotherSectionThatCitesItsLead() throws Exception {
+        ResearchMemory memory = new ResearchMemory();
+        for (String[] topic : new String[][]{{"thema-2-1", "Prävention von Sturzunfällen"},
+                {"thema-3-4", "Dokumentationspflichten"}}) {
+            memory.addTopic(ResearchTopic.found(topic[0], topic[1], "", null, "m", TIME)
+                    .withFence(ResearchTopic.Fence.INNEN, "", "m", TIME));
+        }
+        memory.addQuestion(ResearchQuestion.open("F011", "Inwiefern können Wearables die Reaktionszeit bei Stürzen "
+                + "aus der Höhe verkürzen?", "thema-2-1", ResearchQuestion.Origin.BESTAND, TIME));
+        memory.addQuestion(ResearchQuestion.open("F028", "Wie müssen die Protokolle der Wearables zur "
+                + "Beweissicherung im Schadensfall gestaltet sein?", "thema-3-4", ResearchQuestion.Origin.BESTAND,
+                TIME));
+        memory.record(EvidenceVerdict.judged("F011", "p-helm", "s-hersteller", "https://helm.example", HELMET,
+                EvidenceVerdict.Kind.BELEGT, "lösen automatisch Warnmeldungen aus", "nennt es", "m", 1, TIME));
+        memory.record(EvidenceVerdict.judged("F028", "p-helm", "s-hersteller", "https://helm.example", HELMET,
+                EvidenceVerdict.Kind.HINWEIS, "", "berührt die Frage nur am Rand", "m", 1, TIME));
+        List<BookSection> book = Collections.singletonList(new BookSection("abschnitt-thema-2-1",
+                "Prävention von Sturzunfällen", 474, B4.replace("[2]", "[1]"),
+                Collections.singletonList(new BookSection.Citation(1, "p-helm", "s-hersteller", HELMET))));
+        List<Placement> placements = Arrays.asList(Placement.ownSection("thema-2-1", "abschnitt-thema-2-1", null),
+                Placement.notTaken("thema-3-4", "keine direkten Belege, nur weiterführende Hinweise"));
+        SentenceLookup covered = (sentence, cited) -> new SentenceLookup.State(Verdict.GEDECKT, false, false);
+
+        MissionReport report = new MissionCheck(memory).sections(book).sentences(covered).placements(placements)
+                .questionSections(Collections.singletonMap("F011", "abschnitt-thema-2-1")).withoutConcept(true)
+                .lastRound(true).report(TIME);
+
+        assertTrue(topic(report.getFoundTopics(), "thema-2-1").isTreated());
+        MissionReport.TopicLine left = topic(report.getFoundTopics(), "thema-3-4");
+        assertFalse("its lead is told in another section and counts there", left.isTreated());
+        assertEquals(0, left.getCounts().getCovered());
+        String text = report.text(ZoneId.of("Europe/Berlin"));
+        assertTrue(text, text.contains("  Dokumentationspflichten: nicht behandelt, kein gedeckter Satz (0 teilweise, "
+                + "0 nicht gedeckt, 0 nicht geprüft). Nicht aufgenommen: keine direkten Belege, nur weiterführende "
+                + "Hinweise. Zaun: innen. Fundstellen: 0. 1 Frage; Belegt: 0 · Weiterführender Hinweis: 1.\n"));
+        assertTrue("the question's line still says where its lead is cited, and that it has no section",
+                text.contains(": Belegt: 0 · Weiterführender Hinweis: 1. Ohne Abschnitt im Plan; im Text zitiert: "
+                        + "1 Satz, davon 1 gedeckt"));
+
+        // read as a research round reads the text, through the whole of it, the line is as it always was
+        MissionReport whole = new MissionCheck(memory).sections(book).sentences(covered).placements(placements)
+                .report(TIME);
+        assertTrue(topic(whole.getFoundTopics(), "thema-3-4").isTreated());
+    }
+
     @Test
     public void aPlanEntryNeedsItsSectionOrItsReason() {
         for (Runnable bad : new Runnable[]{

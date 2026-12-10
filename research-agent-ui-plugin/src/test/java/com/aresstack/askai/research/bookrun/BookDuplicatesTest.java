@@ -19,7 +19,8 @@ import static org.junit.Assert.assertTrue;
 /**
  * What a book says twice from one passage. The sentences are those of the first real book (9.12.2026, "Wearables auf
  * Baustellen", sections 1.2, 1.3, 2.1 and 4.3) with the numbers its list of sources gave them; only the pair on the
- * battery is made up, the book holds no two sentences that differ by a number alone.
+ * battery is made up, the book holds no two sentences that differ by a number alone. The tests further down take
+ * their sentences from the second book (10.12.2026), whose repeats the rule of the first one let pass.
  */
 public class BookDuplicatesTest {
 
@@ -50,11 +51,13 @@ public class BookDuplicatesTest {
             + "können Wearables durch die Erkennung von Lageveränderungen feststellen, ob eine Person gestürzt ist "
             + "[1]. " + AIRBAG_FIRST + " Zudem können durch diese Sensoren sofortige Benachrichtigungen an eine "
             + "externe Stelle ausgelöst werden, was die Rettungskette in Gang setzen kann [1].";
-    /** Section 2.1, its first paragraph. */
-    private static final String FALLS_BEFORE = "Der Einsatz von Wearables im Arbeitsschutz umfasst verschiedene "
+    /** Section 2.1, its first paragraph: its opening and what section 1.3 said before it, in its first sentence. */
+    private static final String FALLS_OPENING = "Der Einsatz von Wearables im Arbeitsschutz umfasst verschiedene "
             + "technologische Ansätze zur Sturzerkennung, die insbesondere in gefährlichen Umgebungen wie Baustellen "
-            + "Anwendung finden [1]. Durch die Erfassung von Lageveränderungen können diese Geräte feststellen, ob "
-            + "eine Person gestürzt ist [1].";
+            + "Anwendung finden [1].";
+    private static final String FALLS_DETECTED = "Durch die Erfassung von Lageveränderungen können diese Geräte "
+            + "feststellen, ob eine Person gestürzt ist [1].";
+    private static final String FALLS_BEFORE = FALLS_OPENING + " " + FALLS_DETECTED;
     private static final String FALLS_AFTER = HELMETS + " " + SHIRTS + " " + THESE_SYSTEMS;
     /** Section 4.3, the end of its last paragraph. */
     private static final String PRACTICE_BEFORE = "Ein weiteres Problem bei der Nutzung von Wearables ist die "
@@ -80,27 +83,31 @@ public class BookDuplicatesTest {
         assertSame("the first to say it keeps its text", limits, result.getSections().get(0));
         assertSame(position, result.getSections().get(1));
         WrittenSection fallsNow = result.getSections().get(2);
-        assertEquals("the airbag is released once in the book, the rest stands letter for letter",
-                "Stürze gehören zu den häufigsten Unfällen [15].\n\n" + FALLS_BEFORE + " " + FALLS_AFTER,
+        // since the book of 10.12.2026 60 % of the content words are enough: 4 of the 6 of "Durch die Erfassung von
+        // Lageveränderungen …" stand in the first sentence of 1.3, which says the same; it goes with the airbag
+        assertEquals("a fall is detected and the airbag released once in the book, the rest stands letter for letter",
+                "Stürze gehören zu den häufigsten Unfällen [15].\n\n" + FALLS_OPENING + " " + FALLS_AFTER,
                 fallsNow.getText());
         WrittenSection practiceNow = result.getSections().get(3);
         assertEquals(PRACTICE_BEFORE + " " + PRACTICE_AFTER, practiceNow.getText());
 
-        assertEquals(2, result.getDropped().size());
-        BookDuplicates.Dropped airbag = result.getDropped().get(0);
+        assertEquals(3, result.getDropped().size());
+        assertEquals(FALLS_DETECTED, result.getDropped().get(0).getSentence());
+        assertEquals("abschnitt-1-3", result.getDropped().get(0).getKeptSectionId());
+        BookDuplicates.Dropped airbag = result.getDropped().get(1);
         assertEquals("abschnitt-2-1", airbag.getSectionId());
         assertEquals(AIRBAG_AGAIN, airbag.getSentence());
         assertEquals(Collections.singletonList("p-1"), airbag.getPassageIds());
         assertEquals("abschnitt-1-3", airbag.getKeptSectionId());
         assertEquals("Positions- und Bewegungserfassung", airbag.getKeptSectionTitle());
         assertEquals(AIRBAG_FIRST, airbag.getKeptSentence());
-        BookDuplicates.Dropped alarm = result.getDropped().get(1);
+        BookDuplicates.Dropped alarm = result.getDropped().get(2);
         assertEquals("abschnitt-4-3", alarm.getSectionId());
         assertEquals(ALARM_AGAIN, alarm.getSentence());
         assertEquals("Umweltsensorik in Wearables", alarm.getKeptSectionTitle());
 
         // the section says of itself what was done to it; what the writer counted stays what the writer counted
-        assertEquals(1, fallsNow.count(WrittenSection.COUNT_DUPLICATES_DROPPED));
+        assertEquals(2, fallsNow.count(WrittenSection.COUNT_DUPLICATES_DROPPED));
         assertEquals(falls.count("saetze"), fallsNow.count("saetze"));
         assertEquals(words(fallsNow.getText()), fallsNow.getWords());
         assertTrue(fallsNow.getWords() < falls.getWords());
@@ -108,6 +115,7 @@ public class BookDuplicatesTest {
                 fallsNow.getCitations().keySet());
         // the sentences that stay are the sentences the sentence check judged: found by their text as before
         List<String> before = texts(falls.getText());
+        before.remove(FALLS_DETECTED);
         before.remove(AIRBAG_AGAIN);
         assertEquals(before, texts(fallsNow.getText()));
     }
@@ -198,8 +206,10 @@ public class BookDuplicatesTest {
 
         BookDuplicates.Result result = BookDuplicates.drop(Arrays.asList(position, falls));
 
-        assertTrue("the covered sentence of 2.1 is the only one the book prints", result.getDropped().isEmpty());
-        assertSame(falls, result.getSections().get(1));
+        // the sentence before it repeats the unmarked first sentence of 1.3 and goes (60 % of its words are enough
+        // since the book of 10.12.2026); the airbag stays
+        assertEquals("the covered sentence of 2.1 is the only one on the airbag the book prints",
+                Collections.singletonList(FALLS_DETECTED), droppedSentences(result));
         assertFalse(BookRunExport.withoutUncovered(position).contains("Airbag"));
         assertTrue(BookRunExport.withoutUncovered(result.getSections().get(1)).contains(AIRBAG_AGAIN));
 
@@ -208,7 +218,8 @@ public class BookDuplicatesTest {
                 "GEDECKT", "Aussage eines Herstellers als Tatsache", false);
         WrittenSection printed = section("abschnitt-1-3", "Positions- und Bewegungserfassung", POSITION, null,
                 Collections.singletonList(fact));
-        assertEquals(1, BookDuplicates.drop(Arrays.asList(printed, falls)).getDropped().size());
+        assertEquals(Arrays.asList(FALLS_DETECTED, AIRBAG_AGAIN), droppedSentences(BookDuplicates.drop(
+                Arrays.asList(printed, falls))));
     }
 
     @Test
@@ -240,10 +251,15 @@ public class BookDuplicatesTest {
                 Collections.singletonMap(Integer.valueOf(4), "p-anderswo"), Collections.<WrittenSection.Mark>emptyList());
         assertTrue(BookDuplicates.drop(Arrays.asList(limits, other)).getDropped().isEmpty());
 
-        // a sentence that cites a passage the earlier one does not cite says more than it
+        // one shared passage is enough: a second marker beside it does not make the sentence say more (until the
+        // book of 10.12.2026 such a sentence stayed, see theSecondRealBook below)
         WrittenSection more = section("abschnitt-4-3", "Praxisbeispiele und Fallstudien",
                 ALARM_AGAIN.replace("[4]", "[4, 9]"));
-        assertTrue(BookDuplicates.drop(Arrays.asList(limits, more)).getDropped().isEmpty());
+        BookDuplicates.Result shared = BookDuplicates.drop(Arrays.asList(limits, more));
+        assertEquals(1, shared.getDropped().size());
+        assertEquals(Arrays.asList("p-4", "p-9"), shared.getDropped().get(0).getPassageIds());
+        assertEquals("what the kept sentence cites: passage 9 is cited by nothing the book prints",
+                Collections.singletonList("p-4"), shared.getDropped().get(0).getKeptPassageIds());
 
         // the earlier sentence did not pass the sentence check: it is no reason to take out one that did
         WrittenSection marked = section("abschnitt-1-2", "Umweltsensorik in Wearables", LIMITS, null,
@@ -256,6 +272,278 @@ public class BookDuplicatesTest {
         WrittenSection brief = section("abschnitt-4-3", "Praxisbeispiele und Fallstudien",
                 "Fehlalarme führen zu Müdigkeit [4].");
         assertTrue(BookDuplicates.drop(Arrays.asList(limits, brief)).getDropped().isEmpty());
+    }
+
+    // ------------------------------------------------------------------- the second real book (10.12.2026, or2)
+
+    /** Section 2.2, third paragraph, and section 4.1, second paragraph: the one figure of effect, told twice. */
+    private static final String SINGAPORE_FIRST = "In Singapur führte die Einführung intelligenter Geräte dazu, dass "
+            + "Beinahe-Unfälle innerhalb von drei Monaten um 41 % reduziert wurden [13].";
+    private static final String SINGAPORE_AGAIN = "Ein praktisches Beispiel für die Wirksamkeit solcher Technologien "
+            + "findet sich in Singapur, wo die Einführung intelligenter Geräte dazu führte, dass Beinahe-Unfälle "
+            + "innerhalb von drei Monaten um 41 % reduziert wurden [13].";
+    /** Section 2.5, first paragraph, and section 3.3, first paragraph. */
+    private static final String HANDS_FIRST = "Ein Beispiel hierfür ist die Nutzung von Datenbrillen im Versandhandel, "
+            + "die den kürzesten Weg zur Ware anzeigen, oder der Einsatz von „Smart Hands“ bei Wartungsarbeiten, "
+            + "welche jeden Arbeitsschritt erfassen und die korrekte Ausführung bewerten [5, 15].";
+    private static final String HANDS_AGAIN = "Beispielsweise können eine Datenbrille im Logistikbereich den "
+            + "kürzesten Weg zum Warenstandort anzeigen oder „Smart Hands“ bei der Wartung technischer Anlagen jeden "
+            + "einzelnen Arbeitsschritt erfassen und die korrekte Ausführung bewerten [5, 15].";
+    private static final String DATA_FIRST = "Durch die Erfassung von Standort- und Bewegungsdaten werden zudem "
+            + "umfangreiche personenbezogene Daten gespeichert, was einen Eingriff in das informationelle "
+            + "Selbstbestimmungsrecht der Beschäftigten darstellt [5, 15].";
+    private static final String DATA_AGAIN = "Solche Prozesse führen zur Erfassung und Speicherung reichlich "
+            + "personenbezogener Daten, was einen Eingriff in das informationelle Selbstbestimmungsrecht der "
+            + "Beschäftigten darstellt [5, 15].";
+
+    /** Two sections, one sentence each: the later one is taken out for the earlier one. */
+    private static void assertDropped(String earlier, String later) {
+        WrittenSection one = section("abschnitt-1", "Früher", earlier);
+        WrittenSection two = section("abschnitt-2", "Später", later);
+        BookDuplicates.Result result = BookDuplicates.drop(Arrays.asList(one, two));
+        assertEquals(later, 1, result.getDropped().size());
+        assertEquals(later, result.getDropped().get(0).getSentence());
+        assertEquals(earlier, result.getDropped().get(0).getKeptSentence());
+        assertSame(one, result.getSections().get(0));
+    }
+
+    /**
+     * The later sentence says the earlier one again behind a framing clause: 10 of its 15 content words stand in the
+     * earlier one (67 %), which the bound of 70 let pass. The book printed the figure in 2.2 and again in 4.1.
+     */
+    @Test
+    public void aRepeatBehindAFramingClauseGoes() {
+        WrittenSection biometrics = section("abschnitt-2-2", "Biometrische Überwachung", SINGAPORE_FIRST);
+        String before = "Der ökonomische Nutzen lässt sich durch die Steigerung der Arbeitssicherheit und die damit "
+                + "verbundene Risikominimierung untermauern [2].";
+        String after = "Unternehmen, die Wearables in ihre Sicherheitsstrategie integrieren, können dadurch neben dem "
+                + "Wohl der Mitarbeitenden auch die Effizienz und Produktivität steigern [2].";
+        WrittenSection costs = section("abschnitt-4-1", "Kosten-Nutzen-Analyse", before + " " + SINGAPORE_AGAIN + " "
+                + after);
+
+        BookDuplicates.Result result = BookDuplicates.drop(Arrays.asList(biometrics, costs));
+
+        assertEquals(1, result.getDropped().size());
+        assertEquals(SINGAPORE_AGAIN, result.getDropped().get(0).getSentence());
+        assertEquals("Biometrische Überwachung", result.getDropped().get(0).getKeptSectionTitle());
+        assertEquals(before + " " + after, result.getSections().get(1).getText());
+        assertSame(biometrics, result.getSections().get(0));
+    }
+
+    /**
+     * Sections 2.5 and 3.3 tell the same passages one after the other. The sentence on the stored data repeats 8 of
+     * its 12 content words (67 %) and goes. The sentence on "Smart Hands" repeats 10 of its 17 (59 %: "Wartung" is no
+     * form of "Wartungsarbeiten", "Warenstandort" none of "Ware") and stays under the bound of
+     * {@link BookDuplicates#SHARE_PERCENT}; it holds no number, and the earlier sentence is not contained in it.
+     */
+    @Test
+    public void theSmartHandsSectionsOfTheSecondBook() {
+        WrittenSection psychology = section("abschnitt-2-5", "Psychologische Faktoren", HANDS_FIRST + " "
+                + DATA_FIRST);
+        WrittenSection limits = section("abschnitt-3-3", "Arbeitsrechtliche Grenzen", HANDS_AGAIN + " "
+                + DATA_AGAIN);
+
+        BookDuplicates.Result result = BookDuplicates.drop(Arrays.asList(psychology, limits));
+
+        assertEquals(1, result.getDropped().size());
+        assertEquals(DATA_AGAIN, result.getDropped().get(0).getSentence());
+        assertEquals(DATA_FIRST, result.getDropped().get(0).getKeptSentence());
+        assertEquals(HANDS_AGAIN, result.getSections().get(1).getText());
+    }
+
+    /** Sections 1.2 and 1.4: the later sentence cites a second source beside the one both cite. */
+    @Test
+    public void oneSharedPassageIsEnough() {
+        assertDropped("Wearables sind zudem oft mit mobilen Anwendungen (Apps) sowie Hintergrundsystemen (Backends) "
+                        + "verknüpft, welche der Verwaltung und Auswertung von Daten sowie der Erstellung von "
+                        + "Statistiken dienen [4].",
+                "Durch die Einbindung in das Internet der Dinge (Internet of Things) können Wearables mit mobilen "
+                        + "Anwendungen, sogenannten Apps, oder Hintergrundsystemen (Backends) verknüpft werden, die "
+                        + "der Verwaltung, der Erstellung von Statistiken und der Auswertung der Daten dienen "
+                        + "[3, 4].");
+        // no passage in common: the same words from another passage are another witness
+        assertKept(SINGAPORE_FIRST, SINGAPORE_AGAIN.replace("[13]", "[8]"));
+    }
+
+    /**
+     * Sections 1.1 and 2.2: the later sentence holds the earlier one, 8 of its 10 content words, and sets a frame
+     * before it ("Zur Identifikation von Erschöpfung und Überlastung können diese Systeme …"); of its own 15 content
+     * words only 8 stand in the earlier one (53 %).
+     */
+    @Test
+    public void anEarlierSentenceThatStandsInTheLaterOneMakesItARepeat() {
+        String parameters = "Physiologische Parameter wie die Herzfrequenz, der Blutdruck, der Blutzuckerspiegel, die "
+                + "Sauerstoffsättigung im Blut oder der Kalorienverbrauch können gemessen oder berechnet werden [4].";
+        String framed = "Zur Identifikation von Erschöpfung und Überlastung können diese Systeme verschiedene "
+                + "physiologische Parameter erfassen, wie etwa die Herzfrequenz, den Blutdruck, den "
+                + "Blutzuckerspiegel, die Sauerstoffsättigung im Blut oder den Kalorienverbrauch [4].";
+        assertDropped(parameters, framed);
+        // made up: with a number the earlier sentence lacks, the later one says more than a frame
+        assertKept(parameters, framed.replace("verschiedene", "5 verschiedene"));
+        // made up: an earlier sentence of three content words stands in many sentences
+        assertKept("Diese Systeme erfassen die Herzfrequenz [4].", framed);
+    }
+
+    /**
+     * Section 3.2: its third paragraph starts the section again with the norm of its first. The two sentences hold
+     * the same numbers (§ 87 Abs. 1 Nr. 6), and 5 of the later one's 9 content words stand in the earlier one (56 %).
+     * In the book the sentence after it opens with "Dieses Recht", so there it stays; without that sentence it goes.
+     */
+    @Test
+    public void theSameNumbersAndHalfTheWordsMakeARepeat() {
+        String norm = "Gemäß § 87 Abs. 1 Nr. 6 BetrVG hat der Betriebsrat ein Mitbestimmungsrecht bei der Einführung "
+                + "technischer Einrichtungen, die darauf ausgelegt sind, das Verhalten oder die Leistung der "
+                + "Arbeitnehmer zu überwachen [16].";
+        String again = "Die Einbindung des Betriebsrats bei der Einführung von Überwachungstechnologien basiert "
+                + "maßgeblich auf dem Mitbestimmungsrecht gemäß § 87 Abs. 1 Nr. 6 BetrVG [16, 18].";
+        String thisRight = "Dieses Recht greift bei der Einführung und Anwendung technischer Einrichtungen, die dazu "
+                + "bestimmt oder geeignet sind, das Verhalten oder die Leistung der Arbeitnehmer zu überwachen "
+                + "[5, 11, 12, 16, 18].";
+        assertDropped(norm, again);
+        WrittenSection first = section("abschnitt-3-2", "Mitbestimmung des Betriebsrats", norm + "\n\n" + again + " "
+                + thisRight);
+        assertTrue("\"Dieses Recht\" points back at it", BookDuplicates.drop(Collections.singletonList(first))
+                .getDropped().isEmpty());
+
+        // the same number alone makes no repeat: sections 3.1 and 3.5 both name § 26 and say different things
+        assertKept("Gemäß § 26 des Bundesdatenschutzgesetzes ist die Datenverarbeitung von Beschäftigten für Zwecke "
+                        + "des Beschäftigungsverhältnisses zulässig, sofern die Verarbeitung insgesamt "
+                        + "verhältnismäßig ist [5].",
+                "Alternativ können gesetzliche Vorschriften wie § 26 des Bundesdatenschutzgesetzes oder "
+                        + "Betriebsvereinbarungen als Erlaubnisnormen dienen [5].");
+        // made up: half the words and no number is not enough
+        assertKept(norm.replace("§ 87 Abs. 1 Nr. 6 BetrVG", "dem Betriebsverfassungsgesetz"),
+                again.replace("§ 87 Abs. 1 Nr. 6 BetrVG", "dem Betriebsverfassungsgesetz"));
+    }
+
+    // ------------------------------------------------------- what the review of the changed rule found (10.12.2026)
+
+    /**
+     * A short earlier sentence stands in a long later one that goes on with facts of its own: no frame. Sections 1.4
+     * and 4.4 of the second book (7 of the earlier sentence's 8 content words stand in the later one, but only 7 of
+     * the later one's 20), and sections 3.1 and 3.2 of the book "lokal2" (8 of 9, but 8 of 19): the right of the
+     * employer to order the use was then nowhere in the book.
+     */
+    @Test
+    public void aLongSentenceThatHoldsAShortEarlierOneAndSaysMoreStays() {
+        assertKept("Die Daten werden dabei entweder an ein anderes Gerät, wie etwa ein Mobiltelefon, oder direkt in "
+                        + "das Internet übertragen [4].",
+                "Ein wesentlicher Aspekt für den Betrieb ist die Vernetzung, da die untersuchten Geräte medizinische "
+                        + "Daten mittels Sensoren erfassen und diese drahtlos an andere Endgeräte, wie etwa "
+                        + "Mobiltelefone, oder direkt in das Internet an Web- oder Cloud-Anwendungen übertragen [4].");
+        assertKept("Im Arbeitsverhältnis müssen Arbeitgeber zudem die datenschutzrechtliche Kontrolle wahren, da das "
+                        + "informationelle Selbstbestimmungsrecht der Beschäftigten auch hier zu beachten ist [28].",
+                "Obwohl Arbeitgeber aufgrund ihres Weisungsrechts grundsätzlich berechtigt sein können, die "
+                        + "Verwendung von Wearables gegenüber Beschäftigten anzuordnen, unterliegen solche Weisungen "
+                        + "einer datenschutzrechtlichen Kontrolle, da das informationelle Selbstbestimmungsrecht im "
+                        + "Arbeitsverhältnis zu beachten ist [28].");
+    }
+
+    /**
+     * Two sentences of one source that both name it share the speaker before they say anything. Sections 1.1 and 1.3,
+     * and 1.1 and 2.4, of the book "lokal1": with "Angaben", "Verbands", "Sicherearbeit" 9 of 15 content words of the
+     * later sentence stood in the earlier one (60 %), without them 6 of 12; with "Hersteller", "Hinte", "Messe" 10 of
+     * 16 (62 %), without them 7 of 13. Both later sentences say something the earlier ones do not.
+     */
+    @Test
+    public void whoSpeaksIsNoWordTwoSentencesShare() {
+        String measured = "Nach Angaben des Verbands Sicherearbeit werden körpergetragene Sensoren oder Sensorsysteme "
+                + "zur Messung biomechanischer Kenngrößen genutzt, wobei Wearables beispielsweise Körperhaltungen und "
+                + "-bewegungen erfassen [3].";
+        String whatFor = "Nach Angaben des Verbands Sicherearbeit können körpergetragene Sensoren oder Sensorsysteme "
+                + "zur Messung biomechanischer und physiologischer Kenngrößen eingesetzt werden, um die "
+                + "Gefährdungsbeurteilung physischer Belastungen zu unterstützen [3].";
+        assertKept(measured, whatFor);
+        String networked = "Der Hersteller Hinte-Messe betont zudem, dass diese Geräte kontinuierlich physiologische, "
+                + "bewegungsbezogene und umgebungsbezogene Daten erfassen, wobei die Kombination mit stationärer "
+                + "Sensorik vernetzte Systeme schafft, die Risiken automatisch identifizieren [4].";
+        String nearMisses = "Laut dem Hersteller Hinte-Messe entstehen durch die Kombination mit stationärer Sensorik "
+                + "vernetzte Systeme, die Risiken automatisiert identifizieren, vor ihnen warnen und Beinaheunfälle "
+                + "dokumentieren [4].";
+        assertKept(networked, nearMisses);
+
+        WrittenSection section = section("abschnitt-1", "Früher", whatFor + " " + nearMisses + " " + ALARM_FIRST);
+        List<CitationValidator.Sentence> sentences = CitationValidator.sentencesOf(section.getText());
+        for (int i = 0; i < sentences.size(); i++) {
+            BookDuplicates.Seen seen = new BookDuplicates.Seen(section, sentences.get(i), false, false);
+            for (String speaker : new String[]{"angaben", "verbands", "sicherearbeit", "hersteller", "hinte", "messe",
+                    "compdocs"}) {
+                assertFalse(speaker + " in " + seen.content, seen.content.contains(speaker));
+            }
+            assertTrue("what is said stays content: " + seen.content, seen.content.contains(i == 0 ? "sensoren"
+                    : i == 1 ? "sensorik" : "fehlalarme"));
+        }
+        // a role word that is no speaker is content: nobody is named behind it and nothing is given as said
+        BookDuplicates.Seen duty = new BookDuplicates.Seen(section, CitationValidator.sentencesOf(
+                "Die Hersteller müssen ihre Geräte vor dem Verkauf prüfen [3].").get(0), false, false);
+        assertTrue(duty.content.toString(), duty.content.contains("hersteller"));
+        // "laut" inside a word and as an adjective names no speaker
+        BookDuplicates.Seen loud = new BookDuplicates.Seen(section, CitationValidator.sentencesOf(
+                "Die Lautstärke der Maschinen ist laut Messung der Sensoren am Morgen besonders hoch [3].").get(0),
+                false, false);
+        assertTrue(loud.content.toString(), loud.content.contains("lautstärke")
+                && loud.content.contains("maschinen") && loud.content.contains("sensoren"));
+        // English, as the writer is asked to put it
+        BookDuplicates.Seen english = new BookDuplicates.Seen(section, CitationValidator.sentencesOf(
+                "According to the vendor Compdocs false alarms lead to alarm fatigue [4].").get(0), false, false);
+        assertEquals(Arrays.asList("false", "alarms", "lead", "alarm", "fatigue"),
+                new ArrayList<String>(english.content));
+    }
+
+    /**
+     * The pointing word behind a speaker or a verb. Sections 3.4 and 3.6 of the first book ("or1"): the first
+     * sentence of 3.6 repeats the norm of 3.4 with the same numbers, and the sentence after it says "gilt dies für
+     * nahezu jedes digitale Zeiterfassungssystem". Without the first one "dies" is the wrong thing.
+     */
+    @Test
+    public void aSentenceTheNextOnePointsBackAtFromBehindItsSpeakerStays() {
+        String norm = "Nach Angaben von Hrtime besteht in Unternehmen mit einem Betriebsrat ein Mitbestimmungsrecht "
+                + "gemäß § 87 Abs. 1 Nr. 6 BetrVG, sobald technische Einrichtungen eingeführt werden, die dazu "
+                + "bestimmt oder geeignet sind, das Verhalten oder die Leistung der Arbeitnehmer zu überwachen [22].";
+        String again = "Nach Angaben des Anbieters reicht die bloße Eignung technischer Einrichtungen zur Überwachung "
+                + "des Verhaltens oder der Leistung aus, um das Mitbestimmungsrecht des Betriebsrates nach § 87 Abs. "
+                + "1 Nr. 6 BetrVG auszulösen [18][22].";
+        String pointing = "Nach Angaben eines Anbieters gilt dies für nahezu jedes digitale Zeiterfassungssystem, "
+                + "selbst wenn die Überwachung nicht der primäre Zweck ist [22].";
+        assertDropped(norm, again);
+        WrittenSection first = section("abschnitt-3-4", "Mitbestimmung", norm);
+        WrittenSection later = section("abschnitt-3-6", "Zeiterfassung", again + " " + pointing);
+        BookDuplicates.Result result = BookDuplicates.drop(Arrays.asList(first, later));
+        assertTrue(droppedSentences(result).toString(), result.getDropped().isEmpty());
+        assertSame(later, result.getSections().get(1));
+
+        assertTrue(BookDuplicates.pointsBack("Nach Angaben des Herstellers ermöglicht dies eine deutlich höhere "
+                + "Transparenz über tatsächliche Belastungen [4]."));
+        assertTrue(BookDuplicates.pointsBack("Nach Angaben des Herstellers Softeq werden dabei insbesondere die "
+                + "Elektromyografie (EMG) und die Herzfrequenzvariabilität (HRV) genutzt [1]."));
+        assertTrue(BookDuplicates.pointsBack("Der Betriebsrat nimmt hierbei eine Doppelrolle ein [18]."));
+        assertTrue(BookDuplicates.pointsBack("Unternehmen können dadurch die Effizienz steigern [2]."));
+        assertTrue(BookDuplicates.pointsBack("Dabei bleibt die Position bekannt [15]."));
+        assertTrue(BookDuplicates.pointsBack("Dadurch sinkt die Zahl der Unfälle [2]."));
+        // behind the first comma the word belongs to a clause of its own; inside another word it is no word
+        assertFalse(BookDuplicates.pointsBack("Unternehmen, die Wearables einsetzen, können dadurch die Effizienz "
+                + "steigern [2]."));
+        assertFalse(BookDuplicates.pointsBack("Die Diesel-Aggregate laufen im Dauerbetrieb [2]."));
+        assertFalse(BookDuplicates.pointsBack(SHIRTS));
+    }
+
+    /**
+     * The 2 of "CO2" is part of a name, no figure both sentences give. Sections 2.1 and 2.3 of the book "lokal2":
+     * half the later sentence's content words stand in the earlier one, and both "hold the number 2".
+     */
+    @Test
+    public void aDigitInsideANameIsNoFigureTwoSentencesShare() {
+        String limits = "Wearables können zudem Lärmpegel überwachen und den Träger warnen, wenn Grenzwerte "
+                + "überschritten werden, oder die Luftqualität hinsichtlich CO2-Gehalt und Schadstoffkonzentrationen "
+                + "prüfen, um auf die Notwendigkeit von Belüftung oder Atemschutz hinzuweisen [13].";
+        String air = "Zudem sind diese Geräte in der Lage, die Luftqualität durch die Messung von Luftfeuchtigkeit, "
+                + "CO2-Gehalt oder Schadstoffkonzentrationen zu überwachen [13].";
+        assertKept(limits, air);
+        // made up: the same pair with a figure of its own is a repeat, so it is the name that kept it
+        assertDropped(limits.replace("CO2-Gehalt", "2 % Gehalt"), air.replace("CO2-Gehalt", "2 % Gehalt"));
+        // the number in a name still tells two statements apart: SpO2 is not SpO3
+        assertKept("Die Geräte messen den Wert SpO2 am Handgelenk der Beschäftigten laufend [1].",
+                "Die Geräte messen den Wert SpO3 am Handgelenk der Beschäftigten laufend [1].");
     }
 
     @Test
@@ -353,6 +641,14 @@ public class BookDuplicatesTest {
         List<String> out = new ArrayList<String>();
         for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(text)) {
             out.add(sentence.getText());
+        }
+        return out;
+    }
+
+    private static List<String> droppedSentences(BookDuplicates.Result result) {
+        List<String> out = new ArrayList<String>();
+        for (BookDuplicates.Dropped dropped : result.getDropped()) {
+            out.add(dropped.getSentence());
         }
         return out;
     }

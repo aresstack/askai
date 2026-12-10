@@ -7,6 +7,7 @@ import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
 import com.aresstack.askai.research.runtime.writer.EvidencePassage;
+import com.aresstack.askai.research.runtime.writer.PartContextCriteria;
 import com.aresstack.askai.research.runtime.writer.SectionWriterPrompt;
 import com.aresstack.askai.research.sectionplan.SectionPlan;
 import com.aresstack.askai.research.sentencecheck.SentenceVerdict;
@@ -168,14 +169,17 @@ public class PlanSectionWriterTest {
         PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(full(), "Verkehr in der Stadt", lookup(),
                 options());
 
-        assertEquals("a question with leads only is no key point: its lead stands under the section's title",
-                Arrays.asList(Q1, Q2, Q5, "Tempo 30" + PlanSectionWriter.LEAD_POINT),
-                prepared.assignment.getKeyPoints());
-        assertEquals("direct evidence bound to its question, the lead of the open question last", Arrays.asList(
-                Collections.singletonList(1), Arrays.asList(2, 3), Collections.singletonList(4),
-                Collections.singletonList(5)), prepared.assignment.getKeyPointPassages());
+        // until the book run of 10.12.2026 the lead of the open question q3 stood under the section's title as a key
+        // point of its own ("Tempo 30 (only leads: …)") and was written out; now it is not handed to the writer
+        assertEquals("a question with leads only is no key point, and its lead makes none",
+                Arrays.asList(Q1, Q2, Q5), prepared.assignment.getKeyPoints());
+        assertEquals("direct evidence bound to its question", Arrays.asList(
+                Collections.singletonList(1), Arrays.asList(2, 3), Collections.singletonList(4)),
+                prepared.assignment.getKeyPointPassages());
         List<EvidencePassage> pack = prepared.assignment.getPassages();
-        assertEquals(Arrays.asList("p1", "p2", "p4", "p3", "p5"), passageIds(pack));
+        assertEquals("the lead of the open question is not in the pack", Arrays.asList("p1", "p2", "p4", "p3"),
+                passageIds(pack));
+        assertEquals(1, prepared.leadsLeftOut);
         assertEquals("the stock has no text for it", Collections.singletonList("p6"), prepared.withoutText);
         assertEquals(PlanSectionWriter.NOTE_DIRECT, pack.get(0).getNote());
         assertEquals("direct evidence; Austrian law: say where a rule holds, e.g. „in Österreich“",
@@ -183,8 +187,6 @@ public class PlanSectionWriterTest {
         assertEquals("a source without a site has no name: its kind, and no maker where none is known",
                 "direct evidence; a maker or seller speaks: name it as the speaker in every sentence that takes "
                 + "a claim from here, e.g. „nach Angaben des Anbieters“", pack.get(3).getNote());
-        assertEquals(PlanSectionWriter.NOTE_LEAD + "; an association speaks: name it as the speaker in every sentence "
-                + "that takes a claim from here, e.g. „nach Angaben des Verbands“", pack.get(4).getNote());
         assertEquals(P3, pack.get(3).getText());
 
         List<WrittenSection.Gap> gaps = prepared.gaps;
@@ -205,8 +207,9 @@ public class PlanSectionWriterTest {
         assertEquals(450, prepared.assignment.getWordsPerCall());
         assertEquals(10, prepared.assignment.getPassagesPerCall());
         String prompt = SectionWriterPrompt.first(prepared.assignment).get(1).getContent();
-        assertTrue(prompt, prompt.contains("- Tempo 30 (only leads: say what they show; no source answers it "
-                + "directly)\n"));
+        assertFalse("no key point under the section's title for the leads of an open question",
+                prompt.contains("only leads"));
+        assertFalse("and its lead is not shown", prompt.contains(P5));
         assertFalse("no key point for a question only leads speak to", prompt.contains(Q3));
         assertTrue("a source with a site is called by its name", prompt.contains("[1] \"\"\"" + P1 + "\"\"\" "
                 + "(source Stadt-A; direct evidence)\n"));
@@ -258,19 +261,59 @@ public class PlanSectionWriterTest {
 
         PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "Gefährdungen", stock, options());
 
-        assertEquals("the open question is no key point; its leads stand under the section's title",
-                Arrays.asList(heat, "Überwachung von Hitze und Erschöpfung" + PlanSectionWriter.LEAD_POINT),
-                prepared.assignment.getKeyPoints());
-        assertEquals(Arrays.asList(Arrays.asList(1, 2), Arrays.asList(3, 4)),
-                prepared.assignment.getKeyPointPassages());
-        assertEquals("the leads stay in the pack", Arrays.asList("h1", "h2", "l1", "l2"),
+        // until the book run of 10.12.2026 its leads stood under the section's title as a second key point, with half
+        // of the section's words, and stayed in the pack: the writer wrote a paragraph from them all the same
+        assertEquals("the open question is no key point, and its leads make none",
+                Collections.singletonList(heat), prepared.assignment.getKeyPoints());
+        assertEquals(Collections.singletonList(Arrays.asList(1, 2)), prepared.assignment.getKeyPointPassages());
+        assertEquals("its leads are not handed to the writer", Arrays.asList("h1", "h2"),
                 passageIds(prepared.assignment.getPassages()));
-        assertEquals(1, prepared.gaps.size());
+        assertEquals(2, prepared.leadsLeftOut);
+        assertEquals("the question stays a gap, so it reaches the open questions", 1, prepared.gaps.size());
         assertEquals(WrittenSection.Gap.Kind.NUR_HINWEISE, prepared.gaps.get(0).getKind());
         assertEquals("f14", prepared.gaps.get(0).getQuestionId());
         assertEquals(fatigue, prepared.gaps.get(0).getText());
         String prompt = SectionWriterPrompt.first(prepared.assignment).get(1).getContent();
         assertFalse("the writer is not asked a question nothing answers", prompt.contains(fatigue));
+        assertFalse(prompt, prompt.contains("Körpergetragene Sensoren") || prompt.contains("only leads"));
+
+        // a lead that serves the answered question stays, behind its direct evidence and marked as what it is; a lead
+        // that serves both questions stays for the answered one
+        SectionPlan.Section mixed = section("abschnitt-2-2", "Überwachung von Hitze und Erschöpfung", 400,
+                Collections.singletonList(ev("h1", "sichere-arbeit", "f13")),
+                Arrays.asList(ev("h2", "compdocs", "f13"), ev("l1", "dguv", "f13", "f14"),
+                        ev("l2", "mokosmart", "f14")),
+                Arrays.asList(q("f13", heat, QuestionEvidence.LABEL_DIRECT),
+                        q("f14", fatigue, QuestionEvidence.LABEL_LEAD)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        PlanSectionWriter.Prepared kept = PlanSectionWriter.prepare(mixed, "Gefährdungen", stock, options());
+        assertEquals(Collections.singletonList(heat), kept.assignment.getKeyPoints());
+        assertEquals(Arrays.asList("h1", "h2", "l1"), passageIds(kept.assignment.getPassages()));
+        assertEquals(Collections.singletonList(Arrays.asList(1, 2, 3)), kept.assignment.getKeyPointPassages());
+        assertTrue(kept.assignment.getPassages().get(1).getNote().startsWith(PlanSectionWriter.NOTE_LEAD + "; a "
+                + "maker or seller speaks"));
+        assertEquals(PlanSectionWriter.NOTE_LEAD, kept.assignment.getPassages().get(2).getNote());
+        assertEquals(1, kept.leadsLeftOut);
+        assertEquals(1, kept.gaps.size());
+        assertEquals(WrittenSection.Gap.Kind.NUR_HINWEISE, kept.gaps.get(0).getKind());
+        assertEquals("f14", kept.gaps.get(0).getQuestionId());
+
+        // the plan took the question's only lead out, because its text is direct evidence of another section
+        // (SectionPlanner): the question has only leads all the same, and nothing says the stock has no text
+        SectionPlan.Section toldElsewhere = section("abschnitt-2-2", "Überwachung von Hitze und Erschöpfung", 400,
+                Arrays.asList(ev("h1", "sichere-arbeit", "f13"), ev("h2", "compdocs", "f13")),
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Arrays.asList(q("f13", heat, QuestionEvidence.LABEL_DIRECT),
+                        q("f14", fatigue, QuestionEvidence.LABEL_LEAD)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        PlanSectionWriter.Prepared elsewhere = PlanSectionWriter.prepare(toldElsewhere, "Gefährdungen", stock,
+                options());
+        assertEquals(1, elsewhere.gaps.size());
+        assertEquals(WrittenSection.Gap.Kind.NUR_HINWEISE, elsewhere.gaps.get(0).getKind());
+        assertEquals("f14", elsewhere.gaps.get(0).getQuestionId());
+        assertEquals("no false reason behind it", fatigue, elsewhere.gaps.get(0).getText());
+        assertEquals(0, elsewhere.leadsLeftOut);
+        assertEquals(Collections.singletonList(heat), elsewhere.assignment.getKeyPoints());
 
         // no question of the section has direct evidence: without the question there would be no key point at all,
         // so it stays one that says what it is, as before
@@ -284,6 +327,235 @@ public class PlanSectionWriterTest {
                 open.assignment.getKeyPoints());
         assertEquals(Collections.singletonList(Arrays.asList(1, 2)), open.assignment.getKeyPointPassages());
         assertEquals(WrittenSection.Gap.Kind.NUR_HINWEISE, open.gaps.get(0).getKind());
+        assertEquals("nothing is left out where nothing else could be written", 0, open.leadsLeftOut);
+        assertEquals(PlanSectionWriter.NOTE_LEAD, open.assignment.getPassages().get(0).getNote());
+    }
+
+    // ---------------------------------------------------------- the book run of 10.12.2026, section 1.1
+
+    static final String SENSORS = "Welche Sensortypen sind für die Detektion von Umgebungsgefahren in Wearables "
+            + "relevant?";
+    static final String PRINCIPLES = "Welche physikalischen Messprinzipien nutzen Wearables zur Erfassung von "
+            + "Körperparametern auf Baustellen?";
+    /** What the test's writer answers in the first and in the second call of the section. */
+    static final String PART_ONE = "Sensoren überwachen physische Risiken wie Lärm, Vibrationen und Strahlung [1].";
+    static final String PART_TWO = "Sensoren erfassen die Luftfeuchtigkeit und den CO2-Gehalt der Luft [1].";
+
+    /**
+     * The stock of section 1.1 "Sensorische Grundlagen": six passages of direct evidence for the question on sensor
+     * types (the run's report: "Belegt: 6 (4 Quellen)") and two of the twelve leads of the question on measuring
+     * principles, which the book lists as open. The run's passages are not in its folder; these are worded by the
+     * test after sentences of that section.
+     */
+    static PassageLookup sensorStock() {
+        return PassageLookup.of(Arrays.asList(
+                new PassageLookup.Passage("d1", "eu-osha", "https://healthy-workplaces.osha.europa.eu/brief",
+                        "Sensoren überwachen physische Risiken wie Lärm, Vibrationen, Strahlung oder Beleuchtung.",
+                        "BEHOERDE_UNFALLVERSICHERUNG", ""),
+                new PassageLookup.Passage("d2", "sichere-arbeit", "https://www.sicherearbeit.at/wearables",
+                        "Sensoren erfassen die Luftfeuchtigkeit, den CO2-Gehalt oder die Konzentration von "
+                                + "Schadstoffen in der Luft.", "FACHPRESSE", ""),
+                new PassageLookup.Passage("d3", "sichere-arbeit", "https://www.sicherearbeit.at/wearables",
+                        "Lärmpegelmessungen bestimmen die Lärmbelastung in der Arbeitsumgebung.", "FACHPRESSE", ""),
+                new PassageLookup.Passage("d4", "sichere-arbeit", "https://www.sicherearbeit.at/wearables",
+                        "GPS-Tracking und Geofencing lösen Warnungen aus, wenn Beschäftigte gefährliche Gebiete "
+                                + "betreten.", "FACHPRESSE", ""),
+                new PassageLookup.Passage("d5", "dguv", "https://forum.dguv.de/wearables",
+                        "Beschleunigungssensoren erkennen Lageveränderungen und damit Stürze.",
+                        "BEHOERDE_UNFALLVERSICHERUNG", ""),
+                new PassageLookup.Passage("d6", "bsi", "https://www.bsi.bund.de/siwamed.pdf",
+                        "Sensoren messen die Körpertemperatur und die Temperatur der Umgebung.",
+                        "BEHOERDE_UNFALLVERSICHERUNG", ""),
+                new PassageLookup.Passage("l1", "bsi", "https://www.bsi.bund.de/siwamed.pdf",
+                        "Die Verkaufszahlen der Geräte, die den Blutsauerstoffgehalt bestimmen, haben sich 2021 "
+                                + "nahezu verdoppelt (+99 Prozent).", "BEHOERDE_UNFALLVERSICHERUNG", ""),
+                new PassageLookup.Passage("l2", "dguv", "https://forum.dguv.de/wearables",
+                        "Fitnesstracker messen Schritte, Kalorien und die Herzfrequenz.",
+                        "BEHOERDE_UNFALLVERSICHERUNG", "")));
+    }
+
+    static SectionPlan.Section sensors() {
+        return section("abschnitt-1-1", "Sensorische Grundlagen", 505,
+                Arrays.asList(ev("d1", "eu-osha", "f2"), ev("d2", "sichere-arbeit", "f2"),
+                        ev("d3", "sichere-arbeit", "f2"), ev("d4", "sichere-arbeit", "f2"), ev("d5", "dguv", "f2"),
+                        ev("d6", "bsi", "f2")),
+                Arrays.asList(ev("l1", "bsi", "f1"), ev("l2", "dguv", "f1")),
+                Arrays.asList(q("f1", PRINCIPLES, QuestionEvidence.LABEL_LEAD),
+                        q("f2", SENSORS, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+    }
+
+    /**
+     * A writer that answers the call that shows passage d1 with {@link #PART_ONE}, any other with {@link #PART_TWO}.
+     * It tells by words of the passage the written sentence leaves out: the second call shows that sentence too.
+     */
+    static Scripted sensorWriter() {
+        return new Scripted(messages -> MainModelChatResult.ok(messages.get(1).getContent().contains("Strahlung oder "
+                + "Beleuchtung") ? PART_ONE : PART_TWO));
+    }
+
+    static List<String> prompts(Scripted writer) {
+        List<String> prompts = new ArrayList<String>();
+        for (List<ChatMessage> request : writer.requests) {
+            prompts.add(request.get(request.size() - 1).getContent());
+        }
+        return prompts;
+    }
+
+    /**
+     * Section 1.1 had 505 planned words and was written in two calls of 253. The second call went to a key point
+     * under the section's title that held nothing but the leads of the open question F001; it brought the sales
+     * figures of a consumer function ("+99 Prozent") into a book on construction sites. Now both calls go to the
+     * question the passages answer, and the open question still reaches the list of open questions as a gap.
+     */
+    @Test
+    public void inASectionWithAnAnsweredQuestionTheLeadsOfAnOpenOneAreNotWritten() throws Exception {
+        PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(sensors(), "Technologien und Sensortypen",
+                sensorStock(), options());
+
+        assertEquals("both calls of the section go to the answered question", Arrays.asList(SENSORS,
+                SENSORS + PlanSectionWriter.MORE_POINT), prepared.assignment.getKeyPoints());
+        assertEquals(Arrays.asList(Arrays.asList(1, 3, 5), Arrays.asList(2, 4, 6)),
+                prepared.assignment.getKeyPointPassages());
+        assertEquals(Arrays.asList("d1", "d2", "d3", "d4", "d5", "d6"),
+                passageIds(prepared.assignment.getPassages()));
+        assertEquals(2, prepared.leadsLeftOut);
+        assertEquals(1, prepared.gaps.size());
+        assertEquals(WrittenSection.Gap.Kind.NUR_HINWEISE, prepared.gaps.get(0).getKind());
+        assertEquals("f1", prepared.gaps.get(0).getQuestionId());
+        assertEquals(PRINCIPLES, prepared.gaps.get(0).getText());
+
+        Scripted writer = sensorWriter();
+        WrittenSection written = new PlanSectionWriter(writer, null, sensorStock(), new SentenceVerdicts(), null,
+                options(), CLOCK, null).write(plan(sensors()), sensors());
+
+        assertEquals(WrittenSection.Status.OK, written.getStatus());
+        assertEquals(PART_ONE + "\n\n" + PART_TWO.replace("[1]", "[2]"), written.getText());
+        assertEquals(2, written.count("schreibAufrufe"));
+        assertEquals(6, written.count("belegt"));
+        assertEquals("the leads of the open question were not handed over", 0, written.count("hinweise"));
+        assertEquals(2, written.count("hinweiseAusgelassen"));
+        assertEquals(2, written.count("kernpunkte"));
+        assertEquals(PlanSectionWriter.VERSION, written.getVersion());
+        boolean open = false;
+        for (WrittenSection.Gap gap : written.getGaps()) {
+            open |= gap.getKind() == WrittenSection.Gap.Kind.NUR_HINWEISE && "f1".equals(gap.getQuestionId());
+        }
+        assertTrue("the open question is recorded with the section", open);
+        for (String prompt : prompts(writer)) {
+            assertFalse(prompt, prompt.contains("Verkaufszahlen") || prompt.contains("Fitnesstracker")
+                    || prompt.contains("only leads") || prompt.contains(PRINCIPLES));
+        }
+    }
+
+    /**
+     * The second call of a section knows the first: its place, the plan of all key points and the text so far, with
+     * the order to continue it. Section 3.2 of the book of 10.12.2026 was written in two calls that each read "You
+     * write one section"; its third paragraph opened "Die Einbindung des Betriebsrats … basiert maßgeblich auf dem
+     * Mitbestimmungsrecht gemäß § 87 Abs. 1 Nr. 6 BetrVG" after two paragraphs on exactly that.
+     */
+    @Test
+    public void theSecondCallOfASectionReadsWhatTheFirstWrote() throws Exception {
+        PartContextCriteria context = PlanSectionWriter.Options.defaults().getPartContext();
+        assertTrue("on for the book run", context.isEnabled());
+        assertEquals(PlanSectionWriter.PART_CONTEXT_CHARS, context.getSoFarChars());
+        assertEquals(1500, PlanSectionWriter.PART_CONTEXT_CHARS);
+        assertTrue("the other settings keep it", PlanSectionWriter.Options.defaults().withTopUp(false)
+                .withLanguage("en").withCheckBundled(true).getPartContext().isEnabled());
+        assertFalse(options().withPartContext(null).getPartContext().isEnabled());
+
+        Scripted writer = sensorWriter();
+        WrittenSection written = new PlanSectionWriter(writer, null, sensorStock(), new SentenceVerdicts(), null,
+                options(), CLOCK, null).write(plan(sensors()), sensors());
+        assertEquals(WrittenSection.Status.OK, written.getStatus());
+        List<String> prompts = prompts(writer);
+        assertEquals(2, prompts.size());
+        String first = prompts.get(0);
+        assertTrue(first, first.contains("SECTION PLAN (the section is written in 2 parts, this is part 1):\n- "
+                + SENSORS + " - this part\n- " + SENSORS + PlanSectionWriter.MORE_POINT + " - a later part\n"));
+        assertFalse(first, first.contains("SECTION TEXT SO FAR"));
+        assertTrue(first, first.contains("Do not conclude or summarise: a later part continues the section."));
+        String second = prompts.get(1);
+        assertTrue(second, second.contains("SECTION PLAN (the section is written in 2 parts, this is part 2):\n- "
+                + SENSORS + " - already written\n- " + SENSORS + PlanSectionWriter.MORE_POINT + " - this part\n"));
+        assertTrue(second, second.contains("SECTION TEXT SO FAR (already written, its citations left out; the reader "
+                + "has just read it):\n\"\"\"Sensoren überwachen physische Risiken wie Lärm, Vibrationen und "
+                + "Strahlung.\"\"\"\n"));
+        assertTrue(second, second.contains("Continue directly after SECTION TEXT SO FAR: do not introduce the section "
+                + "or its subject again"));
+        assertFalse("the text so far stands in for the digest of the part before", second.contains("PREVIOUS "
+                + "SECTION"));
+
+        // switched off, the calls are those of the book of 10.12.2026: each writes "the section" and the second gets
+        // the last sentences of the first as if they were another section's
+        Scripted alone = sensorWriter();
+        WrittenSection before = new PlanSectionWriter(alone, null, sensorStock(), new SentenceVerdicts(), null,
+                options().withPartContext(PartContextCriteria.off()), CLOCK, null).write(plan(sensors()), sensors());
+        assertEquals(written.getText(), before.getText());
+        List<String> old = prompts(alone);
+        assertEquals(2, old.size());
+        for (String prompt : old) {
+            assertFalse(prompt, prompt.contains("SECTION PLAN") || prompt.contains("SECTION TEXT SO FAR"));
+            assertTrue(prompt, prompt.contains("Key points:\n- " + SENSORS));
+        }
+        assertTrue(old.get(1), old.get(1).contains("PREVIOUS SECTION (digest, do not repeat it):\nSensoren "
+                + "überwachen physische Risiken"));
+    }
+
+    /**
+     * The text so far costs the context of the part that reads it. A later part with a full pack, ten passages of
+     * 1,500 characters, and 300 words written before it stood at the writer's context with its answer when it read
+     * 2,500 characters of them (the review of 10.12.2026 measured 8,192 of 8,192 by the house estimate, without a
+     * note on a speaker or a line of the writing memory). It reads the end of the text, about 200 words, and keeps
+     * room. The passages and the first part are filler of the test.
+     */
+    @Test
+    public void aLaterPartWithAFullPackKeepsRoomInTheWritersContext() throws Exception {
+        PlanSectionWriter.Options options = options();
+        StringBuilder filler = new StringBuilder();
+        while (filler.length() < options.getPassageChars()) {
+            filler.append("Sensoren am Körper messen Lärm, Staub und Erschütterungen im laufenden Betrieb. ");
+        }
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        for (int i = 1; i <= 2 * options.getPassagesPerCall(); i++) {
+            passages.add(new PassageLookup.Passage("d" + i, "quelle-" + i, "https://www.quelle-" + i + ".example/a",
+                    "Passage " + i + ". " + filler, "FACHPRESSE", ""));
+            evidence.add(ev("d" + i, "quelle-" + i, "f2"));
+        }
+        SectionPlan.Section section = section("abschnitt-1-1", "Sensorische Grundlagen",
+                2 * options.getWordsPerCall(), evidence, Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("f2", SENSORS, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        StringBuilder partOne = new StringBuilder();
+        for (int i = 1; i <= 30; i++) {
+            partOne.append(i == 1 ? "" : " ").append("Am Messpunkt ").append(i).append(" erfasst ein Sensor im "
+                    + "Betrieb Lärm, Staub und Erschütterungen [1].");
+        }
+        Scripted writer = new Scripted(messages -> MainModelChatResult.ok(messages.get(messages.size() - 1)
+                .getContent().contains("SECTION TEXT SO FAR") ? PART_TWO : partOne.toString()));
+
+        WrittenSection written = new PlanSectionWriter(writer, null, PassageLookup.of(passages),
+                new SentenceVerdicts(), null, options, CLOCK, null).write(plan(section), section);
+
+        assertEquals(WrittenSection.Status.OK, written.getStatus());
+        // the first call of the second part (a part may take a continuation)
+        int call = 0;
+        while (call < writer.requests.size() - 1 && !prompts(writer).get(call).contains("SECTION TEXT SO FAR")) {
+            call++;
+        }
+        String second = prompts(writer).get(call);
+        assertTrue("a full pack", second.contains("[" + options.getPassagesPerCall() + "]"));
+        int from = second.indexOf("SECTION TEXT SO FAR");
+        assertTrue(second, from >= 0);
+        String soFar = second.substring(second.indexOf("\"\"\"", from) + 3, second.indexOf("\"\"\"\n", from));
+        assertTrue("the end of the first part, not all of its " + partOne.length() + " characters: "
+                + soFar.length(), soFar.startsWith("[...] ") && soFar.length() <= PlanSectionWriter.PART_CONTEXT_CHARS
+                + 6 && soFar.length() > PlanSectionWriter.PART_CONTEXT_CHARS / 2);
+        int tokens = SectionWriterPrompt.estimatedTokens(writer.requests.get(call)) + options.getAnswerTokens();
+        // 250 tokens of room for what this prompt does not hold: notes on speakers, lines of the writing memory
+        assertTrue("prompt and answer of the later part: " + tokens + " of " + PlanSectionWriter.CONTEXT_TOKENS,
+                tokens <= PlanSectionWriter.CONTEXT_TOKENS - 250);
     }
 
     /**

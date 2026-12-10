@@ -6,7 +6,9 @@ import com.aresstack.askai.agent.model.port.resource.ModelCapacity;
 import com.aresstack.askai.agent.model.port.resource.ModelHandle;
 import com.aresstack.askai.agent.model.port.resource.ResourceSnapshot;
 import com.aresstack.askai.agent.model.port.resource.SlotBinding;
+import com.aresstack.askai.research.domain.scope.ResearchDeliverable;
 import com.aresstack.askai.research.domain.scope.ResearchScopeDraft;
+import com.aresstack.askai.research.domain.scope.SynthesisPolicy;
 import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
 import com.aresstack.askai.research.knowledge.EmbeddingPort;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
@@ -36,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -87,6 +90,12 @@ public class BookRunJobTest {
         return project;
     }
 
+    private ResearchProjectContext folderWorkspace(String name) throws Exception {
+        ResearchProjectContext project = ResearchProjectContext.open("chat-1", folder.newFolder(name));
+        ScriptedBookRun.fillWorkspace(project, true);
+        return project;
+    }
+
     private static String read(File file) throws Exception {
         return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
     }
@@ -120,6 +129,61 @@ public class BookRunJobTest {
         assertEquals("", BookRunJob.duplicatesReport(java.util.Collections.<BookDuplicates.Dropped>emptyList()));
     }
 
+    /**
+     * The second real book (10.12.2026) printed two percentages of one source each (40 % [8], 41 % [13]) and counted
+     * 14 answered questions with one source; its report said only "als Tatsache wiedergegeben: 0". The export counts
+     * both, and the report of the run prints them, also when they are 0.
+     */
+    @Test
+    public void theReportCountsWhatTheBookSaysFromOneSourceOnly() {
+        assertEquals("\nAngaben aus nur einer Quelle\n- Prozentangaben, die das Buch in einer Klammer der einen "
+                + "Quelle zuschreibt, aus der sie stammen: 2\n- Beantwortete Fragen, deren direkte Belege aus nur "
+                + "einer Quelle stammen: 14 (im Buch unter „Offene Fragen“ genannt)\n",
+                BookRunJob.singleSourceReport(2, 14));
+        assertEquals("\nAngaben aus nur einer Quelle\n- Prozentangaben, die das Buch in einer Klammer der einen "
+                + "Quelle zuschreibt, aus der sie stammen: 0\n- Beantwortete Fragen, deren direkte Belege aus nur "
+                + "einer Quelle stammen: 0\n", BookRunJob.singleSourceReport(0, 0));
+    }
+
+    /**
+     * The mission of the second real book asked for 20 to 30 pages; its report said "Verlangt: 9.000 Wörter". The
+     * run states the range the scope asks for; the plan keeps its one target, the upper end of the range.
+     */
+    @Test
+    public void aLengthGivenAsARangeIsReportedAsARangeAndThePlanKeepsItsTarget() throws Exception {
+        ResearchProjectContext project = workspace();
+        ResearchScopeDraft scope = project.getScopeDraftStore().load().draftOrEmpty();
+        project.getScopeDraftStore().save(scope.toBuilder().deliverable(new ResearchDeliverable(12, 16,
+                ResearchDeliverable.LengthUnit.PAGES, SynthesisPolicy.defaults())).build());
+
+        BookRunJob.Models models = ScriptedBookRun.models(ScriptedBookRun.model());
+        BookRun.Settings settings = BookRunJob.settings(WorkspaceBasket.read(project, "de"), models);
+        assertEquals("the plan works with the upper end of the range", 4800, settings.getTargetWords());
+        assertEquals(3600, settings.getRequestedMinWords());
+        assertEquals(4800, settings.getRequestedMaxWords());
+        assertEquals(BookRunJob.EVIDENCE_CALLS, settings.getEvidenceCalls());
+        assertTrue(settings.isMissionLed() && settings.isStaleDropped());
+
+        BookRunJob job = new BookRunJob(null, null);
+        Heard heard = new Heard();
+        assertNull(job.start(project, "de", models, heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
+        assertEquals("Korb: 7 Quellen mit 14 Passagen, Zielumfang 4800 Wörter (verlangt: 3600 bis 4800).",
+                heard.lines.get(0));
+        File out = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        String report = read(new File(out, "bericht.txt"));
+        assertTrue(report, report.contains("\n  Verlangt: 3.600 bis 4.800 Wörter. Geschrieben: "));
+        JsonObject json = JsonParser.parseString(read(new File(out, "ergebnis.json"))).getAsJsonObject();
+        assertEquals(4800, json.get("zielWoerter").getAsInt());
+        assertEquals(3600, json.get("verlangtMinWoerter").getAsInt());
+        assertEquals(4800, json.get("verlangtMaxWoerter").getAsInt());
+        JsonObject length = json.getAsJsonObject("bericht").getAsJsonObject("laenge");
+        assertEquals(3600, length.get("verlangtMin").getAsInt());
+        assertEquals(4800, length.get("verlangtMax").getAsInt());
+    }
+
     @Test
     public void aRunWritesTheBookAndItsReportsAndSaysInGermanWhatItCameTo() throws Exception {
         ResearchProjectContext project = workspace();
@@ -149,7 +213,8 @@ public class BookRunJobTest {
         assertTrue(questions, questions.startsWith("# Fragen des Buchs: " + ScriptedBookRun.TITLE + "\n\n"
                 + "7 Fragen aus dem Auftrag: 6 beantwortet, 0 nur mit Hinweisen, 0 offen, 1 mit "
                 + "Nachrecherchebedarf.\n\n## Beantwortet\n\n- F001 "));
-        assertTrue(questions, questions.contains(" → Abschnitt „Aufbau der Anlage“\n"));
+        assertTrue("an answered question names its section and how many sources its direct evidence has",
+                questions.contains(" → Abschnitt „Aufbau der Anlage“, direkte Belege aus 1 Quelle\n"));
         assertTrue(questions, questions.contains("## Nachrecherche nötig\n\n- F007 " + ScriptedBookRun.UNANSWERED
                 + " (vom Auftrag verlangt"));
         String report = read(new File(out, "bericht.txt"));
@@ -164,15 +229,38 @@ public class BookRunJobTest {
                 + "Quellenart zuerst geprüft; die Hälfte jeder Prüfung blieb den nächsten Passagen gleich welcher "
                 + "Quellenart.\n"));
         assertFalse("nothing was said twice, so nothing is listed as taken out", report.contains("Doppelte Aussagen"));
+        assertFalse("no passage of this basket announces a date", report.contains("Veraltete Passagen"));
 
         JsonObject json = JsonParser.parseString(read(new File(out, "ergebnis.json"))).getAsJsonObject();
         JsonObject run = json.getAsJsonObject("lauf");
         assertTrue("led by the mission", run.get("auftragsgefuehrt").getAsBoolean());
-        assertEquals(1, run.get("belegAufrufe").getAsInt());
+        assertEquals("two calls of the evidence check per question since the second real book",
+                BookRunJob.EVIDENCE_CALLS, run.get("belegAufrufe").getAsInt());
+        assertEquals(2, BookRunJob.EVIDENCE_CALLS);
         assertEquals(1, run.get("kapazitaet").getAsInt());
-        assertTrue("both are on unless switched off", run.get("quellenrang").getAsBoolean()
-                && run.get("doppelteEntfernen").getAsBoolean());
+        assertTrue("all three are on unless switched off", run.get("quellenrang").getAsBoolean()
+                && run.get("doppelteEntfernen").getAsBoolean() && run.get("veralteteAuslassen").getAsBoolean());
         assertEquals(0, json.getAsJsonObject("buch").get("doppelteSaetzeEntfernt").getAsInt());
+        assertEquals(0, json.getAsJsonObject("korb").get("passagenVeraltet").getAsInt());
+        // what the export counted while it made the book reaches the report and the figures
+        int single = json.getAsJsonObject("buch").get("fragenAusEinerQuelle").getAsInt();
+        int listed = 0;
+        int block = book.indexOf("Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n");
+        assertTrue(book, block >= 0);
+        for (String line : book.substring(block).split("\n\n")[1].split("\n")) {
+            listed += line.startsWith("- ") ? 1 : 0;
+        }
+        assertTrue("the question on the parts of the plant at least", single >= 1);
+        assertEquals("as many as the book lists", listed, single);
+        assertEquals("no percentage of one source in this book", 0, json.getAsJsonObject("buch")
+                .get("prozentangabenMitQuellenzusatz").getAsInt());
+        assertFalse(book, book.contains("(Angabe von "));
+        assertTrue(report, report.endsWith(BookRunJob.singleSourceReport(0, single)));
+        assertEquals("one number asked for: both bounds are the target", ScriptedBookRun.TARGET_WORDS,
+                json.get("verlangtMinWoerter").getAsInt());
+        assertEquals(ScriptedBookRun.TARGET_WORDS, json.get("verlangtMaxWoerter").getAsInt());
+        assertEquals("the question on the parts of the plant has one source", 1, json.getAsJsonArray("fragen")
+                .get(0).getAsJsonObject().get("belegtQuellen").getAsInt());
         JsonObject tiers = json.getAsJsonObject("buch").getAsJsonObject("belegeNachQuellenrang");
         assertTrue(tiers.toString(), tiers.get("direkteBelege").getAsInt() > 0);
         assertEquals(tiers.get("direkteBelege").getAsInt(), tiers.get("rang1").getAsInt()
@@ -410,6 +498,104 @@ public class BookRunJobTest {
                 "Schritt 4 von 7: Prüfung der Fragen am Weidezaun …"));
         assertEquals("the book and the reports of the earlier run are untouched", before, files(out));
         assertEquals("nothing else was put into the folder", 4, out.list().length);
+    }
+
+    /** The scripted model whose answers a test may replace: {@code null} of the fault lets the script answer. */
+    private static MainModelChat faulty(final java.util.function.BiFunction<Boolean, Integer, MainModelChatResult>
+                                                fault, final AtomicInteger prose, final AtomicInteger json) {
+        final MainModelChat script = ScriptedBookRun.model();
+        return new MainModelChat() {
+            public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+                MainModelChatResult own = fault.apply(false, prose.incrementAndGet());
+                return own != null ? own : script.complete(messages, temperature, maxOutputTokens);
+            }
+
+            public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature,
+                                                    int maxOutputTokens, String schemaJson) {
+                MainModelChatResult own = fault.apply(true, json.incrementAndGet());
+                return own != null ? own : script.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+            }
+
+            public String modelName() {
+                return script.modelName();
+            }
+        };
+    }
+
+    /**
+     * The local model service of the second real run restarted 37 times in 384 calls (its host ran out of memory)
+     * and the run lost 2 of its 16 sections to it. A call the service does not answer is made again: the book is the
+     * one of an undisturbed run.
+     */
+    @Test
+    public void aCallTheModelServiceDoesNotAnswerIsMadeAgainAndNoSectionIsLost() throws Exception {
+        ResearchProjectContext calm = workspace();
+        Heard good = new Heard();
+        assertNull(new BookRunJob(null, null).start(calm, "de", ScriptedBookRun.models(ScriptedBookRun.model()),
+                good));
+        assertEquals(BookRunJob.Outcome.Kind.FERTIG, good.await().getKind());
+        String book = read(new File(calm.getProjectDirectory(), BookRunJob.FOLDER + "/buch.md"));
+
+        // the first writer call meets a service that is down twice, the first structured call an empty answer
+        ResearchProjectContext project = folderWorkspace("workspace-restart");
+        final List<Long> pauses = Collections.synchronizedList(new ArrayList<Long>());
+        final List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        BookRunJob job = new BookRunJob(null, log::add, pauses::add);
+        MainModelChat model = faulty((structured, call) -> structured
+                ? call == 1 ? MainModelChatResult.failure(MainModelChatResult.Status.INVALID_RESPONSE,
+                "empty answer") : null
+                : call <= 2 ? MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,
+                "HTTP 500: llama runner process has terminated") : null, new AtomicInteger(), new AtomicInteger());
+        Heard heard = new Heard();
+
+        assertNull(job.start(project, "de", ScriptedBookRun.models(model), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
+        assertEquals("the book of the undisturbed run", book, read(new File(project.getProjectDirectory(),
+                BookRunJob.FOLDER + "/buch.md")));
+        assertEquals("a provider failure waits before each of its two repeats, an empty answer does not",
+                Arrays.asList(10_000L, 45_000L), pauses);
+        // two for the writer call, one for the structured call, one for the sentence rewrite the script refuses
+        assertTrue(heard.lines.toString(), heard.lines.contains("Nach ausgefallenen Modellaufrufen wurde 4-mal neu "
+                + "versucht."));
+        assertTrue(log.toString(), log.contains("book run: 4 attempts were made again after a failed call"));
+    }
+
+    /** A time-out and a cut-off answer would end the same way again; a service that is down for good is left. */
+    @Test
+    public void aTimeOutIsNotRepeatedAndAServiceThatStaysDownIsNotAskedAgainForEver() throws Exception {
+        final List<Long> pauses = Collections.synchronizedList(new ArrayList<Long>());
+        BookRunJob job = new BookRunJob(null, null, pauses::add);
+        AtomicInteger prose = new AtomicInteger();
+        AtomicInteger json = new AtomicInteger();
+        MainModelChat slow = faulty((structured, call) -> MainModelChatResult.failure(
+                MainModelChatResult.Status.TIMEOUT, "Read timed out"), prose, json);
+        Heard heard = new Heard();
+        assertNull(job.start(folderWorkspace("workspace-slow"), "de", ScriptedBookRun.models(slow), heard));
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, heard.await().getKind());
+        assertEquals("no repeat, so no wait", 0, pauses.size());
+        int once = prose.get() + json.get();
+
+        AtomicInteger cutProse = new AtomicInteger();
+        AtomicInteger cutJson = new AtomicInteger();
+        MainModelChat cut = faulty((structured, call) -> MainModelChatResult.failure(
+                MainModelChatResult.Status.INVALID_RESPONSE, "answer cut off at 2048 tokens"), cutProse, cutJson);
+        Heard cutHeard = new Heard();
+        assertNull(job.start(folderWorkspace("workspace-cut"), "de", ScriptedBookRun.models(cut), cutHeard));
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, cutHeard.await().getKind());
+        assertEquals("a cut-off answer is asked for as often as a time-out", once, cutProse.get() + cutJson.get());
+
+        AtomicInteger downProse = new AtomicInteger();
+        AtomicInteger downJson = new AtomicInteger();
+        MainModelChat down = faulty((structured, call) -> MainModelChatResult.failure(
+                MainModelChatResult.Status.PROVIDER_FAILURE, "Connection refused"), downProse, downJson);
+        Heard downHeard = new Heard();
+        assertNull(job.start(folderWorkspace("workspace-down"), "de", ScriptedBookRun.models(down), downHeard));
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, downHeard.await().getKind());
+        assertTrue("at most three calls are repeated, twice each: " + pauses, pauses.size() <= 6);
+        assertTrue("and the calls after them are made once: " + (downProse.get() + downJson.get()),
+                downProse.get() + downJson.get() <= once + 6);
     }
 
     @Test

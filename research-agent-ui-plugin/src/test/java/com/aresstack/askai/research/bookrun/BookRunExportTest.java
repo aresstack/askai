@@ -31,7 +31,8 @@ import static org.junit.Assert.assertTrue;
  * {@link BookRunExport} on the two books of 9.12.2026 ("Wearables auf Baustellen": or1 written by
  * google/gemma-4-26b-a4b-it, lokal1 by gemma4:12b). The sentences, titles, publishers, dates and addresses are those
  * of the books; the markers are the section's own numbers, as the export gets them. Where a test sets something the
- * books do not show (the legal space of a source, a mark of the sentence check), it says so.
+ * books do not show (the legal space of a source, a mark of the sentence check), it says so. The tests at the end
+ * are on the book of 10.12.2026 (or2).
  */
 public class BookRunExportTest {
 
@@ -432,6 +433,13 @@ public class BookRunExportTest {
                 state, "", reason, direct, leads, failed);
     }
 
+    /** An answered question: the section that answers it and the independent sources of its direct evidence. */
+    private static BookRun.QuestionLine answered(String id, String text, String group, String section, int direct,
+                                                 int directSources) {
+        return new BookRun.QuestionLine(new BookRun.Question(id, text, BookRun.Question.Origin.PFLICHT, group, null),
+                BookRun.QuestionLine.State.BEANTWORTET, section, "", direct, 0, 0, directSources);
+    }
+
     private static BookRun.Group group(String id, String title, String chapterId, String chapter) {
         return new BookRun.Group(id, title, Collections.<String>emptyList(), "", chapterId, chapter);
     }
@@ -537,6 +545,11 @@ public class BookRunExportTest {
                 group("thema-4-1", "Kosten-Nutzen-Analyse", "kapitel-4", "Implementierung und Praxis"),
                 group("thema-4-3", "Schulung und Akzeptanz", "kapitel-4", "Implementierung und Praxis"),
                 group("thema-4-4", "Praxisbeispiele und Fallstudien", "kapitel-4", "Implementierung und Praxis"));
+        return opening(mission, passages, profiles, groups);
+    }
+
+    private static BookRun.Opening opening(String mission, List<BookRun.BasketPassage> passages,
+                                           Map<String, SourceRating> profiles, List<BookRun.Group> groups) {
         BookRun.Opening opening = new BookRun.Opening(mission == null ? null : ResearchFence.of(mission), passages,
                 Collections.<String, String>emptyMap(),
                 Collections.<String, EmbeddingPort.EmbeddingVector>emptyMap(), profiles, groups,
@@ -705,25 +718,28 @@ public class BookRunExportTest {
 
     // -------------------------------------------------------------------------------------------- the frame
 
+    /**
+     * The book of 10.12.2026 opened with the mission as it was typed ("Der Auftrag lautete: „Erstelle das Konzept für
+     * ein … Praxisbuch „Wearables auf Baustellen …“ …“") and every chapter with a line that said the contents list
+     * again ("Dieses Kapitel behandelt in 4 Abschnitten: …"). Neither is printed; the frame keeps the run's figures
+     * and says once which cited source comes from another legal space.
+     */
     @Test
-    public void theBookSaysWhatItIsAndWhatEachChapterCovers() throws Exception {
+    public void theBookSaysWhatItIsWithoutTheMissionAndWithoutALineUnderEachChapter() throws Exception {
         String book = wearablesBook();
 
         assertTrue(book, book.startsWith("# Wearables auf Baustellen: Sicherheit, Sensorik und Datenschutz\n\n"
                 + "Dieses Buch ist aus 6 ausgewerteten Quellen entstanden; 5 davon zitiert es. Stand der "
-                + "Auswertung: 09.12.2026. Der Auftrag lautete: „Schreibe ein Praxisbuch über Wearables auf "
-                + "Baustellen für Fachkräfte für Arbeitssicherheit: 1. Technologien und Sensortypen 2. "
-                + "Arbeitsschutz-Gefährdungen und Wirksamkeit 3. Recht, Datenschutz und Betriebsrat in Deutschland "
-                + "4. Implementierung mit Kosten, Grenzen und Praxisbeispielen“. Die Ziffern in eckigen Klammern "
-                + "nennen die Quelle einer Aussage; das Verzeichnis steht unter „Quellen“. Was das Buch nicht "
-                + "beantwortet, steht am Ende unter „Offene Fragen“.\n\n"
+                + "Auswertung: 09.12.2026. Die Ziffern in eckigen Klammern nennen die Quelle einer Aussage; das "
+                + "Verzeichnis steht unter „Quellen“. Die Quelle [1] bezieht sich auf Österreich; was sie zu "
+                + "Pflichten und Grenzwerten sagt, gilt dort. Was das Buch nicht beantwortet, steht am Ende unter "
+                + "„Offene Fragen“.\n\n"
                 + "## Inhalt\n\n"
                 + "- 1 Technologien und Sensortypen\n  - 1.1 Umweltsensorik in Wearables\n"
                 + "- 2 Recht, Datenschutz und Betriebsrat\n  - 2.1 Rechtlicher Rahmen in Deutschland\n"
                 + "  - 2.2 Mitbestimmung des Betriebsrats\n"
                 + "- 3 Implementierung und Praxis\n  - 3.1 Schulung und Akzeptanz\n\n"
                 + "## 1 Technologien und Sensortypen\n\n"
-                + "Dieses Kapitel behandelt in einem Abschnitt: Umweltsensorik in Wearables.\n\n"
                 + "### 1.1 Umweltsensorik in Wearables\n\n"
                 + "Zudem ermöglichen diese Geräte die Messung der Luftqualität, wobei sie Parameter wie die "
                 + "Luftfeuchtigkeit, den CO2-Gehalt oder Schadstoffkonzentrationen erfassen [1]. Nach Angaben von "
@@ -734,9 +750,10 @@ public class BookRunExportTest {
                 + "für die medizinische Diagnostik zugelassen [3]. Zudem warnt CompDocs davor, dass Fehlalarme zu "
                 + "einer Alarm-Müdigkeit führen können [3].\n\n"
                 + "## 2 Recht, Datenschutz und Betriebsrat\n\n"
-                + "Dieses Kapitel behandelt in 2 Abschnitten: Rechtlicher Rahmen in Deutschland; Mitbestimmung des "
-                + "Betriebsrats.\n\n"
                 + "### 2.1 Rechtlicher Rahmen in Deutschland\n\n"));
+        for (String gone : new String[]{"Der Auftrag lautete", "Schreibe ein Praxisbuch", "Dieses Kapitel behandelt"}) {
+            assertFalse(gone + "\n" + book, book.contains(gone));
+        }
 
         // what the run has no figure for is not said
         BookRun.Opening bare = wearablesOpening(null);
@@ -746,30 +763,22 @@ public class BookRunExportTest {
                 + "davon zitiert es. Stand der Auswertung: 09.12.2026. Die Ziffern in eckigen Klammern nennen die "
                 + "Quelle einer Aussage; das Verzeichnis steht unter „Quellen“.\n\n## Inhalt\n\n"));
         assertFalse("no open questions, no pointer to them", plain.contains("Offene Fragen"));
+        assertFalse("the one cited source is German: nothing to say on legal spaces", plain.contains("bezieht sich "
+                + "auf"));
         assertTrue("without a basket the profile's address stands in the list", plain.contains("[1] o. J. <"
                 + BETRIEBSRAT + ">\n\n"));
-
-        // a long mission is shown up to a bound, as given up to there
-        StringBuilder longMission = new StringBuilder(MISSION);
-        while (longMission.length() < 2 * BookRunExport.MISSION_CHARS) {
-            longMission.append(" Bevorzuge frei zugängliche Primärquellen und nenne keine Verkaufsseiten.");
-        }
-        String cut = BookRunExport.frame(wearablesOpening(longMission.toString()), null, 5, "09.12.2026", false,
-                true);
-        assertTrue(cut, cut.contains("Der Auftrag lautete: „Schreibe ein Praxisbuch über Wearables auf Baustellen"));
-        assertTrue(cut, cut.contains(" …“ Die Ziffern in eckigen Klammern"));
-        assertTrue(cut.length() < BookRunExport.MISSION_CHARS + 400);
 
         // the labels of an English book
         String english = BookRunExport.markdown("Wearables", wearablesOpening("Write a handbook on wearables."),
                 wearablesSections(), wearablesQuestions(), wearablesBasket(), "en", BERLIN, "DE");
         assertTrue(english, english.startsWith("# Wearables\n\nThis book was written from 6 sources that were "
-                + "evaluated; it cites 5 of them. The sources were evaluated on 2026-12-09. The mission was: \"Write "
-                + "a handbook on wearables.\" The numbers in square brackets name the source of a statement; the "
-                + "list stands under \"Sources\". What the book does not answer stands at the end under \"Open "
-                + "questions\".\n\n## Contents\n\n"));
-        assertTrue(english, english.contains("\n## 1 Technologien und Sensortypen\n\nThis chapter covers in one "
-                + "section: Umweltsensorik in Wearables.\n\n"));
+                + "evaluated; it cites 5 of them. The sources were evaluated on 2026-12-09. The numbers in square "
+                + "brackets name the source of a statement; the list stands under \"Sources\". Source [1] relates to "
+                + "Austria; what it says on duties and limit values holds there. What the book does not answer stands "
+                + "at the end under \"Open questions\".\n\n## Contents\n\n"));
+        assertFalse(english, english.contains("The mission was") || english.contains("Write a handbook"));
+        assertTrue(english, english.contains("\n## 1 Technologien und Sensortypen\n\n### 1.1 Umweltsensorik in "
+                + "Wearables\n\n"));
         assertTrue("a German rule of style is not applied to an English book", english.contains("des Herstellers "
                 + "Android"));
         assertTrue(english, english.contains("## Sources\n\nSources evaluated on 2026-12-09.\n\n[1] Wearables "
@@ -777,5 +786,272 @@ public class BookRunExportTest {
         assertTrue(english, english.contains("On chapter 1 \"Technologien und Sensortypen\":\n\n- Welche technischen "
                 + "Grenzen haben mobile Sensoren bei der Detektion von Schadstoffen? The sources only give pointers "
                 + "on it, no statement to rely on.\n"));
+    }
+
+    /**
+     * The sentence on the cited sources of another legal space. In the book of 10.12.2026 source [2], an Austrian
+     * magazine, carried 61 of the markers (20 %), and only the list of sources said where it comes from. The profiles
+     * are the test's: the kinds and legal spaces the report of that run counts.
+     */
+    @Test
+    public void theFrameSaysOnceWhichCitedSourcesComeFromAnotherLegalSpace() throws Exception {
+        Map<String, SourceRating> profiles = profiles(
+                rating("eu-osha", "https://healthy-workplaces.osha.europa.eu/x.pdf", "BEHOERDE_UNFALLVERSICHERUNG",
+                        "EU", "NEIN", "EU-OSHA", "2023"),
+                rating("sichere-arbeit", SICHERE_ARBEIT, "FACHPRESSE", "AT", "NEIN", "Sichere Arbeit", "2025"),
+                rating("dguv", "https://forum.dguv.de/ausgabe-9-2020/einsatz-von-wearables-im-arbeitsschutz/",
+                        "BEHOERDE_UNFALLVERSICHERUNG", "DE", "NEIN", "Deutsche Gesetzliche Unfallversicherung (DGUV)",
+                        "2020"),
+                rating("linkedin", LINKEDIN, "SONSTIGE", "OHNE", "UNKLAR", "Matt Vanture (via LinkedIn)", ""),
+                rating("gpa", "https://arbeitundtechnik.gpa.at/beschlagwortet/wearables/", "VERBAND", "AT", "JA",
+                        "GPA", ""),
+                rating("ak", "https://www.arbeiterkammer.example/wearables", "VERBAND", "AT", "JA",
+                        "Arbeiterkammer", ""),
+                rating("suva", "https://www.suva.example/wearables", "BEHOERDE_UNFALLVERSICHERUNG", "CH", "NEIN",
+                        "Suva", ""),
+                rating("niosh", "https://www.niosh.example/wearables", "BEHOERDE_UNFALLVERSICHERUNG", "ANDERE",
+                        "NEIN", "NIOSH", ""));
+        Map<String, Integer> numbers = new LinkedHashMap<String, Integer>();
+        numbers.put("eu-osha", 1);
+        numbers.put("sichere-arbeit", 2);
+        numbers.put("dguv", 3);
+        numbers.put("linkedin", 13);
+        numbers.put("ohne-profil", 14);
+
+        assertEquals("the book's own country, the EU, no legal space and no profile say nothing",
+                "Die Quelle [2] bezieht sich auf Österreich; was sie zu Pflichten und Grenzwerten sagt, gilt dort.",
+                BookRunExport.elsewhere(numbers, profiles, "DE", true));
+        assertEquals("Source [2] relates to Austria; what it says on duties and limit values holds there.",
+                BookRunExport.elsewhere(numbers, profiles, "de", false));
+        assertEquals("a book for Austria: the German source is the one from elsewhere",
+                "Die Quelle [3] bezieht sich auf Deutschland; was sie zu Pflichten und Grenzwerten sagt, gilt dort.",
+                BookRunExport.elsewhere(numbers, profiles, "AT", true));
+
+        numbers.put("gpa", 7);
+        assertEquals("Die Quellen [2] und [7] beziehen sich auf Österreich; was sie zu Pflichten und Grenzwerten "
+                + "sagen, gilt dort.", BookRunExport.elsewhere(numbers, profiles, "DE", true));
+        assertEquals("Sources [2] and [7] relate to Austria; what they say on duties and limit values holds there.",
+                BookRunExport.elsewhere(numbers, profiles, "DE", false));
+        numbers.put("suva", 9);
+        numbers.put("niosh", 11);
+        assertEquals("Die Quellen [2] und [7] beziehen sich auf Österreich, die Quelle [9] bezieht sich auf die "
+                + "Schweiz, die Quelle [11] bezieht sich auf einen anderen Rechtsraum; was sie zu Pflichten und "
+                + "Grenzwerten sagen, gilt jeweils dort.", BookRunExport.elsewhere(numbers, profiles, "DE", true));
+        assertEquals("Sources [2] and [7] relate to Austria, source [9] relates to Switzerland, source [11] relates "
+                + "to another legal space; what they say on duties and limit values holds there in each case.",
+                BookRunExport.elsewhere(numbers, profiles, "DE", false));
+        assertEquals("a book for Switzerland", "Die Quelle [3] bezieht sich auf Deutschland, die Quellen [2] und [7] "
+                + "beziehen sich auf Österreich, die Quelle [11] bezieht sich auf einen anderen Rechtsraum; was sie "
+                + "zu Pflichten und Grenzwerten sagen, gilt jeweils dort.", BookRunExport.elsewhere(numbers, profiles, "CH", true));
+        numbers.put("ak", 12);
+        assertTrue(BookRunExport.elsewhere(numbers, profiles, "DE", true).startsWith("Die Quellen [2], [7] und [12] "
+                + "beziehen sich auf Österreich, die Quelle [9] bezieht sich auf die Schweiz, "));
+
+        assertEquals("", BookRunExport.elsewhere(Collections.<String, Integer>emptyMap(), profiles, "DE", true));
+        assertEquals("", BookRunExport.elsewhere(numbers, null, "DE", true));
+    }
+
+    // ------------------------------------------------------------------- the book of 10.12.2026 (or2)
+
+    private static final String LINKEDIN = "https://de.linkedin.com/posts/matt-vanture_iot-isnt-just-a-flashy-"
+            + "upgradeits-quietly-activity-7355918769795256320-NzzN?tl=de";
+    private static final String BAUMEISTER = "https://www.baumeister.de/sicherheit-auf-der-baustelle-"
+            + "arbeitssicherheit/";
+    private static final String BSI = "https://www.bsi.bund.de/SharedDocs/Downloads/DE/BSI/DigitaleGesellschaft/"
+            + "SiWamed_Abschlussbericht.pdf?__blob=publicationFile&v=4";
+
+    /** Section 1.1: a figure of an authority. */
+    private static final String SALES = "Im Bereich der Gesundheitsüberwachung zeigt sich ein deutlicher "
+            + "Wachstumstrend bei Funktionen wie der Bestimmung des Blutsauerstoffgehalts, dessen Verkaufszahlen "
+            + "sich im Jahr 2021 im Vergleich zum Vorjahr nahezu verdoppelt haben (+99 Prozent) [1].";
+    /** Section 2.1: a sentence of the Austrian magazine, then the figure of another magazine. */
+    private static final String ZONES = "Das Verlassen dieser Zonen oder das Betreten gefährlicher Gebiete löst eine "
+            + "entsprechende Warnung aus [1].";
+    private static final String CANADA = "Die praktische Wirksamkeit solcher Maßnahmen lässt sich an einem Beispiel "
+            + "aus Kanada zeigen, wo der Einsatz von Geofencing und smarten Helmen die Unfallquote bei Sturzunfällen "
+            + "um 40 % senkte [2].";
+    /** Section 2.2: the figure of a post on a network. */
+    private static final String SINGAPORE = "In Singapur führte die Einführung intelligenter Geräte dazu, dass "
+            + "Beinahe-Unfälle innerhalb von drei Monaten um 41 % reduziert wurden [1].";
+
+    /**
+     * Four sentences of the book of 10.12.2026 with its sources [2], [4], [8] and [13] (here [2], [1], [3] and [4],
+     * in the order these sections cite them), and five of its questions with the sources its report counts for them:
+     * F003 four, F019 two, F012, F013 and F031 one each. The kinds and legal spaces of the sources are those the
+     * report counts; the run's own profiles are not in its folder.
+     */
+    private BookRunExport.Book secondBook(List<BookRun.QuestionLine> lines, String language) throws Exception {
+        SourceBasket basket = new SourceBasket(Arrays.asList(
+                new SourceBasket.SourceRef("bsi", BSI, "Sicherheit von Wearables mit medizinischen "
+                        + "Teilfunktionalitäte (SiWamed)", "r1"),
+                new SourceBasket.SourceRef("sichere-arbeit", SICHERE_ARBEIT, "Wearables Steigerung der "
+                        + "Arbeitssicherheit | Sichere Arbeit", "r1"),
+                new SourceBasket.SourceRef("baumeister", BAUMEISTER, "Sicherheit auf der Baustelle 4.0: Wie digitale "
+                        + "Tools die Arbeitssicherheit revolutionieren", "r1"),
+                new SourceBasket.SourceRef("linkedin", LINKEDIN, "Wie IoT Baustellen mit intelligenten Wearables und "
+                        + "Cloud-Plattformen transformiert", "r1")));
+        List<BookRun.BasketPassage> passages = new ArrayList<BookRun.BasketPassage>();
+        for (SourceBasket.SourceRef ref : basket.getSources()) {
+            passages.add(new BookRun.BasketPassage(ref.getSourceId() + "#1", ref, "", "", "Text"));
+        }
+        Map<String, SourceRating> profiles = profiles(
+                rating("bsi", BSI, "BEHOERDE_UNFALLVERSICHERUNG", "DE", "NEIN", "Bundesamt für Sicherheit in der "
+                        + "Informationstechnik (BSI)", "2023-11-30"),
+                rating("sichere-arbeit", SICHERE_ARBEIT, "FACHPRESSE", "AT", "NEIN", "Sichere Arbeit", "2025"),
+                rating("baumeister", BAUMEISTER, "FACHPRESSE", "DE", "NEIN", "", "2025-01-20"),
+                rating("linkedin", LINKEDIN, "SONSTIGE", "OHNE", "UNKLAR", "Matt Vanture (via LinkedIn)", ""));
+        List<BookRun.Group> groups = Arrays.asList(
+                group("thema-1-1", "Sensorische Grundlagen", "kapitel-1", "Technologien und Sensortypen"),
+                group("thema-2-1", "Physische Gefährdungen", "kapitel-2", "Arbeitsschutz-Gefährdungen und praktische "
+                        + "Wirksamkeit"),
+                group("thema-2-2", "Biometrische Überwachung", "kapitel-2", "Arbeitsschutz-Gefährdungen und "
+                        + "praktische Wirksamkeit"));
+        List<WrittenSection> sections = Arrays.asList(
+                section("abschnitt-1-1", "Technologien und Sensortypen", "Sensorische Grundlagen", SALES, null,
+                        cite(1, "bsi")),
+                section("abschnitt-2-1", "Arbeitsschutz-Gefährdungen und praktische Wirksamkeit", "Physische "
+                        + "Gefährdungen", ZONES + " " + CANADA, null, cite(1, "sichere-arbeit"),
+                        cite(2, "baumeister")),
+                section("abschnitt-2-2", "Arbeitsschutz-Gefährdungen und praktische Wirksamkeit", "Biometrische "
+                        + "Überwachung", SINGAPORE, null, cite(1, "linkedin")));
+        return BookRunExport.book("", opening(MISSION, passages, profiles, groups), sections, lines, basket, language,
+                BERLIN, "DE");
+    }
+
+    private static List<BookRun.QuestionLine> secondBookQuestions() {
+        return Arrays.asList(
+                answered("F003", "Welche Funktechnologien ermöglichen die Echtzeit-Datenübertragung von Wearables im "
+                        + "Baustellenumfeld?", "thema-1-1", "Sensorische Grundlagen", 4, 4),
+                answered("F013", "Inwiefern können Wearables zur Früherkennung von Erschöpfung und Überlastung "
+                        + "beitragen?", "thema-2-2", "Biometrische Überwachung", 2, 1),
+                answered("F012", "Wie effektiv detektieren Wearables die Exposition gegenüber Hitze oder chemischen "
+                        + "Stoffen?", "thema-2-1", "Physische Gefährdungen", 2, 1),
+                answered("F019", "Welchen Einfluss hat die ständige Überwachung durch Wearables auf das "
+                        + "Sicherheitsverhalten?", "thema-2-2", "Biometrische Überwachung", 2, 2),
+                // in the run it was answered in "Kosten-Nutzen-Analyse", a section this small book does not hold
+                answered("F031", "Welche Kostenfaktoren müssen bei der Anschaffung und Wartung von Wearables "
+                        + "berücksichtigt werden?", "thema-4-1", "Kosten-Nutzen-Analyse", 1, 1));
+    }
+
+    /**
+     * The report of the run shows "(1 Quelle)" for 14 of the 29 questions the book counts as answered; the book
+     * listed none of them. They stand after the open questions now, each with its section. A question whose number of
+     * sources is not known (0) is not listed.
+     */
+    @Test
+    public void questionsAnsweredFromOneSourceStandAfterTheOpenOnesWithTheirSection() throws Exception {
+        BookRunExport.Book book = secondBook(secondBookQuestions(), "de");
+        String text = book.getMarkdown();
+
+        assertTrue(text, text.endsWith("## Offene Fragen\n\n"
+                + "Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n"
+                + "- Wie effektiv detektieren Wearables die Exposition gegenüber Hitze oder chemischen Stoffen? "
+                + "(Abschnitt 2.1 „Physische Gefährdungen“)\n"
+                + "- Inwiefern können Wearables zur Früherkennung von Erschöpfung und Überlastung beitragen? "
+                + "(Abschnitt 2.2 „Biometrische Überwachung“)\n"
+                + "- Welche Kostenfaktoren müssen bei der Anschaffung und Wartung von Wearables berücksichtigt "
+                + "werden?\n\n"));
+        assertEquals(3, book.getSingleSourceQuestions());
+        assertFalse("four sources, two sources: not listed", text.contains("Funktechnologien")
+                || text.contains("Sicherheitsverhalten"));
+        assertTrue(text, text.contains("gilt dort. Welche Fragen das Buch aus nur einer Quelle beantwortet, steht am "
+                + "Ende unter „Offene Fragen“.\n\n## Inhalt"));
+
+        // beside open questions: the second block follows the first, the missing sections come last
+        List<BookRun.QuestionLine> lines = new ArrayList<BookRun.QuestionLine>(wearablesQuestions());
+        // the question is F031 of the second book; in this one section 3.1 speaks of the costs, from source [1] alone
+        lines.add(answered("F031", "Welche Kostenfaktoren müssen bei der Anschaffung und Wartung von Wearables "
+                + "berücksichtigt werden?", "thema-4-3", "Schulung und Akzeptanz", 1, 1));
+        BookRunExport.Book first = BookRunExport.book("", wearablesOpening(MISSION), wearablesSections(), lines,
+                wearablesBasket(), "de", BERLIN, "DE");
+        assertTrue(first.getMarkdown(), first.getMarkdown().contains("- Welche Korrelation besteht zwischen "
+                + "biometrischen Daten und der Ermüdung von Bauarbeitern? Die Quellen geben dazu nur Hinweise, keine "
+                + "belastbare Angabe.\n\n"
+                + "Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n"
+                + "- Welche Kostenfaktoren müssen bei der Anschaffung und Wartung von Wearables berücksichtigt "
+                + "werden? (Abschnitt 3.1 „Schulung und Akzeptanz“)\n\n"
+                + "Diese geplanten Abschnitte fehlen im Buch:\n\n"));
+        assertTrue(first.getMarkdown(), first.getMarkdown().contains("Was das Buch nicht oder aus nur einer Quelle "
+                + "beantwortet, steht am Ende unter „Offene Fragen“."));
+        assertEquals(1, first.getSingleSourceQuestions());
+        assertEquals("F003 of that book is answered, how many sources it has is not known: not listed", 0,
+                BookRunExport.book("", wearablesOpening(MISSION), wearablesSections(), wearablesQuestions(),
+                        wearablesBasket(), "de", BERLIN, "DE").getSingleSourceQuestions());
+
+        String english = secondBook(secondBookQuestions(), "en").getMarkdown();
+        assertTrue(english, english.contains("## Open questions\n\nThe book answers these questions from one source "
+                + "only:\n\n- Wie effektiv detektieren Wearables die Exposition gegenüber Hitze oder chemischen "
+                + "Stoffen? (section 2.1 \"Physische Gefährdungen\")\n"));
+        assertTrue(english, english.contains("Which questions the book answers from one source only stands at the "
+                + "end under \"Open questions\"."));
+    }
+
+    /**
+     * Two chapters can each hold a section of one title; nothing in the outline forbids it. A question answered in
+     * the later one is listed with that section's number, by the section's id, not with the first of that title.
+     * Made up from the sections of the second book: its 2.2 is given the title of its 1.1.
+     */
+    @Test
+    public void aQuestionAnsweredInTheSecondOfTwoSectionsWithOneTitleIsListedUnderThatOne() throws Exception {
+        List<WrittenSection> sections = Arrays.asList(
+                section("abschnitt-1-1", "Technologien und Sensortypen", "Grundlagen", SALES, null, cite(1, "bsi")),
+                section("abschnitt-2-1", "Arbeitsschutz-Gefährdungen und praktische Wirksamkeit", "Grundlagen",
+                        SINGAPORE, null, cite(1, "linkedin")));
+        BookRun.Question early = new BookRun.Question("F013", "Inwiefern können Wearables zur Früherkennung von "
+                + "Erschöpfung und Überlastung beitragen?", BookRun.Question.Origin.PFLICHT, "thema-2-1", null);
+        BookRun.Question sales = new BookRun.Question("F001", "Welche physikalischen Messprinzipien nutzen "
+                + "Wearables?", BookRun.Question.Origin.PFLICHT, "thema-1-1", null);
+        List<BookRun.QuestionLine> lines = Arrays.asList(
+                new BookRun.QuestionLine(early, BookRun.QuestionLine.State.BEANTWORTET, "Grundlagen", "", 1, 0, 0, 1,
+                        "abschnitt-2-1"),
+                new BookRun.QuestionLine(sales, BookRun.QuestionLine.State.BEANTWORTET, "Grundlagen", "", 1, 0, 0, 1,
+                        "abschnitt-1-1"));
+
+        String text = BookRunExport.book("", opening(MISSION, Collections.<BookRun.BasketPassage>emptyList(),
+                Collections.<String, SourceRating>emptyMap(), Collections.<BookRun.Group>emptyList()), sections,
+                lines, null, "de", BERLIN, "DE").getMarkdown();
+
+        assertTrue(text, text.endsWith("Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n"
+                + "- Welche physikalischen Messprinzipien nutzen Wearables? (Abschnitt 1.1 „Grundlagen“)\n"
+                + "- Inwiefern können Wearables zur Früherkennung von Erschöpfung und Überlastung beitragen? "
+                + "(Abschnitt 2.1 „Grundlagen“)\n\n"));
+        assertEquals("abschnitt-2-1", lines.get(0).getSectionId());
+        assertEquals("a line that only knows the title", "", answered("F1", "Frage?", "thema", "Grundlagen", 1, 1)
+                .getSectionId());
+    }
+
+    /**
+     * The two figures of effect of the book of 10.12.2026 in the book itself: each says whose figure it is, the
+     * figure of the authority does not, and the export counts the brackets for the report.
+     */
+    @Test
+    public void aPercentageOfOneSourceBelowTheFirstTierIsLabelledInTheBookAndCounted() throws Exception {
+        BookRunExport.Book book = secondBook(Collections.<BookRun.QuestionLine>emptyList(), "de");
+        String text = book.getMarkdown();
+
+        assertTrue(text, text.startsWith("# Wearables auf Baustellen: Sicherheit, Sensorik und Datenschutz\n\n"
+                + "Dieses Buch ist aus 4 ausgewerteten Quellen entstanden; 4 davon zitiert es. Stand der Auswertung: "
+                + "09.12.2026. Die Ziffern in eckigen Klammern nennen die Quelle einer Aussage; das Verzeichnis "
+                + "steht unter „Quellen“. Die Quelle [2] bezieht sich auf Österreich; was sie zu Pflichten und "
+                + "Grenzwerten sagt, gilt dort.\n\n## Inhalt\n\n"));
+        assertTrue(text, text.contains("### 1.1 Sensorische Grundlagen\n\n" + SALES + "\n\n"));
+        assertTrue(text, text.contains("### 2.1 Physische Gefährdungen\n\n" + ZONES.replace("[1]", "[2]") + " Die "
+                + "praktische Wirksamkeit solcher Maßnahmen lässt sich an einem Beispiel aus Kanada zeigen, wo der "
+                + "Einsatz von Geofencing und smarten Helmen die Unfallquote bei Sturzunfällen um 40 % senkte "
+                + "(Angabe von baumeister.de) [3].\n\n"));
+        assertTrue(text, text.contains("### 2.2 Biometrische Überwachung\n\nIn Singapur führte die Einführung "
+                + "intelligenter Geräte dazu, dass Beinahe-Unfälle innerhalb von drei Monaten um 41 % reduziert "
+                + "wurden (Angabe von Matt Vanture) [4].\n\n"));
+        assertEquals(2, book.getFigureNotes());
+        assertEquals(0, book.getSingleSourceQuestions());
+        assertFalse("nothing is open: no appendix and no pointer to one", text.contains("Offene Fragen"));
+
+        BookRunExport.Book english = secondBook(Collections.<BookRun.QuestionLine>emptyList(), "en");
+        assertTrue(english.getMarkdown(), english.getMarkdown().contains("um 41 % reduziert wurden (as stated by Matt "
+                + "Vanture) [4]."));
+        assertEquals(2, english.getFigureNotes());
+        assertEquals("the first book holds no percentage of one such source", 0, BookRunExport.book("",
+                wearablesOpening(MISSION), wearablesSections(), wearablesQuestions(), wearablesBasket(), "de", BERLIN,
+                "DE").getFigureNotes());
     }
 }

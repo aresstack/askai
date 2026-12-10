@@ -234,6 +234,20 @@ public class BookRunMissionReportTest {
         assertEquals("answered where the sentence stands", other.getTitle(), elsewhere.getSection());
         assertEquals("im eigenen Abschnitt „" + own.getTitle() + "“ als Wiederholung entfernt, die Aussage steht in „"
                 + other.getTitle() + "“", elsewhere.getReason());
+        // the kept sentence cites another passage of the dropped one and none of the question's: nothing the book
+        // prints answers the question, so the drop does not (a repeat needs only one shared passage)
+        Set<String> withAnother = new LinkedHashSet<String>(cited);
+        withAnother.add("p-nur-im-entfernten-und-im-behaltenen-satz");
+        List<BookDuplicates.Dropped> beside = new ArrayList<BookDuplicates.Dropped>();
+        for (String sentence : answering) {
+            beside.add(new BookDuplicates.Dropped(own.getSectionId(), own.getTitle(), sentence, withAnother,
+                    other.getSectionId(), other.getTitle(), "Der frühere Satz.",
+                    Collections.singleton("p-nur-im-entfernten-und-im-behaltenen-satz")));
+        }
+        BookRun.QuestionLine notThere = BookRun.questionLines(questions, memory, result.getPlan(), without,
+                result.getVerdicts(), beside).get(at);
+        assertEquals(BookRun.QuestionLine.State.OFFEN, notThere.getState());
+        assertEquals("", notThere.getSection());
         // without the list of what was taken out the same sections leave the question open
         assertEquals(BookRun.QuestionLine.State.OFFEN, BookRun.questionLines(questions, memory, result.getPlan(),
                 without, result.getVerdicts(), Collections.<BookDuplicates.Dropped>emptyList()).get(at).getState());
@@ -269,15 +283,55 @@ public class BookRunMissionReportTest {
         assertFalse("no round follows a book run", text.contains("erneut geprüft"));
     }
 
+    /**
+     * The mission of the second real book (10.12.2026) asked for 20 to 30 pages and its report said "Verlangt:
+     * 9.000 Wörter": the run only knew its target. The length asked for is a range where the mission gives one; the
+     * plan keeps the one target it had.
+     */
+    @Test
+    public void theReportStatesTheLengthAskedForAsARangeAndThePlanKeepsItsTarget() throws Exception {
+        BookRun.Settings settings = settings();
+        assertEquals("without a range both bounds are the target", 4000, settings.getRequestedMinWords());
+        assertEquals(4000, settings.getRequestedMaxWords());
+        BookRun.Settings ranged = settings.withRequestedWords(3000, 4500);
+        assertEquals(3000, ranged.getRequestedMinWords());
+        assertEquals(4500, ranged.getRequestedMaxWords());
+        assertEquals("the target of the plan is not the range", 4000, ranged.getTargetWords());
+        assertEquals("the range survives every other setting", 3000,
+                ranged.withSourceTiers(false).withEvidenceCalls(1).withStaleDropped(false).getRequestedMinWords());
+        assertEquals("bounds given the wrong way round are put in order", 3000,
+                settings.withRequestedWords(4500, 3000).getRequestedMinWords());
+        assertEquals("one bound alone is both", 4500, settings.withRequestedWords(0, 4500).getRequestedMinWords());
+
+        BasketStock stock = stock();
+        BookRunTest.Script script = new BookRunTest.Script();
+        BookRun.Result result = new BookRun(script, script, script, new BookRunTest.WordVectors(), ranged, CLOCK,
+                null).run(stock.fence, stock.basket, stock);
+        String text = result.getReport().text(ZONE);
+        assertTrue(text, text.contains("\n  Verlangt: 3.000 bis 4.500 Wörter. Geschrieben: "));
+        assertEquals(3000, result.getReport().getRequestedMinWords());
+        assertEquals(4500, result.getReport().getRequestedMaxWords());
+        assertEquals("the plan is made for the target, as before", 4000, result.getPlan().getTargetWords());
+
+        BookRunTest.Script again = new BookRunTest.Script();
+        BookRun.Result plain = new BookRun(again, again, again, new BookRunTest.WordVectors(), settings, CLOCK, null)
+                .run(stock.fence, stock.basket, stock);
+        assertEquals("the range changes the report, not the book", plain.book(), result.book());
+    }
+
     @Test
     public void theSwitchesAreOnUnlessSwitchedOffAndSurviveEveryOtherSetting() throws Exception {
         BookRun.Settings settings = settings();
         assertTrue(settings.isSourceTiers());
         assertTrue(settings.isDuplicatesDropped());
+        assertTrue(settings.isStaleDropped());
         BookRun.Settings off = settings.withSourceTiers(false).withDuplicatesDropped(false).withEvidenceCalls(3)
                 .withMissionLed(true);
         assertFalse(off.isSourceTiers());
         assertFalse(off.isDuplicatesDropped());
+        assertTrue("a switch that was not touched stays on", off.isStaleDropped());
+        assertFalse(off.withStaleDropped(false).isStaleDropped());
+        assertEquals(3, off.getEvidenceCalls());
         assertTrue(off.isMissionLed());
         assertTrue(off.withSourceTiers(true).isSourceTiers());
         assertFalse(off.withSourceTiers(true).isDuplicatesDropped());
