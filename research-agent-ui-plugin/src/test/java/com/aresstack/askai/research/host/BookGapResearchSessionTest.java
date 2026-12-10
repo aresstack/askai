@@ -320,6 +320,108 @@ public class BookGapResearchSessionTest {
         assertEquals("the Sources were open again, and stay so", "research/running", phase(fx));
     }
 
+    /**
+     * Codex, PR #297: a search the plan replaces once its retries are spent stays part of the follow-up research:
+     * the replacement runs, the summary counts the search once and the record names the entry it ran as.
+     */
+    @Test
+    public void aSearchThePlanReplacedAfterItsRetriesStillRunsAndCountsOnce() throws Exception {
+        Fx fx = sessionWithApprovedSources();
+        writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0, 0)
+                + "," + question("F002", "Welche Filter reinigen das Regenwasser vor dem Speicher?", "NUR_HINWEISE",
+                0, 0));
+        fx.session.setBookGapPlannerChat(null);
+        assertHandled(slash(fx, "/research-book-gaps"));
+        awaitPlanned(fx);
+        assertEquals(2, followUps(fx).size());
+        SearchPlanQueue queue = fx.session.searchPlanQueue();
+        String replacement = null;
+        long deadline = System.currentTimeMillis() + 30000L;
+        while (replacement == null && System.currentTimeMillis() < deadline) {
+            for (SearchPlanEntry entry : queue.entriesInOrder()) {
+                if (entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX) && entry.getId().contains("-plan-")) {
+                    replacement = entry.getId();
+                } else if (entry.getStatus() == SearchPlanEntry.Status.RUNNING
+                        && entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                    queue.onSearchEvent(entry.getRequestId(), "failed", "NO_WORKER_BROWSER", false);
+                }
+            }
+            Thread.sleep(10L);
+        }
+        assertNotNull("the plan replaced a search after its retries", replacement);
+        assertFalse("no summary yet: the replacement is still to run", anyInfoStarting(fx, "Nachrecherche beendet: "));
+        String done = endSearchesUntil(fx, "completed", "", "Nachrecherche beendet: ");
+        assertTrue(done, done.startsWith("Nachrecherche beendet: 2 von 2 Suchen gelaufen. 0 neue Quellen für 0 von 2 "
+                + "Fragen."));
+        assertFalse(done, done.contains("nicht gelaufen"));
+        assertEquals(SearchPlanEntry.Status.DONE, queue.store().loadEntries().get(replacement).getStatus());
+        String record = new String(Files.readAllBytes(FollowUpSearches.recordFile(projectDir(fx)).toPath()),
+                StandardCharsets.UTF_8);
+        assertTrue(record, record.contains("\"liefAls\": \"" + replacement + "\""));
+        assertTrue(FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx))).isFinished());
+    }
+
+    /**
+     * Codex, PR #297: the app ends while the follow-up research has searches left and the plan holds pending searches
+     * of its own. The next session continues the follow-up research alone, as the user started it, not the whole plan.
+     */
+    @Test
+    public void aRestartContinuesOnlyTheSearchesOfAnUnfinishedFollowUpResearch() throws Exception {
+        Fx fx = sessionWithApprovedSources();
+        writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0, 0)
+                + "," + question("F002", "Welche Filter reinigen das Regenwasser vor dem Speicher?", "NUR_HINWEISE",
+                0, 0));
+        fx.session.setBookGapPlannerChat(null);
+        assertHandled(slash(fx, "/research-book-gaps"));
+        awaitPlanned(fx);
+        SearchPlanQueue queue = fx.session.searchPlanQueue();
+        // the app ends: the running search is cancelled and goes back to pending
+        fx.session.stopSearchPlan();
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            if (entry.getStatus() == SearchPlanEntry.Status.RUNNING) {
+                queue.onSearchEvent(entry.getRequestId(), "failed", "CANCELLED", false);
+            }
+        }
+        int ordinary = 0;
+        int ran = 0;
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            if (!entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                ordinary += entry.getStatus() == SearchPlanEntry.Status.PENDING ? 1 : 0;
+                ran += entry.getStatus() == SearchPlanEntry.Status.DONE ? 1 : 0;
+            } else {
+                assertEquals(SearchPlanEntry.Status.PENDING, entry.getStatus());
+            }
+        }
+        assertTrue("the plan has pending searches of its own", ordinary > 0);
+        fx.session.close();
+        fx.resources.close();
+
+        Fx reopened = new Fx(fx.dir);
+        assertEquals("research/running", phase(reopened));
+        SearchPlanQueue after = reopened.session.searchPlanQueue();
+        long deadline = System.currentTimeMillis() + 30000L;
+        while (!after.isRunning() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L);
+        }
+        assertTrue("the follow-up research continues by itself", after.isRunning());
+        assertTrue("only its searches", after.isBoundedRun());
+        String done = endSearchesUntil(reopened, "completed", "", "Nachrecherche beendet: ");
+        assertTrue(done, done.startsWith("Nachrecherche beendet: 2 von 2 Suchen gelaufen."));
+        assertFalse(after.isRunning());
+        int ordinaryAfter = 0;
+        int ranAfter = 0;
+        for (SearchPlanEntry entry : after.entriesInOrder()) {
+            if (!entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                ordinaryAfter += entry.getStatus() == SearchPlanEntry.Status.PENDING ? 1 : 0;
+                ranAfter += entry.getStatus() == SearchPlanEntry.Status.DONE ? 1 : 0;
+            }
+        }
+        assertEquals("none of the plan's own searches ran", ran, ranAfter);
+        assertEquals(ordinary, ordinaryAfter);
+        assertTrue(FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(reopened))).isFinished());
+        assertEquals("research/running", phase(reopened));
+    }
+
     @Test
     public void theCommandIsRefusedWhereItCannotRunAndNeverStartsAnythingThen() throws Exception {
         Fx fx = sessionWithApprovedSources();

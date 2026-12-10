@@ -447,11 +447,7 @@ public final class FollowUpSearches {
             s.addProperty("herkunft", search.getOrigin().name());
             EntryResult result = results == null ? null : results.get(entry);
             if (result != null) {
-                s.addProperty("stand", result.status);
-                s.addProperty("quellen", result.sources);
-                if (!result.note.isEmpty()) {
-                    s.addProperty("hinweis", result.note);
-                }
+                result.into(s);
             }
             searches.add(s);
         }
@@ -562,11 +558,7 @@ public final class FollowUpSearches {
                 JsonObject s = element.getAsJsonObject();
                 EntryResult result = results == null ? null : results.get(text(s, "eintrag"));
                 if (result != null) {
-                    s.addProperty("stand", result.status);
-                    s.addProperty("quellen", result.sources);
-                    if (!result.note.isEmpty()) {
-                        s.addProperty("hinweis", result.note);
-                    }
+                    result.into(s);
                 }
             }
             copy.addProperty("beendet", true);
@@ -588,11 +580,32 @@ public final class FollowUpSearches {
         final String status;
         final int sources;
         final String note;
+        final String ranAs;
 
         public EntryResult(String status, int sources, String note) {
+            this(status, sources, note, "");
+        }
+
+        /**
+         * @param ranAs the plan entry that ran in the recorded one's place (the plan replaced it after its retries),
+         *              {@code ""} when it ran under its own
+         */
+        public EntryResult(String status, int sources, String note, String ranAs) {
             this.status = status == null ? "" : status;
             this.sources = Math.max(0, sources);
             this.note = note == null ? "" : note;
+            this.ranAs = ranAs == null ? "" : ranAs;
+        }
+
+        void into(JsonObject search) {
+            search.addProperty("stand", status);
+            search.addProperty("quellen", sources);
+            if (!note.isEmpty()) {
+                search.addProperty("hinweis", note);
+            }
+            if (!ranAs.isEmpty()) {
+                search.addProperty("liefAls", ranAs);
+            }
         }
     }
 }

@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -493,6 +494,11 @@ public final class SearchPlanQueue {
      * included. Set at every start.
      */
     private Set<String> bounded;
+    /**
+     * The requests a bounded run started that have not ended: a page worker's query from one of them is dropped even
+     * when it arrives after a stop ended the bounded run (the stop cancels them, their end comes later).
+     */
+    private final Set<String> boundedRequests = new HashSet<String>();
     /** The entries running right now, by request id, in start order (at most one with the team off). */
     private final Map<String, SearchPlanEntry> runningEntries = new LinkedHashMap<String, SearchPlanEntry>();
     /** The source cap each running entry was started with: the phase budget they may still use. */
@@ -732,7 +738,7 @@ public final class SearchPlanQueue {
                 String outcome;
                 if (rejected != null && !rejected.trim().isEmpty()) {
                     outcome = dropWorkerEntry(from, q, rejected.trim());
-                } else if (bounded != null) {
+                } else if (bounded != null || boundedRequests.contains(requestId)) {
                     // a bounded run runs what was announced, and leaves no pending query behind for the next run
                     outcome = dropWorkerEntry(from, q, BOUNDED_RUN);
                 } else {
@@ -899,9 +905,11 @@ public final class SearchPlanQueue {
      * Run only these entries, in the plan's order (the book run's follow-up research): the queue starts no other
      * entry, drops the page workers' queries ({@link #BOUNDED_RUN}) and plans no research cycle; once none of the
      * entries is pending or running it ends with {@link Reason#ENTRIES_DONE}. An entry its phase budget holds back
-     * stays pending. A stop ends the bounded run; the next {@link #run()} runs the whole plan again.
+     * stays pending. A stop ends the bounded run; the next {@link #run()} runs the whole plan again. Asked while a
+     * bounded run runs, the entries join it ({@link #run()} then turns it into the whole plan).
      *
-     * @return {@code false} when the queue runs already: the entries then run in that run by their place
+     * @return {@code false} when the whole plan runs already: the entries then run in that run by their place; else
+     *         {@code true}, also when they joined a running bounded run
      */
     public boolean runOnly(Collection<String> entryIds) {
         return start(new java.util.LinkedHashSet<String>(entryIds == null ? Collections.<String>emptyList()
@@ -910,14 +918,24 @@ public final class SearchPlanQueue {
 
     private boolean start(Set<String> only) {
         synchronized (this) {
-            if (running) {
-                return false;
+            if (running && bounded == null) {
+                return false; // the whole plan runs: the entries run in it by their place
             }
-            running = true;
-            bounded = only;
-            failedStreak = 0; // a new run gets its own chances
-            noWorkerBrowser = false; // and tries the research team again
-            waitForTabs = false;
+            if (running) {
+                // a bounded run runs: more entries join it, and "Run search plan" makes it the whole plan (Codex
+                // review, PR #297: else they stayed out of it and were reported as held back by the source limit)
+                if (only == null) {
+                    bounded = null;
+                } else {
+                    bounded.addAll(only);
+                }
+            } else {
+                running = true;
+                bounded = only;
+                failedStreak = 0; // a new run gets its own chances
+                noWorkerBrowser = false; // and tries the research team again
+                waitForTabs = false;
+            }
         }
         listener.changed();
         scheduleNext();
@@ -1050,6 +1068,7 @@ public final class SearchPlanQueue {
             runningCaps.remove(requestId);
             openPages.remove(requestId);
             stopping.remove(requestId);
+            boundedRequests.remove(requestId);
             if (!gotNoTab || runningEntries.isEmpty()) {
                 waitForTabs = false; // the tabs of the ended search are free for the next one
             }
@@ -1102,6 +1121,9 @@ public final class SearchPlanQueue {
         store.save(entry.skipped(why, now));
         if (record != null) {
             store.saveRecord(replaceInOrder(record, entry.getId(), again.getId()));
+        }
+        if (bounded != null && bounded.contains(entry.getId())) {
+            bounded.add(again.getId()); // a bounded run runs the replacement of one of its entries too
         }
     }
 
@@ -1224,6 +1246,9 @@ public final class SearchPlanQueue {
                     SearchPlanEntry started = next.started(requestId, clock.now());
                     runningEntries.put(requestId, started);
                     runningCaps.put(requestId, perQueryCap);
+                    if (bounded != null) {
+                        boundedRequests.add(requestId);
+                    }
                     store.save(started);
                     fillMore = runningEntries.size() < slots();
                 }
@@ -1984,6 +2009,15 @@ public final class SearchPlanQueue {
             return newId();
         }
         return AGAIN_SUFFIX.matcher(entryId).replaceFirst("") + "-" + newId();
+    }
+
+    /**
+     * The fixed id an entry repeats ({@link #againId}): a replacement or a re-run of an entry added under a fixed id
+     * gives that id, any other entry its own. A follow-up search ({@link #BOOK_GAP_PREFIX}) keeps its recorded id this
+     * way when the plan replaced it after its retries.
+     */
+    public static String repeatedId(String entryId) {
+        return entryId == null ? null : AGAIN_SUFFIX.matcher(entryId).replaceFirst("");
     }
 
     private static boolean blank(String text) {
