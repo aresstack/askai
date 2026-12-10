@@ -16,6 +16,12 @@ import java.util.function.Function;
  * the order by nearness stays, and beyond the window nothing moves, so a passage far from the question is never
  * lifted over a near one for its source alone.
  *
+ * <p>The window is wider than what the check reads: one call holds 5 to 14 passages, the window 60. Ordered whole,
+ * the passages read would all be of the first tier whenever the window holds that many, however far from the
+ * question, and the nearest passages of a maker would not be read at all, also where only a maker answers. The book
+ * run therefore leaves the nearest in their place, half of what its calls read ({@link #keptOf}), and orders the rest
+ * of the window behind them: one half of the check goes to the nearest passages, the other to the better sources.
+ *
  * <p>The tier comes from the kind the source rating gave the source ({@link SourceRating.Kind}) and from nothing
  * else: no name, no address, no word of the text.
  * <ol>
@@ -64,14 +70,27 @@ public final class SourceTiers {
      * @param tier    the tier of a candidate, 1 first
      */
     public static <T> List<T> rank(List<T> nearest, Function<? super T, Integer> tier) {
-        return rank(nearest, tier, WINDOW);
+        return rank(nearest, tier, 0);
     }
 
-    static <T> List<T> rank(List<T> nearest, Function<? super T, Integer> tier, int window) {
-        int head = Math.max(0, Math.min(window, nearest.size()));
+    /** The nearest candidates that stay in their place when the evidence check reads {@code read} of them: half. */
+    public static int keptOf(int read) {
+        return Math.max(0, (read + 1) / 2);
+    }
+
+    /**
+     * The candidates of a question, nearest first: the first {@code kept} stay in their place whatever their tier,
+     * the candidates after them up to the {@link #WINDOW}th are put in order by tier, the rest keeps its place.
+     *
+     * @param kept the nearest candidates that are read whatever their source ({@link #keptOf})
+     */
+    public static <T> List<T> rank(List<T> nearest, Function<? super T, Integer> tier, int kept) {
+        int head = Math.max(0, Math.min(WINDOW, nearest.size()));
+        int fixed = Math.max(0, Math.min(kept, head));
         List<T> out = new ArrayList<T>(nearest.size());
+        out.addAll(nearest.subList(0, fixed));
         for (int wanted = 1; wanted <= TIERS; wanted++) {
-            for (T candidate : nearest.subList(0, head)) {
+            for (T candidate : nearest.subList(fixed, head)) {
                 if (clamp(tier.apply(candidate)) == wanted) {
                     out.add(candidate);
                 }

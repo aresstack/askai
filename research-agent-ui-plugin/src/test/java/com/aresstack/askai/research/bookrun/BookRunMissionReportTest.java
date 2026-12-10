@@ -1,10 +1,14 @@
 package com.aresstack.askai.research.bookrun;
 
 import com.aresstack.askai.research.memory.EvidenceVerdict;
+import com.aresstack.askai.research.memory.ResearchMemory;
+import com.aresstack.askai.research.memory.ResearchQuestion;
+import com.aresstack.askai.research.memory.ResearchTopic;
 import com.aresstack.askai.research.missionreport.MissionReport;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
+import com.aresstack.askai.research.runtime.writer.CitationValidator;
 import org.junit.Test;
 
 import java.io.Reader;
@@ -13,7 +17,10 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -93,6 +100,151 @@ public class BookRunMissionReportTest {
         assertTrue(result.getEvidenceTiers().describe(), result.getEvidenceTiers().describe().startsWith(direct
                 + " direkte Belege: 0 aus Gesetz, Behörde, Unfallversicherung und Wissenschaft (0 %), "));
         assertTrue("the sections of the scripted book repeat nothing", result.getDuplicates().isEmpty());
+    }
+
+    /**
+     * The question lines against what the book prints, on the scripted run (the real runs left no verdicts to build
+     * on). A sentence the sentence check left marked as not covered is not printed, so it answers no question: the
+     * question is open in the book. And a question whose only sentence went as a repeat of another section says so,
+     * in the words the mission report's own count ("im Abschnitt … zitiert: 0 Sätze") can be read against.
+     */
+    @Test
+    public void aQuestionIsAnsweredOnlyByASentenceTheBookPrints() throws Exception {
+        BasketStock stock = stock();
+        BookRunTest.Script script = new BookRunTest.Script();
+        BookRun.Result result = new BookRun(script, script, script, new BookRunTest.WordVectors(), settings(), CLOCK,
+                null).run(stock.fence, stock.basket, stock);
+        List<BookRun.Question> questions = result.getOpening().getQuestions();
+
+        // the memory as the run fills it: the groups with a pursued question, the questions, the verdicts
+        ResearchMemory memory = new ResearchMemory();
+        Set<String> asked = new LinkedHashSet<String>();
+        for (BookRun.Question question : questions) {
+            if (question.isPursued()) {
+                asked.add(question.getGroupId());
+            }
+        }
+        Set<String> topics = new LinkedHashSet<String>();
+        for (BookRun.Group group : result.getOpening().getGroups()) {
+            if (asked.contains(group.getId()) && topics.add(group.getId())) {
+                memory.addTopic(ResearchTopic.found(group.getId(), group.getTitle(), "", null, "modell", 0L)
+                        .withFence(ResearchTopic.Fence.INNEN, "", "modell", 0L));
+            }
+        }
+        for (BookRun.Question question : questions) {
+            if (question.isPursued() && topics.contains(question.getGroupId())) {
+                memory.addQuestion(ResearchQuestion.open(question.getId(), question.getText(), question.getGroupId(),
+                        ResearchQuestion.Origin.BESTAND, 0L));
+            }
+        }
+        for (EvidenceVerdict verdict : result.getVerdicts()) {
+            memory.record(verdict);
+        }
+        List<BookRun.QuestionLine> lines = BookRun.questionLines(questions, memory, result.getPlan(),
+                result.getSections(), result.getVerdicts(), Collections.<BookDuplicates.Dropped>emptyList());
+        assertEquals("the lines of the run, made again", states(result.getQuestionLines()), states(lines));
+
+        // an answered question, its section and the sentences of that section on its direct passages
+        int at = -1;
+        for (int i = 0; i < lines.size() && at < 0; i++) {
+            at = lines.get(i).getState() == BookRun.QuestionLine.State.BEANTWORTET ? i : at;
+        }
+        assertTrue(at >= 0);
+        BookRun.Question question = lines.get(at).getQuestion();
+        Set<String> direct = new LinkedHashSet<String>();
+        for (EvidenceVerdict verdict : result.getVerdicts()) {
+            if (verdict.getQuestionId().equals(question.getId()) && verdict.getKind() == EvidenceVerdict.Kind.BELEGT) {
+                direct.add(verdict.getPassageId());
+            }
+        }
+        int where = -1;
+        for (int i = 0; i < result.getSections().size(); i++) {
+            where = result.getSections().get(i).getTitle().equals(lines.get(at).getSection()) ? i : where;
+        }
+        WrittenSection own = result.getSections().get(where);
+        List<String> answering = new ArrayList<String>();
+        List<String> others = new ArrayList<String>();
+        Set<String> cited = new LinkedHashSet<String>();
+        for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(own.getText())) {
+            boolean answers = false;
+            for (int marker : sentence.getCited()) {
+                answers |= direct.contains(own.getCitations().get(marker).getPassageId());
+            }
+            (answers ? answering : others).add(sentence.getText());
+            if (answers) {
+                for (int marker : sentence.getCited()) {
+                    cited.add(own.getCitations().get(marker).getPassageId());
+                }
+            }
+        }
+        assertFalse(answering.isEmpty());
+
+        // the sentence check left every one of them marked as not covered: the book does not print them
+        List<WrittenSection.Mark> marks = new ArrayList<WrittenSection.Mark>();
+        for (String sentence : answering) {
+            marks.add(new WrittenSection.Mark(WrittenSection.Mark.Kind.NICHT_GEDECKT, sentence, "NICHT_GEDECKT",
+                    "die Passage sagt das nicht", false));
+        }
+        List<WrittenSection> uncovered = new ArrayList<WrittenSection>(result.getSections());
+        uncovered.set(where, new WrittenSection(own.getSectionId(), own.getTitle(), own.getChapterTitle(),
+                own.getTargetWords(), own.getStatus(), own.getFailure(), own.getText(), own.getWords(),
+                new ArrayList<WrittenSection.Citation>(own.getCitations().values()), own.getGaps(), marks,
+                own.getWithoutText(), own.getCounts(), own.getModel(), own.getPromptHash(), own.getVersion(),
+                own.getTimeMillis(), own.getMillis()));
+        BookRun.QuestionLine open = BookRun.questionLines(questions, memory, result.getPlan(), uncovered,
+                result.getVerdicts(), Collections.<BookDuplicates.Dropped>emptyList()).get(at);
+        assertEquals("not answered by a sentence the book leaves out", BookRun.QuestionLine.State.OFFEN,
+                open.getState());
+        assertEquals("", open.getSection());
+        assertEquals("Abschnitt zitiert den direkten Beleg der Frage nur in Sätzen, die nicht gedeckt sind und nicht "
+                + "im Buch stehen", open.getReason());
+        List<BookRun.QuestionLine> openLines = new ArrayList<BookRun.QuestionLine>(lines);
+        openLines.set(at, open);
+        String printed = BookRunExport.markdown("", result.getOpening(), result.getSections(), lines, stock.basket,
+                "de", ZONE, "DE");
+        String book = BookRunExport.markdown("", result.getOpening(), uncovered, openLines, stock.basket, "de", ZONE,
+                "DE");
+        for (String sentence : answering) {
+            // the sentence up to its marker: the book gives the marker its own number
+            String start = sentence.substring(0, sentence.indexOf('['));
+            assertTrue(sentence, printed.contains(start));
+            assertFalse(sentence, book.contains(start));
+        }
+        assertFalse("the question was not open in the book of the run", printed.contains("- " + question.getText()
+                + " Die Quellen enthalten dazu Angaben"));
+        assertTrue(book, book.substring(book.indexOf("## Offene Fragen")).contains("- " + question.getText()
+                + " Die Quellen enthalten dazu Angaben, der Text des Buchs greift sie aber nicht auf.\n"));
+
+        // the same sentences taken out as repeats of another section: answered there, and the line says so
+        List<String> kept = new ArrayList<String>(others);
+        if (kept.isEmpty()) {
+            kept.add("Die Anlage wird im folgenden Abschnitt beschrieben.");
+        }
+        List<WrittenSection> without = new ArrayList<WrittenSection>(result.getSections());
+        without.set(where, own.withText(String.join(" ", kept), answering));
+        WrittenSection other = result.getSections().get(where == 0 ? 1 : 0);
+        List<BookDuplicates.Dropped> dropped = new ArrayList<BookDuplicates.Dropped>();
+        for (String sentence : answering) {
+            dropped.add(new BookDuplicates.Dropped(own.getSectionId(), own.getTitle(), sentence, cited,
+                    other.getSectionId(), other.getTitle(), "Der frühere Satz."));
+        }
+        BookRun.QuestionLine elsewhere = BookRun.questionLines(questions, memory, result.getPlan(), without,
+                result.getVerdicts(), dropped).get(at);
+        assertEquals(BookRun.QuestionLine.State.BEANTWORTET, elsewhere.getState());
+        assertEquals("answered where the sentence stands", other.getTitle(), elsewhere.getSection());
+        assertEquals("im eigenen Abschnitt „" + own.getTitle() + "“ als Wiederholung entfernt, die Aussage steht in „"
+                + other.getTitle() + "“", elsewhere.getReason());
+        // without the list of what was taken out the same sections leave the question open
+        assertEquals(BookRun.QuestionLine.State.OFFEN, BookRun.questionLines(questions, memory, result.getPlan(),
+                without, result.getVerdicts(), Collections.<BookDuplicates.Dropped>emptyList()).get(at).getState());
+    }
+
+    private static List<BookRun.QuestionLine.State> states(List<BookRun.QuestionLine> lines) {
+        List<BookRun.QuestionLine.State> states = new ArrayList<BookRun.QuestionLine.State>();
+        for (BookRun.QuestionLine line : lines) {
+            states.add(line.getState());
+        }
+        return states;
     }
 
     @Test

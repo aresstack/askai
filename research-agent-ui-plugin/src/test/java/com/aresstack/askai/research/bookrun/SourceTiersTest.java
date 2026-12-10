@@ -54,6 +54,43 @@ public class SourceTiersTest {
         assertEquals("the list given is left as it was", candidates(), nearest);
     }
 
+    /**
+     * One call of the evidence check reads 5 to 14 passages, the window holds 60. A question only makers answer: the
+     * twelve nearest passages are theirs, and every fourth passage behind them is an authority's. Ordered whole, the
+     * nine passages one call reads would all be the authority's; with half of them kept, the nearest are read.
+     */
+    @Test
+    public void theNearestPassagesACallReadsKeepTheirPlaceWhateverTheirSource() {
+        List<String> nearest = candidates();
+        java.util.function.Function<String, Integer> tier = id -> {
+            int rank = Integer.parseInt(id.substring(2));
+            return SourceTiers.tierOf(rank <= 12 ? SourceRating.Kind.HERSTELLER_HANDEL
+                    : rank % 4 == 0 ? SourceRating.Kind.BEHOERDE_UNFALLVERSICHERUNG : SourceRating.Kind.FACHPRESSE);
+        };
+        int read = 9;
+
+        List<String> whole = SourceTiers.rank(nearest, tier);
+        assertEquals("ordered whole, a call reads no passage of the twelve nearest", Arrays.asList("p-16", "p-20",
+                "p-24", "p-28", "p-32", "p-36", "p-40", "p-44", "p-48"), whole.subList(0, read));
+
+        assertEquals(5, SourceTiers.keptOf(read));
+        List<String> ranked = SourceTiers.rank(nearest, tier, SourceTiers.keptOf(read));
+        assertEquals("half of what the call reads are the nearest, the other half the better sources",
+                Arrays.asList("p-1", "p-2", "p-3", "p-4", "p-5", "p-16", "p-20", "p-24", "p-28"),
+                ranked.subList(0, read));
+        assertEquals("the makers behind the kept ones are the last of the window", nearest.subList(5, 12),
+                ranked.subList(53, 60));
+        assertEquals(nearest.subList(60, 70), ranked.subList(60, 70));
+        assertEquals(new java.util.TreeSet<String>(nearest), new java.util.TreeSet<String>(ranked));
+        assertEquals(70, ranked.size());
+
+        assertEquals(1, SourceTiers.keptOf(1));
+        assertEquals(0, SourceTiers.keptOf(0));
+        assertEquals("more kept than the list holds: the list as it is", Arrays.asList("a", "b"),
+                SourceTiers.rank(Arrays.asList("a", "b"), id -> id.equals("a") ? 3 : 1, 7));
+        assertEquals("nothing kept is the order by tier", whole, SourceTiers.rank(nearest, tier, 0));
+    }
+
     @Test
     public void theTierComesFromTheKindOfTheSourceProfileAlone() {
         assertEquals(1, SourceTiers.tierOf(SourceRating.Kind.GESETZ_NORM));

@@ -24,9 +24,13 @@ import java.util.regex.Pattern;
  * and a nameless "nach Angaben des Herstellers" beside it. Four rules, each only where it is sure:
  * <ul>
  * <li>a role word before a name of a source the sentence cites goes: "des Herstellers Compdocs" becomes "von
- * Compdocs", "der Hersteller Compdocs" becomes "Compdocs";</li>
+ * Compdocs", "der Hersteller Compdocs" becomes "Compdocs", "nach Angaben der Hersteller Compdocs und Univio" becomes
+ * "nach Angaben von Compdocs und Univio". It stays where a relative clause hangs on it ("durch den Hersteller
+ * Omniwot ergänzt, der betont"): without the role word the pronoun would have no noun;</li>
  * <li>"nach Angaben des Herstellers" without a name gets the name, when the sentence cites exactly one source with an
- * interest of its own;</li>
+ * interest of its own, its verb follows the role word directly (after "des Herstellers der Smartwatch" the name
+ * would stand for the wrong word) and the sentence does not use the name as a word of its own ("nach Angaben von
+ * Betriebsrat hat der Betriebsrat" would make the works council the speaker);</li>
  * <li>a name taken from the address is written as the publisher writes it, when the letters are the same ("Hrtime"
  * becomes "HRTime");</li>
  * <li>where consecutive sentences open with the same speaker, every second opener becomes "Demnach". The verb stays in
@@ -86,9 +90,22 @@ final class AttributionStyle {
     private static final String NO_WORD_BEFORE = "(?<![\\p{L}\\d-])";
     private static final String NO_WORD_AFTER = "(?![\\p{L}\\d]|-[\\p{L}\\d])";
 
-    /** "nach Angaben des Herstellers" and the verb or adverb that follows: no name behind the role word. */
+    /**
+     * "nach Angaben des Herstellers" and the word that follows, group 2: no name behind the role word. Whether the
+     * word is the verb or an adverb, and not the start of an attribute of the role word ("der Smartwatch", "dieser
+     * Geräte", "deutscher Ingenieure"), is asked of {@link #goesOn}.
+     */
     private static final Pattern NAMELESS = Pattern.compile(NO_WORD_BEFORE + "((?:[Nn]ach|[Ll]aut)\\s+" + SAID
-            + ")\\s+(?:des|eines)\\s+" + ROLE_GENITIVE + "(?=\\s+\\p{Ll})");
+            + ")\\s+(?:des|eines)\\s+" + ROLE_GENITIVE + "(?=\\s+(\\p{Ll}\\p{L}*)" + NO_WORD_AFTER + ")");
+    /** Adverbs that may stand between a nameless speaker and the rest of its sentence. */
+    private static final Set<String> ADVERBS = new HashSet<String>(Arrays.asList("zudem", "auch", "außerdem",
+            "jedoch", "allerdings", "bereits", "ferner", "zugleich", "hingegen", "dagegen", "somit", "daher"));
+    /**
+     * What may not follow a name that loses its role word: a relative clause on the role word, with nothing but small
+     * words between the name and its comma ("den Hersteller Omniwot ergänzt, der betont"). A noun in between takes the
+     * pronoun ("nennt den Spielrotationsvektor als einen Wert, der …"), then the role word may go.
+     */
+    private static final String NO_RELATIVE_CLAUSE = "(?!(?:\\s+\\p{Ll}[\\p{L}\\d-]*)*,\\s+(?:der|dessen|dem|den)\\s)";
 
     /**
      * A sentence that opens with its speaker and goes on with the verb: "Nach Angaben von Android liefert", "Laut
@@ -183,20 +200,49 @@ final class AttributionStyle {
             }
         }
         if (!known.isEmpty()) {
-            String name = "((?iu:" + String.join("|", known) + "))" + NO_WORD_AFTER;
+            String name = "((?iu:" + String.join("|", known) + "))" + NO_WORD_AFTER + NO_RELATIVE_CLAUSE;
             // "nach Angaben des Herstellers Compdocs", "die Geräte des Anbieters Remato": the name alone
             text = Pattern.compile(NO_WORD_BEFORE + "des\\s+" + ROLE_GENITIVE + "\\s+" + name).matcher(text)
                     .replaceAll("von $1");
+            // "nach Angaben der Hersteller Compdocs und Univio": the genitive of several, so "von" takes its place
+            text = Pattern.compile(NO_WORD_BEFORE + "(" + SAID + ")\\s+der\\s+" + ROLE + "\\s+" + name).matcher(text)
+                    .replaceAll("$1 von $2");
             // "gibt der Hersteller Compdocs an", "Der Hersteller Built-Smart-Hub führt aus", "laut dem Anbieter X"
             text = Pattern.compile(NO_WORD_BEFORE + "(?:[Dd]er|[Dd]em|[Dd]en)\\s+" + ROLE + "\\s+" + name)
                     .matcher(text).replaceAll("$1");
             text = Pattern.compile(NO_WORD_BEFORE + "([Ll]aut)\\s+" + ROLE + "\\s+" + name).matcher(text)
                     .replaceAll("$1 $2");
         }
-        if (owners == 1 && !own.shown().isEmpty()) {
-            text = NAMELESS.matcher(text).replaceAll("$1 von " + Matcher.quoteReplacement(written(own, paragraph)));
+        if (owners == 1 && !own.shown().isEmpty() && !uses(text, own)) {
+            Matcher nameless = NAMELESS.matcher(text);
+            StringBuffer out = new StringBuffer();
+            while (nameless.find()) {
+                nameless.appendReplacement(out, Matcher.quoteReplacement(goesOn(nameless.group(2))
+                        ? nameless.group(1) + " von " + written(own, paragraph) : nameless.group()));
+            }
+            text = nameless.appendTail(out).toString();
         }
         return text;
+    }
+
+    /**
+     * Whether the sentence uses a name of the source as a word of its own, in any case and any form that begins with
+     * it: "der Betriebsrat", "des Betriebsrats" of betriebsrat.com. The name behind "von" or "laut" is the speaker
+     * the sentence already names, not such a use.
+     */
+    private static boolean uses(String sentence, Source source) {
+        for (String name : source.names) {
+            if (Pattern.compile("(?<!von\\s|[Ll]aut\\s)" + NO_WORD_BEFORE + "(?iu:" + Pattern.quote(name) + ")")
+                    .matcher(sentence).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the word after a nameless speaker goes on with the sentence: its verb, or an adverb before it. */
+    private static boolean goesOn(String word) {
+        return verb(word) || ADVERBS.contains(word.toLowerCase(Locale.ROOT));
     }
 
     /** The source's name as the paragraph already writes it ("MOKOSmart"), else as the book calls it. */

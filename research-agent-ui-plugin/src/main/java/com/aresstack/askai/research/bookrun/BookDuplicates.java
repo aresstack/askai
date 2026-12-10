@@ -27,10 +27,15 @@ import java.util.regex.Pattern;
  * <li>it has at least {@link #MIN_CONTENT_WORDS} content words and {@link #SHARE_PERCENT} % of them occur in the
  * earlier one (inflected forms and the infinitive with "zu" of a separable verb count as the same word),</li>
  * <li>it holds no number the earlier one lacks ("8 Stunden" and "bei Kälte 5 Stunden" are two statements),</li>
+ * <li>both deny and restrict with the same words or with none ("ist zulässig" and "ist nicht zulässig", "mit" and
+ * "ohne Betriebsvereinbarung" say the opposite with the same content words), and no word of the one is a word of the
+ * other with "un" before it ("zulässig", "unzulässig"),</li>
  * <li>the next sentence of its paragraph does not open with a word that points back at it ("Dies", "Diese",
  * "Dabei"),</li>
  * <li>and the earlier one stands unmarked in the book, or the later one is marked too: a sentence the check did not
- * let pass is no reason to take out one it did.</li>
+ * let pass is no reason to take out one it did. An earlier sentence marked as not covered by its passages never
+ * stands for a later one, marked or not: the book does not print it ({@link BookRunExport#withoutUncovered}), so the
+ * statement would be in neither place.</li>
  * </ul>
  * The sentences that stay keep their wording to the letter, so the verdicts of the sentence check, which are found by
  * the text of a sentence, still belong to them. A paragraph that would read as other sentences without the dropped one
@@ -52,7 +57,7 @@ public final class BookDuplicates {
     private static final Pattern NUMBER = Pattern.compile("\\d+(?:[.,]\\d+)*");
     private static final Pattern NOT_A_WORD = Pattern.compile("[^\\p{L}\\p{N}]+");
     /** A sentence that opens so points back at the one before it; without that one it points at nothing. */
-    private static final Pattern POINTS_BACK = Pattern.compile(
+    static final Pattern POINTS_BACK = Pattern.compile(
             "^[\"'„“”»«(]*(?:Dies(?:e|er|es|em|en)?|Dabei|This|These)(?![\\p{L}\\p{N}])");
 
     /** Words that carry no content of their own (articles, pronouns, prepositions, conjunctions, auxiliaries). */
@@ -63,17 +68,31 @@ public final class BookDuplicates {
             "deren", "dessen", "denen", "denn", "diese", "diesem", "diesen", "dieser", "dieses", "doch", "dort",
             "durch", "eine", "einem", "einen", "einer", "eines", "etwa", "etwas", "falls", "für", "gegen", "haben",
             "hatte", "hatten", "hier", "ihre", "ihrem", "ihren", "ihrer", "ihres", "indem", "jede", "jedem", "jeden",
-            "jeder", "jedes", "jedoch", "kann", "kein", "keine", "keinem", "keinen", "keiner", "können", "könnte",
-            "könnten", "laut", "mehr", "muss", "müssen", "nach", "nicht", "noch", "oder", "ohne", "sehr", "sein",
+            "jeder", "jedes", "jedoch", "kann", "können", "könnte",
+            "könnten", "laut", "mehr", "muss", "müssen", "nach", "noch", "oder", "sehr", "sein",
             "seine", "seinem", "seinen", "seiner", "seines", "sich", "sind", "sodass", "solche", "solchem", "solchen",
             "solcher", "solches", "soll", "sollen", "sollte", "sollten", "sowie", "sowohl", "über", "unter", "viele",
             "vielen", "wenn", "werden", "weil", "welche", "welchem", "welchen", "welcher", "welches", "wird", "wobei",
             "worden", "wurde", "wurden", "während", "zudem", "zwischen", "zwar", "zum", "zur",
             // English
             "about", "after", "also", "among", "been", "being", "between", "both", "could", "does", "each", "from",
-            "have", "having", "into", "more", "most", "must", "only", "other", "over", "shall", "should", "such",
+            "have", "having", "into", "more", "most", "must", "other", "over", "shall", "should", "such",
             "than", "that", "their", "them", "then", "there", "these", "they", "this", "those", "through", "under",
-            "were", "what", "when", "where", "which", "while", "will", "with", "within", "without", "would", "your"));
+            "were", "what", "when", "where", "which", "while", "will", "with", "within", "would", "your"));
+
+    /**
+     * Words that deny or restrict what a sentence says. They are no content words, and yet two sentences with the
+     * same content words say different things when only one of them holds such a word.
+     */
+    private static final Set<String> LIMIT_WORDS = new HashSet<String>(Arrays.asList(
+            // German
+            "nicht", "nichts", "kein", "keine", "keinem", "keinen", "keiner", "keines", "keinerlei", "keineswegs",
+            "nie", "niemals", "nirgends", "niemand", "ohne", "weder", "kaum", "nur", "lediglich", "ausschließlich",
+            // English
+            "not", "no", "none", "never", "nothing", "nobody", "nowhere", "without", "neither", "nor", "cannot",
+            "hardly", "only", "merely", "solely"));
+    /** What makes a word its opposite when it stands before it: "zulässig", "unzulässig". */
+    private static final String[] OPPOSITE_PREFIXES = {"un", "nicht", "non"};
 
     /** Numbers written as words: they tell two statements apart as digits do. */
     private static final Set<String> NUMBER_WORDS = new HashSet<String>(Arrays.asList(
@@ -174,8 +193,12 @@ public final class BookDuplicates {
                 continue;
             }
             Set<String> marked = new HashSet<String>();
+            Set<String> uncovered = new HashSet<String>();
             for (WrittenSection.Mark mark : section.getMarks()) {
                 marked.add(mark.getSentence());
+                if (mark.getKind() == WrittenSection.Mark.Kind.NICHT_GEDECKT) {
+                    uncovered.add(mark.getSentence());
+                }
             }
             List<String> paragraphs = new ArrayList<String>();
             List<String> removed = new ArrayList<String>();
@@ -187,7 +210,8 @@ public final class BookDuplicates {
                 List<Dropped> droppedHere = new ArrayList<Dropped>();
                 for (int i = 0; i < sentences.size(); i++) {
                     CitationValidator.Sentence sentence = sentences.get(i);
-                    Seen now = new Seen(section, sentence, marked.contains(sentence.getText().trim()));
+                    Seen now = new Seen(section, sentence, marked.contains(sentence.getText().trim()),
+                            uncovered.contains(sentence.getText().trim()));
                     boolean pointedAt = i + 1 < sentences.size()
                             && POINTS_BACK.matcher(sentences.get(i + 1).getText()).find();
                     Seen same = pointedAt ? null : repeated(now, earlier, seenHere);
@@ -203,7 +227,8 @@ public final class BookDuplicates {
                     // nothing to take out, or the rest would not read as the same sentences: the paragraph stays
                     paragraphs.add(raw);
                     for (CitationValidator.Sentence sentence : sentences) {
-                        earlier.add(new Seen(section, sentence, marked.contains(sentence.getText().trim())));
+                        earlier.add(new Seen(section, sentence, marked.contains(sentence.getText().trim()),
+                                uncovered.contains(sentence.getText().trim())));
                     }
                     continue;
                 }
@@ -241,8 +266,9 @@ public final class BookDuplicates {
     }
 
     static boolean same(Seen earlier, Seen later) {
-        if (!earlier.passages.containsAll(later.passages) || (earlier.marked && !later.marked)
-                || !earlier.numbers.containsAll(later.numbers)) {
+        if (!earlier.passages.containsAll(later.passages) || (earlier.marked && !later.marked) || earlier.uncovered
+                || !earlier.numbers.containsAll(later.numbers) || !earlier.limits.equals(later.limits)
+                || opposite(earlier.content, later.content)) {
             return false;
         }
         int found = 0;
@@ -250,6 +276,24 @@ public final class BookDuplicates {
             found += occurs(word, earlier.content) ? 1 : 0;
         }
         return found * 100 >= SHARE_PERCENT * later.content.size();
+    }
+
+    /** Whether a word of the one sentence is a word of the other with "un" before it: one says the opposite. */
+    private static boolean opposite(Set<String> one, Set<String> other) {
+        for (String a : one) {
+            for (String b : other) {
+                for (String prefix : OPPOSITE_PREFIXES) {
+                    if (form(a, prefix + b) || form(b, prefix + a)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean form(String a, String b) {
+        return a.equals(b) || sameWord(a, b);
     }
 
     private static boolean occurs(String word, Set<String> words) {
@@ -306,15 +350,20 @@ public final class BookDuplicates {
         final String sectionTitle;
         final String sentence;
         final boolean marked;
+        /** Marked as not covered by any passage it cites: the book does not print it. */
+        final boolean uncovered;
         final Set<String> passages = new LinkedHashSet<String>();
         final Set<String> content = new LinkedHashSet<String>();
         final Set<String> numbers = new LinkedHashSet<String>();
+        /** The words that deny or restrict ({@link #LIMIT_WORDS}), every form of "kein" as "kein". */
+        final Set<String> limits = new LinkedHashSet<String>();
 
-        Seen(WrittenSection section, CitationValidator.Sentence sentence, boolean marked) {
+        Seen(WrittenSection section, CitationValidator.Sentence sentence, boolean marked, boolean uncovered) {
             this.sectionId = section.getSectionId();
             this.sectionTitle = section.getTitle();
             this.sentence = sentence.getText();
             this.marked = marked;
+            this.uncovered = uncovered;
             for (int marker : sentence.getCited()) {
                 WrittenSection.Citation citation = section.getCitations().get(marker);
                 if (citation != null) {
@@ -330,6 +379,8 @@ public final class BookDuplicates {
             for (String word : NOT_A_WORD.split(plain.toLowerCase(Locale.ROOT))) {
                 if (NUMBER_WORDS.contains(word)) {
                     numbers.add(word);
+                } else if (LIMIT_WORDS.contains(word)) {
+                    limits.add(word.startsWith("kein") ? "kein" : word);
                 } else if (word.length() >= CONTENT_LETTERS && !FUNCTION_WORDS.contains(word)
                         && word.codePoints().allMatch(Character::isLetter)) {
                     content.add(word);

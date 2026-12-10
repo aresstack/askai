@@ -44,6 +44,11 @@ public class AttributionStyleTest {
                 "betriebsrat.com", true));
         sources.put(22, source("https://www.hrtime.de/blog/dsgvo-zeiterfassung-datenschutz-arbeitgeber/", "HRTime",
                 true));
+        sources.put(27, source("https://arbeitundtechnik.gpa.at/beschlagwortet/wearables/", "Arbeiterkammer Graz (GPA "
+                + "- Gewerkschaft/Kammer-Kontext)", true));
+        // [28] of the book lokal1
+        sources.put(28, source("https://omniwot.com/iot-trends-2026/industrial-wearables-smart-helmets-watches-2026/"
+                + "4033/", "OmniWOT", true));
         return new AttributionStyle(sources);
     }
 
@@ -206,6 +211,91 @@ public class AttributionStyleTest {
         // a paragraph is the bound: the first sentence of the next one keeps its speaker
         assertEquals("Laut Univio ermöglichen diese Plattformen die Datenanalyse [7].", style.paragraph("Laut Univio "
                 + "ermöglichen diese Plattformen die Datenanalyse [7]."));
+    }
+
+    /**
+     * The nameless speaker gets its name only where the sentence goes on with its verb. The first sentence is that
+     * of section 3.6 of the book or1 with the attribute a writer may add; the others are the sentences of 1.2 the
+     * same way.
+     */
+    @Test
+    public void aNamelessSpeakerWithAnAttributeOfItsOwnKeepsItsRoleWord() {
+        AttributionStyle style = style();
+        String association = "Nach Angaben des Verbands der österreichischen Privatangestellten halten Wearables wie "
+                + "Brillen zur Maschinenanleitung oder Handschuhe zur Lagerführung als Arbeitsutensilien Einzug in "
+                + "den Arbeitsalltag [27].";
+        assertEquals("the speaker is the association of the employees, not the site", association,
+                style.paragraph(association));
+        String maker = "Nach Angaben des Herstellers der Smartwatch variiert die Messgenauigkeit von Parametern wie "
+                + "der Herzfrequenz je nach Gerät und Umgebung [4].";
+        assertEquals(maker, style.paragraph(maker));
+        for (String attribute : new String[]{"dieser Geräte", "intelligenter Helme", "solcher Systeme",
+                "eines solchen Systems", "von Smartwatches"}) {
+            String other = "Nach Angaben des Anbieters " + attribute + " variiert die Messgenauigkeit je nach Gerät "
+                    + "und Umgebung [4].";
+            assertEquals(other, style.paragraph(other));
+        }
+
+        // the verb, or an adverb before the rest, right behind the role word: the name
+        assertEquals("Nach Angaben von CompDocs variiert die Messgenauigkeit von Parametern wie der Herzfrequenz je "
+                + "nach Gerät und Umgebung [4].", style.paragraph("Nach Angaben des Herstellers variiert die "
+                + "Messgenauigkeit von Parametern wie der Herzfrequenz je nach Gerät und Umgebung [4]."));
+        assertEquals("Die Messgenauigkeit hängt nach Angaben von CompDocs zudem von der Umgebung ab [4].",
+                style.paragraph("Die Messgenauigkeit hängt nach Angaben des Herstellers zudem von der Umgebung ab "
+                        + "[4]."));
+    }
+
+    /**
+     * The name of a site can be a common word. The source is [18] of the book or1, whose publisher is its address;
+     * the sentences are the test's, the book cites [18] only beside another source of this kind.
+     */
+    @Test
+    public void aNameTheSentenceUsesAsAWordIsNotPutInAsItsSpeaker() {
+        AttributionStyle style = style();
+        String council = "Nach Angaben des Anbieters hat der Betriebsrat ein Mitbestimmungsrecht bei der Einführung "
+                + "technischer Einrichtungen [18].";
+        assertEquals("the works council is not the speaker", council, style.paragraph(council));
+        String genitive = "Nach Angaben des Anbieters ist bei der Einführung technischer Einrichtungen die Zustimmung "
+                + "des Betriebsrats erforderlich [18].";
+        assertEquals(genitive, style.paragraph(genitive));
+        // without the word in the sentence the site's name stands as before
+        assertEquals("Nach Angaben von Betriebsrat ist bei der Einführung technischer Einrichtungen eine "
+                + "Betriebsvereinbarung erforderlich [18].", style.paragraph("Nach Angaben des Anbieters ist bei der "
+                + "Einführung technischer Einrichtungen eine Betriebsvereinbarung erforderlich [18]."));
+    }
+
+    /**
+     * "der Hersteller X" is not always one maker in the nominative. The first two sentences are the reviewer's
+     * reading of 1.4 of the book or1 with two makers; the third is section 4.1 of the book lokal1.
+     */
+    @Test
+    public void severalMakersGetVonAndARelativeClauseKeepsItsNoun() {
+        AttributionStyle style = style();
+        assertEquals("Nach Angaben von CompDocs und Univio können Wearables arbeitsbezogene Daten in Echtzeit "
+                + "übermitteln [4, 7].", style.paragraph("Nach Angaben der Hersteller Compdocs und Univio können "
+                + "Wearables arbeitsbezogene Daten in Echtzeit übermitteln [4, 7]."));
+        assertEquals("Laut Angaben von Univio und CompDocs werden die gesammelten Daten in der Cloud gespeichert "
+                + "[4, 7].", style.paragraph("Laut Angaben der Anbieter Univio und Compdocs werden die gesammelten "
+                + "Daten in der Cloud gespeichert [4, 7]."));
+
+        String relative = "Diese technologische Verschiebung wird durch den Hersteller Omniwot ergänzt, der betont, "
+                + "dass Wearables in Kombination mit Automatisierung die Arbeitssicherheit von einer reinen "
+                + "Berichterstattung über bereits eingetretene Ereignisse hin zu proaktiven Interventionen "
+                + "transformieren [28].";
+        assertEquals("\"der betont\" needs the maker it hangs on; the name is spelled as the publisher spells it",
+                relative.replace("Omniwot", "OmniWOT"), style.paragraph(relative));
+        String direct = "Die Daten stammen von dem Hersteller Omniwot, dessen Helme auf Baustellen erprobt werden "
+                + "[28].";
+        assertEquals(direct.replace("Omniwot", "OmniWOT"), style.paragraph(direct));
+        // a noun between the name and the comma takes the pronoun: the role word goes (lokal1, section 1.3)
+        assertEquals("Android nennt zudem den Spielrotationsvektor als einen Wert, der auf einem Beschleunigungsmesser "
+                + "und einem Gyroskop basiert [6].", style.paragraph("Der Hersteller Android nennt zudem den "
+                + "Spielrotationsvektor als einen Wert, der auf einem Beschleunigungsmesser und einem Gyroskop "
+                + "basiert [6]."));
+        // and the same maker without a relative clause loses it as before (lokal1, section 2.4)
+        assertEquals("OmniWOT betont zudem, dass in Hochrisikoumgebungen jede Minute zählt und manuelle Systeme zu "
+                + "spät reagieren [28].", style.paragraph("Der Hersteller Omniwot betont zudem, dass in "
+                + "Hochrisikoumgebungen jede Minute zählt und manuelle Systeme zu spät reagieren [28]."));
     }
 
     /** Where the rule cannot tell who speaks, the sentence stays as the writer wrote it. */

@@ -921,6 +921,41 @@ public class SectionPlannerTest {
                 .outlineChapters(chapters).givenOrder(true).plan(TIME).toJson());
     }
 
+    /**
+     * The same outline with fewer words than the floor of 350 for each of its 19 sections (6,000 words are 316 per
+     * section). An outline keeps every section, so the floor cannot hold; without any floor the words went by the
+     * evidence alone and "Positions- und Bewegungserfassung" got 52 words though its material holds 140.
+     */
+    @Test
+    public void anOutlineWithLessThanTheFloorPerSectionStillGivesEverySectionHalfTheAverage() throws IOException {
+        final Map<String, String> parents = outline(WEARABLES);
+        List<String> chapters = Arrays.asList("teil-1", "teil-2", "teil-3", "teil-4");
+
+        for (int total : new int[]{6000, 4000}) {
+            SectionPlan plan = bounded(total).parents(id -> parents.getOrDefault(id, "")).outlineChapters(chapters)
+                    .givenOrder(true).plan(TIME);
+
+            assertEquals(19, plan.getSections().size());
+            for (SectionPlan.Chapter chapter : plan.getChapters()) {
+                int average = chapter.getWords() / chapter.getSections().size();
+                assertTrue("the case of this test: " + average, average < SectionPlanner.SECTION_FLOOR);
+                for (SectionPlan.Section section : chapter.getSections()) {
+                    int material = SectionPlanner.WORDS_PER_PASSAGE * (section.getEvidence().size()
+                            + section.getLeads().size());
+                    assertTrue(total + " words, " + section.getTitle() + ": " + section.getWords(),
+                            section.getWords() >= Math.min(material, average / 2));
+                    assertTrue(section.getTitle(), section.getWords() <= material);
+                }
+            }
+            if (total == 6000) {
+                assertEquals("its one text of direct evidence and its one lead hold 140 words", 140,
+                        plan.section("abschnitt-thema-1-3").getWords());
+                assertEquals("Positions- und Bewegungserfassung", plan.section("abschnitt-thema-1-3").getTitle());
+                assertEquals(140, plan.section("abschnitt-thema-4-1").getWords());
+            }
+        }
+    }
+
     @Test
     public void anOutlineSectionWithLeadsAloneKeepsItsPlaceAndOneWithoutAnyEvidenceStaysOut() throws IOException {
         found("teil-1", "Implementierung und Praxis", ResearchTopic.Fence.INNEN);

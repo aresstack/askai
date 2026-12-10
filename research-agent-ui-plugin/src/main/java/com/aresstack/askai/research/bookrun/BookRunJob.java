@@ -514,6 +514,24 @@ public final class BookRunJob {
         return number + " " + (number == 1 ? one : many);
     }
 
+    /**
+     * The sentences taken out as repeats, for the report; {@code ""} when none was. A sentence stands without its
+     * markers: they are the numbers of its section, which mean other sources than the same numbers in the book.
+     */
+    static String duplicatesReport(List<BookDuplicates.Dropped> duplicates) {
+        if (duplicates.isEmpty()) {
+            return "";
+        }
+        StringBuilder report = new StringBuilder("\nDoppelte Aussagen\n- ").append(count(duplicates.size(), "Satz",
+                "Sätze")).append(" entfernt, weil ein früherer Satz dasselbe aus derselben Passage sagt:\n");
+        for (BookDuplicates.Dropped dropped : duplicates) {
+            String sentence = dropped.getSentence().replaceAll("\\s*\\[\\d{1,3}(?:\\s*[,;]\\s*\\d{1,3})*\\]", "");
+            report.append("- ").append('„').append(dropped.getSectionTitle()).append("“: ").append(sentence)
+                    .append(" (steht in „").append(dropped.getKeptSectionTitle()).append("“)\n");
+        }
+        return report.toString();
+    }
+
     // ------------------------------------------------------------------------------------------------- the files
 
     /** The files of a finished run by name, the book first, and what the summary says of it; nothing is written yet. */
@@ -745,18 +763,11 @@ public final class BookRunJob {
         if (settings.isMissionLed()) {
             report.append(settings.isSourceTiers()
                     ? "- Unter den " + SourceTiers.WINDOW + " nächsten Passagen einer Frage wurden die der besseren "
-                    + "Quellenart zuerst geprüft.\n"
+                    + "Quellenart zuerst geprüft; die Hälfte jeder Prüfung blieb den nächsten Passagen gleich "
+                    + "welcher Quellenart.\n"
                     : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
         }
-        if (!result.getDuplicates().isEmpty()) {
-            report.append("\nDoppelte Aussagen\n- ").append(count(result.getDuplicates().size(), "Satz", "Sätze"))
-                    .append(" entfernt, weil ein früherer Satz dasselbe aus derselben Passage sagt:\n");
-            for (BookDuplicates.Dropped dropped : result.getDuplicates()) {
-                report.append("- ").append('„').append(dropped.getSectionTitle()).append("“: ")
-                        .append(dropped.getSentence()).append(" (steht in „").append(dropped.getKeptSectionTitle())
-                        .append("“)\n");
-            }
-        }
+        report.append(duplicatesReport(result.getDuplicates()));
         out.files.put(REPORT, report.toString());
 
         // ergebnis.json: the figures

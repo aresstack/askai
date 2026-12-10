@@ -170,13 +170,15 @@ public class BookRunExportTest {
         listed("Wearables im Beschäftigungsverhältnis - Was ist erlaubt? Dr. Datenschutz. o. J.",
                 "Wearables im Beschäftigungsverhältnis - Was ist erlaubt?", "Dr. Datenschutz", "",
                 "https://www.dr-datenschutz.de/wearables-im-beschaeftigungsverhaeltnis-was-ist-erlaubt/", "DE");
+        // the page's title holds non-breaking spaces (U+00A0) around its signs, as the book or1 printed it in [6]
         listed("Sensortypen | Android OS core topics. Google (Android Open Source Project). o. J.",
-                "Sensortypen  |  Android OS core topics  |  Android Open Source Project",
+                "Sensortypen \u00A0|\u00A0 Android OS core topics \u00A0|\u00A0 Android Open Source Project",
                 "Google (Android Open Source Project)", "", ANDROID, "OHNE");
         listed("Internet of Things (IoT) im Bauwesen: Sicherheit und Prozessoptimierung auf der Baustelle durch "
                 + "Echtzeitdaten. Univio. o. J.",
+                // and here one before the tail, [7] of the book
                 "Internet of Things (IoT) im Bauwesen: Sicherheit und Prozessoptimierung auf der Baustelle durch "
-                        + "Echtzeitdaten  - Univio", "Univio", "",
+                        + "Echtzeitdaten\u00A0 - Univio", "Univio", "",
                 "https://www.univio.com/de/blog/internet-of-things-iot-im-bauwesen-sicherheit-und-prozessoptimierung"
                         + "-auf-der-baustelle-durch-echtzeitdaten/", "OHNE");
         listed("Arten von Sensoren & ihr Einsatz. autosen gmbh. 2026.",
@@ -348,6 +350,21 @@ public class BookRunExportTest {
         assertEquals("a compound that starts with the publisher's short form is a subtitle", "IT-Grundschutz - "
                 + "BSI-Standard 200-2", BookRunExport.title("IT-Grundschutz - BSI-Standard 200-2",
                 "Bundesamt für Sicherheit in der Informationstechnik (BSI)", "https://www.bsi.bund.de/x"));
+        String dguvShort = "Deutsche Gesetzliche Unfallversicherung (DGUV)";
+        assertEquals("what goes on with a number behind the publisher's name is a work of the publisher",
+                "Einsatz von Personen-Notsignal-Anlagen - DGUV Regel 112-139", BookRunExport.title("Einsatz von "
+                        + "Personen-Notsignal-Anlagen - DGUV Regel 112-139", dguvShort,
+                        "https://publikationen.dguv.de/x"));
+        assertEquals("Hitze am Arbeitsplatz – DGUV Information 213-002", BookRunExport.title("Hitze am Arbeitsplatz "
+                + "– DGUV Information 213-002", dguvShort, "https://publikationen.dguv.de/x"));
+        assertEquals("the publisher's name alone goes, whatever it holds", "Baustelle der Zukunft",
+                BookRunExport.title("Baustelle der Zukunft | Bau 4.0 Magazin", "Bau 4.0 Magazin",
+                        "https://x.example/"));
+        assertEquals("a space of any kind is a space", "Sichere Arbeit", BookRunExport.publisher(
+                "\u00A0Sichere\u00A0\u202FArbeit ", SICHERE_ARBEIT));
+        assertFalse("no non-breaking space is left in a line of the list", BookRunExport.sourceLine("id",
+                "Sensortypen \u00A0|\u00A0 Android OS core topics", "Google\u00A0(Android Open Source Project)", "",
+                ANDROID, "OHNE", "DE", true).contains("\u00A0"));
         assertEquals("", BookRunExport.title(null, "x", ""));
         assertEquals("the rater's remark goes, a short form stays", "Arbeiterkammer Graz",
                 BookRunExport.publisher("Arbeiterkammer Graz (GPA - Gewerkschaft/Kammer-Kontext)", ""));
@@ -533,8 +550,8 @@ public class BookRunExportTest {
         return new SourceBasket(Arrays.asList(
                 new SourceBasket.SourceRef("sichere-arbeit", SICHERE_ARBEIT, "Wearables Steigerung der "
                         + "Arbeitssicherheit | Sichere Arbeit", "r1"),
-                new SourceBasket.SourceRef("android", ANDROID, "Sensortypen  |  Android OS core topics  |  Android "
-                        + "Open Source Project", "r1"),
+                new SourceBasket.SourceRef("android", ANDROID, "Sensortypen \u00A0|\u00A0 Android OS core topics "
+                        + "\u00A0|\u00A0 Android Open Source Project", "r1"),
                 new SourceBasket.SourceRef("compdocs", COMPDOCS, "Wearables und IoT im Arbeitsschutz 2026 | CompDocs",
                         "r1"),
                 new SourceBasket.SourceRef("betriebsrat", BETRIEBSRAT, "Datenschutz und Betriebsrat: Rechte, "
@@ -652,6 +669,38 @@ public class BookRunExportTest {
                 Collections.singletonList(new WrittenSection.Mark(WrittenSection.Mark.Kind.ALS_TATSACHE, ROI,
                         "GEDECKT", "", false)), cite(1, "sichere-arbeit"));
         assertEquals(ROI, BookRunExport.withoutUncovered(fact));
+    }
+
+    /**
+     * The two sentences are those of the book or1, section 1.1; that the sentence check left the first one marked is
+     * the test's.
+     */
+    @Test
+    public void aSentenceThatPointsBackAtAnUnprintedOneGoesWithIt() {
+        String warns = "Es ist jedoch darauf hinzuweisen, dass das Bundesamt für Sicherheit in der "
+                + "Informationstechnik warnt, dass Angriffe auf die Sensorik oder das Übertragungsmedium zu "
+                + "Fehleinschätzungen des Gesundheitszustandes führen können [1].";
+        String this1 = "Dies könnte beispielsweise dazu führen, dass Nutzer aufgrund falsch dargestellter Blutdruck- "
+                + "oder Blutzuckerwerte eine gefährliche Selbstmedikation einleiten [1].";
+        String before = "Wearables erfassen Vitalwerte wie den Puls [1].";
+        String after = "Zudem ermöglichen diese Geräte die Messung der Luftqualität [1].";
+        List<WrittenSection.Mark> marks = Collections.singletonList(new WrittenSection.Mark(
+                WrittenSection.Mark.Kind.NICHT_GEDECKT, warns, "NICHT_GEDECKT", "", false));
+
+        WrittenSection section = section("abschnitt-1-1", "Technologien und Sensortypen", "Biometrische Sensoren",
+                before + " " + warns + " " + this1 + " " + after, marks, cite(1, "bsi"));
+        assertEquals("\"Dies\" would be said of the pulse", before + " " + after,
+                BookRunExport.withoutUncovered(section));
+
+        // only what points back goes, and only in the same paragraph
+        WrittenSection plain = section("abschnitt-1-1", "Technologien und Sensortypen", "Biometrische Sensoren",
+                before + " " + warns + " " + after + "\n\n" + this1, marks, cite(1, "bsi"));
+        assertEquals(before + " " + after + "\n\n" + this1, BookRunExport.withoutUncovered(plain));
+        // a second sentence (the test's own) that points back at the first one that did goes as well
+        String there = "Dabei bleibt der Angriff für die Nutzer unsichtbar [1].";
+        WrittenSection chain = section("abschnitt-1-1", "Technologien und Sensortypen", "Biometrische Sensoren",
+                warns + " " + this1 + " " + there + " " + after, marks, cite(1, "bsi"));
+        assertEquals(after, BookRunExport.withoutUncovered(chain));
     }
 
     // -------------------------------------------------------------------------------------------- the frame

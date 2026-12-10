@@ -3349,7 +3349,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      */
     static final String WRITING_BOOK_RUN_RUNNING = "Der Buchlauf läuft noch. Der Schreibauftrag der Dokumentphase "
             + "startet nicht, solange er läuft: Warte, bis der Buchlauf fertig ist, oder beende ihn mit "
-            + "/stop-book-run; danach schreibt der Befehl write-sections die Abschnitte.";
+            + "/stop-book-run; danach schreibt die Schaltfläche „"
+            + com.aresstack.askai.research.drafting.WritingOutcome.ACTION_WRITE_REMAINING
+            + "“ auf dem Reiter „Document“ die Abschnitte.";
     static final String BOOK_RUN_SOURCES_NOT_APPROVED = "Die Quellen sind noch nicht freigegeben. Der Buchlauf "
             + "schreibt aus den gesammelten Quellen: Schließe zuerst die Quellenphase ab (/finish-sources) und gib "
             + "die Quellen frei (/approve).";

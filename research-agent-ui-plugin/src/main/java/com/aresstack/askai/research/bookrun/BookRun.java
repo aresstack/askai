@@ -31,6 +31,7 @@ import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
 import com.aresstack.askai.research.runtime.team.ModelCallMetrics;
+import com.aresstack.askai.research.runtime.writer.CitationValidator;
 import com.aresstack.askai.research.sectionplan.SectionPlan;
 import com.aresstack.askai.research.sectionplan.SectionPlanner;
 import com.aresstack.askai.research.sentencecheck.SentenceVerdicts;
@@ -1033,9 +1034,6 @@ public final class BookRun {
             List<String> ids = question.vector == null
                     ? (group == null ? Collections.<String>emptyList() : group.passageIds)
                     : nearest(question.vector, opening);
-            if (question.vector != null && settings.missionLed && settings.sourceTiers) {
-                ids = SourceTiers.rank(ids, id -> SourceTiers.tierOf(opening.profiles.get(byId.get(id).getSourceId())));
-            }
             List<EvidenceBundleJudge.Candidate> candidates = new ArrayList<EvidenceBundleJudge.Candidate>();
             for (String id : ids) {
                 BasketPassage passage = byId.get(id);
@@ -1044,6 +1042,13 @@ public final class BookRun {
                         passage.heading, profileLine(opening.profiles.get(passage.getSourceId()))));
             }
             EvidenceJudge.Question asked = new EvidenceJudge.Question(question.id, question.text);
+            if (question.vector != null && settings.missionLed && settings.sourceTiers) {
+                // the calls read far fewer passages than the tiers put in order: half of what they read stays the
+                // nearest whatever its source, so a question only a maker answers still gets its answer read
+                int kept = SourceTiers.keptOf(judge.fitting(asked, candidates, settings.evidenceCalls).size());
+                candidates = SourceTiers.rank(candidates, candidate -> SourceTiers.tierOf(opening.profiles.get(
+                        candidate.getPassage().getSourceId())), kept);
+            }
             work.put(asked, question.vector == null ? candidates
                     : judge.fitting(asked, candidates, settings.evidenceCalls));
         }
@@ -1448,9 +1453,12 @@ public final class BookRun {
     }
 
     /**
-     * Every question with where it is answered or why it stays open or outside. A question whose section lost its
-     * only sentence on a direct passage because an earlier section says the same from that passage is answered
-     * there: the line names the section that keeps the sentence.
+     * Every question with where it is answered or why it stays open or outside. A question is answered where a
+     * sentence the book prints cites one of its direct passages: a sentence the sentence check left marked as not
+     * covered is not printed ({@link BookRunExport#withoutUncovered}) and answers nothing, so a question whose only
+     * such sentence it was stays open. A question whose section lost its only sentence on a direct passage because an
+     * earlier section says the same from that passage is answered there: the line names the section that keeps the
+     * sentence, and its reason says that the question's own section does not hold it.
      */
     static List<QuestionLine> questionLines(List<Question> questions, ResearchMemory memory, SectionPlan plan,
                                             List<WrittenSection> sections, List<EvidenceVerdict> verdicts,
@@ -1499,16 +1507,28 @@ public final class BookRun {
             }
             WrittenSection done = planned == null ? null : written.get(planned.getId());
             boolean cited = false;
+            boolean uncovered = false;
             String answeredIn = planned == null ? "" : planned.getTitle();
+            String elsewhere = "";
             if (done != null && done.isOk()) {
+                Set<Integer> printed = new LinkedHashSet<Integer>();
+                for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(
+                        BookRunExport.withoutUncovered(done))) {
+                    printed.addAll(sentence.getCited());
+                }
                 for (WrittenSection.Citation citation : done.getCitations().values()) {
-                    cited |= directIds.contains(citation.getPassageId());
+                    if (directIds.contains(citation.getPassageId())) {
+                        cited |= printed.contains(citation.getMarker());
+                        uncovered |= !printed.contains(citation.getMarker());
+                    }
                 }
                 for (BookDuplicates.Dropped dropped : duplicates) {
                     if (!cited && dropped.getSectionId().equals(done.getSectionId())
                             && !Collections.disjoint(directIds, dropped.getPassageIds())) {
                         cited = true;
                         answeredIn = dropped.getKeptSectionTitle();
+                        elsewhere = "im eigenen Abschnitt „" + done.getTitle() + "“ als Wiederholung entfernt, die "
+                                + "Aussage steht in „" + dropped.getKeptSectionTitle() + "“";
                     }
                 }
             }
@@ -1516,7 +1536,7 @@ public final class BookRun {
             String reason;
             if (cited) {
                 state = QuestionLine.State.BEANTWORTET;
-                reason = "";
+                reason = elsewhere;
             } else if (direct == 0 && failed > 0) {
                 // a failed check is not "no evidence": the passages were not judged, the basket may hold the answer
                 state = QuestionLine.State.PRUEFUNG_FEHLGESCHLAGEN;
@@ -1541,6 +1561,8 @@ public final class BookRun {
                         : "kein Beleg im Korb")
                         : planned == null ? "nicht im Abschnittsplan"
                         : done == null || !done.isOk() ? "Abschnitt nicht geschrieben"
+                        : uncovered ? "Abschnitt zitiert den direkten Beleg der Frage nur in Sätzen, die nicht "
+                        + "gedeckt sind und nicht im Buch stehen"
                         : "Abschnitt zitiert keinen direkten Beleg der Frage";
             }
             out.add(new QuestionLine(question, state, cited ? answeredIn : "", reason, direct, leads, failed));

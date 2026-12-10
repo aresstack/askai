@@ -59,6 +59,11 @@ public final class BookRunExport {
     private static final Pattern BOOK_MARKER = Pattern.compile(BOOK_GROUP);
     private static final Pattern ADJACENT = Pattern.compile(BOOK_GROUP + "(?:[ \\t]*" + BOOK_GROUP + ")+");
     private static final Pattern PARAGRAPHS = Pattern.compile("\\n[ \\t]*\\n\\s*");
+    /**
+     * A run of spaces of any kind. A page's title often holds the non-breaking space (U+00A0) around its signs, which
+     * neither {@code \\s} nor {@link String#trim()} knows as a space.
+     */
+    private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
 
     /**
      * A norm of the General Data Protection Regulation cited as a paragraph: "§ 35 Abs. 1 S. 1 DSGVO". The regulation
@@ -287,7 +292,9 @@ public final class BookRunExport {
      * The section's text without the sentences the sentence check left marked as not covered
      * ({@link WrittenSection.Mark.Kind#NICHT_GEDECKT}): no passage the sentence cites carries it, and the writer's one
      * attempt to write it again did not help. The mark stays in the section and in the mission report. A sentence
-     * without a marker of its own stays: it is the text that joins the others.
+     * without a marker of its own stays: it is the text that joins the others. A sentence that follows in the same
+     * paragraph and opens by pointing back ("Dies", "Diese", "Dabei", {@link BookDuplicates#POINTS_BACK}) goes with
+     * the one it points at: alone it would say "this" of the sentence before, which is another one now.
      */
     static String withoutUncovered(WrittenSection section) {
         String text = section.getText().trim();
@@ -299,9 +306,15 @@ public final class BookRunExport {
             if (at < 0) {
                 continue;
             }
-            int end = at + mark.getSentence().length();
-            while (end < text.length() && (text.charAt(end) == ' ' || text.charAt(end) == '\t')) {
-                end++;
+            int end = blanks(text, at + mark.getSentence().length());
+            int paragraphEnd = text.indexOf("\n\n", end);
+            for (CitationValidator.Sentence next : CitationValidator.sentencesOf(text.substring(end,
+                    paragraphEnd < 0 ? text.length() : paragraphEnd))) {
+                if (!BookDuplicates.POINTS_BACK.matcher(next.getText()).find()
+                        || !text.startsWith(next.getText(), end)) {
+                    break;
+                }
+                end = blanks(text, end + next.getText().length());
             }
             text = text.substring(0, at) + text.substring(end);
         }
@@ -312,6 +325,15 @@ public final class BookRunExport {
             }
         }
         return out.toString();
+    }
+
+    /** The place behind the blanks that follow {@code from} in a line. */
+    private static int blanks(String text, int from) {
+        int end = from;
+        while (end < text.length() && (text.charAt(end) == ' ' || text.charAt(end) == '\t')) {
+            end++;
+        }
+        return end;
     }
 
     /** The section's text with every marker replaced by the book-wide numbers of the sources it cites. */
@@ -540,10 +562,12 @@ public final class BookRunExport {
      * The title of a source as a reader expects it. A search hit's title carries more: "PDF " in front, dots where it
      * was cut, and behind " - ", " | " or " – " the name of the site or a line of advertising. The dots become "…".
      * A tail goes only when it starts with the publisher's name, consists of words of the address, or ends in "!";
-     * any other tail is a subtitle and stays ("Wearables im Beschäftigungsverhältnis - Was ist erlaubt?").
+     * any other tail is a subtitle and stays ("Wearables im Beschäftigungsverhältnis - Was ist erlaubt?"). So does a
+     * tail that goes on with a number behind the publisher's name: it names a work of the publisher, not the site
+     * ("Einsatz von Personen-Notsignal-Anlagen - DGUV Regel 112-139").
      */
     static String title(String rawTitle, String rawPublisher, String url) {
-        String title = rawTitle == null ? "" : rawTitle.replaceAll("\\s+", " ").trim();
+        String title = plain(rawTitle);
         title = title.replaceFirst("^(?:\\[PDF\\]|PDF)\\s+", "").replaceAll("\\s*\\|\\s*", " | ");
         boolean truncated = TRUNCATED.matcher(title).find();
         if (truncated) {
@@ -570,10 +594,15 @@ public final class BookRunExport {
         return truncated ? title + " …" : title;
     }
 
+    /** A text of a source with every run of spaces, the non-breaking ones too, as one space and none at its ends. */
+    static String plain(String raw) {
+        return raw == null ? "" : SPACES.matcher(raw).replaceAll(" ").trim();
+    }
+
     /** The names a publisher goes by: the whole, the part before a bracket, and what stands in the bracket. */
     private static List<String> publisherNames(String rawPublisher) {
         List<String> names = new ArrayList<String>();
-        String publisher = rawPublisher == null ? "" : rawPublisher.replaceAll("\\s+", " ").trim();
+        String publisher = plain(rawPublisher);
         if (publisher.isEmpty()) {
             return names;
         }
@@ -591,9 +620,17 @@ public final class BookRunExport {
         String lower = tail.toLowerCase(Locale.ROOT);
         for (String name : names) {
             String n = name.toLowerCase(Locale.ROOT);
-            // "DGUV forum" starts with DGUV, "BSI-Standard 200-2" does not start with BSI: a compound is a subtitle
-            if (n.length() >= 2 && lower.startsWith(n) && (lower.length() == n.length()
-                    || !Character.isLetterOrDigit(lower.charAt(n.length())) && lower.charAt(n.length()) != '-')) {
+            if (n.length() < 2 || !lower.startsWith(n)) {
+                continue;
+            }
+            if (lower.length() == n.length()) {
+                return true;
+            }
+            // "DGUV forum" starts with DGUV, "BSI-Standard 200-2" does not start with BSI: a compound is a subtitle,
+            // and so is what goes on with a number ("DGUV Regel 112-139", "DGUV Vorschrift 1 erklärt")
+            char next = lower.charAt(n.length());
+            if (!Character.isLetterOrDigit(next) && next != '-'
+                    && lower.substring(n.length()).codePoints().noneMatch(Character::isDigit)) {
                 return true;
             }
         }
@@ -647,7 +684,7 @@ public final class BookRunExport {
      * nothing the address does not say and is left out: {@code ""}.
      */
     static String publisher(String rawPublisher, String url) {
-        String publisher = rawPublisher == null ? "" : rawPublisher.replaceAll("\\s+", " ").trim();
+        String publisher = plain(rawPublisher);
         publisher = REMARK.matcher(publisher).replaceAll("").trim();
         if (publisher.isEmpty()) {
             return "";

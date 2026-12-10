@@ -878,7 +878,14 @@ public final class SectionPlanner {
                 weights[i] += node.weight;
             }
         }
-        int[] words = WordBudget.withFloor(family.words, weights, SECTION_FLOOR);
+        int floor = SECTION_FLOOR;
+        if (family.kind == SectionPlan.ChapterKind.GLIEDERUNG && k > 0 && family.words < (long) SECTION_FLOOR * k) {
+            // An outline keeps every section, so its chapter may hold less than the floor for each. Without any floor
+            // the words would go by evidence alone and a thin section would get a few dozen while its material holds
+            // more: every section gets half the average first, the rest goes by weight.
+            floor = (int) (family.words / k / 2);
+        }
+        int[] words = WordBudget.withFloor(family.words, weights, floor);
         // The material bound comes before the floor and the split: words a section cannot hold go to the others.
         int[] bounds = new int[k];
         for (int i = 0; i < k; i++) {

@@ -133,6 +133,84 @@ public class BookDuplicatesTest {
         assertTrue(BookDuplicates.drop(Arrays.asList(one, words)).getDropped().isEmpty());
     }
 
+    /**
+     * The words that deny or restrict are no content words, and yet they turn a statement round. The second sentence
+     * of the first pair is that of section 1.2 of the book; the sentences before it and the other pairs are made up,
+     * the book holds no two sentences that say the opposite from one passage.
+     */
+    @Test
+    public void aSentenceThatDeniesOrRestrictsWhatTheEarlierOneSaysStays() {
+        String only = "Für die medizinische Diagnostik zugelassen sind laut Compdocs nur zertifizierte "
+                + "Medizinprodukte, während Consumer-Smartwatches lediglich Hinweise liefern [4].";
+        String not = "Nach Angaben des Herstellers Compdocs sind Consumer-Smartwatches nicht für die medizinische "
+                + "Diagnostik zugelassen [4].";
+        assertKept(only, not);
+
+        assertKept("Im Sommer sind Messungen der Körperkerntemperatur mit Wearables zuverlässig möglich [1].",
+                "Im Winter sind Messungen der Körperkerntemperatur mit Wearables nicht zuverlässig möglich [1].");
+        assertKept("Mit Betriebsvereinbarung ist die Einführung technischer Überwachungseinrichtungen zulässig [5].",
+                "Ohne Betriebsvereinbarung ist die Einführung technischer Überwachungseinrichtungen nicht zulässig "
+                        + "[5].");
+        assertKept("Die Sensoren erfassen die Herzfrequenz und die Körpertemperatur der Beschäftigten [1].",
+                "Die Sensoren erfassen keine Herzfrequenz und keine Körpertemperatur der Beschäftigten [1].");
+        // the denial stands first: the later sentence holds no such word, and still says the opposite
+        assertKept("Arbeitgeber müssen den Betriebsrat bei der Einführung solcher Systeme nicht beteiligen [5].",
+                "Arbeitgeber müssen den Betriebsrat bei der Einführung solcher Systeme beteiligen [5].");
+        // the opposite inside one word
+        assertKept("Die dauerhafte Überwachung der Beschäftigten durch Sensoren ist zulässig [3].",
+                "Die dauerhafte Überwachung der Beschäftigten durch Sensoren ist unzulässig [3].");
+        assertKept("Eine unzulässige Überwachung der Beschäftigten durch Sensoren liegt hier vor [3].",
+                "Eine zulässige Überwachung der Beschäftigten durch Sensoren liegt hier vor [3].");
+
+        // two sentences that deny the same with the same word are a repeat as before
+        String first = "Consumer-Smartwatches sind laut Compdocs nicht für die medizinische Diagnostik zugelassen [4].";
+        BookDuplicates.Result same = BookDuplicates.drop(Arrays.asList(
+                section("abschnitt-1", "Umweltsensorik in Wearables", first),
+                section("abschnitt-2", "Praxisbeispiele und Fallstudien", not)));
+        assertEquals(1, same.getDropped().size());
+        assertEquals(not, same.getDropped().get(0).getSentence());
+    }
+
+    /** Two sections, one sentence each from the same passage: the later one is not taken out. */
+    private static void assertKept(String earlier, String later) {
+        WrittenSection one = section("abschnitt-1", "Früher", earlier);
+        WrittenSection two = section("abschnitt-2", "Später", later);
+        BookDuplicates.Result result = BookDuplicates.drop(Arrays.asList(one, two));
+        assertTrue(later, result.getDropped().isEmpty());
+        assertSame(two, result.getSections().get(1));
+    }
+
+    /**
+     * The export does not print a sentence the check left marked as not covered. Such a sentence therefore never
+     * stands for a later one, also when the later one carries a mark of another kind: the statement would be in
+     * neither section. The airbag pair of the book (1.3 and 2.1); the marks are the test's.
+     */
+    @Test
+    public void aSentenceTheBookDoesNotPrintStandsForNoLaterOne() {
+        WrittenSection.Mark uncovered = new WrittenSection.Mark(WrittenSection.Mark.Kind.NICHT_GEDECKT, AIRBAG_FIRST,
+                "NICHT_GEDECKT", "die Passage nennt keinen Airbag", false);
+        WrittenSection.Mark asFact = new WrittenSection.Mark(WrittenSection.Mark.Kind.ALS_TATSACHE, AIRBAG_AGAIN,
+                "GEDECKT", "Aussage eines Herstellers als Tatsache", false);
+        WrittenSection position = section("abschnitt-1-3", "Positions- und Bewegungserfassung", POSITION, null,
+                Collections.singletonList(uncovered));
+        WrittenSection falls = section("abschnitt-2-1", "Prävention von Sturzunfällen", FALLS_BEFORE + " "
+                + AIRBAG_AGAIN, null, Collections.singletonList(asFact));
+
+        BookDuplicates.Result result = BookDuplicates.drop(Arrays.asList(position, falls));
+
+        assertTrue("the covered sentence of 2.1 is the only one the book prints", result.getDropped().isEmpty());
+        assertSame(falls, result.getSections().get(1));
+        assertFalse(BookRunExport.withoutUncovered(position).contains("Airbag"));
+        assertTrue(BookRunExport.withoutUncovered(result.getSections().get(1)).contains(AIRBAG_AGAIN));
+
+        // an earlier sentence with another mark still stands for a later marked one
+        WrittenSection.Mark fact = new WrittenSection.Mark(WrittenSection.Mark.Kind.ALS_TATSACHE, AIRBAG_FIRST,
+                "GEDECKT", "Aussage eines Herstellers als Tatsache", false);
+        WrittenSection printed = section("abschnitt-1-3", "Positions- und Bewegungserfassung", POSITION, null,
+                Collections.singletonList(fact));
+        assertEquals(1, BookDuplicates.drop(Arrays.asList(printed, falls)).getDropped().size());
+    }
+
     @Test
     public void aSentenceTheNextOnePointsBackAtStays() {
         WrittenSection first = section("abschnitt-1-3", "Positions- und Bewegungserfassung", HELMETS + " " + SHIRTS);

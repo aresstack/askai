@@ -91,6 +91,35 @@ public class BookRunJobTest {
         return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
     }
 
+    /**
+     * The airbag pair of the first real book (9.12.2026, sections 1.3 and 2.1). In the section the sentence cited
+     * its marker 1; in the book source [1] is another one than a section's first passage, so the report prints the
+     * sentence without the number.
+     */
+    @Test
+    public void theReportListsADroppedSentenceWithoutTheMarkersOfItsSection() {
+        String again = "Beschleunigungssensoren besitzen die Fähigkeit, bei einer solchen Lageveränderung einen am "
+                + "Rücken getragenen Airbag auszulösen, um eine Schutzwirkung zu erzielen [1].";
+        String first = "In solchen Fällen können Beschleunigungssensoren eine Schutzwirkung erzielen, indem sie einen "
+                + "am Rücken getragenen Airbag auslösen [1].";
+        String helmets = "Intelligente Schutzhelme können Stürze oder starke Aufpralle erkennen [2, 3][1] und "
+                + "automatisch Warnmeldungen auslösen [3].";
+        String report = BookRunJob.duplicatesReport(java.util.Arrays.asList(
+                new BookDuplicates.Dropped("abschnitt-2-1", "Prävention von Sturzunfällen", again,
+                        java.util.Collections.singleton("p-1"), "abschnitt-1-3", "Positions- und Bewegungserfassung",
+                        first),
+                new BookDuplicates.Dropped("abschnitt-2-1", "Prävention von Sturzunfällen", helmets,
+                        java.util.Collections.singleton("p-3"), "abschnitt-2-1", "Prävention von Sturzunfällen",
+                        first)));
+        assertEquals("\nDoppelte Aussagen\n- 2 Sätze entfernt, weil ein früherer Satz dasselbe aus derselben Passage "
+                + "sagt:\n- „Prävention von Sturzunfällen“: Beschleunigungssensoren besitzen die Fähigkeit, bei einer "
+                + "solchen Lageveränderung einen am Rücken getragenen Airbag auszulösen, um eine Schutzwirkung zu "
+                + "erzielen. (steht in „Positions- und Bewegungserfassung“)\n- „Prävention von Sturzunfällen“: "
+                + "Intelligente Schutzhelme können Stürze oder starke Aufpralle erkennen und automatisch "
+                + "Warnmeldungen auslösen. (steht in „Prävention von Sturzunfällen“)\n", report);
+        assertEquals("", BookRunJob.duplicatesReport(java.util.Collections.<BookDuplicates.Dropped>emptyList()));
+    }
+
     @Test
     public void aRunWritesTheBookAndItsReportsAndSaysInGermanWhatItCameTo() throws Exception {
         ResearchProjectContext project = workspace();
@@ -132,7 +161,8 @@ public class BookRunJobTest {
                 || report.contains("noch keine Frage zu diesem Thema"));
         assertTrue(report, report.contains("\nBelege nach Art der Quelle\n- ") && report.contains(" direkte Belege: ")
                 && report.contains("\n- Unter den 60 nächsten Passagen einer Frage wurden die der besseren "
-                + "Quellenart zuerst geprüft.\n"));
+                + "Quellenart zuerst geprüft; die Hälfte jeder Prüfung blieb den nächsten Passagen gleich welcher "
+                + "Quellenart.\n"));
         assertFalse("nothing was said twice, so nothing is listed as taken out", report.contains("Doppelte Aussagen"));
 
         JsonObject json = JsonParser.parseString(read(new File(out, "ergebnis.json"))).getAsJsonObject();

@@ -290,8 +290,17 @@ public class BookRunSessionTest {
         // the approval of the outline would have started the old writing job: beside a book run it does not start,
         // and the chat says why
         String refusal = "Der Buchlauf läuft noch. Der Schreibauftrag der Dokumentphase startet nicht, solange er "
-                + "läuft: Warte, bis der Buchlauf fertig ist, oder beende ihn mit /stop-book-run; danach schreibt der "
-                + "Befehl write-sections die Abschnitte.";
+                + "läuft: Warte, bis der Buchlauf fertig ist, oder beende ihn mit /stop-book-run; danach schreibt die "
+                + "Schaltfläche „Write remaining sections“ auf dem Reiter „Document“ die Abschnitte.";
+        // the refusal names controls the user has: every slash command in it is one the chat knows, and it does not
+        // send the user to "write-sections", which is a command of the bot and no slash command
+        java.util.List<String> slashCommands = java.util.Arrays.asList(ResearchChatCommands.names().split(", "));
+        java.util.regex.Matcher named = java.util.regex.Pattern.compile("/[a-z][a-z-]+").matcher(refusal);
+        while (named.find()) {
+            assertTrue(named.group(), slashCommands.contains(named.group()));
+        }
+        assertFalse(slashCommands.contains("/write-sections"));
+        assertFalse(refusal, refusal.contains("write-sections"));
         assertFalse("the old writing job did not start", fx.session.writingRunning());
         assertEquals("it never ran: there is no outcome of a writing job", "", fx.session.writingStatus());
         assertEquals("the refusal is one message in the chat", 1, awaitInfo(fx, refusal));
