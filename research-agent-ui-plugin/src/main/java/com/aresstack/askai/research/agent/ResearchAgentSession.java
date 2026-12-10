@@ -1737,6 +1737,16 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         return queue.runOnly(only);
     }
 
+    /** What {@link #stopSearchPlanOutcome()} did. */
+    enum StopOutcome {
+        /** It cancelled a follow-up research that still planned its searches; the chat said so. */
+        CANCELLED_START,
+        /** It stopped a running search plan. */
+        STOPPED_RUN,
+        /** Nothing ran. */
+        NOTHING
+    }
+
     /**
      * "Stop search plan": cancel the current planned query, leave it pending, stop the queue. A follow-up research
      * that still plans its searches is cancelled: they do not go into the plan, and the chat says so.
@@ -1744,27 +1754,61 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * @return whether it cancelled such a start
      */
     public boolean stopSearchPlan() {
-        final boolean[] cancelled = {false};
-        Runnable stop = new Runnable() {
+        return stopSearchPlanOutcome() == StopOutcome.CANCELLED_START;
+    }
+
+    /**
+     * {@link #stopSearchPlan()}, saying what it did. It runs on the UI thread, like a start's last step (its searches
+     * go into the plan and start there in one go): a cancel from an MCP client comes before that step, which then
+     * drops the start, or after it, and the stop then ends the run it started. Should the UI thread not answer
+     * within 15 s, the stop runs on the calling thread; it runs once in any case.
+     */
+    StopOutcome stopSearchPlanOutcome() {
+        final java.util.concurrent.atomic.AtomicBoolean claimed = new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.atomic.AtomicReference<StopOutcome> outcome =
+                new java.util.concurrent.atomic.AtomicReference<StopOutcome>(StopOutcome.NOTHING);
+        final Runnable stop = new Runnable() {
             public void run() {
-                cancelled[0] = cancelBookGapStart(true);
+                if (!claimed.compareAndSet(false, true)) {
+                    return; // the other copy (UI thread or caller) stopped already
+                }
+                boolean cancelled = cancelBookGapStart(true);
                 com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
+                boolean wasRunning = queue != null && queue.isRunning();
                 if (queue != null) {
                     queue.stop();
                 }
                 releaseSearchPlanJob();
+                outcome.set(cancelled ? StopOutcome.CANCELLED_START
+                        : wasRunning ? StopOutcome.STOPPED_RUN : StopOutcome.NOTHING);
             }
         };
-        try {
-            // on the UI thread, like a start's last step (its searches go into the plan and start there in one go):
-            // a cancel from an MCP client comes before that step, which then drops the start, or after it, and
-            // the stop then ends the run it started
-            onUiAndWait(stop);
-        } catch (IllegalStateException uiBusy) {
-            technicalLog("search plan -> stop off the UI thread: " + uiBusy.getMessage());
+        if (uiExecutor == null || uiExecutor.isUiThread()) {
             stop.run();
+            return outcome.get();
         }
-        return cancelled[0];
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        uiExecutor.execute(new Runnable() {
+            public void run() {
+                try {
+                    stop.run();
+                } finally {
+                    done.countDown();
+                }
+            }
+        });
+        boolean answered;
+        try {
+            answered = done.await(15, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            answered = false;
+        }
+        if (!answered) {
+            technicalLog("search plan -> the UI thread did not answer: stopping on the calling thread");
+            stop.run(); // nothing when the UI thread's copy began meanwhile; that copy does nothing after this one
+        }
+        return outcome.get();
     }
 
     private void releaseSearchPlanJob() {
@@ -3586,6 +3630,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     static final String BOOK_GAPS_GONE = "Its searches are no longer in the search plan";
     /** The reason the searches of a start leave the plan again when their record could not be written. */
     static final String BOOK_GAPS_ABANDONED = "The follow-up research could not start (/research-book-gaps)";
+    /** The reason of the entries of a start that /stop-search-plan cancelled while they went into the plan. */
+    static final String BOOK_GAPS_STOPPED = "Cancelled by /stop-search-plan before it ran (/research-book-gaps)";
     static final String BOOK_GAPS_CANCELLED = "Nachrecherche abgebrochen: /stop-search-plan kam, bevor ihre Suchen "
             + "liefen; es wurde nichts gesucht. /research-book-gaps beginnt neu.";
     /** The refusal of a start that {@code /stop-search-plan} cancelled while the Sources phase opened again. */
@@ -3838,10 +3884,17 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         return;
                     }
                     boolean whole = queue.isRunning() && !queue.isBoundedRun();
-                    postBookGapInfo(opening + "Nachrecherche setzt fort: " + count(pending.size(), "Suche steht",
-                            "Suchen stehen") + " noch aus und " + (pending.size() == 1 ? "läuft" : "laufen")
-                            + " jetzt" + (whole ? " im laufenden Suchplan" : "") + ". /stop-search-plan hält sie an.");
-                    startSearchPlanRun(pending);
+                    synchronized (bookGapStartLock) {
+                        if (bookGapGeneration.get() != generation) {
+                            return; // cancelled meanwhile: the cancel said so
+                        }
+                        postBookGapInfo(opening + "Nachrecherche setzt fort: " + count(pending.size(),
+                                "Suche steht", "Suchen stehen") + " noch aus und " + (pending.size() == 1 ? "läuft"
+                                : "laufen") + " jetzt" + (whole ? " im laufenden Suchplan" : "")
+                                + ". /stop-search-plan hält sie an.");
+                        startSearchPlanRun(pending);
+                        handOverBookGapStart();
+                    }
                 }
             }, null);
             return null;
@@ -3877,10 +3930,16 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         };
         final com.aresstack.askai.research.runtime.team.MainModelChat chat = model == null ? null
                 : new StartChat(model, cancelled);
-        bookGapChatInFlight = chat;
+        synchronized (bookGapStartLock) {
+            if (bookGapGeneration.get() != generation) {
+                return BOOK_GAPS_CANCELLED_REPLY; // cancelled meanwhile (an MCP client's start): the cancel said so
+            }
+            bookGapChatInFlight = chat;
+        }
         int without = open.count(com.aresstack.askai.research.bookrun.OpenQuestions.Kind.OHNE_BELEG);
         int single = open.count(com.aresstack.askai.research.bookrun.OpenQuestions.Kind.EINE_QUELLE);
-        postBookGapInfo(opening + "Nachrecherche: Der letzte Buchlauf lässt " + count(without, "Frage", "Fragen")
+        postBookGapInfo(generation, opening + "Nachrecherche: Der letzte Buchlauf lässt "
+                + count(without, "Frage", "Fragen")
                 + " ohne direkten Beleg und " + count(single, "Frage", "Fragen") + " aus nur einer Quelle zurück. "
                 + "Der Suchplaner schreibt jetzt die Suchen dafür"
                 + (chat == null ? " aus den Stichwörtern der Fragen (kein Modell)" : " (" + chat.modelName() + ")")
@@ -3890,7 +3949,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         startBookGapThread(generation, awaitReopen, new Runnable() {
             public void run() {
                 if (bookGapStillWanted(generation, "")) {
-                    applyBookGapPlan(open, planned[0], projectDir);
+                    applyBookGapPlan(generation, open, planned[0], projectDir);
                 }
             }
         }, new Runnable() {
@@ -3978,7 +4037,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     }
 
     /** UI thread: the planned searches go into the search plan, which runs only them. */
-    private void applyBookGapPlan(com.aresstack.askai.research.bookrun.OpenQuestions.Result open,
+    private void applyBookGapPlan(int generation, com.aresstack.askai.research.bookrun.OpenQuestions.Result open,
                                   com.aresstack.askai.research.bookrun.FollowUpSearches.Plan plan,
                                   java.io.File projectDir) {
         com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
@@ -4048,9 +4107,30 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     .append("“");
         }
         text.append(notes(plan));
-        // said before the start: a run that ends at once (every search held back) gives its summary after it
-        postBookGapInfo(text.toString());
-        startSearchPlanRun(run);
+        synchronized (bookGapStartLock) {
+            if (bookGapGeneration.get() != generation) {
+                // cancelled while its searches went into the plan (a cancel that could not wait for the UI thread)
+                dropBookGapEntries(queue, ids, BOOK_GAPS_STOPPED);
+                com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded written = readBookGapRecord(projectDir);
+                if (written != null && !written.isFinished()) {
+                    finishBookGapRecord(projectDir, written, BOOK_GAPS_STOPPED);
+                }
+                return;
+            }
+            // said before the start: a run that ends at once (every search held back) gives its summary after it
+            postBookGapInfo(text.toString());
+            startSearchPlanRun(run);
+            handOverBookGapStart();
+        }
+    }
+
+    /**
+     * Under {@link #bookGapStartLock}, once a start's searches run: the start is over, so {@code /stop-search-plan}
+     * stops their run from here on instead of cancelling a start.
+     */
+    private void handOverBookGapStart() {
+        bookGapChatInFlight = null;
+        bookGapBusy.set(false);
     }
 
     /** Takes the searches of an abandoned start out of the plan again. */
@@ -4341,10 +4421,18 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /** One info line of the follow-up research in the chat (any thread), attributed to the Sources phase. */
     private void postBookGapInfo(final String text) {
+        postBookGapInfo(-1, text);
+    }
+
+    /**
+     * The same for a line of one start ({@code generation}; -1: none): it is left out when that start was cancelled
+     * before the line reached the chat, so it never follows the cancel's own line.
+     */
+    private void postBookGapInfo(final int generation, final String text) {
         technicalLog("book gaps -> " + firstLine(text));
         uiExecutor.execute(new Runnable() {
             public void run() {
-                if (disposed || sink == null) {
+                if (disposed || sink == null || (generation >= 0 && bookGapGeneration.get() != generation)) {
                     return;
                 }
                 String id = "book-gaps-" + System.currentTimeMillis();

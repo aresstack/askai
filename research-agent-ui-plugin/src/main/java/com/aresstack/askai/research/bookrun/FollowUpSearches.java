@@ -435,15 +435,29 @@ public final class FollowUpSearches {
 
     /**
      * The subject's words a key-word search may add, at most {@link #SUBJECT_WORDS}: the key words of its core (a
-     * mission's quoted title first), without words that only name the kind of text ("Ratgeber", "Leitfaden",
-     * "Thema"); the whole subject's when its core has none ("Ratgeber: Regenwasser im eigenen Haus").
+     * quoted title in it first), without words that only name the kind of text ("Ratgeber", "Leitfaden", "Thema").
+     * When the core has none ("Ratgeber: Regenwasser im eigenen Haus"), the next part of the title stands in, never
+     * the parts after it ("Ratgeber: Zisternen im Garten – Planung und Bau" gives "Zisternen Garten"); the whole
+     * subject's words only when no part has any.
      */
     static List<String> subjectWords(String subject, List<String> terms) {
-        String quoted = subject == null ? null : SearchKeywords.quotedTitle(subject);
-        String base = quoted != null ? quoted : subject == null ? "" : subject;
-        List<String> words = withoutLabels(SearchKeywords.missionKeywords(core(base), terms));
+        String whole = subject == null ? "" : subject.trim();
+        String rest = whole;
+        List<String> words = Collections.emptyList();
+        while (!rest.isEmpty()) {
+            String head = core(rest);
+            words = withoutLabels(SearchKeywords.missionKeywords(head, terms));
+            if (!words.isEmpty() || head.length() >= rest.length()) {
+                break;
+            }
+            java.util.regex.Matcher cut = CUT.matcher(rest);
+            if (!cut.find()) {
+                break;
+            }
+            rest = rest.substring(cut.end()).trim();
+        }
         if (words.isEmpty()) {
-            words = withoutLabels(SearchKeywords.missionKeywords(base, terms));
+            words = withoutLabels(SearchKeywords.missionKeywords(whole, terms));
         }
         return words.size() <= SUBJECT_WORDS ? words : words.subList(0, SUBJECT_WORDS);
     }
@@ -474,10 +488,13 @@ public final class FollowUpSearches {
     /** The subject words a key-word search takes at most, as many as a writer's gap search takes. */
     private static final int SUBJECT_WORDS = 3;
 
+    /** Where a title's parts meet: a colon, or a dash between words. */
+    private static final java.util.regex.Pattern CUT = java.util.regex.Pattern.compile(":|\\s[-–—]\\s");
+
     /** A title's core: the part before a colon or a dash between words; the whole text otherwise. */
     static String core(String subject) {
         String text = subject == null ? "" : subject.trim();
-        java.util.regex.Matcher cut = java.util.regex.Pattern.compile(":|\\s[-–—]\\s").matcher(text);
+        java.util.regex.Matcher cut = CUT.matcher(text);
         if (cut.find() && cut.start() > 0) {
             return text.substring(0, cut.start()).trim();
         }

@@ -217,8 +217,28 @@ public class FollowUpSearchesTest {
 
         assertEquals(1, plan.getSearches().size());
         assertEquals(FollowUpSearches.Origin.STICHWORTE, plan.getSearches().get(0).getOrigin());
-        assertTrue(plan.getNotes().toString(), plan.getNotes().get(0).startsWith("Der Suchplaner schrieb für F002 "
-                + "keine brauchbare Suche"));
+        assertEquals("the planner's English problem stays in the log", "Der Suchplaner schrieb für F002 keine "
+                + "brauchbare Suche (Einzelheiten im Protokoll).", plan.getNotes().get(0));
+    }
+
+    /** A cancelled start does not ask the planner's next round (the single-source questions). */
+    @Test
+    public void aCancelledPlanningAsksNoFurtherRound() throws IOException {
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0),
+                OpenQuestionsTest.line("F001", "Wie genau ist die Funkortung von Helmen?", "BEANTWORTET", 3, 1));
+        final Scripted chat = new Scripted(messages -> MainModelChatResult.ok("{\"suchen\":[]}"));
+
+        new FollowUpSearches(chat, "de", null, () -> !chat.requests.isEmpty()).plan(open.getQuestions(), MISSION,
+                SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+
+        assertFalse("the first round ran", chat.requests.isEmpty());
+        synchronized (chat.requests) {
+            for (List<ChatMessage> request : chat.requests) {
+                String text = request.get(request.size() - 1).getContent();
+                assertFalse("no call for the second round", text.contains("- F001 "));
+            }
+        }
     }
 
     @Test
@@ -318,6 +338,21 @@ public class FollowUpSearchesTest {
         List<String> queries = FollowUpSearches.keyWordQueries("Muss ich die Anlage anzeigen, bevor sie in Betrieb "
                 + "geht?", "Ratgeber: Regenwasser im eigenen Haus", Collections.<String>emptyList());
         assertTrue(queries.toString(), queries.get(0).endsWith("Regenwasser eigenen Haus"));
+        // the part after a label stands in, never the narrowing parts after it
+        assertEquals("[Zisternen, Garten]", FollowUpSearches.subjectWords(
+                "Ratgeber: Zisternen im Garten – Planung, Bau und Förderung", Collections.<String>emptyList())
+                .toString());
+        assertEquals("[Zisternen]", FollowUpSearches.subjectWords("Leitfaden: Zisternen: Planung und Bau",
+                Collections.<String>emptyList()).toString());
+        // a quoted phrase elsewhere in a title does not replace its core
+        assertEquals("[Wearables, Baustellen]", FollowUpSearches.subjectWords(
+                "Wearables auf Baustellen: „Safety first“ in der Praxis", Collections.<String>emptyList()).toString());
+        assertEquals("[Regenwasser, eigenen, Haus]", FollowUpSearches.subjectWords(
+                "Regenwasser im eigenen Haus: Die „graue Energie“ sparen", Collections.<String>emptyList())
+                .toString());
+        assertEquals("[Regenwasser, eigenen, Haus]", FollowUpSearches.subjectWords(
+                "Ein Ratgeber über Regenwasser im eigenen Haus, „kompakt und verständlich“ geschrieben",
+                Collections.<String>emptyList()).toString());
     }
 
     @Test
