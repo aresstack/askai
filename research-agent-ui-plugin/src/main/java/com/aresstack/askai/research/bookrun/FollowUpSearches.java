@@ -204,7 +204,6 @@ public final class FollowUpSearches {
         List<OpenQuestions.Question> all = questions == null ? Collections.<OpenQuestions.Question>emptyList()
                 : questions;
         TypedBlacklist fence = blacklist == null ? TypedBlacklist.empty() : blacklist;
-        String topic = topic(subject, mission); // the part of the subject the key-word searches name
         // the planner is asked for the first questions only: past the budget's first searches none of its would run
         Map<String, List<Candidate>> proposed = proposals(all.size() <= MAX_SEARCHES ? all
                 : all.subList(0, MAX_SEARCHES), mission, earlier, notes);
@@ -235,7 +234,7 @@ public final class FollowUpSearches {
             }
             if (kept.isEmpty()) {
                 String first = null;
-                for (String words : keyWordQueries(question.getText(), topic, terms)) {
+                for (String words : keyWordQueries(question.getText(), subject, terms)) {
                     String why = words.isEmpty() ? "die Frage nennt kein Inhaltswort" : hygiene(words, seen, fence);
                     if (why == null) {
                         kept.add(new Candidate(words, "", Origin.STICHWORTE));
@@ -436,11 +435,11 @@ public final class FollowUpSearches {
 
     /**
      * The book's subject for the key-word searches of a follow-up research: the run's title; without one (the run's
-     * outline drafted none) the approved concept's own title; then the title the mission introduces as such ("… ein
-     * Praxisbuch „Wearables auf Baustellen: …“ für Sicherheitsfachkräfte", "… – Titel „Regenwasser im eigenen
-     * Haus“", {@link SearchKeywords#introducedTitle}); the whole mission otherwise, also when it quotes something
-     * else ("im Stil der Reihe „Für Dummies“"). The words around an introduced title (the kind of book, its readers)
-     * name no subject: "Sachbuch für Hausbesitzer – Titel „Regenwasser im eigenen Haus“" is about rainwater.
+     * outline drafted none) the approved concept's own title; then the title the mission quotes ("… ein Praxisbuch
+     * „Wearables auf Baustellen: …“ für Sicherheitsfachkräfte", {@link SearchKeywords#missionTitle}); the whole
+     * mission otherwise, without the quotes it introduces as something else ("im Stil der Reihe „Für Dummies“",
+     * "Begriffe wie „graues Wasser“"). The mission's other words (the kind of book, its readers) name no subject:
+     * "Sachbuch für Hausbesitzer – Titel „Regenwasser im eigenen Haus“" is about rainwater, not about house owners.
      */
     public static String subjectOf(String runTitle, String conceptTitle, String mission) {
         if (runTitle != null && !runTitle.trim().isEmpty()) {
@@ -450,71 +449,14 @@ public final class FollowUpSearches {
             return conceptTitle.trim();
         }
         String text = mission == null ? "" : mission.trim();
-        String title = SearchKeywords.introducedTitle(text);
-        return title != null ? title : text;
-    }
-
-    /**
-     * The part of the subject a key-word search takes its words from. A title whose core shares no word with the
-     * mission while a later part does is a catchy main title: that part names the subject and stands in ("Jede Tonne
-     * zählt: Regenwasser im eigenen Haus" for a mission about "Regenwassernutzung"). Where the mission quotes the
-     * title, only its words before the quote count: the readers after it ("… für Sicherheitsfachkräfte") say nothing
-     * about which part names the subject. The subject as it is otherwise, also when the mission names none of it.
-     */
-    static String topic(String subject, String mission) {
-        String whole = subject == null ? "" : subject.trim();
-        String text = mission == null ? "" : mission;
-        int at = whole.isEmpty() ? -1 : text.indexOf(whole);
-        List<String> named = new ArrayList<String>();
-        for (String word : SearchKeywords.missionKeywords(at >= 0 ? text.substring(0, at) : text,
-                Collections.<String>emptyList())) {
-            named.add(word.toLowerCase(java.util.Locale.ROOT));
-        }
-        if (named.isEmpty()) {
-            return whole;
-        }
-        String rest = whole;
-        boolean core = true;
-        while (!rest.isEmpty()) {
-            String head = core(rest);
-            List<String> words = withoutLabels(SearchKeywords.missionKeywords(unquoted(head),
-                    Collections.<String>emptyList()));
-            if (!words.isEmpty()) {
-                if (sharesWord(words, named)) {
-                    return core ? whole : rest;
-                }
-                core = false; // the core names nothing of the mission: a later part may
-            }
-            java.util.regex.Matcher cut = CUT.matcher(rest);
-            if (head.length() >= rest.length() || !cut.find()) {
-                break;
-            }
-            rest = rest.substring(cut.end()).trim();
-        }
-        return whole;
-    }
-
-    /** Whether a word of the title and one of the mission name each other (an ending, a compound either way). */
-    private static boolean sharesWord(List<String> words, List<String> named) {
-        for (String word : words) {
-            String lower = word.toLowerCase(java.util.Locale.ROOT);
-            if (namedIn(lower, named)) {
-                return true;
-            }
-            for (String other : named) {
-                if (namedIn(other, Collections.singletonList(lower))) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        String title = SearchKeywords.missionTitle(text);
+        return title != null ? title : SearchKeywords.withoutQuotedPhrases(text).trim();
     }
 
     /**
      * The subject's words a key-word search may add, at most {@link #SUBJECT_WORDS}: the key words of its core,
-     * in their order, without words that only name the kind of text ("Ratgeber", "Leitfaden", "Thema"). A quoted
-     * phrase neither goes first nor replaces the core ({@link #unquoted}); a mission's title is taken before it gets
-     * here ({@link #subjectOf}), and so is the part of a catchy title that names the subject ({@link #topic}).
+     * without words that only name the kind of text ("Ratgeber", "Leitfaden", "Thema"). A quoted phrase in a later
+     * part does not replace the core; a mission's quoted title is taken before it gets here ({@link #subjectOf}).
      * When the core has none ("Ratgeber: Regenwasser im eigenen Haus"), the next part of the title stands in, never
      * the parts after it ("Ratgeber: Zisternen im Garten – Planung und Bau" gives "Zisternen Garten"); the whole
      * subject's words only when no part has any.
@@ -525,7 +467,7 @@ public final class FollowUpSearches {
         List<String> words = Collections.emptyList();
         while (!rest.isEmpty()) {
             String head = core(rest);
-            words = withoutLabels(SearchKeywords.missionKeywords(unquoted(head), terms));
+            words = withoutLabels(SearchKeywords.missionKeywords(head, terms));
             if (!words.isEmpty() || head.length() >= rest.length()) {
                 break;
             }
@@ -536,18 +478,9 @@ public final class FollowUpSearches {
             rest = rest.substring(cut.end()).trim();
         }
         if (words.isEmpty()) {
-            words = withoutLabels(SearchKeywords.missionKeywords(unquoted(whole), terms));
+            words = withoutLabels(SearchKeywords.missionKeywords(whole, terms));
         }
         return words.size() <= SUBJECT_WORDS ? words : words.subList(0, SUBJECT_WORDS);
-    }
-
-    /**
-     * The text without its quotation marks: a subject's words keep their order. A quote in it is no title any more
-     * (a title the mission introduces is the subject already, {@link #subjectOf}), so its words do not go first
-     * ("im Stil der Reihe „Für Dummies“", "Begriffe wie „graues Wasser“").
-     */
-    private static String unquoted(String text) {
-        return text.replaceAll("[„“”\"»«‚‘’']", " ");
     }
 
     private static List<String> withoutLabels(List<String> words) {
@@ -566,7 +499,9 @@ public final class FollowUpSearches {
     private static final java.util.Set<String> LABELS = new java.util.HashSet<String>(java.util.Arrays.asList(
             "ratgeber", "leitfaden", "handbuch", "sachbuch", "fachbuch", "buch", "einführung", "überblick",
             "grundlagen", "praxis", "titel", "thema", "auftrag", "guide", "handbook", "introduction", "overview",
-            "book", "title", "topic", "mission"));
+            "book", "title", "topic", "mission",
+            // the words that frame a quote that is no title, left when it is taken out ("im Stil der Reihe „…“")
+            "stil", "reihe", "serie", "begriff", "begriffe", "style", "series", "term", "terms"));
 
     /** Whether a question names the book's subject: no word of its core would be added ({@link #missingSubject}). */
     static boolean anchored(String question, String subject) {

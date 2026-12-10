@@ -383,71 +383,66 @@ public class FollowUpSearchesTest {
     }
 
     @Test
-    public void onlyAQuoteTheMissionIntroducesAsTheTitleIsTheSubject() {
-        assertEquals("Regenwasser im eigenen Haus", SearchKeywords.introducedTitle(
-                "Ein Sachbuch mit dem Arbeitstitel: „Regenwasser im eigenen Haus“ für Hausbesitzer"));
-        assertEquals("Rainwater at Home", SearchKeywords.introducedTitle("Write a guide titled \"Rainwater at Home\"."));
-        assertEquals("Zisternen im Garten", SearchKeywords.introducedTitle("Der Titel lautet „Zisternen im Garten“."));
-        assertNull("a series is no title", SearchKeywords.introducedTitle(
-                "Ein Ratgeber über Regenwassernutzung im Eigenheim, im Stil der Reihe „Für Dummies“"));
-        assertNull("a term is no title", SearchKeywords.introducedTitle(
-                "Ratgeber über Regenwasser im Eigenheim; Begriffe wie „graues Wasser“ erklären"));
-        assertNull("one word is no title", SearchKeywords.introducedTitle("Ein Ratgeber „Regenwasser“"));
-        assertNull(SearchKeywords.introducedTitle(null));
-        // the second quote is the one introduced as the title
-        assertEquals("Regenwasser im eigenen Haus", SearchKeywords.introducedTitle(
-                "Begriffe wie „graues Wasser“ erklärt der Ratgeber „Regenwasser im eigenen Haus“"));
+    public void aQuoteOfTheMissionIsTheTitleUnlessItIsIntroducedAsSomethingElse() {
+        String rain = "Regenwasser im eigenen Haus";
+        // however the title is introduced, also after the readers
+        assertEquals(rain, SearchKeywords.missionTitle("Ein Buch für Hausbesitzer: „Regenwasser im eigenen Haus“."));
+        assertEquals(rain, SearchKeywords.missionTitle("Titelvorschlag: „Regenwasser im eigenen Haus“"));
+        assertEquals(rain, SearchKeywords.missionTitle("Aufgabe: Schreibe ein Sachbuch über „Regenwasser im eigenen "
+                + "Haus“ für Hausbesitzer."));
+        assertEquals(rain, SearchKeywords.missionTitle("Arbeitstitel (vorläufig): „Regenwasser im eigenen Haus“"));
+        assertEquals("Rainwater at Home", SearchKeywords.missionTitle("A guide for homeowners: \"Rainwater at Home\"."));
+        // a series, a term, a subtitle: then the next quote, else none
+        assertNull(SearchKeywords.missionTitle("Ein Ratgeber über Regenwassernutzung im Eigenheim, im Stil der Reihe "
+                + "„Für Dummies“"));
+        assertNull(SearchKeywords.missionTitle("Ratgeber über Regenwasser; Begriffe wie „graues Wasser“ erklären"));
+        assertNull(SearchKeywords.missionTitle("Ein Ratgeber mit dem Untertitel „Planung und Bau“"));
+        assertNull(SearchKeywords.missionTitle("Erkläre den sogenannten „ersten Spülstoß“ genau."));
+        assertEquals(rain, SearchKeywords.missionTitle("Begriffe wie „graues Wasser“ erklärt der Ratgeber "
+                + "„Regenwasser im eigenen Haus“"));
+        assertNull("one word is no title", SearchKeywords.missionTitle("Ein Ratgeber „Regenwasser“"));
+        assertNull(SearchKeywords.missionTitle(null));
+        // such a quote leaves the mission, marks and all; one-word quotes stay
+        assertEquals("Ein Ratgeber im Stil der Reihe über „Zisternen“.", SearchKeywords.withoutQuotedPhrases(
+                "Ein Ratgeber im Stil der Reihe „Für Dummies“ über „Zisternen“.").replaceAll("\\s+", " "));
     }
 
     @Test
-    public void aCatchyTitleOrAStrayQuoteDoesNotPushOutTheSubject() {
+    public void aQuoteThatIsNoTitleLeavesTheSubjectAndItsReadersNeverJoinIt() {
         List<String> none = Collections.<String>emptyList();
-        // a catchy main title: its subtitle names what the mission is about
-        String catchy = "Ratgeber für Hausbesitzer über Regenwassernutzung – Titel „Jede Tonne zählt: Regenwasser im "
-                + "eigenen Haus“";
-        String subject = FollowUpSearches.subjectOf("", "", catchy);
-        assertEquals("Jede Tonne zählt: Regenwasser im eigenen Haus", subject);
-        assertEquals("Regenwasser im eigenen Haus", FollowUpSearches.topic(subject, catchy));
-        assertEquals("[Regenwasser, eigenen, Haus]",
-                FollowUpSearches.subjectWords(FollowUpSearches.topic(subject, catchy), none).toString());
-        // the same title drafted by the run, for a mission that names its subject
-        assertEquals("Regenwasser im eigenen Haus", FollowUpSearches.topic(subject,
-                "Ein Ratgeber über die Nutzung von Regenwasser für Hausbesitzer."));
-        // a title whose core names the subject keeps it; the readers after the quote decide nothing
-        String run4 = "Erstelle das Konzept für ein kompaktes, vollständig belegtes deutsches Praxisbuch „Wearables "
-                + "auf Baustellen: Sicherheit, Sensorik und Datenschutz“ für Sicherheitsfachkräfte, Umfang 20–30 Seiten.";
-        String wearables = FollowUpSearches.subjectOf("", "", run4);
-        assertEquals(wearables, FollowUpSearches.topic(wearables, run4));
-        assertEquals("Regenwasser im eigenen Haus", FollowUpSearches.topic("Regenwasser im eigenen Haus",
-                "Ein Ratgeber für Hausbesitzer über die Nutzung von Regenwasser im eigenen Einfamilienhaus."));
-        assertEquals("a mission that names none of the title leaves it as it is", "Jede Tonne zählt: Regenwasser",
-                FollowUpSearches.topic("Jede Tonne zählt: Regenwasser", "Schreibe den Ratgeber."));
-        // a quote the mission does not introduce as the title: the mission is the subject, the quote's words do not
-        // go first
-        String series = "Ein Ratgeber über Regenwassernutzung im Eigenheim, im Stil der Reihe „Für Dummies“";
-        List<String> words = FollowUpSearches.subjectWords(
-                FollowUpSearches.topic(FollowUpSearches.subjectOf("", "", series), series), none);
-        assertEquals(words.toString(), Arrays.asList("Regenwassernutzung", "Eigenheim"), words.subList(0, 2));
-        assertFalse(words.toString(), words.contains("Dummies"));
-        String term = "Ratgeber über Regenwasser im Eigenheim; Begriffe wie „graues Wasser“ erklären";
-        words = FollowUpSearches.subjectWords(FollowUpSearches.subjectOf(null, null, term), none);
-        assertEquals(words.toString(), Arrays.asList("Regenwasser", "Eigenheim"), words.subList(0, 2));
-        assertFalse(words.toString(), words.contains("graues"));
+        // readers named before the quoted title, a subtitle that names them, a run title of that shape
+        assertEquals("[Wearables, Baustellen]", FollowUpSearches.subjectWords(FollowUpSearches.subjectOf("", "",
+                "Erstelle für Sicherheitsfachkräfte ein kompaktes Praxisbuch „Wearables auf Baustellen: Sicherheit, "
+                        + "Sensorik und Datenschutz“, Umfang 20–30 Seiten."), none).toString());
+        assertEquals("[Regenwasser, eigenen, Haus]", FollowUpSearches.subjectWords(FollowUpSearches.subjectOf("", "",
+                "Schreibe für Hausbesitzer ein Sachbuch „Regenwasser im eigenen Haus: Ein Leitfaden für "
+                        + "Hausbesitzer“"), none).toString());
+        assertEquals("[Zisternen, Garten]", FollowUpSearches.subjectWords(FollowUpSearches.subjectOf(
+                "Zisternen im Garten: Ein Ratgeber für Hausbesitzer", "", "Schreibe einen Ratgeber für Hausbesitzer "
+                        + "über die Nutzung von Regenwasser."), none).toString());
+        // a series or a term in quotes, before or after the subject: the mission's subject without them
+        for (String mission : Arrays.asList(
+                "Ein Ratgeber über Regenwassernutzung im Eigenheim, im Stil der Reihe „Für Dummies“",
+                "Schreibe einen Ratgeber im Stil der Reihe „Für Dummies“ über Regenwassernutzung im Eigenheim.",
+                "Ratgeber über Regenwassernutzung im Eigenheim; Begriffe wie „graues Wasser“ erklären",
+                "Begriffe wie „graues Wasser“ in einem Ratgeber über Regenwassernutzung im Eigenheim")) {
+            List<String> words = FollowUpSearches.subjectWords(FollowUpSearches.subjectOf(null, null, mission), none);
+            assertEquals(mission + " " + words, Arrays.asList("Regenwassernutzung", "Eigenheim"), words);
+        }
     }
 
     @Test
-    public void theKeyWordSearchesOfAPlanNameThePartOfACatchyTitleThatNamesTheSubject() throws IOException {
-        String catchy = "Ratgeber für Hausbesitzer über Regenwassernutzung – Titel „Jede Tonne zählt: Regenwasser im "
-                + "eigenen Haus“";
+    public void theKeyWordSearchesOfAPlanLeaveOutAQuoteThatIsNoTitle() throws IOException {
+        String series = "Schreibe einen Ratgeber im Stil der Reihe „Für Dummies“ über Regenwassernutzung im Eigenheim.";
         OpenQuestions.Result open = open(
                 OpenQuestionsTest.line("F001", "Braucht man eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0, 0));
-        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), catchy,
-                FollowUpSearches.subjectOf("", "", catchy), Collections.<String>emptyList(), TypedBlacklist.empty(),
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), series,
+                FollowUpSearches.subjectOf("", "", series), Collections.<String>emptyList(), TypedBlacklist.empty(),
                 Collections.<String>emptyList());
         assertEquals(1, plan.getSearches().size());
         String query = plan.getSearches().get(0).getQuery();
-        assertTrue(query, query.endsWith("Regenwasser eigenen Haus"));
-        assertFalse(query, query.contains("Tonne"));
+        assertTrue(query, query.endsWith("Regenwassernutzung Eigenheim"));
+        assertFalse(query, query.contains("Dummies"));
     }
 
     @Test

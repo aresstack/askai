@@ -144,34 +144,57 @@ public final class SearchKeywords {
     }
 
     /**
-     * The first quoted phrase of a mission (at least two words) that the mission introduces as the book's title: the
-     * word before it names a title or a kind of book ("Titel „…“", "Arbeitstitel: „…“", "Praxisbuch „…“", "ein
-     * Ratgeber „…“", "titled \"…\""); {@code null} when no quote is introduced so. A quote after other words is no
-     * title ("im Stil der Reihe „Für Dummies“", "Begriffe wie „graues Wasser“").
+     * The book's title the mission quotes: its first quoted phrase of at least two words ({@link #quotedTitle}), unless
+     * the word before it introduces it as something else, a series, a style, a term, an example or a subtitle ("im
+     * Stil der Reihe „Für Dummies“", "Begriffe wie „graues Wasser“", "mit dem Untertitel „…“"); then the next quote
+     * stands in. {@code null} when there is none.
      */
-    public static String introducedTitle(String mission) {
+    public static String missionTitle(String mission) {
         if (mission == null) {
             return null;
         }
         java.util.regex.Matcher m = QUOTED_TITLE.matcher(mission);
         while (m.find()) {
-            if (!introducesTitle(wordBefore(mission, m.start()))) {
-                continue;
-            }
-            for (int group = 1; group <= m.groupCount(); group++) {
-                String phrase = m.group(group);
-                if (phrase != null && phrase.trim().split("\\s+").length >= 2) {
-                    return phrase.trim();
-                }
+            String phrase = phrase(m);
+            if (phrase != null && !namesSomethingElse(wordBefore(mission, m.start()))) {
+                return phrase;
             }
         }
         return null;
     }
 
-    /** The word that ends before a position, past spaces and the marks that may stand before a title (":", "–"). */
+    /** The text without its quoted phrases of two words or more, marks and all; one-word quotes stay. */
+    public static String withoutQuotedPhrases(String text) {
+        if (text == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        java.util.regex.Matcher m = QUOTED_TITLE.matcher(text);
+        int from = 0;
+        while (m.find()) {
+            if (phrase(m) != null) {
+                out.append(text, from, m.start()).append(' ');
+                from = m.end();
+            }
+        }
+        return out.append(text.substring(from)).toString();
+    }
+
+    /** The quoted phrase of a match of {@link #QUOTED_TITLE} when it has two words or more; {@code null} otherwise. */
+    private static String phrase(java.util.regex.Matcher m) {
+        for (int group = 1; group <= m.groupCount(); group++) {
+            String phrase = m.group(group);
+            if (phrase != null && phrase.trim().split("\\s+").length >= 2) {
+                return phrase.trim();
+            }
+        }
+        return null;
+    }
+
+    /** The word that ends right before a position, past spaces, a colon or a dash. */
     private static String wordBefore(String text, int end) {
         int i = end;
-        while (i > 0 && (Character.isWhitespace(text.charAt(i - 1)) || ":,–—-".indexOf(text.charAt(i - 1)) >= 0)) {
+        while (i > 0 && (Character.isWhitespace(text.charAt(i - 1)) || ":–—-".indexOf(text.charAt(i - 1)) >= 0)) {
             i--;
         }
         int stop = i;
@@ -181,16 +204,17 @@ public final class SearchKeywords {
         return text.substring(i, stop).toLowerCase(Locale.ROOT);
     }
 
-    private static boolean introducesTitle(String word) {
-        return TITLE_WORDS.contains(word) || word.endsWith("titel") || word.endsWith("buch")
-                || word.endsWith("ratgeber") || word.endsWith("leitfaden") || word.endsWith("guide")
-                || word.endsWith("book") || word.endsWith("title");
+    private static boolean namesSomethingElse(String word) {
+        return OTHER_THAN_TITLE.contains(word) || word.endsWith("reihe") || word.endsWith("untertitel")
+                || word.endsWith("subtitle") || word.endsWith("reihentitel") || word.endsWith("serientitel")
+                || word.startsWith("sogenannt");
     }
 
-    /** Words before a quote that make it the book's title: a title, a kind of book, or a verb of naming. */
-    private static final Set<String> TITLE_WORDS = new HashSet<String>(Arrays.asList(
-            "werk", "thema", "titled", "entitled", "called", "named", "namens", "genannt", "betitelt", "lautet",
-            "heißt", "heisst", "topic"));
+    /** Words before a quote that make it something other than the book's title. */
+    private static final Set<String> OTHER_THAN_TITLE = new HashSet<String>(Arrays.asList(
+            "serie", "series", "stil", "style", "begriff", "begriffe", "term", "terms", "wie", "like", "genannte",
+            "genannten", "motto", "slogan", "zitat", "quote", "schlagwort", "schlagworte", "stichwort", "stichworte",
+            "keyword", "keywords", "ausdruck", "ausdrücke", "phrase", "redewendung"));
 
     /**
      * The search query of a writer gap (plan PR 29, live run 4): the gap's content words, without the stopwords and

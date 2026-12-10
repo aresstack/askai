@@ -4661,7 +4661,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /**
      * The approved concept's own title; "" without one. Not the mission's quote that {@code getBookTitle()} falls back
-     * to: the follow-up research takes a quote only where the mission introduces it as the title.
+     * to: the follow-up research passes over a quote the mission introduces as something else (a series, a term).
      */
     private String approvedBookTitle() {
         try {

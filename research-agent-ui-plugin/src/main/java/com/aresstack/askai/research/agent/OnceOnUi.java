@@ -46,8 +46,12 @@ final class OnceOnUi {
                     value.set(task.get());
                 } catch (RuntimeException | Error failed) {
                     failure.set(failed);
-                    // in the log too: a caller that stopped waiting never sees it
-                    log.accept("the task failed: " + stackTrace(failed));
+                    try {
+                        // in the log too: a caller that stopped waiting never sees it
+                        log.accept("the task failed: " + stackTrace(failed));
+                    } catch (RuntimeException logFailed) {
+                        failed.addSuppressed(logFailed); // the task's failure stays the one the caller gets
+                    }
                 } finally {
                     finished.countDown();
                 }

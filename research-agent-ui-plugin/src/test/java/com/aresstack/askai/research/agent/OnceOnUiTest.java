@@ -153,7 +153,8 @@ public class OnceOnUiTest {
             }
         };
 
-        String result = OnceOnUi.call(ui, task(began, fallback), "pending", 1_000, watching);
+        // the copy has the second wait to end once the fallback opens it: ample
+        String result = OnceOnUi.call(ui, task(began, fallback), "pending", 2_000, watching);
 
         assertTrue(began.await(0, TimeUnit.SECONDS));
         assertEquals("fake-edt", result);
@@ -231,6 +232,27 @@ public class OnceOnUiTest {
             fail("the failure was lost");
         } catch (IllegalStateException caught) {
             assertSame(failure, caught);
+        }
+    }
+
+    @Test
+    public void aLogThatFailsDoesNotReplaceTheTasksFailure() {
+        final IllegalStateException failure = new IllegalStateException("queue refused");
+        Consumer<String> failingLog = new Consumer<String>() {
+            public void accept(String line) {
+                throw new IllegalArgumentException("log full");
+            }
+        };
+        try {
+            OnceOnUi.call(ui, new Supplier<String>() {
+                public String get() {
+                    throw failure;
+                }
+            }, "pending", 10_000, failingLog);
+            fail("the failure was lost");
+        } catch (IllegalStateException caught) {
+            assertSame(failure, caught);
+            assertEquals("log full", caught.getSuppressed()[0].getMessage());
         }
     }
 
