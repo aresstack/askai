@@ -698,6 +698,77 @@ public class BookRunJobTest {
         }
     }
 
+    /**
+     * The run on the second subject met a PC without memory for the model: every call of the first step failed, twelve
+     * calls in 17 minutes, and the run then failed at the outline with the raw words of the model service. A run
+     * whose first calls the service leaves unanswered ends there and says what to do.
+     */
+    @Test
+    public void aRunTheModelServiceAnswersNoFirstCallOfEndsThereAndSaysWhy() throws Exception {
+        final List<Long> pauses = Collections.synchronizedList(new ArrayList<Long>());
+        BookRunJob job = new BookRunJob(null, null, pauses::add);
+        final String noMemory = "main-model call failed: PROVIDER_ERROR: Ollama request failed (chat with "
+                + "gemma4:12b): llama-server startup failed after projector CPU offload retry: llama-server reported "
+                + "out-of-memory during startup\nggml_backend_cpu_buffer_type_alloc_buffer: failed to allocate "
+                + "buffer of size 285212672";
+        AtomicInteger prose = new AtomicInteger();
+        AtomicInteger json = new AtomicInteger();
+        MainModelChat full = faulty((structured, call) -> MainModelChatResult.failure(
+                MainModelChatResult.Status.PROVIDER_FAILURE, noMemory), prose, json);
+        Heard heard = new Heard();
+        assertNull(job.start(folderWorkspace("workspace-no-memory"), "de", ScriptedBookRun.models(full), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, outcome.getKind());
+        assertTrue(outcome.getText(), outcome.getText().startsWith("Buchlauf abgebrochen ("));
+        assertTrue(outcome.getText(), outcome.getText().endsWith("). Der Modelldienst konnte das Modell nicht laden, "
+                + "weil dem Rechner Arbeitsspeicher fehlt. Schließe Programme, die viel Speicher belegen, und starte "
+                + "den Buchlauf erneut. Es wurde kein Buch geschrieben."));
+        assertFalse("the raw words of the service stay in the log: " + outcome.getText(),
+                outcome.getText().contains("ggml"));
+        assertEquals("three calls, each made three times, and none after them", 9, prose.get() + json.get());
+        assertEquals(6, pauses.size());
+        assertNull(outcome.getBook());
+        assertFalse(job.isRunning());
+
+        // any other silence of the service: its own first line is named, with what to check
+        AtomicInteger refusedProse = new AtomicInteger();
+        AtomicInteger refusedJson = new AtomicInteger();
+        MainModelChat refused = faulty((structured, call) -> MainModelChatResult.failure(
+                MainModelChatResult.Status.PROVIDER_FAILURE, "Connection refused"), refusedProse, refusedJson);
+        Heard refusedHeard = new Heard();
+        assertNull(job.start(folderWorkspace("workspace-refused"), "de", ScriptedBookRun.models(refused),
+                refusedHeard));
+        BookRunJob.Outcome silent = refusedHeard.await();
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, silent.getKind());
+        assertTrue(silent.getText(), silent.getText().endsWith("). Der Modelldienst hat keinen der ersten Aufrufe "
+                + "beantwortet (Connection refused). Prüfe, ob der Modelldienst läuft und das Modell laden kann, und "
+                + "starte den Buchlauf erneut. Es wurde kein Buch geschrieben."));
+        assertEquals(9, refusedProse.get() + refusedJson.get());
+    }
+
+    /** A service that answered and then stays away may be back: the run goes on as before and is not ended. */
+    @Test
+    public void aRunThatHadAnAnswerIsNotEndedWhenTheServiceStaysAwayLater() throws Exception {
+        final List<Long> pauses = Collections.synchronizedList(new ArrayList<Long>());
+        BookRunJob job = new BookRunJob(null, null, pauses::add);
+        AtomicInteger prose = new AtomicInteger();
+        AtomicInteger json = new AtomicInteger();
+        final AtomicInteger calls = new AtomicInteger();
+        MainModelChat later = faulty((structured, call) -> calls.incrementAndGet() == 1 ? null
+                : MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE, "Connection refused"),
+                prose, json);
+        Heard heard = new Heard();
+        assertNull(job.start(folderWorkspace("workspace-later"), "de", ScriptedBookRun.models(later), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, outcome.getKind());
+        assertFalse(outcome.getText(), outcome.getText().contains("keinen der ersten Aufrufe"));
+        assertTrue("the run went on to the outline: " + heard.lines, heard.lines.toString().contains(
+                "Schritt 3 von 7"));
+        assertTrue("and made more calls than the three it repeated: " + calls.get(), calls.get() > 10);
+    }
+
     // ------------------------------------------------------------------------------- the repeat of a model call
 
     private static final List<ChatMessage> ASK = Collections.singletonList(ChatMessage.user("Frage"));
@@ -839,16 +910,34 @@ public class BookRunJobTest {
         assertEquals(9, calls.get());
         assertEquals(Arrays.asList(10_000L, 45_000L), pauses);
 
-        // a service that stays down is still given up on: three calls in a row, each with both its repeats
+        // a service that answered and then stays down is still given up on: three calls in a row, each with both
+        // its repeats
         AtomicInteger downCalls = new AtomicInteger();
-        run = new BookRunJob.Run(ScriptedBookRun.models(answering(downCalls, DOWN)), new ArrayList<Long>()::add,
+        run = new BookRunJob.Run(ScriptedBookRun.models(answering(downCalls, ok, DOWN)), new ArrayList<Long>()::add,
+                line -> {
+                });
+        assertTrue(run.research.complete(ASK, 0.3, 512).isOk());
+        for (int i = 0; i < 5; i++) {
+            assertFalse(run.research.complete(ASK, 0.3, 512).isOk());
+        }
+        assertEquals("the answered call, three calls with two repeats each, then two made once", 1 + 3 * 3 + 2,
+                downCalls.get());
+        assertEquals(3, run.givenUp.get());
+        assertFalse("a run that had an answer goes on", run.stopped);
+
+        // a service that never answered is not there for this run: the third such call ends the run
+        AtomicInteger never = new AtomicInteger();
+        run = new BookRunJob.Run(ScriptedBookRun.models(answering(never, DOWN)), new ArrayList<Long>()::add,
                 line -> {
                 });
         for (int i = 0; i < 5; i++) {
             assertFalse(run.research.complete(ASK, 0.3, 512).isOk());
         }
-        assertEquals("three calls with two repeats each, then two made once", 3 * 3 + 2, downCalls.get());
-        assertEquals(3, run.givenUp.get());
+        assertEquals("three calls with two repeats each, none after the end", 3 * 3, never.get());
+        assertTrue(run.stopped);
+        assertEquals("Der Modelldienst hat keinen der ersten Aufrufe beantwortet (HTTP 500: llama runner process has "
+                + "terminated). Prüfe, ob der Modelldienst läuft und das Modell laden kann, und starte den Buchlauf "
+                + "erneut.", run.downReason);
     }
 
     /**

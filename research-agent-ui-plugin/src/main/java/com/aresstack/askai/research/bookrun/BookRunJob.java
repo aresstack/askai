@@ -286,6 +286,13 @@ public final class BookRunJob {
         volatile boolean stopped;
         /** Why the run was stopped when it was not the user's stop command; a German sentence or {@code ""}. */
         volatile String stopReason = "";
+        /**
+         * Why the run ended itself: the model service answered none of its first calls ({@link #down}); a German
+         * sentence for the user or {@code ""}.
+         */
+        volatile String downReason = "";
+        /** Whether a call of the run came back with an answer the run can use. */
+        volatile boolean everAnswered;
         volatile String position = "Korb wird gelesen";
 
         /** The wait between two attempts of a model call; {@code null} sleeps. */
@@ -330,6 +337,40 @@ public final class BookRunJob {
             this.writer = models.writer == models.research ? research : new Guarded(models.writer, this);
             this.check = models.check == models.research ? research
                     : models.check == models.writer ? writer : new Guarded(models.check, this);
+        }
+
+        static final String DOWN_MEMORY = "Der Modelldienst konnte das Modell nicht laden, weil dem Rechner "
+                + "Arbeitsspeicher fehlt. Schließe Programme, die viel Speicher belegen, und starte den Buchlauf "
+                + "erneut.";
+        static final String DOWN_OTHER = "Der Modelldienst hat keinen der ersten Aufrufe beantwortet";
+        static final String DOWN_ADVICE = "Prüfe, ob der Modelldienst läuft und das Modell laden kann, und starte "
+                + "den Buchlauf erneut.";
+        /** How a model service says that its host has no memory left for the model. */
+        private static final Pattern NO_MEMORY = Pattern.compile(
+                "out[- ]of[- ]memory|bad_alloc|(?:failed|unable) to allocate", Pattern.CASE_INSENSITIVE);
+
+        /**
+         * The model service left {@value Guarded#GIVE_UP_AFTER} calls in a row unanswered after their repeats. When
+         * no call of the run has been answered yet, the service is not there for this run (the model does not load,
+         * the service is not running) and going on would only fail every further call of every step: the run ends
+         * here and says why. A run that has had an answer goes on; its service was there and may be back.
+         *
+         * @param detail what the service said about the last of these calls
+         */
+        void down(String detail) {
+            if (everAnswered || stopped) {
+                return;
+            }
+            String said = detail == null ? "" : detail.trim();
+            int line = said.indexOf('\n');
+            String first = line < 0 ? said : said.substring(0, line).trim();
+            if (first.length() > 200) {
+                first = first.substring(0, 200).trim() + " …";
+            }
+            downReason = NO_MEMORY.matcher(said).find() ? DOWN_MEMORY
+                    : DOWN_OTHER + (first.isEmpty() ? "" : " (" + first + ")") + ". " + DOWN_ADVICE;
+            log.accept("book run: the model service answered none of the first calls, the run ends: " + first);
+            stop();
         }
 
         /** Stops the run; the calls that wait for the turn of a calm run end at once. */
@@ -649,6 +690,11 @@ public final class BookRunJob {
 
     /** The outcome of a stopped run: where it stood and, when the host gave one, why it was stopped. */
     private static Outcome stopped(Run run) {
+        if (!run.downReason.isEmpty()) {
+            // the run ended itself: no stop of the user or the host, the model service was not there
+            return new Outcome(Outcome.Kind.FEHLGESCHLAGEN, "Buchlauf abgebrochen (" + run.position + "). "
+                    + run.downReason + " Es wurde kein Buch geschrieben.", null);
+        }
         return new Outcome(Outcome.Kind.GESTOPPT, "Buchlauf gestoppt (" + run.position + ")."
                 + (run.stopReason.isEmpty() ? "" : " " + run.stopReason)
                 + " Es wurde kein Buch geschrieben; ein neuer Lauf beginnt von vorn.", null);
@@ -1359,7 +1405,8 @@ public final class BookRunJob {
      * and a refusal of the model port that no waiting changes ({@link #REFUSALS}). After {@value #GIVE_UP_AFTER}
      * calls in a row that still ended in a provider failure after their repeats, nothing is repeated until a call
      * succeeds again, so that a service that is down for good does not cost the run a minute per call; a call that
-     * only came back empty says nothing about the service and is not among them.
+     * only came back empty says nothing about the service and is not among them. When that happens before any call
+     * of the run was answered, the run ends there ({@link Run#down}).
      * <p>
      * Every attempt tells the run how it came back, and in a run the model service drops calls of, a call is made
      * in the one turn of the run ({@link Run}): it takes the turn before its next attempt and keeps it until it is
@@ -1478,9 +1525,12 @@ public final class BookRunJob {
             }
             if (result != null && result.isOk()) {
                 run.givenUp.set(0);
+                run.everAnswered = true;
             } else if (providerRepeats > 0 && result != null
                     && result.getStatus() == MainModelChatResult.Status.PROVIDER_FAILURE) {
-                run.givenUp.incrementAndGet();
+                if (run.givenUp.incrementAndGet() >= GIVE_UP_AFTER) {
+                    run.down(result.getDetail());
+                }
             }
             return result;
         }
