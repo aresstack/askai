@@ -838,6 +838,72 @@ public class BookRunTest {
         }
     }
 
+    /**
+     * On the app's model port a failed call names no model, only its slot ({@code PortMainModelChat}), while an
+     * answered one names the model behind the slot. A failed call is therefore no model switch: counted by the slot's
+     * name it was two, away from the model that answers and back to it, and the report of a run with failed calls
+     * named switches that never happened. A change of the model that answers still counts.
+     */
+    @Test
+    public void aFailedCallThatNamesNoModelIsNoModelSwitch() {
+        final List<MainModelChatResult> answers = new ArrayList<MainModelChatResult>(Arrays.asList(
+                MainModelChatResult.ok("eins", ModelCallMetrics.builder().modelLabel("modell-a").build()),
+                MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,
+                        "main-model call failed: PROVIDER_ERROR: the runner is gone",
+                        ModelCallMetrics.builder().slot("phase.research.evidence").build()),
+                MainModelChatResult.failure(MainModelChatResult.Status.TIMEOUT, "main-model call failed: TIMEOUT"),
+                MainModelChatResult.ok("zwei", ModelCallMetrics.builder().modelLabel("modell-a").build()),
+                MainModelChatResult.ok("drei", ModelCallMetrics.builder().modelLabel("modell-b").build())));
+        MainModelChat onPort = new MainModelChat() {
+            @Override
+            public MainModelChatResult complete(List<ChatMessage> messages, double temperature,
+                                                int maxOutputTokens) {
+                return answers.remove(0);
+            }
+
+            @Override
+            public String modelName() {
+                return "slot phase.research.evidence";
+            }
+        };
+        BookRun.Switches switches = new BookRun.Switches();
+        BookRun.Step step = new BookRun.Step("belegpruefung");
+        BookRun.Metered metered = new BookRun.Metered(onPort, step, switches);
+        List<ChatMessage> ask = Arrays.asList(ChatMessage.user("Frage"));
+
+        metered.complete(ask, 0, 100);
+        metered.complete(ask, 0, 100);
+        metered.completeJson(ask, 0, 100, "");
+        metered.complete(ask, 0, 100);
+        assertEquals("two failed calls between two answers of one model are no switch", 0, switches.count);
+        metered.complete(ask, 0, 100);
+        assertEquals("another model answers: one switch", 1, switches.count);
+        assertEquals("the failed calls are still calls of the step", 5, step.getCalls());
+        assertEquals(2, step.getFailures());
+
+        // a chat that does not label its answers is one model under its own name, as before
+        BookRun.Switches unlabelled = new BookRun.Switches();
+        new BookRun.Metered(named("ein-modell"), new BookRun.Step("a"), unlabelled).complete(ask, 0, 100);
+        new BookRun.Metered(named("anderes-modell"), new BookRun.Step("b"), unlabelled).complete(ask, 0, 100);
+        assertEquals(1, unlabelled.count);
+    }
+
+    /** A chat that answers every call without metrics and is known by its name alone. */
+    private static MainModelChat named(final String name) {
+        return new MainModelChat() {
+            @Override
+            public MainModelChatResult complete(List<ChatMessage> messages, double temperature,
+                                                int maxOutputTokens) {
+                return MainModelChatResult.ok("ja");
+            }
+
+            @Override
+            public String modelName() {
+                return name;
+            }
+        };
+    }
+
     /** An outline as the model answers it: per row the chapter, then section title and its questions ("|" between). */
     private static String outlineJson(String[][] rows) {
         JsonArray chapters = new JsonArray();

@@ -914,6 +914,40 @@ public class BookRunJobTest {
     }
 
     @Test
+    public void aRunWhoseEverySentenceTheCheckFoundUncoveredIsNoBookAndReplacesNoEarlierOne() throws Exception {
+        ResearchProjectContext project = workspace();
+        BookRunJob job = new BookRunJob(null, null);
+        File out = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        Heard good = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), good));
+        assertEquals(BookRunJob.Outcome.Kind.FERTIG, good.await().getKind());
+        Map<String, String> before = files(out);
+
+        // every section is written, but the sentence check finds no sentence covered: the export prints none of
+        // them, so there is nothing a book could hold
+        BookRunTest.Faulty model = new BookRunTest.Faulty((script, messages, schema) -> {
+            if (!messages.get(0).getContent().startsWith("Du prüfst Sätze")) {
+                return null;
+            }
+            MainModelChatResult verdicts = script.completeJson(messages, 0.0, 2048, schema);
+            return MainModelChatResult.ok(verdicts.getText().replace("\"urteil\":\"GEDECKT\"",
+                    "\"urteil\":\"NICHT_GEDECKT\""));
+        });
+        Heard heard = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(model), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, outcome.getKind());
+        assertNull(outcome.getBook());
+        assertTrue(outcome.getText(), outcome.getText().startsWith("Buchlauf beendet, aber es wurde kein Abschnitt "
+                + "geschrieben: Es gibt kein Buch. Das Buch eines früheren Laufs in " + out.getAbsolutePath()
+                + " bleibt unverändert.\nUmfang: 0 Wörter in 0 "));
+        assertEquals("the book and the reports of the earlier run are untouched", before, files(out));
+        assertFalse(new File(new File(out, BookRunJob.WITHOUT_BOOK), "buch.md").exists());
+        assertTrue(new File(new File(out, BookRunJob.WITHOUT_BOOK), "bericht.txt").isFile());
+    }
+
+    @Test
     public void aFolderThatCannotBeWrittenDoesNotCostTheFinishedRunItGoesToAFolderBeside() throws Exception {
         ResearchProjectContext project = workspace();
         Instant now = Instant.parse("2026-12-09T10:15:30Z");

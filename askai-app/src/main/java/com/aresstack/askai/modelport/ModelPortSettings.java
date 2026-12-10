@@ -55,12 +55,17 @@ public final class ModelPortSettings {
 
     /**
      * The writer (writer blind comparison) and the question draft of Concept (question probe of 2026-11-21:
-     * gemma4:12b passed, gemma4:e2b failed) ship with {@code gemma4:12b}.
+     * gemma4:12b passed, gemma4:e2b failed) ship with {@code gemma4:12b}. So do the two slots the book run reads
+     * beside the writer, the evidence check and the sentence check: the book run is proven with gemma4:12b on all
+     * three (real runs of 2026-12-10), the sentence check on gemma4:e2b found only 28 of 47 covered pairs (stock
+     * test of 2026-11-22), and one model for the three spares the run a change of model per section.
      */
     private static Map<String, String> shippedSlotModels() {
         Map<String, String> models = new LinkedHashMap<String, String>();
         models.put("phase.draft.writer", "gemma4:12b");
         models.put("phase.scoping.questions", "gemma4:12b");
+        models.put("phase.research.evidence", "gemma4:12b");
+        models.put("phase.draft.check", "gemma4:12b");
         return Collections.unmodifiableMap(models);
     }
     /** The prefix of the research phase slots ({@code phase.<phase id>}, plan 5.1). */
@@ -75,14 +80,16 @@ public final class ModelPortSettings {
      * The slots the settings panel offers out of the box: the default slot, the four research phase slots and
      * their role sub-slots (plan 5.1), the helper slots and the slots of the opt-in orchestrator (lane F/G).
      * Every other slot name a plugin uses resolves the same way (exact, parent, default); this list only
-     * decides what is shown.
+     * decides what is shown. A slot that ships with its own model ({@link #DEFAULT_SLOT_MODELS}) must be listed:
+     * a reader of the port's view that does not find a slot takes the binding of its phase, which would then
+     * name another model and another context than the call gets.
      */
     public static final java.util.List<String> DEFAULT_SLOTS = java.util.Collections.unmodifiableList(
             java.util.Arrays.asList(DEFAULT_SLOT, "phase.scoping", "phase.scoping.questions", "phase.research",
                     "phase.research.planner",
-                    "phase.research.worker",
+                    "phase.research.worker", "phase.research.evidence",
                     "phase.outline", "phase.outline.labels", "phase.outline.briefs", "phase.draft",
-                    "phase.draft.writer", "scope", "judge", "layout-repair", "orchestrator", "planner",
+                    "phase.draft.writer", "phase.draft.check", "scope", "judge", "layout-repair", "orchestrator", "planner",
                     "verifier", "synthesis"));
     public static final String DEFAULT_KEEP_ALIVE = "5m";
     public static final int DEFAULT_IMPLICIT_WAIT_SECONDS = 600;

@@ -1747,7 +1747,7 @@ public final class BookRun {
         return outside.size();
     }
 
-    /** The model switches of the whole run, by the model label of each answer. */
+    /** The model switches of the whole run, by the model label of each answer; a call that names no model is none. */
     static final class Switches {
         private String last = "";
         int count;
@@ -1821,8 +1821,14 @@ public final class BookRun {
                 step.answerTokens.addAndGet(metrics.getEvalCount());
                 step.modelMillis.addAndGet(metrics.getDurationMillis());
             }
-            switches.saw(metrics == null || metrics.getModelLabel().isEmpty() ? chat.modelName()
-                    : metrics.getModelLabel());
+            // A chat that does not label its answers is one model under its own name. A FAILED call without a label
+            // names no model: the model port then gives only its slot, and counting that name would make every
+            // failed call two switches, away from the model that answers and back to it.
+            String label = metrics == null ? "" : metrics.getModelLabel();
+            if (label.isEmpty() && result != null && result.isOk()) {
+                label = chat.modelName();
+            }
+            switches.saw(label);
             return result;
         }
     }

@@ -122,6 +122,25 @@ public class PhaseModelSlotsTest {
     }
 
     @Test
+    public void theTwoChecksOfTheBookRunShipWithTheWritersModelUnlessTheyOrTheirPhaseAreSet() throws Exception {
+        ModelPortSettings none = ModelPortSettings.defaults();
+        assertEquals("gemma4:12b", none.resolveModel("phase.research.evidence"));
+        assertEquals("gemma4:12b", none.resolveModel("phase.draft.check"));
+        assertEquals("the Sources phase itself keeps the default", ModelPortSettings.DEFAULT_MODEL,
+                none.resolveModel("phase.research"));
+        assertEquals("its other roles too", ModelPortSettings.DEFAULT_MODEL,
+                none.resolveModel("phase.research.planner"));
+        for (String shipped : ModelPortSettings.DEFAULT_SLOT_MODELS.keySet()) {
+            assertTrue("a slot with a shipped model is listed, so the port's view names its own binding: " + shipped,
+                    ModelPortSettings.DEFAULT_SLOTS.contains(shipped));
+        }
+        slots("phase.research", "llama3.1:8b");
+        assertEquals("a model set for the phase wins", "llama3.1:8b",
+                settings.load().resolveModel("phase.research.evidence"));
+        assertEquals("gemma4:12b", settings.load().resolveModel("phase.draft.check"));
+    }
+
+    @Test
     public void onlyTheOutlinePhaseSetUsesItForAnOutlineTurn() throws Exception {
         slots("phase.outline", "llama3.1:8b");
         assertEquals("llama3.1:8b", call("phase.outline"));
