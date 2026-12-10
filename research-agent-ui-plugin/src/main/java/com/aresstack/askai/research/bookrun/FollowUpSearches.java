@@ -435,22 +435,21 @@ public final class FollowUpSearches {
 
     /**
      * The book's subject for the key-word searches of a follow-up research: the run's title; without one (the run's
-     * outline drafted none) the approved concept's own title; then the title the mission quotes ("… ein Praxisbuch
-     * „Wearables auf Baustellen: …“ für Sicherheitsfachkräfte", {@link SearchKeywords#missionTitle}); the whole
-     * mission otherwise, without the quotes it introduces as something else ("im Stil der Reihe „Für Dummies“",
-     * "Begriffe wie „graues Wasser“"). The mission's other words (the kind of book, its readers) name no subject:
-     * "Sachbuch für Hausbesitzer – Titel „Regenwasser im eigenen Haus“" is about rainwater, not about house owners.
+     * outline drafted none) the approved book title; then the title the mission quotes ("… ein Praxisbuch „Wearables
+     * auf Baustellen: …“ für Sicherheitsfachkräfte"), as the approved book title takes it; the whole mission only when
+     * it quotes none. The mission's other words (the kind of book, its readers) name no subject: "Sachbuch für
+     * Hausbesitzer – Titel „Regenwasser im eigenen Haus“" is about rainwater, not about house owners.
      */
-    public static String subjectOf(String runTitle, String conceptTitle, String mission) {
+    public static String subjectOf(String runTitle, String bookTitle, String mission) {
         if (runTitle != null && !runTitle.trim().isEmpty()) {
             return runTitle.trim();
         }
-        if (conceptTitle != null && !conceptTitle.trim().isEmpty()) {
-            return conceptTitle.trim();
+        if (bookTitle != null && !bookTitle.trim().isEmpty()) {
+            return bookTitle.trim();
         }
         String text = mission == null ? "" : mission.trim();
-        String title = SearchKeywords.missionTitle(text);
-        return title != null ? title : SearchKeywords.withoutQuotedPhrases(text).trim();
+        String quoted = text.isEmpty() ? null : SearchKeywords.quotedTitle(text);
+        return quoted != null ? quoted : text;
     }
 
     /**
@@ -499,9 +498,7 @@ public final class FollowUpSearches {
     private static final java.util.Set<String> LABELS = new java.util.HashSet<String>(java.util.Arrays.asList(
             "ratgeber", "leitfaden", "handbuch", "sachbuch", "fachbuch", "buch", "einführung", "überblick",
             "grundlagen", "praxis", "titel", "thema", "auftrag", "guide", "handbook", "introduction", "overview",
-            "book", "title", "topic", "mission",
-            // the words that frame a quote that is no title, left when it is taken out ("im Stil der Reihe „…“")
-            "stil", "reihe", "serie", "begriff", "begriffe", "style", "series", "term", "terms"));
+            "book", "title", "topic", "mission"));
 
     /** Whether a question names the book's subject: no word of its core would be added ({@link #missingSubject}). */
     static boolean anchored(String question, String subject) {

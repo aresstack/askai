@@ -59,10 +59,10 @@ final class OnceOnUi {
         };
         ui.execute(once);
         if (!await(finished, waitMillis)) {
-            log.accept("the UI thread did not answer: running on the calling thread");
+            note(log, "the UI thread did not answer: running on the calling thread");
             once.run(); // nothing when the UI thread's copy began meanwhile: then wait for that one
             if (!await(finished, waitMillis)) {
-                log.accept("the UI thread's copy still runs");
+                note(log, "the UI thread's copy still runs");
                 return stillRunning;
             }
         }
@@ -74,6 +74,15 @@ final class OnceOnUi {
             throw (Error) failed;
         }
         return value.get();
+    }
+
+    /** A line in the log; a log that fails does not stop the task. */
+    private static void note(Consumer<String> log, String line) {
+        try {
+            log.accept(line);
+        } catch (RuntimeException ignored) {
+            // the log is a by-product
+        }
     }
 
     private static String stackTrace(Throwable failed) {

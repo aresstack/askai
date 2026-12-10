@@ -4659,14 +4659,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
     }
 
-    /**
-     * The approved concept's own title; "" without one. Not the mission's quote that {@code getBookTitle()} falls back
-     * to: the follow-up research passes over a quote the mission introduces as something else (a series, a term).
-     */
+    /** The approved concept's book title (its own, else the mission's quoted one); "" without one. */
     private String approvedBookTitle() {
         try {
             com.aresstack.askai.research.book.FrozenConcept frozen = frozenConcept();
-            String title = frozen == null ? null : frozen.getOwnTitle();
+            String title = frozen == null ? null : frozen.getBookTitle();
             return title == null ? "" : title;
         } catch (com.aresstack.askai.research.transition.CorruptProjectFileException corrupt) {
             return "";

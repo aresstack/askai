@@ -94,11 +94,6 @@ public final class FrozenConcept {
         return quoted == null ? "" : quoted;
     }
 
-    /** The approved concept's own title, without the mission's quoted one ({@link #getBookTitle()}); "" without. */
-    public String getOwnTitle() {
-        return conceptTitle(approvedDocument);
-    }
-
     /** The {@code title} of a concept document's envelope ("" when it has none or is unreadable). */
     private static String conceptTitle(String document) {
         try {
