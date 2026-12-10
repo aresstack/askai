@@ -144,6 +144,55 @@ public final class SearchKeywords {
     }
 
     /**
+     * The first quoted phrase of a mission (at least two words) that the mission introduces as the book's title: the
+     * word before it names a title or a kind of book ("Titel „…“", "Arbeitstitel: „…“", "Praxisbuch „…“", "ein
+     * Ratgeber „…“", "titled \"…\""); {@code null} when no quote is introduced so. A quote after other words is no
+     * title ("im Stil der Reihe „Für Dummies“", "Begriffe wie „graues Wasser“").
+     */
+    public static String introducedTitle(String mission) {
+        if (mission == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = QUOTED_TITLE.matcher(mission);
+        while (m.find()) {
+            if (!introducesTitle(wordBefore(mission, m.start()))) {
+                continue;
+            }
+            for (int group = 1; group <= m.groupCount(); group++) {
+                String phrase = m.group(group);
+                if (phrase != null && phrase.trim().split("\\s+").length >= 2) {
+                    return phrase.trim();
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The word that ends before a position, past spaces and the marks that may stand before a title (":", "–"). */
+    private static String wordBefore(String text, int end) {
+        int i = end;
+        while (i > 0 && (Character.isWhitespace(text.charAt(i - 1)) || ":,–—-".indexOf(text.charAt(i - 1)) >= 0)) {
+            i--;
+        }
+        int stop = i;
+        while (i > 0 && Character.isLetter(text.charAt(i - 1))) {
+            i--;
+        }
+        return text.substring(i, stop).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean introducesTitle(String word) {
+        return TITLE_WORDS.contains(word) || word.endsWith("titel") || word.endsWith("buch")
+                || word.endsWith("ratgeber") || word.endsWith("leitfaden") || word.endsWith("guide")
+                || word.endsWith("book") || word.endsWith("title");
+    }
+
+    /** Words before a quote that make it the book's title: a title, a kind of book, or a verb of naming. */
+    private static final Set<String> TITLE_WORDS = new HashSet<String>(Arrays.asList(
+            "werk", "thema", "titled", "entitled", "called", "named", "namens", "genannt", "betitelt", "lautet",
+            "heißt", "heisst", "topic"));
+
+    /**
      * The search query of a writer gap (plan PR 29, live run 4): the gap's content words, without the stopwords and
      * blacklist terms of the plan queries, and up to {@value #MISSION_KEYWORDS} content words of the book's subject
      * (its title, else the mission), as a first-level card's base query takes them. A gap names what a section lacks

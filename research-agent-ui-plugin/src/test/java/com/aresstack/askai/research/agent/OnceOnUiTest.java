@@ -141,15 +141,17 @@ public class OnceOnUiTest {
         // the copy on the UI thread holds the task when the caller's wait runs out: the caller must not answer
         // "nothing happened" while that copy still works, it waits for it
         final CountDownLatch fallback = new CountDownLatch(1);
+        final CountDownLatch began = new CountDownLatch(1);
         Consumer<String> watching = new Consumer<String>() {
             public void accept(String line) {
                 log.add(line);
                 if (line.contains("did not answer")) {
+                    // the UI thread's copy holds the task before the caller tries: no timing assumption
+                    awaitOrFail(began);
                     fallback.countDown();
                 }
             }
         };
-        CountDownLatch began = new CountDownLatch(1);
 
         String result = OnceOnUi.call(ui, task(began, fallback), "pending", 1_000, watching);
 
@@ -161,18 +163,60 @@ public class OnceOnUiTest {
 
     @Test
     public void aUiCopyThatStillRunsAfterTheSecondWaitGivesTheStillRunningAnswerAndEndsOnItsOwn() throws Exception {
-        CountDownLatch began = new CountDownLatch(1);
+        final CountDownLatch began = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         String pending = new String("pending");
-        awaitEdtIdle(); // the UI thread is up and idle: it takes the copy at once
 
-        String result = OnceOnUi.call(ui, task(began, release), pending, 200, logger);
+        String result = OnceOnUi.call(ui, task(began, release), pending, 200, claimedFirst(began));
 
         assertSame(pending, result);
         assertEquals(2, log.size());
         release.countDown();
         awaitEdtIdle();
         assertEquals("the task ran once, on the UI thread", 1, runs.get());
+    }
+
+    @Test
+    public void aFailureOfAUiCopyTheCallerStoppedWaitingForStillReachesTheLog() throws Exception {
+        final CountDownLatch began = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+
+        String result = OnceOnUi.call(ui, new Supplier<String>() {
+            public String get() {
+                began.countDown();
+                awaitOrFail(release);
+                throw new IllegalStateException("queue refused");
+            }
+        }, "pending", 200, claimedFirst(began));
+
+        assertEquals("pending", result);
+        release.countDown();
+        awaitEdtIdle();
+        assertEquals(log.toString(), 3, log.size());
+        assertTrue(log.get(2), log.get(2).startsWith("the task failed: java.lang.IllegalStateException: queue refused"));
+    }
+
+    /** A log that, on the fallback, first waits until the UI thread's copy holds the task. */
+    private Consumer<String> claimedFirst(final CountDownLatch began) {
+        return new Consumer<String>() {
+            public void accept(String line) {
+                if (line.contains("did not answer")) {
+                    awaitOrFail(began);
+                }
+                log.add(line);
+            }
+        };
+    }
+
+    private static void awaitOrFail(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("timed out");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("interrupted");
+        }
     }
 
     @Test
@@ -209,6 +253,7 @@ public class OnceOnUiTest {
             busy.countDown();
         }
         awaitEdtIdle();
-        assertEquals(log.toString(), 1, log.size());
+        assertEquals(log.toString(), 2, log.size());
+        assertTrue(log.get(1), log.get(1).startsWith("the task failed: java.lang.IllegalArgumentException: stop failed"));
     }
 }

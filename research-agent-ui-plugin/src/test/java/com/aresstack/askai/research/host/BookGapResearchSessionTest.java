@@ -740,6 +740,25 @@ public class BookGapResearchSessionTest {
     }
 
     @Test
+    public void aRunWithoutATitleSearchesTheMissionWhenItsQuoteIsNoTitle() throws Exception {
+        Fx fx = sessionWithApprovedSources(new Fx(), "Ein Ratgeber über Regenwassernutzung im Eigenheim, im Stil der "
+                + "Reihe „Für Dummies“.");
+        writeResult(fx, "Buch", question("F001", "Braucht man eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0,
+                0));
+        fx.session.setBookGapPlannerChat(null);
+
+        assertHandled(slash(fx, "/research-book-gaps"));
+        awaitPlanned(fx);
+
+        List<SearchPlanEntry> entries = followUps(fx);
+        assertEquals(1, entries.size());
+        String query = entries.get(0).getQuery();
+        assertTrue(query, query.contains("Regenwassernutzung Eigenheim"));
+        assertFalse("a series is no title: " + query, query.contains("Dummies"));
+        fx.session.stopSearchPlan();
+    }
+
+    @Test
     public void aRecordThatCannotBeWrittenStopsTheStartAndLeavesNoSearchBehind() throws Exception {
         Fx fx = sessionWithApprovedSources();
         writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0,

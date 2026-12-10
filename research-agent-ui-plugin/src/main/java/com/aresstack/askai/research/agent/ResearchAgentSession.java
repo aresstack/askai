@@ -1789,15 +1789,23 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             cancelled = cancelBookGapStart(true);
         } catch (RuntimeException failed) {
             failure = failed; // the start is cancelled once the generation moved; its chat line failed
+            technicalLog("search plan stop -> the cancel failed: " + failed);
         }
         com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
         boolean wasRunning = queue != null && queue.isRunning();
         try {
-            if (queue != null) {
-                queue.stop();
+            try {
+                if (queue != null) {
+                    queue.stop();
+                }
+            } finally {
+                releaseSearchPlanJob();
             }
-        } finally {
-            releaseSearchPlanJob();
+        } catch (RuntimeException stopFailed) {
+            if (failure != null && failure != stopFailed) {
+                stopFailed.addSuppressed(failure); // the caller sees both
+            }
+            throw stopFailed;
         }
         if (failure != null) {
             throw failure;
@@ -4651,11 +4659,14 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
     }
 
-    /** The approved concept's book title (its own, else the mission's quoted one); "" without one. */
+    /**
+     * The approved concept's own title; "" without one. Not the mission's quote that {@code getBookTitle()} falls back
+     * to: the follow-up research takes a quote only where the mission introduces it as the title.
+     */
     private String approvedBookTitle() {
         try {
             com.aresstack.askai.research.book.FrozenConcept frozen = frozenConcept();
-            String title = frozen == null ? null : frozen.getBookTitle();
+            String title = frozen == null ? null : frozen.getOwnTitle();
             return title == null ? "" : title;
         } catch (com.aresstack.askai.research.transition.CorruptProjectFileException corrupt) {
             return "";

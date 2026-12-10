@@ -14,7 +14,7 @@ import java.util.function.Supplier;
  * {@code /stop-search-plan}). Should the UI thread not take the task up within the wait, it runs on the calling
  * thread instead. Exactly one of the two copies runs it: once one has begun, the other does nothing, and the caller
  * waits for the one that began, so it never reports before the task has done its work. A failure of the task reaches
- * the caller, wherever the task ran.
+ * the caller, wherever the task ran, and the log, also when the caller has stopped waiting.
  */
 final class OnceOnUi {
 
@@ -27,7 +27,7 @@ final class OnceOnUi {
      * @param stillRunning what the caller gets when the UI thread's copy began but had not ended within a second wait
      *                     (it ends on its own)
      * @param waitMillis   how long the caller waits for the UI thread, and once more for a copy there that began
-     * @param log          where the fallback is noted
+     * @param log          where the fallback and a failure of the task are noted
      */
     static <T> T call(UiExecutor ui, final Supplier<T> task, T stillRunning, long waitMillis, Consumer<String> log) {
         if (ui == null || ui.isUiThread()) {
@@ -46,6 +46,8 @@ final class OnceOnUi {
                     value.set(task.get());
                 } catch (RuntimeException | Error failed) {
                     failure.set(failed);
+                    // in the log too: a caller that stopped waiting never sees it
+                    log.accept("the task failed: " + stackTrace(failed));
                 } finally {
                     finished.countDown();
                 }
@@ -68,6 +70,12 @@ final class OnceOnUi {
             throw (Error) failed;
         }
         return value.get();
+    }
+
+    private static String stackTrace(Throwable failed) {
+        java.io.StringWriter text = new java.io.StringWriter();
+        failed.printStackTrace(new java.io.PrintWriter(text));
+        return text.toString().trim();
     }
 
     private static boolean await(CountDownLatch latch, long waitMillis) {
