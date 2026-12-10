@@ -873,7 +873,9 @@ public final class BookRunJob {
         int written = 0;
         Set<String> cited = new LinkedHashSet<String>();
         for (WrittenSection section : result.getSections()) {
-            if (!section.isOk() || section.getText().trim().isEmpty()) {
+            // written is what the book prints: a section whose every sentence the check found uncovered leaves no
+            // text in the export, and a run of such sections alone is no book (it must not replace an earlier one)
+            if (!section.isOk() || BookRunExport.withoutUncovered(section).isEmpty()) {
                 continue;
             }
             written++;

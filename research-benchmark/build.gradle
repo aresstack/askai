@@ -60,6 +60,33 @@ test {
     exclude '**/*LiveTest*'
 }
 
+// The book run of the app on the platform's real model port and a real workspace (BookRunPortStockTest), on the
+// owner's machine: the test reads its paths from -Daskai.stock.port.* and is skipped without them in `test`. The
+// same shape as the plugin's componentStockTest; it lives here because only this module has the app's model port
+// and the plugin's book run on one test classpath.
+tasks.register('portStockTest', Test) {
+    description = 'Runs the book run on the real model port and a stored workspace (paths as -Daskai.stock.port.* properties).'
+    group = 'verification'
+    useJUnit()
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    filter {
+        includeTestsMatching '*StockTest'
+    }
+    outputs.upToDateWhen { false }
+    testLogging {
+        showStandardStreams = true
+        events 'passed', 'skipped', 'failed'
+    }
+    doFirst {
+        System.getProperties().each { key, value ->
+            if (key.toString().startsWith('askai.stock.')) {
+                systemProperty key.toString(), value.toString()
+            }
+        }
+    }
+}
+
 tasks.register('benchmark', Test) {
     description = 'Runs the live research benchmark (needs Ollama, a local reranker and a browser; skips otherwise).'
     group = 'verification'
