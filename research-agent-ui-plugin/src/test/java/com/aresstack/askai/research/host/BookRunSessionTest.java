@@ -229,6 +229,11 @@ public class BookRunSessionTest {
         assertEquals("outline/running", phase(fx));
         assertFalse("the approval of the sources starts no book run", fx.session.bookRunRunning());
         assertEquals("", fx.session.bookRunStatus());
+        // ... but the chat says once that the book can be written now, and with which command
+        String offer = "Die Quellen sind freigegeben. /start-book-run schreibt jetzt das Buch aus dem Auftrag und "
+                + "den freigegebenen Quellen und legt es im Arbeitsbereich unter book-run ab; /stop-book-run beendet "
+                + "den Lauf. Von selbst startet er nicht.";
+        assertEquals("the offer of the book run after the approval", 1, awaitInfo(fx, offer));
 
         // the book run is no bot command and no state command: only the typed slash command of the person
         for (String name : new String[]{"start-book-run", "book-run", "stop-book-run"}) {
@@ -242,6 +247,16 @@ public class BookRunSessionTest {
         // reopening Sources puts the run behind the gate again
         assertHandled(fx.session.executeCommand("reopen-sources", ""));
         assertEquals(refusal, slash(fx, "/start-book-run"));
+        synchronized (fx.host.infos) {
+            assertEquals("reopening the sources offers nothing", 1, java.util.Collections.frequency(fx.host.infos,
+                    offer));
+        }
+        // a second approval is a new decision of the user: the offer is said again
+        finishSources(fx);
+        assertHandled(fx.session.executeCommand("approve", ""));
+        synchronized (fx.host.infos) {
+            assertEquals(2, java.util.Collections.frequency(fx.host.infos, offer));
+        }
     }
 
     @Test

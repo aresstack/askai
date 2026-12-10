@@ -1535,6 +1535,14 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         sink.appendInfoMessage(id, phaseDividerText(transition)
                                 + conceptRevisionSuffix(transition));
                         journal.attribute(id, transition.getTo().getPhaseId());
+                        // the approval of the sources opens the way to the book run, and only a typed command
+                        // starts it: the chat says so once, where the user stands when the approval is given
+                        if (sourcesApprovedIn(transition.getTo().getPhaseId())
+                                && !sourcesApprovedIn(transition.getFrom().getPhaseId())) {
+                            String offer = "book-run-offer-" + transition.getId();
+                            sink.appendInfoMessage(offer, BOOK_RUN_OFFER);
+                            journal.attribute(offer, transition.getTo().getPhaseId());
+                        }
                         journal.markShown(key);
                         persistJournalNow();
                     }
@@ -3355,6 +3363,13 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     static final String BOOK_RUN_SOURCES_NOT_APPROVED = "Die Quellen sind noch nicht freigegeben. Der Buchlauf "
             + "schreibt aus den gesammelten Quellen: Schließe zuerst die Quellenphase ab (/finish-sources) und gib "
             + "die Quellen frei (/approve).";
+    /**
+     * Said in the chat when the user has approved the sources: from here the book run can be started, and nothing
+     * starts it but the typed command.
+     */
+    static final String BOOK_RUN_OFFER = "Die Quellen sind freigegeben. /start-book-run schreibt jetzt das Buch aus "
+            + "dem Auftrag und den freigegebenen Quellen und legt es im Arbeitsbereich unter book-run ab; "
+            + "/stop-book-run beendet den Lauf. Von selbst startet er nicht.";
     static final String BOOK_RUN_STARTED = "Buchlauf gestartet. Fortschritt und Ergebnis erscheinen im Chat; "
             + "/stop-book-run beendet ihn.";
     /** Why a run in flight ends when the workflow goes back to Concept or Sources; part of its outcome in the chat. */
