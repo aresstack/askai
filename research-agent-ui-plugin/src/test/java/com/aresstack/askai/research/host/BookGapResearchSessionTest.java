@@ -36,6 +36,7 @@ import static com.aresstack.askai.research.host.ProductiveBookJourneyTest.phase;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -629,11 +630,69 @@ public class BookGapResearchSessionTest {
 
     /**
      * Review of PR #297: the cancel's chat line fails (the host's log refuses it), and so does the stop's own line
-     * about that: the stop still ends the start and the queue, and the caller gets the cancel's failure.
+     * about that, while a whole search plan runs beside the start: the stop still ends the start and the run, it
+     * releases the run's job, and the caller gets the cancel's failure with the log's own beside it.
      */
     @Test
-    public void aStopWhoseCancelLineFailsStillEndsTheStartAndReportsTheCancelsFailure() throws Exception {
+    public void aStopWhoseCancelLineFailsStillEndsTheStartAndTheRunAndReportsTheCancelsFailure() throws Exception {
         Fx fx = sessionWithApprovedSources();
+        SearchPlanQueue queue = planningBesideARunningPlan(fx);
+        int jobs = fx.resources.phaseJobs().size();
+        fx.host.refusedTechnicalLines = THE_STOPS_CANCEL_LINES;
+        try {
+            fx.session.stopSearchPlan();
+            throw new AssertionError("the cancel's failure was lost");
+        } catch (IllegalStateException caught) {
+            assertTrue(caught.getMessage(), caught.getMessage().startsWith(
+                    "technical log down: book gaps -> Nachrecherche abgebrochen"));
+            assertEquals(1, caught.getSuppressed().length);
+            assertTrue(caught.getSuppressed()[0].getMessage(), caught.getSuppressed()[0].getMessage().startsWith(
+                    "technical log down: search plan stop -> the cancel failed"));
+        } finally {
+            fx.host.refusedTechnicalLines = null;
+        }
+        assertStartAndRunEnded(fx, queue, jobs);
+    }
+
+    /**
+     * Review of PR #297: the host's log fails both lines with one and the same exception (a log that keeps its
+     * failure): the caller gets exactly that exception, nothing suppressed into itself, and the run still stops.
+     */
+    @Test
+    public void aStopWhoseLogFailsBothLinesWithOneExceptionGivesThatExceptionAndStillEndsTheRun() throws Exception {
+        Fx fx = sessionWithApprovedSources();
+        SearchPlanQueue queue = planningBesideARunningPlan(fx);
+        int jobs = fx.resources.phaseJobs().size();
+        IllegalStateException down = new IllegalStateException("technical log down");
+        fx.host.refusedTechnicalLineFailure = down;
+        fx.host.refusedTechnicalLines = THE_STOPS_CANCEL_LINES;
+        try {
+            fx.session.stopSearchPlan();
+            throw new AssertionError("the cancel's failure was lost");
+        } catch (IllegalStateException caught) {
+            assertSame(down, caught);
+            assertEquals(0, caught.getSuppressed().length);
+        } finally {
+            fx.host.refusedTechnicalLines = null;
+            fx.host.refusedTechnicalLineFailure = null;
+        }
+        assertStartAndRunEnded(fx, queue, jobs);
+    }
+
+    /** The cancel's chat line and the stop's own line about its failure. */
+    private static final java.util.function.Predicate<String> THE_STOPS_CANCEL_LINES =
+            new java.util.function.Predicate<String>() {
+                public boolean test(String line) {
+                    return line.startsWith("book gaps -> Nachrecherche abgebrochen")
+                            || line.startsWith("search plan stop -> the cancel failed");
+                }
+            };
+
+    /**
+     * A follow-up research whose planner waits for the cancel, and beside it the whole search plan, started by the
+     * user while the start plans; its first query runs and never ends in this recording runtime.
+     */
+    private static SearchPlanQueue planningBesideARunningPlan(Fx fx) throws Exception {
         writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0,
                 0));
         final CountDownLatch asked = new CountDownLatch(1);
@@ -662,28 +721,30 @@ public class BookGapResearchSessionTest {
         });
         assertHandled(slash(fx, "/research-book-gaps"));
         assertTrue("the planner was asked", asked.await(30L, TimeUnit.SECONDS));
-        fx.host.refusedTechnicalLines = new java.util.function.Predicate<String>() {
-            public boolean test(String line) {
-                return line.startsWith("book gaps -> Nachrecherche abgebrochen")
-                        || line.startsWith("search plan stop -> the cancel failed");
-            }
-        };
-        try {
-            fx.session.stopSearchPlan();
-            throw new AssertionError("the cancel's failure was lost");
-        } catch (IllegalStateException caught) {
-            assertTrue(caught.getMessage(), caught.getMessage().startsWith(
-                    "technical log down: book gaps -> Nachrecherche abgebrochen"));
-            assertEquals(1, caught.getSuppressed().length);
-            assertTrue(caught.getSuppressed()[0].getMessage(), caught.getSuppressed()[0].getMessage().startsWith(
-                    "technical log down: search plan stop -> the cancel failed"));
-        } finally {
-            fx.host.refusedTechnicalLines = null;
+        SearchPlanQueue queue = fx.session.searchPlanQueue();
+        assertTrue("the whole plan starts beside the start", fx.session.runSearchPlan());
+        long deadline = System.currentTimeMillis() + 5000L;
+        while (!queue.hasRunningEntry() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L);
         }
+        assertTrue("the plan runs", queue.isRunning());
+        assertTrue("one of its queries runs", queue.hasRunningEntry());
+        assertTrue("the start still plans", fx.session.bookGapPlanning());
+        return queue;
+    }
+
+    /** The start is cancelled and the run stopped, its job released ({@code jobs}: registered before the stop). */
+    private static void assertStartAndRunEnded(Fx fx, SearchPlanQueue queue, int jobs) throws Exception {
         assertFalse("the start is cancelled", fx.session.bookGapPlanning());
         awaitPlanningThreadGone();
-        assertFalse(fx.session.searchPlanQueue().isRunning());
+        assertFalse("the run stopped", queue.isRunning());
+        assertEquals("the run's job is released", jobs - 1, fx.resources.phaseJobs().size());
         assertTrue("nothing went into the plan", followUps(fx).isEmpty());
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            if (entry.getStatus() == SearchPlanEntry.Status.RUNNING) {
+                queue.onSearchEvent(entry.getRequestId(), "failed", "Cancelled", false); // as the cancelled search
+            }
+        }
     }
 
     /**

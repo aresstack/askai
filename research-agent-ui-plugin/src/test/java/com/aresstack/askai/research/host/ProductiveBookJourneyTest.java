@@ -705,6 +705,8 @@ public class ProductiveBookJourneyTest {
         WorkspaceStateStore store;
         /** Technical log lines the sink refuses (it throws); {@code null}: it takes every line. */
         volatile java.util.function.Predicate<String> refusedTechnicalLines;
+        /** What a refused line throws; {@code null}: a fresh exception per line. */
+        volatile RuntimeException refusedTechnicalLineFailure;
 
         public UiExecutor getUiExecutor() {
             return new UiExecutor() {
@@ -751,7 +753,9 @@ public class ProductiveBookJourneyTest {
                             java.util.function.Predicate<String> refused = refusedTechnicalLines;
                             if ("appendTechnicalLog".equals(method.getName()) && refused != null
                                     && refused.test(String.valueOf(args[0]))) {
-                                throw new IllegalStateException("technical log down: " + args[0]);
+                                RuntimeException stored = refusedTechnicalLineFailure;
+                                throw stored != null ? stored
+                                        : new IllegalStateException("technical log down: " + args[0]);
                             }
                             if ("appendInfoMessage".equals(method.getName())) {
                                 infos.add(String.valueOf(args[1]));
