@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
 /**
@@ -55,6 +56,13 @@ public final class SearchPlanQueue {
      * ({@link #againId}).
      */
     public static final String WRITER_GAP_PREFIX = "gap-";
+    /**
+     * The id prefix of a search of the book run's follow-up research ({@code /research-book-gaps}): a model or the
+     * key words of an open question wrote it, so it is checked like every query that is not the user's own.
+     */
+    public static final String BOOK_GAP_PREFIX = "nachrecherche-";
+    /** Why a page worker's query is dropped during a bounded run ({@link #runOnly}). */
+    static final String BOUNDED_RUN = "The follow-up research runs only its planned searches";
     static final String STOPPED = "Stopped by the user";
     static final String KEYWORD_FALLBACK = "Ranked by keywords, reranker unavailable";
     static final String NO_TEAM_BROWSER = "No worker browser for the research team: runs in the chat browser";
@@ -238,7 +246,12 @@ public final class SearchPlanQueue {
          * {@link #MAX_CONSECUTIVE_FAILURES} planned searches in a row (retries included) failed before any page
          * was searched (the engine blocked or the browser is gone): the plan pauses, every entry stays pending.
          */
-        SEARCH_FAILED
+        SEARCH_FAILED,
+        /**
+         * A bounded run ({@link #runOnly}) ended: none of its entries is pending or running any more. No research
+         * cycle followed; the node coverage is not part of this outcome.
+         */
+        ENTRIES_DONE
     }
 
     /** Planned searches that may fail in a row before the queue pauses with {@link Reason#SEARCH_FAILED}. */
@@ -340,6 +353,15 @@ public final class SearchPlanQueue {
                     + (cycles == 1 ? " research cycle" : " research cycles");
             StringBuilder sb = new StringBuilder();
             switch (reason) {
+                case ENTRIES_DONE:
+                    sb.append("Follow-up searches finished: ").append(queriesRun)
+                            .append(queriesRun == 1 ? " query" : " queries").append(" run, ").append(sources)
+                            .append(sources == 1 ? " source" : " sources").append(" from ").append(domains)
+                            .append(domains == 1 ? " domain" : " domains").append('.');
+                    if (!detail.isEmpty()) {
+                        sb.append(' ').append(detail);
+                    }
+                    return sb.toString();
                 case COVERED:
                     sb.append("Search plan finished: all ").append(nodes).append(nodes == 1 ? " node is" : " nodes are")
                             .append(" covered (").append(cost).append("). Finish Sources when you are ready.");
@@ -419,7 +441,8 @@ public final class SearchPlanQueue {
         public String report() {
             StringBuilder sb = new StringBuilder("# Search plan outcome\n\n").append(text()).append("\n\n");
             sb.append("Reason: ").append(reason.name().toLowerCase(java.util.Locale.ROOT)).append('\n');
-            sb.append("\n## Coverage per concept node\n\n");
+            sb.append(reason == Reason.ENTRIES_DONE ? "\n## Searches of this run\n\n"
+                    : "\n## Coverage per concept node\n\n");
             for (String line : nodeLines) {
                 sb.append("- ").append(line).append('\n');
             }
@@ -465,6 +488,11 @@ public final class SearchPlanQueue {
     private boolean waitForTabs;
 
     private boolean running;
+    /**
+     * The only entries the running queue may start ({@link #runOnly}); {@code null} = the whole plan, research cycles
+     * included. Set at every start.
+     */
+    private Set<String> bounded;
     /** The entries running right now, by request id, in start order (at most one with the team off). */
     private final Map<String, SearchPlanEntry> runningEntries = new LinkedHashMap<String, SearchPlanEntry>();
     /** The source cap each running entry was started with: the phase budget they may still use. */
@@ -542,7 +570,8 @@ public final class SearchPlanQueue {
     static boolean usersOwn(SearchPlanEntry entry) {
         return entry.getOrigin() == SearchPlanEntry.Origin.USER
                 || (entry.getOrigin() == SearchPlanEntry.Origin.PRIORITY
-                        && !entry.getId().startsWith(WRITER_GAP_PREFIX));
+                        && !entry.getId().startsWith(WRITER_GAP_PREFIX)
+                        && !entry.getId().startsWith(BOOK_GAP_PREFIX));
     }
 
     /** The queries searched so far: every entry that started (running, done or failed); skipped ones never ran. */
@@ -703,6 +732,9 @@ public final class SearchPlanQueue {
                 String outcome;
                 if (rejected != null && !rejected.trim().isEmpty()) {
                     outcome = dropWorkerEntry(from, q, rejected.trim());
+                } else if (bounded != null) {
+                    // a bounded run runs what was announced, and leaves no pending query behind for the next run
+                    outcome = dropWorkerEntry(from, q, BOUNDED_RUN);
                 } else {
                     outcome = addWorkerEntry(from, q);
                 }
@@ -860,17 +892,41 @@ public final class SearchPlanQueue {
 
     /** "Run search plan": start or continue the queue. */
     public void run() {
+        start(null);
+    }
+
+    /**
+     * Run only these entries, in the plan's order (the book run's follow-up research): the queue starts no other
+     * entry, drops the page workers' queries ({@link #BOUNDED_RUN}) and plans no research cycle; once none of the
+     * entries is pending or running it ends with {@link Reason#ENTRIES_DONE}. An entry its phase budget holds back
+     * stays pending. A stop ends the bounded run; the next {@link #run()} runs the whole plan again.
+     *
+     * @return {@code false} when the queue runs already: the entries then run in that run by their place
+     */
+    public boolean runOnly(Collection<String> entryIds) {
+        return start(new java.util.LinkedHashSet<String>(entryIds == null ? Collections.<String>emptyList()
+                : entryIds));
+    }
+
+    private boolean start(Set<String> only) {
         synchronized (this) {
             if (running) {
-                return;
+                return false;
             }
             running = true;
+            bounded = only;
             failedStreak = 0; // a new run gets its own chances
             noWorkerBrowser = false; // and tries the research team again
             waitForTabs = false;
         }
         listener.changed();
         scheduleNext();
+        return true;
+    }
+
+    /** Whether the queue runs a fixed set of entries ({@link #runOnly}) and no research cycle. */
+    public synchronized boolean isBoundedRun() {
+        return running && bounded != null;
     }
 
     /** "Stop search plan" (and any phase change): cancel the running queries, leave them pending, stop the queue. */
@@ -881,6 +937,7 @@ public final class SearchPlanQueue {
                 return;
             }
             running = false;
+            bounded = null; // a stop ends a bounded run too: its entries stay pending
             cancel = !runningEntries.isEmpty();
             stopping.addAll(runningEntries.keySet());
             if (replanning) {
@@ -1087,7 +1144,8 @@ public final class SearchPlanQueue {
                     ids.addAll(record.getOrder());
                     for (String id : ids) {
                         SearchPlanEntry entry = entries.get(id);
-                        if (entry == null || entry.getStatus() != SearchPlanEntry.Status.PENDING) {
+                        if (entry == null || entry.getStatus() != SearchPlanEntry.Status.PENDING
+                                || (bounded != null && !bounded.contains(id))) {
                             continue;
                         }
                         int phaseUsed = SearchPlanCoverage.phaseSources(entries.values(), entry.getPhase())
@@ -1144,6 +1202,11 @@ public final class SearchPlanQueue {
                 }
                 if (next == null && !runningEntries.isEmpty()) {
                     // nothing more to start now: the running entries end first, then the plan decides how it goes on
+                } else if (next == null && bounded != null) {
+                    // a bounded run ends with its entries: no gap review, no research cycle
+                    running = false;
+                    outcome = boundedOutcome(record, entries, bounded);
+                    bounded = null;
                 } else if (next == null) {
                     // the cycle boundary: the gap review may wait for the shared analysis, so it runs outside the
                     // lock; the queue stays running without an entry meanwhile
@@ -1551,6 +1614,45 @@ public final class SearchPlanQueue {
                 capReached ? Reason.PHASE_CAP : null);
     }
 
+    /**
+     * The outcome of a bounded run: what its entries ran and brought in, one line per entry. Entries still pending
+     * (their phase budget held them back) are named in the detail.
+     */
+    private Outcome boundedOutcome(SearchPlanRecord record, Map<String, SearchPlanEntry> entries, Set<String> ids) {
+        int run = 0;
+        int pending = 0;
+        java.util.Set<String> found = new java.util.LinkedHashSet<String>();
+        java.util.Set<String> domains = new java.util.HashSet<String>();
+        List<String> lines = new ArrayList<String>();
+        for (String id : ids) {
+            SearchPlanEntry entry = entries.get(id);
+            if (entry == null) {
+                continue;
+            }
+            SearchPlanEntry.Status status = entry.getStatus();
+            if (status == SearchPlanEntry.Status.DONE || status == SearchPlanEntry.Status.FAILED) {
+                run++;
+            } else if (status == SearchPlanEntry.Status.PENDING) {
+                pending++;
+            }
+            for (String sourceId : entry.getAcceptedSourceIds()) {
+                found.add(sourceId);
+                String domain = sources.of(sourceId);
+                if (domain != null && !domain.isEmpty()) {
+                    domains.add(domain);
+                }
+            }
+            int count = entry.getAcceptedSourceIds().size();
+            lines.add(entry.getQuery() + ": " + status.name().toLowerCase(java.util.Locale.ROOT) + ", " + count
+                    + (count == 1 ? " source" : " sources")
+                    + (entry.getNote().isEmpty() ? "" : " (" + entry.getNote() + ")"));
+        }
+        String detail = pending == 0 ? "" : pending + (pending == 1 ? " query stays" : " queries stay")
+                + " pending: the source limit of its phase is reached.";
+        return new Outcome(Reason.ENTRIES_DONE, 0, Collections.<String>emptyList(), record.getCycle(), run,
+                found.size(), domains.size(), lines, detail);
+    }
+
     /** @param forced the reason when the caller knows it; {@code null} derives COVERED or BUDGET from coverage */
     private Outcome outcome(SearchPlanRecord record, Map<String, SearchPlanEntry> entries,
                             SearchPlanCoverage.Caps c, Map<String, SearchPlanCoverage.NodeCoverage> coverage,
@@ -1605,11 +1707,17 @@ public final class SearchPlanQueue {
 
     /** Drop a pending entry (it becomes skipped). */
     public synchronized boolean drop(String entryId) throws IOException, CorruptProjectFileException {
+        return drop(entryId, "Dropped by the user");
+    }
+
+    /** Drop a pending entry with the reason the checklist shows (it becomes skipped). */
+    public synchronized boolean drop(String entryId, String reason) throws IOException, CorruptProjectFileException {
         SearchPlanEntry entry = store.loadEntries().get(entryId);
         if (entry == null || entry.getStatus() != SearchPlanEntry.Status.PENDING) {
             return false;
         }
-        store.save(entry.skipped("Dropped by the user", clock.now()));
+        store.save(entry.skipped(reason == null || reason.trim().isEmpty() ? "Dropped by the user" : reason.trim(),
+                clock.now()));
         listener.changed();
         return true;
     }

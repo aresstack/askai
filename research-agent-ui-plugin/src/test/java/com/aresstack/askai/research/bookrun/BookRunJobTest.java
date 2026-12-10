@@ -332,7 +332,13 @@ public class BookRunJobTest {
                 + cited + " zitierte Quellen von 7 im Korb.\nFragen: 6 beantwortet, 0 nur mit Hinweisen, 0 offen, "
                 + "1 mit Nachrecherchebedarf.\nModellaufrufe: " + json.get("aufrufe").getAsInt()
                 + ", davon 1 fehlgeschlagen. Dauer: "));
-        assertTrue(text, text.endsWith("ergebnis.json (Kennzahlen)."));
+        // the last line offers the follow-up research for what the run left open, counted by its own rule
+        assertTrue(text, text.endsWith("ergebnis.json (Kennzahlen).\nNachrecherche: 1 Frage ohne direkten Beleg, 3 "
+                + "Fragen aus nur einer Quelle. /research-book-gaps sucht Quellen dafür; du gibst die Funde frei, dann "
+                + "schreibt /start-book-run neu."));
+        OpenQuestions.Result open = OpenQuestions.read(project.getProjectDirectory());
+        assertEquals(1, open.count(OpenQuestions.Kind.OHNE_BELEG));
+        assertEquals(3, open.count(OpenQuestions.Kind.EINE_QUELLE));
         assertEquals("the status of a job without a run is how the last one ended", text, job.status());
 
         List<String> lines = new ArrayList<String>(heard.lines);

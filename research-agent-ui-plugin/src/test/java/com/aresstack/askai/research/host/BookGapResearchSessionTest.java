@@ -1,0 +1,369 @@
+package com.aresstack.askai.research.host;
+
+import com.aresstack.askai.plugin.api.agent.command.ChatCommandContribution;
+import com.aresstack.askai.research.agent.ResearchChatCommands;
+import com.aresstack.askai.research.agent.ResearchLanguage;
+import com.aresstack.askai.research.bookrun.BookRunJob;
+import com.aresstack.askai.research.bookrun.FollowUpSearches;
+import com.aresstack.askai.research.bookrun.OpenQuestions;
+import com.aresstack.askai.research.bookrun.ScriptedBookRun;
+import com.aresstack.askai.research.plan.SearchPlanEntry;
+import com.aresstack.askai.research.plan.SearchPlanQueue;
+import com.aresstack.askai.research.sources.ResearchSourceRecord;
+import com.aresstack.askai.research.sources.SourceStatus;
+import com.aresstack.askai.research.state.CommandSurface;
+import org.junit.Test;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+
+import static com.aresstack.askai.research.host.ProductiveBookJourneyTest.Fx;
+import static com.aresstack.askai.research.host.ProductiveBookJourneyTest.assertHandled;
+import static com.aresstack.askai.research.host.ProductiveBookJourneyTest.finishSources;
+import static com.aresstack.askai.research.host.ProductiveBookJourneyTest.firstMessage;
+import static com.aresstack.askai.research.host.ProductiveBookJourneyTest.phase;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * The follow-up research of the book run in a productive session ({@code /research-book-gaps}): after a run, the
+ * questions it left without direct evidence or from one source become searches of the search plan; the Sources phase
+ * opens again, only these searches run, the chat says what they found per question and what the user does next; the
+ * user's approval of the sources stays the only way back to Outline, and {@code /start-book-run} works again after
+ * it. Nothing but the slash command starts it, and it is refused where it cannot run.
+ */
+public class BookGapResearchSessionTest {
+
+    private static final String MISSION = "Ein Ratgeber für Hausbesitzer in Deutschland über die Nutzung von "
+            + "Regenwasser im eigenen Einfamilienhaus: Anlage, Pflichten, Kosten und Nutzen.";
+
+    private static String slash(Fx fx, String line) {
+        return fx.session.executeBotCommand(CommandSurface.BOT_CONTROL, "", line);
+    }
+
+    private static Fx sessionWithApprovedSources() throws Exception {
+        Fx fx = new Fx();
+        fx.session.changeLanguage(ResearchLanguage.GERMAN);
+        firstMessage(fx, "Ein Ratgeber über Regenwasser im eigenen Haus");
+        assertEquals(null, fx.session.editMission(MISSION));
+        ConceptTestSupport.makeSubmittable(fx.session);
+        assertHandled(fx.session.executeCommand("submit-scope", ""));
+        assertEquals("research/running", phase(fx));
+        ScriptedBookRun.fillWorkspace(fx.resources.getProjectContext(), false);
+        finishSources(fx);
+        assertHandled(fx.session.executeCommand("approve", ""));
+        assertEquals("outline/running", phase(fx));
+        return fx;
+    }
+
+    private static void runBook(Fx fx) throws InterruptedException {
+        fx.session.setBookRunModels(ScriptedBookRun.models(ScriptedBookRun.model()));
+        assertHandled(slash(fx, "/start-book-run"));
+        long deadline = System.currentTimeMillis() + 60000L;
+        while ((fx.session.bookRunRunning() || !lastInfo(fx).startsWith("Buchlauf "))
+                && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20L);
+        }
+        assertFalse("the book run ended", fx.session.bookRunRunning());
+        assertTrue(lastInfo(fx), lastInfo(fx).startsWith("Buchlauf abgeschlossen"));
+    }
+
+    private static String lastInfo(Fx fx) {
+        synchronized (fx.host.infos) {
+            return fx.host.infos.isEmpty() ? "" : fx.host.infos.get(fx.host.infos.size() - 1);
+        }
+    }
+
+    /** Waits for a chat message that starts with the text; @return it. */
+    private static String awaitInfoStarting(Fx fx, String start) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 60000L;
+        while (System.currentTimeMillis() < deadline) {
+            synchronized (fx.host.infos) {
+                for (String info : fx.host.infos) {
+                    if (info.startsWith(start)) {
+                        return info;
+                    }
+                }
+            }
+            Thread.sleep(20L);
+        }
+        throw new AssertionError("no chat message starting with \"" + start + "\" in " + fx.host.infos);
+    }
+
+    private static boolean anyInfoStarting(Fx fx, String start) {
+        synchronized (fx.host.infos) {
+            for (String info : fx.host.infos) {
+                if (info.startsWith(start)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static List<SearchPlanEntry> followUps(Fx fx) throws Exception {
+        List<SearchPlanEntry> out = new ArrayList<SearchPlanEntry>();
+        for (SearchPlanEntry entry : fx.session.searchPlanQueue().entriesInOrder()) {
+            if (entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                out.add(entry);
+            }
+        }
+        return out;
+    }
+
+    private static File projectDir(Fx fx) {
+        return fx.resources.getProjectContext().getProjectDirectory();
+    }
+
+    private static void writeResult(Fx fx, String questions) throws Exception {
+        File file = OpenQuestions.file(projectDir(fx));
+        file.getParentFile().mkdirs();
+        Files.write(file.toPath(), ("{\"titel\":\"Regenwasser im Haus\",\"fragen\":[" + questions + "]}")
+                .getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String question(String id, String text, String state, int direct, int sources) {
+        return "{\"id\":\"" + id + "\",\"frage\":\"" + text + "\",\"stand\":\"" + state + "\",\"belegt\":" + direct
+                + ",\"belegtQuellen\":" + sources + "}";
+    }
+
+    @Test
+    public void theOpenQuestionsOfARunBecomeSearchesThatGoThroughTheApprovalBeforeTheNextRun() throws Exception {
+        Fx fx = sessionWithApprovedSources();
+        runBook(fx);
+        OpenQuestions.Result open = OpenQuestions.read(projectDir(fx));
+        assertNotNull(open);
+        assertFalse("the scripted run leaves an open question", open.getQuestions().isEmpty());
+        String summary = fx.session.bookRunStatus();
+        assertTrue(summary, summary.contains("\nNachrecherche: "));
+        assertTrue(summary, summary.contains("/research-book-gaps sucht Quellen dafür"));
+
+        List<String> seedQueries = new ArrayList<String>();
+        for (SearchPlanEntry entry : fx.session.searchPlanQueue().entriesInOrder()) {
+            seedQueries.add(entry.getQuery());
+        }
+        fx.session.setBookGapPlannerChat(null); // the key words of the questions, no model
+        int infosBefore = fx.host.infos.size();
+
+        assertEquals("handled: Nachrecherche gestartet. Die geplanten Suchen und ihr Ergebnis erscheinen im Chat; "
+                + "/stop-search-plan hält sie an.", slash(fx, "/research-book-gaps"));
+        assertEquals("the Sources phase is open again", "research/running", phase(fx));
+
+        String planned = awaitInfoStarting(fx, "Nachrecherche: " + open.getQuestions().size() + " Suche");
+        assertTrue(planned, planned.contains(" für " + open.getQuestions().size() + " von "
+                + open.getQuestions().size() + " Fragen geplant (0 vom Suchplaner, " + open.getQuestions().size()
+                + " aus Stichwörtern). Sie laufen jetzt als eigene Suchen des Suchplans, danach endet er"));
+        String first = awaitInfoStarting(fx, "Die Quellenphase ist wieder offen. Nachrecherche: Der letzte "
+                + "Buchlauf lässt ");
+        assertTrue(first, first.contains("Der Suchplaner schreibt jetzt die Suchen dafür aus den Stichwörtern der "
+                + "Fragen (kein Modell)"));
+        assertTrue("it comes after the command", fx.host.infos.indexOf(first) >= infosBefore);
+        long planning = System.currentTimeMillis() + 10000L;
+        while (fx.session.bookGapPlanning() && System.currentTimeMillis() < planning) {
+            Thread.sleep(10L);
+        }
+        assertFalse(fx.session.bookGapPlanning());
+        FollowUpSearches.Recorded record = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx)));
+        assertNotNull("the record lies beside the run's files", record);
+        assertFalse(record.isFinished());
+        assertEquals(open.getBasis(), record.getBasis());
+
+        // the searches run, and only they: the seed plan's pending queries wait
+        SearchPlanQueue queue = fx.session.searchPlanQueue();
+        assertTrue(queue.isBoundedRun());
+        String sourceId = null;
+        long deadline = System.currentTimeMillis() + 30000L;
+        while (System.currentTimeMillis() < deadline) {
+            boolean left = false;
+            for (SearchPlanEntry entry : queue.entriesInOrder()) {
+                if (entry.getStatus() == SearchPlanEntry.Status.RUNNING) {
+                    assertTrue("only a follow-up search runs: " + entry.getId(),
+                            entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX));
+                    if (sourceId == null) {
+                        // the first one finds a new source, as an accepted capture of a search does
+                        sourceId = "src-nachrecherche-1";
+                        StringBuilder text = new StringBuilder();
+                        while (text.length() < 2000) {
+                            text.append("Eine Zisterne für Regenwasser braucht eine Genehmigung der Gemeinde. ");
+                        }
+                        fx.resources.getProjectContext().getFileSourceRepository().put(
+                                ResearchSourceRecord.builder(sourceId).title("Regenwasser und Gemeinde")
+                                        .url("https://example.org/regenwasser").status(SourceStatus.NEW)
+                                        .fullText(text.toString()).checksum("sum-new").capturedAt(2L)
+                                        .searchQuery(entry.getQuery()).searchRequestId(entry.getRequestId())
+                                        .build());
+                    }
+                    queue.onSearchEvent(entry.getRequestId(), "completed", "", false);
+                    left = true;
+                } else if (entry.getStatus() == SearchPlanEntry.Status.PENDING
+                        && entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                    left = true;
+                }
+            }
+            if (!left) {
+                break;
+            }
+            Thread.sleep(20L);
+        }
+        String done = awaitInfoStarting(fx, "Nachrecherche beendet: ");
+        assertTrue(done, done.contains("1 neue Quelle für 1 von " + open.getQuestions().size() + " Fragen."));
+        assertTrue(done, done.contains("\nNächste Schritte: Prüfe die neuen Quellen im Reiter „Sources“"));
+        assertTrue(done, done.contains("Dann /finish-sources und /approve. Danach schreibt /start-book-run"));
+        assertFalse("the plan's English outcome is not posted beside it",
+                anyInfoStarting(fx, "Follow-up searches finished"));
+        assertFalse(queue.isRunning());
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            if (!entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)
+                    && entry.getStatus() == SearchPlanEntry.Status.DONE) {
+                assertFalse("no seed query ran: " + entry.getQuery(), true);
+            }
+        }
+        assertTrue(FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx))).isFinished());
+        assertEquals("nothing approved by itself", "research/running", phase(fx));
+        // asked again for the same run, it repeats none of its searches: the key words gave all they had
+        assertHandled(slash(fx, "/research-book-gaps"));
+        String again = awaitInfoStarting(fx, "Nachrecherche: Für keine der ");
+        planning = System.currentTimeMillis() + 10000L;
+        while (fx.session.bookGapPlanning() && System.currentTimeMillis() < planning) {
+            Thread.sleep(10L);
+        }
+        assertTrue(again, again.contains("ließ sich eine zulässige Suche bilden; es wurde nichts gesucht.\n"));
+        assertTrue(again, again.contains("F007 bekommt keine Suche: repeats the search"));
+        assertEquals("the queue did not start", false, queue.isRunning());
+
+        synchronized (fx.host.infos) {
+            for (String info : fx.host.infos) {
+                if (info.startsWith("Nachrecherche") || info.startsWith("Die Quellenphase ist wieder offen")
+                        || info.startsWith("Buchlauf abgeschlossen")) {
+                    System.out.println("[chat] " + info);
+                }
+            }
+        }
+
+        // the user's approval, then the next book run
+        assertHandled(fx.session.executeCommand("finish-sources", ""));
+        assertHandled(fx.session.executeCommand("approve", ""));
+        assertEquals("outline/running", phase(fx));
+        runBook(fx);
+    }
+
+    /** Ends every running follow-up search with the given event until the chat holds a message starting so. */
+    private static String endSearchesUntil(Fx fx, String subKind, String detail, String until) throws Exception {
+        SearchPlanQueue queue = fx.session.searchPlanQueue();
+        long deadline = System.currentTimeMillis() + 30000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (anyInfoStarting(fx, until)) {
+                return awaitInfoStarting(fx, until);
+            }
+            for (SearchPlanEntry entry : queue.entriesInOrder()) {
+                if (entry.getStatus() == SearchPlanEntry.Status.RUNNING
+                        && entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                    queue.onSearchEvent(entry.getRequestId(), subKind, detail, false);
+                }
+            }
+            Thread.sleep(20L);
+        }
+        throw new AssertionError("no chat message starting with \"" + until + "\" in " + fx.host.infos);
+    }
+
+    private static void awaitPlanned(Fx fx) throws InterruptedException {
+        awaitInfoStarting(fx, "Nachrecherche: ");
+        long deadline = System.currentTimeMillis() + 10000L;
+        while (fx.session.bookGapPlanning() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L);
+        }
+        assertFalse(fx.session.bookGapPlanning());
+    }
+
+    @Test
+    public void aPausedFollowUpResearchContinuesWithExactlyItsPendingSearches() throws Exception {
+        Fx fx = sessionWithApprovedSources();
+        writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0, 0)
+                + "," + question("F002", "Welche Filter reinigen das Regenwasser vor dem Speicher?", "NUR_HINWEISE",
+                0, 0));
+        fx.session.setBookGapPlannerChat(null);
+        assertHandled(slash(fx, "/research-book-gaps"));
+        awaitPlanned(fx);
+        List<String> planned = new ArrayList<String>();
+        for (SearchPlanEntry entry : followUps(fx)) {
+            planned.add(entry.getId());
+        }
+        assertEquals(2, planned.size());
+
+        // the engine fails three times in a row: the plan pauses, the searches stay pending
+        String paused = endSearchesUntil(fx, "failed", "The search engine blocked the browser",
+                "Nachrecherche angehalten: ");
+        assertEquals("Nachrecherche angehalten: 2 Suchen stehen noch aus. /research-book-gaps setzt sie fort.",
+                paused);
+        assertFalse(fx.session.searchPlanQueue().isRunning());
+        assertFalse(FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx))).isFinished());
+
+        assertHandled(slash(fx, "/research-book-gaps"));
+        assertEquals("Nachrecherche setzt fort: 2 Suchen stehen noch aus und laufen jetzt. /stop-search-plan hält "
+                + "sie an.", awaitInfoStarting(fx, "Nachrecherche setzt fort: "));
+        assertTrue(fx.session.searchPlanQueue().isBoundedRun());
+        List<String> after = new ArrayList<String>();
+        for (SearchPlanEntry entry : followUps(fx)) {
+            after.add(entry.getId());
+        }
+        assertEquals("the same searches, none planned again", planned, after);
+        String done = endSearchesUntil(fx, "completed", "", "Nachrecherche beendet: ");
+        assertTrue(done, done.startsWith("Nachrecherche beendet: 2 von 2 Suchen gelaufen. 0 neue Quellen für 0 von 2 "
+                + "Fragen."));
+        assertTrue(done, done.contains("Der Korb ist unverändert. Schließe die Quellenphase wieder ab "
+                + "(/finish-sources, /approve); danach geht /start-book-run wie zuvor."));
+        assertEquals("the Sources were open again, and stay so", "research/running", phase(fx));
+    }
+
+    @Test
+    public void theCommandIsRefusedWhereItCannotRunAndNeverStartsAnythingThen() throws Exception {
+        Fx fx = sessionWithApprovedSources();
+        assertEquals("rejected: Es gibt in diesem Arbeitsbereich noch kein Ergebnis eines Buchlaufs "
+                + "(book-run/ergebnis.json). Starte zuerst /start-book-run; die Nachrecherche sucht dann für die "
+                + "Fragen, die er offen lässt.", slash(fx, "/research-book-gaps"));
+
+        writeResult(fx, question("F001", "Wie viel kostet eine Zisterne?", "BEANTWORTET", 3, 2) + ","
+                + question("F002", "Was kostet ein Fass?", "AUSSERHALB", 0, 0));
+        assertEquals("rejected: Der letzte Buchlauf lässt keine Frage ohne direkten Beleg und keine aus nur einer "
+                + "Quelle beantwortete Frage zurück: Es gibt nichts nachzurecherchieren.", slash(fx,
+                "/research-book-gaps"));
+
+        Files.write(OpenQuestions.file(projectDir(fx)).toPath(), "{ kaputt".getBytes(StandardCharsets.UTF_8));
+        assertTrue(slash(fx, "/research-book-gaps").startsWith("rejected: Das Ergebnis des letzten Buchlaufs ist "
+                + "nicht lesbar: "));
+
+        writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung?", "NACHRECHERCHE", 0, 0));
+        // at the gate of the sources the user decides first
+        assertHandled(fx.session.executeCommand("reopen-sources", ""));
+        assertHandled(fx.session.executeCommand("finish-sources", ""));
+        assertEquals("research/waiting_approval", phase(fx));
+        assertEquals("rejected: Die Quellen warten auf deine Freigabe. Gib sie frei (/approve) oder verlange "
+                + "Änderungen (/request-changes); danach geht die Nachrecherche.", slash(fx, "/research-book-gaps"));
+        assertEquals("research/waiting_approval", phase(fx));
+
+        // a structured bot command of that name is no start: only the slash line is the person's control
+        String structured = fx.session.executeBotCommand(CommandSurface.BOT_CONTROL, "research-book-gaps", "");
+        assertTrue(structured, structured.startsWith("rejected"));
+        assertEquals("research/waiting_approval", phase(fx));
+        assertTrue(followUps(fx).isEmpty());
+        assertFalse(new File(new File(projectDir(fx), BookRunJob.FOLDER), FollowUpSearches.RECORD).exists());
+    }
+
+    @Test
+    public void theCommandIsASlashCommandWithAGermanDescriptionBesideTheBookRun() {
+        String description = null;
+        for (ChatCommandContribution command : ResearchChatCommands.all()) {
+            if ("research-book-gaps".equals(command.getDescriptor().getName())) {
+                description = command.getDescriptor().getDescription();
+            }
+        }
+        assertTrue(String.valueOf(description), description != null && description.startsWith("Nachrecherche: "));
+        assertTrue(ResearchChatCommands.names(), ResearchChatCommands.names().contains(
+                "/start-book-run, /stop-book-run, /research-book-gaps"));
+    }
+}

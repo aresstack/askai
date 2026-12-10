@@ -742,6 +742,8 @@ public final class BookRunJob {
         int written;
         /** The lines of the summary on length, questions and calls. */
         String figures = "";
+        /** The line that offers the follow-up research for the questions left open; empty when none is. */
+        String gaps = "";
     }
 
     /** A folder that could not be written, with the files of the run that were already moved into place. */
@@ -787,7 +789,8 @@ public final class BookRunJob {
                     + "\n" + report.figures + "\n" + where, null);
         }
         String head = "Buchlauf abgeschlossen: „" + report.title + "“\n";
-        String tail = "\n" + report.figures + "\nDaneben im selben Ordner: " + REPORTS;
+        String tail = "\n" + report.figures + "\nDaneben im selben Ordner: " + REPORTS
+                + (report.gaps.isEmpty() ? "" : "\n" + report.gaps);
         try {
             put(folder, report.files);
             File book = new File(folder, BOOK);
@@ -1082,7 +1085,39 @@ public final class BookRunJob {
         out.title = title;
         out.written = written;
         out.figures = text.toString();
+        out.gaps = gapsLine(result.getQuestionLines());
         return out;
+    }
+
+    /**
+     * The offer of the follow-up research ({@code /research-book-gaps}) for the questions this run left without
+     * direct evidence or answered from one source ({@link OpenQuestions#kindOf}); empty when there are none.
+     */
+    static String gapsLine(List<BookRun.QuestionLine> lines) {
+        int without = 0;
+        int single = 0;
+        for (BookRun.QuestionLine line : lines) {
+            OpenQuestions.Kind kind = OpenQuestions.kindOf(line.getState().name(), line.getDirect(),
+                    line.getDirectSources());
+            if (kind == OpenQuestions.Kind.OHNE_BELEG) {
+                without++;
+            } else if (kind == OpenQuestions.Kind.EINE_QUELLE) {
+                single++;
+            }
+        }
+        if (without + single == 0) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder("Nachrecherche: ");
+        if (without > 0) {
+            text.append(count(without, "Frage", "Fragen")).append(" ohne direkten Beleg");
+        }
+        if (single > 0) {
+            text.append(without > 0 ? ", " : "").append(count(single, "Frage", "Fragen"))
+                    .append(" aus nur einer Quelle");
+        }
+        return text.append(". /research-book-gaps sucht Quellen dafür; du gibst die Funde frei, dann schreibt "
+                + "/start-book-run neu.").toString();
     }
 
     /** "5 beantwortet, 1 nur mit Hinweisen, 0 offen, 1 mit Nachrecherchebedarf", then what else occurs. */

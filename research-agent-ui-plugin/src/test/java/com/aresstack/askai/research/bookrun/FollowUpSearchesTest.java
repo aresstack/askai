@@ -1,0 +1,304 @@
+package com.aresstack.askai.research.bookrun;
+
+import com.aresstack.askai.research.domain.scope.TypedBlacklist;
+import com.aresstack.askai.research.plan.ConceptPlanNodes;
+import com.aresstack.askai.research.plan.SearchHygiene;
+import com.aresstack.askai.research.runtime.team.ChatMessage;
+import com.aresstack.askai.research.runtime.team.MainModelChat;
+import com.aresstack.askai.research.runtime.team.MainModelChatResult;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * The searches of the follow-up research: the search planner writes them per open question, the hygiene keeps out
+ * repeats and the blacklist, a question left without one gets a key-word search, and the record keeps which plan
+ * entry belongs to which question.
+ */
+public class FollowUpSearchesTest {
+
+    private static final String MISSION = "Ein Praxisbuch über smarte Schutzausrüstung auf Baustellen.";
+    private static final String SUBJECT = "Smarte Schutzausrüstung";
+
+    @Rule
+    public TemporaryFolder temp = new TemporaryFolder();
+
+    @Test
+    public void withoutAModelEveryQuestionGetsOneSearchFromItsKeyWords() throws IOException {
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0),
+                OpenQuestionsTest.line("F001", "Wie genau ist die Funkortung von Helmen?", "BEANTWORTET", 3, 1));
+
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), MISSION,
+                SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+
+        assertEquals(2, plan.getSearches().size());
+        assertEquals(ConceptPlanNodes.gapQuery("Welche Normen gelten für Exoskelette am Bau?", SUBJECT,
+                Collections.<String>emptyList()), plan.getSearches().get(0).getQuery());
+        assertEquals("F002", plan.getSearches().get(0).getQuestion().getId());
+        assertEquals("F001", plan.getSearches().get(1).getQuestion().getId());
+        assertEquals(FollowUpSearches.Origin.STICHWORTE, plan.getSearches().get(1).getOrigin());
+        assertEquals(2, plan.count(FollowUpSearches.Origin.STICHWORTE));
+        assertEquals(2, plan.questions());
+        assertEquals("", plan.getModel());
+        assertTrue(plan.getNotes().toString(), plan.getNotes().get(0).startsWith("Kein Modell für den Suchplaner"));
+    }
+
+    @Test
+    public void thePlannersSearchesComeFirstEveryQuestionOnceThenTheSecondOnes() throws IOException {
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0),
+                OpenQuestionsTest.line("F004", "Wer haftet bei einem Fehlalarm des Helms?", "OFFEN", 0, 0),
+                OpenQuestionsTest.line("F001", "Wie genau ist die Funkortung von Helmen?", "BEANTWORTET", 3, 1));
+        Map<String, String[]> script = new LinkedHashMap<String, String[]>();
+        script.put("F002", new String[]{"DIN EN 17996 Exoskelett Norm", "Exoskelett Baustelle Normung DGUV"});
+        script.put("F004", new String[]{"Haftung Fehlalarm Sicherheitshelm", "Produkthaftung smarter Helm Urteil"});
+        script.put("F001", new String[]{"Funkortung Helm Genauigkeit Studie", "UWB Ortung Baustelle Messgenauigkeit"});
+        Scripted chat = new Scripted(byQuestion(script));
+
+        FollowUpSearches.Plan plan = new FollowUpSearches(chat, "de", null).plan(open.getQuestions(), MISSION,
+                SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+
+        List<String> queries = queries(plan);
+        assertEquals("first searches of all three, then the second ones of the open questions; one from one source",
+                Arrays.asList("DIN EN 17996 Exoskelett Norm", "Haftung Fehlalarm Sicherheitshelm",
+                        "Funkortung Helm Genauigkeit Studie", "Exoskelett Baustelle Normung DGUV",
+                        "Produkthaftung smarter Helm Urteil"), queries);
+        assertEquals(5, plan.count(FollowUpSearches.Origin.MODELL));
+        assertEquals("test-model", plan.getModel());
+        assertFalse(plan.getSearches().get(0).getPurpose().isEmpty());
+        String forOpen = prompt(chat, "F002");
+        assertTrue(forOpen, forOpen.contains("Vorgabe: Unter den gesammelten Quellen beantwortet keine diese Frage "
+                + "direkt."));
+        assertTrue(forOpen, forOpen.contains(MISSION));
+        String forSingle = prompt(chat, "F001");
+        assertTrue(forSingle, forSingle.contains("Vorgabe: Das Buch beantwortet diese Frage bisher aus nur einer "
+                + "Quelle. Gesucht ist eine zweite, unabhängige Quelle"));
+    }
+
+    @Test
+    public void noSearchRepeatsAnEarlierOneOrTheBlacklistAndTheKeyWordsStepIn() throws IOException {
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0),
+                OpenQuestionsTest.line("F004", "Wer haftet bei einem Fehlalarm des Helms?", "OFFEN", 0, 0));
+        Map<String, String[]> script = new LinkedHashMap<String, String[]>();
+        script.put("F002", new String[]{"exoskelett norm din", "Exoskelett Norm kaufen shop"});
+        script.put("F004", new String[]{"Haftung Fehlalarm Sicherheitshelm"});
+        Scripted chat = new Scripted(byQuestion(script));
+        List<String> earlier = Arrays.asList("DIN Norm Exoskelett", "Haftung Helm");
+
+        FollowUpSearches.Plan plan = new FollowUpSearches(chat, "de", null).plan(open.getQuestions(), MISSION,
+                SUBJECT, earlier, TypedBlacklist.of(Collections.singletonList("shop")),
+                Collections.singletonList("shop"));
+
+        for (FollowUpSearches.Search search : plan.getSearches()) {
+            assertTrue(search.getQuery(), SearchHygiene.check(search.getQuery(), earlier,
+                    TypedBlacklist.of(Collections.singletonList("shop"))).isAdmitted());
+        }
+        assertEquals("Haftung Fehlalarm Sicherheitshelm", searchOf(plan, "F004").getQuery());
+        FollowUpSearches.Search forNorms = searchOf(plan, "F002");
+        assertEquals("both of the planner's searches fell out: the key words step in",
+                FollowUpSearches.Origin.STICHWORTE, forNorms.getOrigin());
+        assertEquals(1, countFor(plan, "F002"));
+        assertTrue(plan.getNotes().toString(), String.join("\n", plan.getNotes()).contains("shop"));
+    }
+
+    @Test
+    public void aFailingPlannerLeavesKeyWordSearchesAndSaysSo() throws IOException {
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0));
+        Scripted chat = new Scripted(messages -> MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,
+                "connection refused"));
+
+        FollowUpSearches.Plan plan = new FollowUpSearches(chat, "de", null).plan(open.getQuestions(), MISSION,
+                SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+
+        assertEquals(1, plan.getSearches().size());
+        assertEquals(FollowUpSearches.Origin.STICHWORTE, plan.getSearches().get(0).getOrigin());
+        assertTrue(plan.getNotes().toString(), plan.getNotes().get(0).startsWith("Der Suchplaner schrieb für F002 "
+                + "keine brauchbare Suche"));
+    }
+
+    @Test
+    public void oneFollowUpResearchPlansAtMostThirtySearches() throws IOException {
+        JsonObject[] lines = new JsonObject[20];
+        Map<String, String[]> script = new LinkedHashMap<String, String[]>();
+        String[] things = {"Helm", "Weste", "Brille", "Handschuh", "Stiefel", "Gurt", "Maske", "Gehörschutz",
+                "Knieschoner", "Exoskelett", "Sensor", "Funkchip", "Kamera", "Akku", "Display", "Lampe", "Kragen",
+                "Jacke", "Hose", "Rucksack"};
+        for (int i = 0; i < lines.length; i++) {
+            String id = String.format("F%03d", i + 1);
+            lines[i] = OpenQuestionsTest.line(id, "Welche Prüfnorm gilt für smarte " + things[i] + "?",
+                    "NACHRECHERCHE", 0, 0);
+            script.put(id, new String[]{things[i] + " Prüfnorm Baustelle", things[i] + " Zulassung Schutzausrüstung"});
+        }
+        OpenQuestions.Result open = open(lines);
+
+        FollowUpSearches.Plan plan = new FollowUpSearches(new Scripted(byQuestion(script)), "en", null).plan(
+                open.getQuestions(), MISSION, SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(),
+                Collections.<String>emptyList());
+
+        assertEquals(FollowUpSearches.MAX_SEARCHES, plan.getSearches().size());
+        assertEquals("every question has its first search", 20, plan.questions());
+        assertTrue(plan.getNotes().toString(), plan.getNotes().contains("10 more searches are over the limit of 30 "
+                + "searches per follow-up research."));
+    }
+
+    @Test
+    public void theRecordKeepsEveryEntryWithItsQuestionAndWhatItBroughtIn() throws IOException {
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0),
+                OpenQuestionsTest.line("F001", "Wie genau ist die Funkortung von Helmen?", "BEANTWORTET", 3, 1));
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), MISSION,
+                SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+        File ws = open.getFile().getParentFile().getParentFile();
+        File file = FollowUpSearches.recordFile(ws);
+        assertNull(FollowUpSearches.Recorded.read(file));
+
+        String json = FollowUpSearches.record(open, plan, Arrays.asList("nachrecherche-x-1", "nachrecherche-x-2"),
+                open.getBasis(), null, 1_000L);
+        Files.write(file.toPath(), json.getBytes(StandardCharsets.UTF_8));
+        FollowUpSearches.Recorded recorded = FollowUpSearches.Recorded.read(file);
+
+        assertEquals(open.getBasis(), recorded.getBasis());
+        assertFalse(recorded.isFinished());
+        assertEquals(Arrays.asList("nachrecherche-x-1", "nachrecherche-x-2"), recorded.getEntries());
+        assertEquals("F001", recorded.getQuestions().get("nachrecherche-x-2")[0]);
+        assertEquals("Wie genau ist die Funkortung von Helmen?", recorded.getQuestions().get("nachrecherche-x-2")[1]);
+        assertEquals("EINE_QUELLE", recorded.getQuestions().get("nachrecherche-x-2")[2]);
+        JsonObject written = JsonParser.parseString(json).getAsJsonObject();
+        assertEquals(1, written.get("fragenOhneBeleg").getAsInt());
+        assertEquals(1, written.get("fragenAusEinerQuelle").getAsInt());
+        assertEquals("STICHWORTE", written.getAsJsonArray("suchen").get(0).getAsJsonObject().get("herkunft")
+                .getAsString());
+
+        Map<String, FollowUpSearches.EntryResult> results = new LinkedHashMap<String, FollowUpSearches.EntryResult>();
+        results.put("nachrecherche-x-1", new FollowUpSearches.EntryResult("DONE", 2, ""));
+        results.put("nachrecherche-x-2", new FollowUpSearches.EntryResult("FAILED", 0, "engine blocked"));
+        String finished = recorded.finished(results, "", 2_000L);
+        Files.write(file.toPath(), finished.getBytes(StandardCharsets.UTF_8));
+        FollowUpSearches.Recorded done = FollowUpSearches.Recorded.read(file);
+        assertTrue(done.isFinished());
+        JsonArray searches = JsonParser.parseString(finished).getAsJsonObject().getAsJsonArray("suchen");
+        assertEquals("DONE", searches.get(0).getAsJsonObject().get("stand").getAsString());
+        assertEquals(2, searches.get(0).getAsJsonObject().get("quellen").getAsInt());
+        assertEquals("engine blocked", searches.get(1).getAsJsonObject().get("hinweis").getAsString());
+    }
+
+    // ------------------------------------------------------------------------------------------- helpers
+
+    private OpenQuestions.Result open(JsonObject... lines) throws IOException {
+        File ws = temp.newFolder();
+        JsonArray array = new JsonArray();
+        for (JsonObject line : lines) {
+            array.add(line);
+        }
+        JsonObject json = new JsonObject();
+        json.addProperty("titel", SUBJECT);
+        json.add("fragen", array);
+        OpenQuestionsTest.write(ws, json.toString());
+        return OpenQuestions.read(ws);
+    }
+
+    private static List<String> queries(FollowUpSearches.Plan plan) {
+        List<String> out = new ArrayList<String>();
+        for (FollowUpSearches.Search search : plan.getSearches()) {
+            out.add(search.getQuery());
+        }
+        return out;
+    }
+
+    private static FollowUpSearches.Search searchOf(FollowUpSearches.Plan plan, String id) {
+        for (FollowUpSearches.Search search : plan.getSearches()) {
+            if (search.getQuestion().getId().equals(id)) {
+                return search;
+            }
+        }
+        throw new AssertionError("no search for " + id + ": " + queries(plan));
+    }
+
+    private static int countFor(FollowUpSearches.Plan plan, String id) {
+        int n = 0;
+        for (FollowUpSearches.Search search : plan.getSearches()) {
+            if (search.getQuestion().getId().equals(id)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** The prompt of the planner's call for one question. */
+    private static String prompt(Scripted chat, String id) {
+        synchronized (chat.requests) {
+            for (List<ChatMessage> request : chat.requests) {
+                String text = request.get(request.size() - 1).getContent();
+                if (text.contains("- " + id + " ")) {
+                    return text;
+                }
+            }
+        }
+        throw new AssertionError("no call for " + id);
+    }
+
+    /** Answers each task with the scripted searches of the question its prompt names. */
+    private static Function<List<ChatMessage>, MainModelChatResult> byQuestion(final Map<String, String[]> script) {
+        return messages -> {
+            String text = messages.get(messages.size() - 1).getContent();
+            for (Map.Entry<String, String[]> entry : script.entrySet()) {
+                if (text.contains("- " + entry.getKey() + " ")) {
+                    StringBuilder json = new StringBuilder("{\"suchen\":[");
+                    String[] queries = entry.getValue();
+                    for (int i = 0; i < queries.length; i++) {
+                        JsonObject search = new JsonObject();
+                        search.addProperty("frage", entry.getKey());
+                        search.addProperty("zweck", "Quellen, die die Frage direkt beantworten");
+                        search.addProperty("anfrage", queries[i]);
+                        json.append(i == 0 ? "" : ",").append(search);
+                    }
+                    return MainModelChatResult.ok(json.append("]}").toString());
+                }
+            }
+            return MainModelChatResult.ok("{\"suchen\":[]}");
+        };
+    }
+
+    static final class Scripted implements MainModelChat {
+        final Function<List<ChatMessage>, MainModelChatResult> answers;
+        final List<List<ChatMessage>> requests = Collections.synchronizedList(new ArrayList<List<ChatMessage>>());
+
+        Scripted(Function<List<ChatMessage>, MainModelChatResult> answers) {
+            this.answers = answers;
+        }
+
+        @Override
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            requests.add(new ArrayList<ChatMessage>(messages));
+            return answers.apply(messages);
+        }
+
+        @Override
+        public String modelName() {
+            return "test-model";
+        }
+    }
+}

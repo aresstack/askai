@@ -1,0 +1,566 @@
+package com.aresstack.askai.research.bookrun;
+
+import com.aresstack.askai.research.domain.scope.TypedBlacklist;
+import com.aresstack.askai.research.lead.LeadTask;
+import com.aresstack.askai.research.lead.SearchStrategy;
+import com.aresstack.askai.research.memory.LeadDecision;
+import com.aresstack.askai.research.memory.ResearchMemory;
+import com.aresstack.askai.research.memory.ResearchQuestion;
+import com.aresstack.askai.research.memory.SearchRecord;
+import com.aresstack.askai.research.plan.ConceptPlanNodes;
+import com.aresstack.askai.research.plan.SearchHygiene;
+import com.aresstack.askai.research.plan.SourcePreference;
+import com.aresstack.askai.research.runtime.team.MainModelChat;
+import com.aresstack.askai.research.searchplanner.PlannedSearch;
+import com.aresstack.askai.research.searchplanner.Rejection;
+import com.aresstack.askai.research.searchplanner.RoundPlan;
+import com.aresstack.askai.research.searchplanner.SearchPlanner;
+import com.aresstack.askai.research.searchplanner.TaskPlan;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * The searches of a follow-up research ({@code /research-book-gaps}): the open questions of the last book run
+ * ({@link OpenQuestions}) become web searches for the app's search plan.
+ *
+ * <p>The search planner (component 3, slot {@code phase.research.planner}) writes them: one task per question with
+ * the standard strategy and a short instruction (sources that answer the question directly; for a question answered
+ * from one source, a second, independent source). It sees every earlier search of the workspace as a search not to
+ * repeat. A question without a usable search of the model gets one search from the key words of its wording and the
+ * book's subject ({@link ConceptPlanNodes#gapQuery}, as a writer's gap), so a model that is down or answers nothing
+ * usable still leaves a search per question; the origin of every search is kept ({@link Origin}).</p>
+ *
+ * <p>Every search passes the search hygiene against the workspace's earlier searches, the searches taken before it
+ * and the blacklist ({@link SearchHygiene}); the search plan checks it once more before it runs. A question without
+ * direct evidence gets up to {@link #PER_OPEN_QUESTION} searches, one answered from one source
+ * {@link #PER_SINGLE_SOURCE_QUESTION}; first every question gets one, then the second ones follow, until
+ * {@link #MAX_SEARCHES}.</p>
+ */
+public final class FollowUpSearches {
+
+    /** The phase every follow-up search carries in the search plan: its own source budget, its own tag. */
+    public static final String PHASE = "nachrecherche";
+    /** The most searches one follow-up research plans. */
+    public static final int MAX_SEARCHES = 30;
+    /** Searches for a question without direct evidence. */
+    public static final int PER_OPEN_QUESTION = 2;
+    /** Searches for a question answered from one source. */
+    public static final int PER_SINGLE_SOURCE_QUESTION = 1;
+    /** The id of the memory's stand-in question that holds the workspace's earlier searches (never a task). */
+    static final String EARLIER = "BISHER";
+
+    /** Who wrote a search. */
+    public enum Origin {
+        /** The search planner. */
+        MODELL,
+        /** The key words of the question and the book's subject, without a model. */
+        STICHWORTE
+    }
+
+    /** One planned search for one question. Immutable. */
+    public static final class Search {
+        private final OpenQuestions.Question question;
+        private final String query;
+        private final String purpose;
+        private final Origin origin;
+
+        Search(OpenQuestions.Question question, String query, String purpose, Origin origin) {
+            this.question = question;
+            this.query = query;
+            this.purpose = purpose == null ? "" : purpose.trim();
+            this.origin = origin;
+        }
+
+        public OpenQuestions.Question getQuestion() {
+            return question;
+        }
+
+        public String getQuery() {
+            return query;
+        }
+
+        /** What the search should find ({@code ""} for a key-word search). */
+        public String getPurpose() {
+            return purpose;
+        }
+
+        public Origin getOrigin() {
+            return origin;
+        }
+    }
+
+    /** The searches of one follow-up research and what fell out on the way. Immutable. */
+    public static final class Plan {
+        private final List<Search> searches;
+        private final List<String> notes;
+        private final String model;
+        private final long millis;
+
+        Plan(List<Search> searches, List<String> notes, String model, long millis) {
+            this.searches = Collections.unmodifiableList(new ArrayList<Search>(searches));
+            this.notes = Collections.unmodifiableList(new ArrayList<String>(notes));
+            this.model = model == null ? "" : model;
+            this.millis = millis;
+        }
+
+        /** In the order they should run: every question's first search, then the second ones. */
+        public List<Search> getSearches() {
+            return searches;
+        }
+
+        /** Searches that fell out (hygiene, budget, planner failures), one line each, in the language of the run. */
+        public List<String> getNotes() {
+            return notes;
+        }
+
+        /** The planner's model ({@code ""} without one). */
+        public String getModel() {
+            return model;
+        }
+
+        public long getMillis() {
+            return millis;
+        }
+
+        public int count(Origin origin) {
+            int n = 0;
+            for (Search search : searches) {
+                if (search.getOrigin() == origin) {
+                    n++;
+                }
+            }
+            return n;
+        }
+
+        /** How many questions got at least one search. */
+        public int questions() {
+            java.util.Set<String> asked = new java.util.HashSet<String>();
+            for (Search search : searches) {
+                asked.add(OpenQuestions.wording(search.getQuestion().getText()));
+            }
+            return asked.size();
+        }
+    }
+
+    private final MainModelChat chat;
+    private final boolean german;
+    private final Consumer<String> log;
+
+    /**
+     * @param chat     the planner's model ({@code null}: key-word searches only)
+     * @param language the run's language ({@code de} unless it starts with {@code en})
+     */
+    public FollowUpSearches(MainModelChat chat, String language, Consumer<String> log) {
+        this.chat = chat;
+        this.german = language == null || !language.trim().toLowerCase(java.util.Locale.ROOT).startsWith("en");
+        this.log = log == null ? new Consumer<String>() {
+            public void accept(String line) {
+            }
+        } : log;
+    }
+
+    /**
+     * Plans the searches. Blocks for the planner's calls (several minutes on a small model); never on the UI thread.
+     *
+     * @param questions the questions to search for ({@link OpenQuestions.Result#getQuestions()})
+     * @param mission   the book's mission, shown to the planner
+     * @param subject   the book's title or mission: its first content words join a key-word search
+     * @param earlier   every search the workspace ran or plans: none is repeated
+     * @param blacklist the blacklist of the scope (the hygiene's check)
+     * @param terms     the blacklist terms a key-word search leaves out
+     */
+    public Plan plan(List<OpenQuestions.Question> questions, String mission, String subject,
+                     Collection<String> earlier, TypedBlacklist blacklist, List<String> terms) {
+        long start = System.currentTimeMillis();
+        List<String> notes = new ArrayList<String>();
+        List<OpenQuestions.Question> asked = questions == null ? Collections.<OpenQuestions.Question>emptyList()
+                : questions;
+        TypedBlacklist fence = blacklist == null ? TypedBlacklist.empty() : blacklist;
+        Map<String, List<Candidate>> proposed = proposals(asked, mission, earlier, notes);
+        // the hygiene against everything searched or taken so far, then the key words for a question left without
+        Map<String, List<Candidate>> admitted = new LinkedHashMap<String, List<Candidate>>();
+        List<String> seen = new ArrayList<String>(earlier == null ? Collections.<String>emptyList() : earlier);
+        for (OpenQuestions.Question question : asked) {
+            List<Candidate> kept = new ArrayList<Candidate>();
+            for (Candidate candidate : proposed.getOrDefault(question.getId(), Collections.<Candidate>emptyList())) {
+                if (kept.size() >= quota(question)) {
+                    break;
+                }
+                String why = hygiene(candidate.query, seen, fence);
+                if (why != null) {
+                    notes.add(say("„" + candidate.query + "“ (" + question.getId() + ") fällt weg: " + why,
+                            "\"" + candidate.query + "\" (" + question.getId() + ") dropped: " + why));
+                    continue;
+                }
+                kept.add(candidate);
+                seen.add(candidate.query);
+            }
+            if (kept.isEmpty()) {
+                String words = ConceptPlanNodes.gapQuery(question.getText(), subject, terms);
+                String why = words.isEmpty() ? say("die Frage nennt kein Inhaltswort", "the question names no content word")
+                        : hygiene(words, seen, fence);
+                if (why == null) {
+                    kept.add(new Candidate(words, "", Origin.STICHWORTE));
+                    seen.add(words);
+                } else {
+                    notes.add(say(question.getId() + " bekommt keine Suche: " + why, question.getId()
+                            + " gets no search: " + why));
+                }
+            }
+            admitted.put(question.getId(), kept);
+        }
+        // first every question's first search, then the second ones, until the budget is spent
+        List<Search> searches = new ArrayList<Search>();
+        int dropped = 0;
+        for (int round = 0; round < PER_OPEN_QUESTION; round++) {
+            for (OpenQuestions.Question question : asked) {
+                List<Candidate> kept = admitted.get(question.getId());
+                if (kept == null || kept.size() <= round) {
+                    continue;
+                }
+                Candidate candidate = kept.get(round);
+                if (searches.size() >= MAX_SEARCHES) {
+                    dropped++;
+                    continue;
+                }
+                searches.add(new Search(question, candidate.query, candidate.purpose, candidate.origin));
+            }
+        }
+        if (dropped > 0) {
+            notes.add(say(dropped + (dropped == 1 ? " weitere Suche liegt" : " weitere Suchen liegen")
+                    + " über der Obergrenze von " + MAX_SEARCHES + " Suchen je Nachrecherche.", dropped
+                    + (dropped == 1 ? " more search is" : " more searches are") + " over the limit of "
+                    + MAX_SEARCHES + " searches per follow-up research."));
+        }
+        long millis = System.currentTimeMillis() - start;
+        log.accept("follow-up searches: " + searches.size() + " for " + asked.size() + " questions in " + millis
+                + " ms (" + countOf(searches, Origin.MODELL) + " by the planner, " + countOf(searches, Origin.STICHWORTE)
+                + " from key words)");
+        return new Plan(searches, notes, chat == null ? "" : chat.modelName(), millis);
+    }
+
+    /** The planner's searches per question id, in its order; empty without a model or when it failed. */
+    private Map<String, List<Candidate>> proposals(List<OpenQuestions.Question> questions, String mission,
+                                                   Collection<String> earlier, List<String> notes) {
+        Map<String, List<Candidate>> out = new LinkedHashMap<String, List<Candidate>>();
+        if (chat == null || questions.isEmpty()) {
+            if (!questions.isEmpty()) {
+                notes.add(say("Kein Modell für den Suchplaner: Die Suchen kommen aus den Stichwörtern der Fragen.",
+                        "No model for the search planner: the searches come from the key words of the questions."));
+            }
+            return out;
+        }
+        try {
+            long now = System.currentTimeMillis();
+            ResearchMemory memory = new ResearchMemory();
+            List<LeadTask> tasks = new ArrayList<LeadTask>();
+            for (OpenQuestions.Question question : questions) {
+                ResearchQuestion held = memory.addQuestion(ResearchQuestion.open(question.getId(), question.getText(),
+                        "", ResearchQuestion.Origin.BESTAND, now));
+                if (!held.getId().equals(question.getId())) {
+                    continue; // worded like another question: that one's task covers it
+                }
+                tasks.add(new LeadTask(1, LeadDecision.Target.FRAGE, question.getId(),
+                        Collections.singletonList(question.getId()), SearchStrategy.STANDARD, instruction(question),
+                        reason(question), LeadTask.Origin.REGEL));
+            }
+            // the workspace's earlier searches: a repeat of one is rejected and repaired by the planner itself
+            if (earlier != null && !earlier.isEmpty()) {
+                memory.addQuestion(ResearchQuestion.open(EARLIER, say("Bisherige Suchen dieses Arbeitsbereichs",
+                        "Earlier searches of this workspace"), "", ResearchQuestion.Origin.BESTAND, now));
+                int n = 0;
+                for (String query : earlier) {
+                    if (query != null && !query.trim().isEmpty()) {
+                        memory.record(new SearchRecord("bisher-" + (++n), query.trim(),
+                                Collections.singletonList(EARLIER), Collections.<String>emptyList(), "standard",
+                                "APP", 1, null, now));
+                    }
+                }
+            }
+            SearchPlanner planner = new SearchPlanner(chat, german ? "de" : "en",
+                    SearchPlanner.Options.defaults().withSearchesPerTask(PER_OPEN_QUESTION), SourcePreference.NONE,
+                    log);
+            RoundPlan round = planner.plan(memory, tasks, mission == null ? "" : mission,
+                    tasks.size() * PER_OPEN_QUESTION);
+            for (PlannedSearch search : round.getSearches()) {
+                List<Candidate> list = out.get(search.getQuestionId());
+                if (list == null) {
+                    list = new ArrayList<Candidate>();
+                    out.put(search.getQuestionId(), list);
+                }
+                list.add(new Candidate(search.getQuery(), search.getPurpose(), Origin.MODELL));
+            }
+            for (TaskPlan task : round.getTasks()) {
+                if (task.getStatus() == TaskPlan.Status.FEHLER) {
+                    notes.add(say("Der Suchplaner schrieb für " + task.getTask().getTargetId()
+                            + " keine brauchbare Suche (" + task.getProblem() + ")", "The search planner wrote no "
+                            + "usable search for " + task.getTask().getTargetId() + " (" + task.getProblem() + ")"));
+                }
+                for (Rejection rejection : task.getRejected()) {
+                    log.accept("follow-up searches: planner rejected \"" + rejection.getQuery() + "\" for "
+                            + task.getTask().getTargetId() + ": " + rejection.getReason());
+                }
+            }
+        } catch (IOException | RuntimeException failed) {
+            log.accept("follow-up searches: the planner failed: " + failed);
+            notes.add(say("Der Suchplaner ist ausgefallen (" + failed.getMessage() + "): Die Suchen kommen aus den "
+                    + "Stichwörtern der Fragen.", "The search planner failed (" + failed.getMessage() + "): the "
+                    + "searches come from the key words of the questions."));
+            out.clear();
+        }
+        return out;
+    }
+
+    /** What the planner should find for a question. */
+    private String instruction(OpenQuestions.Question question) {
+        if (question.getKind() == OpenQuestions.Kind.EINE_QUELLE) {
+            return say("Das Buch beantwortet diese Frage bisher aus nur einer Quelle. Gesucht ist eine zweite, "
+                    + "unabhängige Quelle, die dieselbe Frage direkt beantwortet.", "The book answers this question "
+                    + "from one source only. Wanted is a second, independent source that answers it directly.");
+        }
+        return say("Unter den gesammelten Quellen beantwortet keine diese Frage direkt. Gesucht sind Quellen, die "
+                + "sie direkt beantworten: Zahlen, Normen, Gesetze, Studien oder Angaben von Behörden und "
+                + "Fachverbänden.", "None of the collected sources answers this question directly. Wanted are "
+                + "sources that do: figures, standards, statutes, studies, or statements of authorities and "
+                + "professional bodies.");
+    }
+
+    private String reason(OpenQuestions.Question question) {
+        return question.getKind() == OpenQuestions.Kind.EINE_QUELLE ? "nur eine Quelle im letzten Buchlauf"
+                : "kein direkter Beleg im letzten Buchlauf";
+    }
+
+    private static int quota(OpenQuestions.Question question) {
+        return question.getKind() == OpenQuestions.Kind.EINE_QUELLE ? PER_SINGLE_SOURCE_QUESTION : PER_OPEN_QUESTION;
+    }
+
+    /** {@code null} when the query may run, else why not (the hygiene's text). */
+    private static String hygiene(String query, Collection<String> earlier, TypedBlacklist blacklist) {
+        SearchHygiene.Verdict verdict = SearchHygiene.check(query, earlier, blacklist);
+        return verdict.isAdmitted() ? null : verdict.text();
+    }
+
+    private static int countOf(List<Search> searches, Origin origin) {
+        int n = 0;
+        for (Search search : searches) {
+            if (search.getOrigin() == origin) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private String say(String de, String en) {
+        return german ? de : en;
+    }
+
+    /** A search before the hygiene and the budget. */
+    private static final class Candidate {
+        final String query;
+        final String purpose;
+        final Origin origin;
+
+        Candidate(String query, String purpose, Origin origin) {
+            this.query = query == null ? "" : query.replaceAll("\\s+", " ").trim();
+            this.purpose = purpose;
+            this.origin = origin;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------- the record
+
+    /**
+     * The record of a follow-up research, {@code book-run/nachrecherche.json}: which questions of which run, which
+     * searches under which plan entries, and (once they ended) what each brought in. It stays beside the run's files:
+     * the next book run overwrites only its own four.
+     *
+     * @param basis   the mark of the run's file ({@link OpenQuestions.Result#getBasis()})
+     * @param entries the plan entry of every search, in the order of {@link Plan#getSearches()}
+     * @param results per plan entry: its state and the sources it accepted ({@code null} while it has not ended)
+     */
+    public static String record(OpenQuestions.Result open, Plan plan, List<String> entries, String basis,
+                                Map<String, EntryResult> results, long timeMillis) {
+        JsonObject json = new JsonObject();
+        json.addProperty("zeit", java.time.Instant.ofEpochMilli(timeMillis).toString());
+        json.addProperty("buchlauf", open.getFile().getName());
+        json.addProperty("basis", basis);
+        json.addProperty("titel", open.getTitle());
+        json.addProperty("fragenImLauf", open.getAll());
+        json.addProperty("fragenOhneBeleg", open.count(OpenQuestions.Kind.OHNE_BELEG));
+        json.addProperty("fragenAusEinerQuelle", open.count(OpenQuestions.Kind.EINE_QUELLE));
+        json.addProperty("fehlgeschlageneBelegpruefungen", open.getFailedChecks());
+        json.addProperty("modell", plan.getModel());
+        json.addProperty("planungSekunden", plan.getMillis() / 1000.0);
+        JsonArray searches = new JsonArray();
+        for (int i = 0; i < plan.getSearches().size(); i++) {
+            Search search = plan.getSearches().get(i);
+            JsonObject s = new JsonObject();
+            String entry = i < entries.size() ? entries.get(i) : "";
+            s.addProperty("eintrag", entry);
+            s.addProperty("frage", search.getQuestion().getId());
+            s.addProperty("frageText", search.getQuestion().getText());
+            s.addProperty("art", search.getQuestion().getKind().name());
+            s.addProperty("anfrage", search.getQuery());
+            s.addProperty("zweck", search.getPurpose());
+            s.addProperty("herkunft", search.getOrigin().name());
+            EntryResult result = results == null ? null : results.get(entry);
+            if (result != null) {
+                s.addProperty("stand", result.status);
+                s.addProperty("quellen", result.sources);
+                if (!result.note.isEmpty()) {
+                    s.addProperty("hinweis", result.note);
+                }
+            }
+            searches.add(s);
+        }
+        json.add("suchen", searches);
+        JsonArray dropped = new JsonArray();
+        for (String note : plan.getNotes()) {
+            dropped.add(note);
+        }
+        json.add("hinweise", dropped);
+        json.addProperty("beendet", false);
+        return pretty(json);
+    }
+
+    /** The file of the record of the last follow-up research of a workspace. */
+    public static java.io.File recordFile(java.io.File projectDir) {
+        return new java.io.File(new java.io.File(projectDir, BookRunJob.FOLDER), RECORD);
+    }
+
+    /** The name of the record inside {@link BookRunJob#FOLDER}. */
+    public static final String RECORD = "nachrecherche.json";
+
+    private static String pretty(JsonObject json) {
+        return new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(json) + "\n";
+    }
+
+    /**
+     * The record of a follow-up research as it was stored: the plan entries of its searches, the run it was planned
+     * for and whether its searches have ended.
+     */
+    public static final class Recorded {
+        private final JsonObject json;
+
+        private Recorded(JsonObject json) {
+            this.json = json;
+        }
+
+        /**
+         * Reads a stored record.
+         *
+         * @return {@code null} when there is none
+         * @throws IOException when it cannot be read or is no record
+         */
+        public static Recorded read(java.io.File file) throws IOException {
+            if (file == null || !file.isFile()) {
+                return null;
+            }
+            try {
+                com.google.gson.JsonElement parsed = com.google.gson.JsonParser.parseString(new String(
+                        java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+                if (parsed == null || !parsed.isJsonObject() || !parsed.getAsJsonObject().has("suchen")
+                        || !parsed.getAsJsonObject().get("suchen").isJsonArray()) {
+                    throw new IOException(file + " is no record of a follow-up research");
+                }
+                return new Recorded(parsed.getAsJsonObject());
+            } catch (com.google.gson.JsonParseException | IllegalStateException broken) {
+                throw new IOException(file + " is no valid JSON: " + broken.getMessage(), broken);
+            }
+        }
+
+        /** The mark of the run's file it was planned for ({@link OpenQuestions.Result#getBasis()}). */
+        public String getBasis() {
+            return text(json, "basis");
+        }
+
+        /** Whether every search ended and the summary was given. */
+        public boolean isFinished() {
+            return json.has("beendet") && json.get("beendet").isJsonPrimitive() && json.get("beendet").getAsBoolean();
+        }
+
+        /** The plan entries of its searches, in their order. */
+        public List<String> getEntries() {
+            List<String> out = new ArrayList<String>();
+            for (com.google.gson.JsonElement element : json.getAsJsonArray("suchen")) {
+                if (element.isJsonObject()) {
+                    String entry = text(element.getAsJsonObject(), "eintrag");
+                    if (!entry.isEmpty()) {
+                        out.add(entry);
+                    }
+                }
+            }
+            return out;
+        }
+
+        /** The searches as stored: per plan entry its question id, the question's wording and the kind. */
+        public Map<String, String[]> getQuestions() {
+            Map<String, String[]> out = new LinkedHashMap<String, String[]>();
+            for (com.google.gson.JsonElement element : json.getAsJsonArray("suchen")) {
+                if (element.isJsonObject()) {
+                    JsonObject s = element.getAsJsonObject();
+                    out.put(text(s, "eintrag"), new String[] {text(s, "frage"), text(s, "frageText"), text(s, "art")});
+                }
+            }
+            return out;
+        }
+
+        /**
+         * The record with the outcome of every search and marked as ended (or as given up for a newer one).
+         *
+         * @param results per plan entry its outcome; an entry without one keeps what it had
+         * @param why     {@code ""} when the searches ended, else why the research was given up
+         */
+        public String finished(Map<String, EntryResult> results, String why, long timeMillis) {
+            JsonObject copy = json.deepCopy();
+            for (com.google.gson.JsonElement element : copy.getAsJsonArray("suchen")) {
+                if (!element.isJsonObject()) {
+                    continue;
+                }
+                JsonObject s = element.getAsJsonObject();
+                EntryResult result = results == null ? null : results.get(text(s, "eintrag"));
+                if (result != null) {
+                    s.addProperty("stand", result.status);
+                    s.addProperty("quellen", result.sources);
+                    if (!result.note.isEmpty()) {
+                        s.addProperty("hinweis", result.note);
+                    }
+                }
+            }
+            copy.addProperty("beendet", true);
+            copy.addProperty("ende", java.time.Instant.ofEpochMilli(timeMillis).toString());
+            if (why != null && !why.isEmpty()) {
+                copy.addProperty("abgebrochen", why);
+            }
+            return pretty(copy);
+        }
+
+        private static String text(JsonObject json, String key) {
+            com.google.gson.JsonElement value = json.get(key);
+            return value == null || !value.isJsonPrimitive() ? "" : value.getAsString();
+        }
+    }
+
+    /** What one plan entry of a follow-up search came to. */
+    public static final class EntryResult {
+        final String status;
+        final int sources;
+        final String note;
+
+        public EntryResult(String status, int sources, String note) {
+            this.status = status == null ? "" : status;
+            this.sources = Math.max(0, sources);
+            this.note = note == null ? "" : note;
+        }
+    }
+}

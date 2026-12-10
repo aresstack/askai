@@ -1486,6 +1486,144 @@ public class SearchPlanQueueTest {
                 next.getNodes().get(0).getWorkerNotes());
     }
 
+    // ---- the book run's follow-up research: a bounded run ---------------------------------------------
+
+    private static final String GAP_1 = SearchPlanQueue.BOOK_GAP_PREFIX + "r1-1";
+    private static final String GAP_2 = SearchPlanQueue.BOOK_GAP_PREFIX + "r1-2";
+
+    private SearchPlanQueue twoNodesAndTwoFollowUps(SearchPlanQueue.Replanner replanner) throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 4, 60), replanner);
+        assertEquals(GAP_1, queue.addPriority(GAP_1, "nachrecherche", "Funkortung Helm Baustelle Studie",
+                "Nachrecherche F003: Wie genau ist die Ortung?"));
+        assertEquals(GAP_2, queue.addPriority(GAP_2, "nachrecherche", "Exoskelett Rücken Belastung Messung",
+                "Nachrecherche F007: Was misst ein Exoskelett?"));
+        return queue;
+    }
+
+    @Test
+    public void aBoundedRunStartsOnlyItsEntriesAndEndsWithoutAResearchCycle() throws Exception {
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = twoNodesAndTwoFollowUps(replanner);
+        sources.domains.put("s1", "dguv.example");
+        sources.domains.put("s2", "baua.example");
+        assertTrue(queue.runOnly(Arrays.asList(GAP_1, GAP_2)));
+        assertTrue(queue.isBoundedRun());
+        sources.next = Arrays.asList("s1", "s2");
+        port.complete(false);
+        sources.next = Collections.emptyList();
+        port.complete(false);
+        assertEquals("only the two follow-up searches ran",
+                Arrays.asList("Funkortung Helm Baustelle Studie", "Exoskelett Rücken Belastung Messung"), port.searched);
+        assertTrue("no research cycle was planned", replanner.requests.isEmpty());
+        assertFalse(queue.isRunning());
+        assertFalse(queue.isBoundedRun());
+        assertEquals(1, outcomes.size());
+        SearchPlanQueue.Outcome outcome = outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.ENTRIES_DONE, outcome.getReason());
+        assertEquals("Follow-up searches finished: 2 queries run, 2 sources from 2 domains.", outcome.text());
+        assertTrue(outcome.report(), outcome.report().contains("## Searches of this run"));
+        assertTrue(outcome.report(), outcome.report().contains("Funkortung Helm Baustelle Studie: done, 2 sources"));
+        for (SearchPlanEntry entry : store.loadEntries().values()) {
+            if (!entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                assertEquals("the plan's own entries wait for its next run", SearchPlanEntry.Status.PENDING,
+                        entry.getStatus());
+            }
+        }
+        assertEquals(2, ended.size());
+    }
+
+    @Test
+    public void aBoundedRunDropsThePageWorkersQueriesWithItsReason() throws Exception {
+        SearchPlanQueue queue = twoNodesAndTwoFollowUps(null);
+        queue.setTeam(team(1));
+        queue.runOnly(Collections.singletonList(GAP_1));
+        queue.onTeamQuery("req-1", "Funkortung Helm Genauigkeit Messung", "");
+        port.completeRequest("req-1");
+        assertEquals(Collections.singletonList("Funkortung Helm Baustelle Studie"), port.searched);
+        boolean dropped = false;
+        for (SearchPlanEntry entry : store.loadEntries().values()) {
+            if (entry.getOrigin() == SearchPlanEntry.Origin.WORKER) {
+                assertEquals(SearchPlanEntry.Status.SKIPPED, entry.getStatus());
+                assertTrue(entry.getNote(), entry.getNote().endsWith(SearchPlanQueue.BOUNDED_RUN));
+                dropped = true;
+            }
+        }
+        assertTrue("the dropped query stays on record", dropped);
+        assertEquals(SearchPlanQueue.Reason.ENTRIES_DONE, outcomes.get(0).getReason());
+        assertEquals("the other follow-up search was not part of this run", SearchPlanEntry.Status.PENDING,
+                store.loadEntries().get(GAP_2).getStatus());
+    }
+
+    @Test
+    public void aFollowUpSearchPassesTheSearchHygieneLikeEveryQueryThatIsNotTheUsersOwn() throws Exception {
+        build(Collections.singletonList(node("a", "A", "Alpha Query")), Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.setQueryGate(gate(Collections.singletonList("shop"), null, new ArrayList<String>()));
+        queue.run();
+        port.complete(false); // Alpha Query ran
+        queue.stop();
+        queue.addPriority(GAP_1, "nachrecherche", "alpha query", "Nachrecherche F001: repeats");
+        queue.addPriority(GAP_2, "nachrecherche", "Helm Ortung shop", "Nachrecherche F002: blacklisted");
+        assertFalse(SearchPlanQueue.usersOwn(store.loadEntries().get(GAP_1)));
+        int before = outcomes.size();
+        assertTrue(queue.runOnly(Arrays.asList(GAP_1, GAP_2)));
+        assertEquals("neither ran", 1, port.searched.size());
+        Map<String, SearchPlanEntry> entries = store.loadEntries();
+        assertEquals(SearchPlanEntry.Status.SKIPPED, entries.get(GAP_1).getStatus());
+        assertTrue(entries.get(GAP_1).getNote(),
+                entries.get(GAP_1).getNote().startsWith(SearchPlanQueue.GATE_REJECTED));
+        assertEquals(SearchPlanEntry.Status.SKIPPED, entries.get(GAP_2).getStatus());
+        assertEquals(before + 1, outcomes.size());
+        SearchPlanQueue.Outcome outcome = outcomes.get(outcomes.size() - 1);
+        assertEquals(SearchPlanQueue.Reason.ENTRIES_DONE, outcome.getReason());
+        assertEquals("Follow-up searches finished: 0 queries run, 0 sources from 0 domains.", outcome.text());
+    }
+
+    @Test
+    public void aBoundedRunAskedWhileThePlanRunsJoinsItAtTheFront() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        queue.addPriority(GAP_1, "nachrecherche", "Funkortung Helm Baustelle Studie", "Nachrecherche F003");
+        assertFalse("the queue runs already", queue.runOnly(Collections.singletonList(GAP_1)));
+        assertFalse(queue.isBoundedRun());
+        port.complete(false); // Alpha Query
+        port.complete(false); // the follow-up search, first in line
+        port.complete(false); // Beta Query
+        assertEquals(Arrays.asList("Alpha Query", "Funkortung Helm Baustelle Studie", "Beta Query"), port.searched);
+    }
+
+    @Test
+    public void aStopEndsTheBoundedRunAndTheNextRunIsTheWholePlan() throws Exception {
+        SearchPlanQueue queue = twoNodesAndTwoFollowUps(null);
+        queue.runOnly(Arrays.asList(GAP_1, GAP_2));
+        queue.stop();
+        assertFalse(queue.isBoundedRun());
+        port.fail("CANCELLED"); // the cancelled request reports back
+        assertEquals("the cancelled search stays pending", SearchPlanEntry.Status.PENDING,
+                store.loadEntries().get(GAP_1).getStatus());
+        assertTrue(outcomes.isEmpty());
+        assertTrue(queue.runOnly(Arrays.asList(GAP_1, GAP_2)));
+        port.complete(false);
+        port.complete(false);
+        assertEquals(SearchPlanQueue.Reason.ENTRIES_DONE, outcomes.get(0).getReason());
+        queue.run();
+        assertEquals("the whole plan runs again", "Alpha Query", port.searched.get(port.searched.size() - 1));
+    }
+
+    @Test
+    public void aDroppedEntryKeepsTheGivenReason() throws Exception {
+        SearchPlanQueue queue = twoNodesAndTwoFollowUps(null);
+        assertTrue(queue.drop(GAP_1, "Replaced by a newer follow-up research"));
+        assertEquals("Replaced by a newer follow-up research", store.loadEntries().get(GAP_1).getNote());
+        assertTrue(queue.drop(GAP_2));
+        assertEquals("Dropped by the user", store.loadEntries().get(GAP_2).getNote());
+        assertFalse("only a pending entry", queue.drop(GAP_2, "again"));
+    }
+
     // ---- fakes ---------------------------------------------------------------------------------------
 
     private final class FakePort implements SearchPlanQueue.SearchPort {
