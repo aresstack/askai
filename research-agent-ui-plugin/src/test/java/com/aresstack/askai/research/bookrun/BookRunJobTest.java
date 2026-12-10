@@ -39,18 +39,26 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
  * The book run of the app on a small workspace with a scripted model: a run led by the mission writes the book and
@@ -895,6 +903,906 @@ public class BookRunJobTest {
         assertTrue("no attempt follows, none is announced: " + log, log.isEmpty());
         assertEquals("book run stopped", run.research.complete(ASK, 0.3, 512).getDetail());
         assertEquals(1, calls.get());
+    }
+
+    // ------------------------------------------------- one call at a time while the model service drops calls
+
+    private static final MainModelChatResult ANSWER = MainModelChatResult.ok("Antwort");
+    private static final MainModelChatResult CUT = MainModelChatResult.failure(
+            MainModelChatResult.Status.INVALID_RESPONSE, "answer cut off at 2048 tokens");
+    private static final MainModelChatResult SLOW = MainModelChatResult.failure(MainModelChatResult.Status.TIMEOUT,
+            "Read timed out");
+    private static final MainModelChatResult NO_PLACE = MainModelChatResult.failure(
+            MainModelChatResult.Status.PROVIDER_FAILURE, "main-model call failed: CAPACITY_TIMEOUT: no free place");
+    /** Queued for a call of {@link AtTheModel}, it makes the chat throw instead of answering. */
+    private static final MainModelChatResult BROKEN = MainModelChatResult.failure(
+            MainModelChatResult.Status.PROVIDER_FAILURE, "the chat throws");
+    private static final String FOLLOWS = "book run: a call of counted failed (PROVIDER_FAILURE), attempt 2 follows";
+    private static final String CALM_LOG = "book run: the model service dropped 2 calls, the run goes on with one "
+            + "call at a time";
+    private static final String AT_ONCE_LOG = "book run: 20 answers in a row without a dropped call, the run makes "
+            + "several calls at once again";
+    /** The longest a test waits for what must happen; then it fails instead of hanging. */
+    private static final long WAIT_SECONDS = 20;
+    /**
+     * The longest a test of this part runs. Some of them make calls of a calm run on the thread of the test: with a
+     * turn that is never given back such a call would wait for ever and the build would stand instead of failing.
+     */
+    private static final long TEST_MILLIS = 120_000L;
+
+    /**
+     * A model that counts the calls that are at it at once. It answers with the results the test queued, in the
+     * order the calls arrive, and with an answer when none is queued. While it is held, a call says that it arrived
+     * and stays at the model until the test lets one call go.
+     */
+    private static final class AtTheModel implements MainModelChat {
+        final AtomicInteger calls = new AtomicInteger();
+        final AtomicInteger inside = new AtomicInteger();
+        final AtomicInteger most = new AtomicInteger();
+        final Queue<MainModelChatResult> next = new ConcurrentLinkedQueue<MainModelChatResult>();
+        final Semaphore arrived = new Semaphore(0);
+        final Semaphore go = new Semaphore(0);
+        volatile boolean held;
+
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            calls.incrementAndGet();
+            int now = inside.incrementAndGet();
+            for (int seen = most.get(); now > seen && !most.compareAndSet(seen, now); seen = most.get()) {
+                // another call raised the count meanwhile
+            }
+            try {
+                MainModelChatResult scripted = next.poll();
+                if (scripted == BROKEN) {
+                    throw new IllegalStateException("the chat broke");
+                }
+                if (held) {
+                    arrived.release();
+                    if (!go.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS)) {
+                        return MainModelChatResult.failure(MainModelChatResult.Status.TIMEOUT,
+                                "the test never let the call go");
+                    }
+                }
+                return scripted == null ? ANSWER : scripted;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return MainModelChatResult.failure(MainModelChatResult.Status.TIMEOUT, "interrupted");
+            } finally {
+                inside.decrementAndGet();
+            }
+        }
+
+        public String modelName() {
+            return "counted";
+        }
+
+        /** The model behind another chat, so that research, writer and check are three chats of the run. */
+        MainModelChat again() {
+            final MainModelChat model = this;
+            return new MainModelChat() {
+                public MainModelChatResult complete(List<ChatMessage> messages, double temperature,
+                                                    int maxOutputTokens) {
+                    return model.complete(messages, temperature, maxOutputTokens);
+                }
+
+                public String modelName() {
+                    return model.modelName();
+                }
+            };
+        }
+    }
+
+    /** A run of three chats on the one counted model, with room for four calls at once. */
+    private static BookRunJob.Run runOn(AtTheModel model, BookRun.Pause pause, List<String> log) {
+        return runOn(model, model, pause, log);
+    }
+
+    /**
+     * A run with room for four calls at once whose research chat has a model of its own, so that a test can keep one
+     * call of the run at the model while the writer and the check go on.
+     */
+    private static BookRunJob.Run runOn(AtTheModel research, AtTheModel others, BookRun.Pause pause,
+                                        List<String> log) {
+        BookRunJob.Run run = new BookRunJob.Run(new BookRunJob.Models(research, others.again(), others.again(),
+                ScriptedBookRun.vectors(), 4, 0), pause, log::add);
+        assertNotSame(run.research, run.writer);
+        assertNotSame(run.writer, run.check);
+        assertNotSame(run.research, run.check);
+        return run;
+    }
+
+    /** Two calls the service drops once each and then answers: the run goes on with one call at a time. */
+    private static void dropTwo(BookRunJob.Run run, AtTheModel model) {
+        int calmed = run.calmed.get();
+        for (int call = 0; call < 2; call++) {
+            model.next.add(DOWN);
+            assertTrue(run.writer.complete(ASK, 0.3, 512).isOk());
+        }
+        assertEquals(calmed + 1, run.calmed.get());
+    }
+
+    private static Thread started(Runnable work, String name) {
+        Thread thread = new Thread(work, name);
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
+    }
+
+    /**
+     * Calls of the run on threads of their own, in turn through the research, the writer and the check chat. Each
+     * puts its result into its place and then says that it ended.
+     */
+    private static Thread[] callers(final BookRunJob.Run run, final MainModelChatResult[] results,
+                                    final Semaphore ended) {
+        Thread[] callers = new Thread[results.length];
+        for (int i = 0; i < callers.length; i++) {
+            final int place = i;
+            callers[i] = started(() -> {
+                try {
+                    results[place] = place % 3 == 0 ? run.research.complete(ASK, 0.3, 512)
+                            : place % 3 == 1 ? run.writer.complete(ASK, 0.3, 512)
+                            : run.check.completeJson(ASK, 0, 512, "");
+                } finally {
+                    ended.release();
+                }
+            }, "caller-" + i);
+        }
+        return callers;
+    }
+
+    /**
+     * Waits until exactly so many of the callers wait. A caller waits at three places only: in a held model, in a
+     * held wait before a repeat and for the turn of the run. So with the callers at the first two known, the others
+     * are known to wait for the turn, not merely to be late.
+     */
+    private static void awaitWaiting(int count, Thread... callers) {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while (true) {
+            int waiting = 0;
+            for (Thread caller : callers) {
+                Thread.State state = caller.getState();
+                waiting += state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING ? 1 : 0;
+            }
+            if (waiting == count) {
+                return;
+            }
+            if (System.nanoTime() > end) {
+                fail(count + " callers were to wait, " + waiting + " do");
+            }
+            Thread.yield();
+        }
+    }
+
+    private static void join(Thread... threads) throws InterruptedException {
+        for (Thread thread : threads) {
+            thread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+            assertFalse(thread.getName() + " ended", thread.isAlive());
+        }
+    }
+
+    /**
+     * The local model service of the third real run (10.12.2026) crashed about every 35 seconds under four calls at
+     * once and each crash dropped all of them; with one call at a time the same host finished its book. After two
+     * dropped calls every call of every chat waits until no other is at the model.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void afterTwoDroppedCallsNoTwoCallsAreAtTheModelAtOnce() throws Exception {
+        AtTheModel model = new AtTheModel();
+        List<Long> pauses = Collections.synchronizedList(new ArrayList<Long>());
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        BookRunJob.Run run = runOn(model, pauses::add, log);
+
+        dropTwo(run, model);
+
+        assertEquals(Arrays.asList(FOLLOWS, CALM_LOG, FOLLOWS), log);
+        assertEquals(Collections.singletonList(BookRunJob.Run.CALM_LINE), new ArrayList<String>(run.news));
+
+        model.held = true;
+        MainModelChatResult[] results = new MainModelChatResult[6];
+        Thread[] callers = callers(run, results, new Semaphore(0));
+        for (int gone = 0; gone < callers.length; gone++) {
+            assertTrue("a call reaches the model", model.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+            awaitWaiting(callers.length - gone, callers);
+            assertEquals("one call is at the model, every other one waits for the turn", 1, model.inside.get());
+            assertEquals(4 + gone + 1, model.calls.get());
+            model.go.release();
+        }
+        join(callers);
+
+        for (MainModelChatResult result : results) {
+            assertTrue(result.getDetail(), result.isOk());
+        }
+        assertEquals("never two calls at once, in any of the three chats", 1, model.most.get());
+        assertEquals("waiting for the turn is no failure and no repeat", 2, run.repeated.get());
+        assertEquals(0, run.givenUp.get());
+        assertEquals(Arrays.asList(10_000L, 10_000L), pauses);
+        assertEquals("said once", 1, run.news.size());
+        assertEquals(3, log.size());
+    }
+
+    /**
+     * The rule does not make a healthy run slow. A call counts once however many of its attempts were dropped: a
+     * request the provider rejects every time is no sign of a host that cannot bear the load. A time-out, a refusal
+     * of the port, a cut-off and an empty answer are no dropped calls at all. After all of them the calls of the run
+     * are still at the model at once, and the next call the service drops is the second.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void aRunTheServiceDroppedOneCallOfStillMakesItsCallsAtOnce() throws Exception {
+        AtTheModel model = new AtTheModel();
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        BookRunJob.Run run = runOn(model, millis -> {
+        }, log);
+        model.next.addAll(Arrays.asList(DOWN, DOWN, DOWN));
+        assertEquals(DOWN.getDetail(), run.research.complete(ASK, 0.3, 512).getDetail());
+        assertEquals("the call and both its repeats", 3, model.calls.get());
+        model.next.add(SLOW);
+        assertEquals(MainModelChatResult.Status.TIMEOUT, run.research.complete(ASK, 0.3, 512).getStatus());
+        model.next.add(NO_PLACE);
+        assertEquals(NO_PLACE.getDetail(), run.writer.complete(ASK, 0.3, 512).getDetail());
+        model.next.add(CUT);
+        assertFalse(run.writer.complete(ASK, 0.3, 512).isOk());
+        model.next.addAll(Arrays.asList(EMPTY, EMPTY));
+        assertFalse(run.check.completeJson(ASK, 0, 512, "").isOk());
+
+        model.held = true;
+        MainModelChatResult[] results = new MainModelChatResult[4];
+        Thread[] callers = callers(run, results, new Semaphore(0));
+        assertTrue("all four calls are at the model at once", model.arrived.tryAcquire(4, WAIT_SECONDS,
+                TimeUnit.SECONDS));
+        assertEquals(4, model.inside.get());
+        model.go.release(4);
+        join(callers);
+        model.held = false;
+
+        for (MainModelChatResult result : results) {
+            assertTrue(result.getDetail(), result.isOk());
+        }
+        assertEquals(4, model.most.get());
+        assertEquals(0, run.calmed.get());
+        assertTrue(run.news.toString(), run.news.isEmpty());
+        assertFalse(log.toString(), log.contains(CALM_LOG));
+
+        model.next.add(DOWN);
+        assertTrue(run.writer.complete(ASK, 0.3, 512).isOk());
+        assertEquals("the first dropped call counted, once", 1, run.calmed.get());
+        assertEquals(Collections.singletonList(BookRunJob.Run.CALM_LINE), new ArrayList<String>(run.news));
+    }
+
+    /**
+     * Twenty answers in a row end the one call at a time. Only an answer the run can use is one: a cut-off or an
+     * empty answer and a refusal of the port say nothing about the service, they neither count nor end the row; a
+     * time-out ends it, like a dropped call. The run can go back to one call at a time any number of times.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void twentyAnswersInARowEndTheOneCallAtATimeAndTwoMoreDroppedCallsBringItBack() throws Exception {
+        AtTheModel model = new AtTheModel();
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        BookRunJob.Run run = runOn(model, millis -> {
+        }, log);
+        dropTwo(run, model); // the repeat of the second dropped call is the first answer
+
+        model.next.add(CUT);
+        assertFalse(run.research.complete(ASK, 0.3, 512).isOk());
+        model.next.addAll(Arrays.asList(EMPTY, EMPTY));
+        assertFalse(run.check.completeJson(ASK, 0, 512, "").isOk());
+        model.next.add(NO_PLACE); // never reached the model
+        assertEquals(NO_PLACE.getDetail(), run.writer.complete(ASK, 0.3, 512).getDetail());
+        for (int answer = 2; answer <= 19; answer++) {
+            assertTrue(run.writer.complete(ASK, 0.3, 512).isOk());
+        }
+        assertEquals("nineteen answers are not twenty, and what was no answer is not among them: " + run.news, 1,
+                run.news.size());
+        assertFalse(log.toString(), log.contains(AT_ONCE_LOG));
+
+        assertTrue(run.research.complete(ASK, 0.3, 512).isOk());
+
+        assertEquals("what was no answer did not end the row either", Arrays.asList(BookRunJob.Run.CALM_LINE,
+                BookRunJob.Run.AT_ONCE_LINE), new ArrayList<String>(run.news));
+        assertEquals(AT_ONCE_LOG, log.get(log.size() - 1));
+        assertEquals(1, run.calmed.get());
+
+        // several calls are at the model at once again
+        model.held = true;
+        MainModelChatResult[] results = new MainModelChatResult[3];
+        Thread[] callers = callers(run, results, new Semaphore(0));
+        assertTrue(model.arrived.tryAcquire(3, WAIT_SECONDS, TimeUnit.SECONDS));
+        assertEquals(3, model.inside.get());
+        model.go.release(3);
+        join(callers);
+        model.held = false;
+
+        // two calls the service drops once each: the count began anew, and with the second the run is calm again
+        model.next.add(DOWN);
+        assertTrue(run.research.complete(ASK, 0.3, 512).isOk());
+        assertEquals("one dropped call since the quiet stretch", 1, run.calmed.get());
+        model.next.add(DOWN);
+        assertTrue(run.check.completeJson(ASK, 0, 512, "").isOk()); // its repeat is the first answer
+        assertEquals(2, run.calmed.get());
+        assertEquals(Arrays.asList(BookRunJob.Run.CALM_LINE, BookRunJob.Run.AT_ONCE_LINE, BookRunJob.Run.CALM_LINE),
+                new ArrayList<String>(run.news));
+        assertEquals(2, Collections.frequency(log, CALM_LOG));
+        assertEquals(1, Collections.frequency(log, AT_ONCE_LOG));
+
+        model.held = true;
+        results = new MainModelChatResult[2];
+        callers = callers(run, results, new Semaphore(0));
+        for (int gone = 0; gone < callers.length; gone++) {
+            assertTrue(model.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+            awaitWaiting(callers.length - gone, callers);
+            assertEquals("one call at a time again", 1, model.inside.get());
+            model.go.release();
+        }
+        join(callers);
+        model.held = false;
+
+        // a time-out is no answer and ends the row: the twenty are counted from it
+        for (int answer = 4; answer <= 19; answer++) {
+            assertTrue(run.writer.complete(ASK, 0.3, 512).isOk());
+        }
+        model.next.add(SLOW);
+        assertEquals(MainModelChatResult.Status.TIMEOUT, run.research.complete(ASK, 0.3, 512).getStatus());
+        for (int answer = 1; answer <= 19; answer++) {
+            assertTrue(run.writer.complete(ASK, 0.3, 512).isOk());
+        }
+        assertEquals("nineteen answers since the time-out", 1, Collections.frequency(log, AT_ONCE_LOG));
+        assertTrue(run.check.completeJson(ASK, 0, 512, "").isOk());
+        assertEquals(2, Collections.frequency(log, AT_ONCE_LOG));
+        assertEquals(2, run.calmed.get());
+    }
+
+    /**
+     * A single dropped call is no sign of a host that cannot bear the load: after twenty answers in a row it is
+     * forgotten, so a second one much later does not make the run slow. Nineteen answers are not twenty.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void oneDroppedCallFollowedByTwentyAnswersNeverLeadsToOneCallAtATime() {
+        AtTheModel model = new AtTheModel();
+        List<String> log = new ArrayList<String>();
+        BookRunJob.Run run = runOn(model, millis -> {
+        }, log);
+
+        model.next.add(DOWN);
+        assertTrue(run.research.complete(ASK, 0.3, 512).isOk()); // the repeat is the first answer
+        for (int answer = 2; answer <= 20; answer++) {
+            assertTrue(run.research.complete(ASK, 0.3, 512).isOk());
+        }
+        model.next.add(DOWN);
+        assertTrue(run.writer.complete(ASK, 0.3, 512).isOk());
+
+        assertEquals("the first dropped call was forgotten", 0, run.calmed.get());
+        assertTrue(run.news.toString(), run.news.isEmpty());
+        assertFalse(log.toString(), log.contains(CALM_LOG));
+
+        // the repeat was the first answer after the second dropped call; a third after nineteen meets the second
+        for (int answer = 2; answer <= 19; answer++) {
+            assertTrue(run.check.completeJson(ASK, 0, 512, "").isOk());
+        }
+        assertEquals(0, run.calmed.get());
+        model.next.add(DOWN);
+        assertTrue(run.research.complete(ASK, 0.3, 512).isOk());
+        assertEquals(1, run.calmed.get());
+        assertEquals(Collections.singletonList(BookRunJob.Run.CALM_LINE), new ArrayList<String>(run.news));
+    }
+
+    /**
+     * A run with room for one call never has two at the model, so it has nothing to change: it counts no phase and
+     * says no line, least of all that it makes several calls at once again. The book the same host finished with
+     * one call at a time had a dropped call about every eighth call.
+     */
+    @Test
+    public void aRunWithRoomForOneCallHasNothingToChangeAndSaysNothing() {
+        AtTheModel model = new AtTheModel();
+        List<String> log = new ArrayList<String>();
+        BookRunJob.Run run = new BookRunJob.Run(ScriptedBookRun.models(model), millis -> {
+        }, log::add);
+
+        for (int call = 0; call < 3; call++) {
+            model.next.add(DOWN);
+            assertTrue(run.research.complete(ASK, 0.3, 512).isOk());
+        }
+        for (int answer = 0; answer < BookRunJob.Run.CALM_FOR; answer++) {
+            assertTrue(run.research.complete(ASK, 0.3, 512).isOk());
+        }
+
+        assertEquals(0, run.calmed.get());
+        assertTrue(run.news.toString(), run.news.isEmpty());
+        assertEquals("the repeats, and nothing else", Arrays.asList(FOLLOWS, FOLLOWS, FOLLOWS), log);
+    }
+
+    /**
+     * The change comes while calls are at the model, as on the host whose every crash dropped the calls in flight.
+     * A call that went to the model before the change has no turn, so when it comes back it frees none: the call
+     * that has the turn stays alone with the model.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void aCallThatWentToTheModelBeforeTheChangeFreesNoTurnWhenItComesBack() throws Exception {
+        AtTheModel early = new AtTheModel();
+        AtTheModel model = new AtTheModel();
+        final BookRunJob.Run run = runOn(early, model, millis -> {
+        }, Collections.synchronizedList(new ArrayList<String>()));
+        final MainModelChatResult[] results = new MainModelChatResult[3];
+        early.held = true;
+        Thread before = started(() -> results[0] = run.research.complete(ASK, 0.3, 512), "before");
+        assertTrue(early.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        dropTwo(run, model);
+        model.held = true;
+        Thread hasTheTurn = started(() -> results[1] = run.writer.complete(ASK, 0.3, 512), "has-the-turn");
+        assertTrue(model.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        Thread waits = started(() -> results[2] = run.check.completeJson(ASK, 0, 512, ""), "waits");
+        awaitWaiting(3, before, hasTheTurn, waits);
+        assertEquals(1, model.inside.get());
+
+        early.go.release();
+        join(before);
+
+        assertTrue(results[0].getDetail(), results[0].isOk());
+        assertFalse("the turn is still taken: no second call goes to the model", model.arrived.tryAcquire(1,
+                TimeUnit.SECONDS));
+        assertEquals(1, model.inside.get());
+        model.go.release();
+        assertTrue("the call that waited follows the one that had the turn", model.arrived.tryAcquire(WAIT_SECONDS,
+                TimeUnit.SECONDS));
+        model.go.release();
+        join(hasTheTurn, waits);
+        assertEquals(1, model.most.get());
+    }
+
+    /**
+     * When the twentieth answer comes while calls wait for the turn, the run makes its calls at once again: the
+     * calls that waited go to the model beside the one that has the turn, they do not wait until it is given back.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void theCallsThatWaitForTheTurnGoOnWhenTheRunMakesItsCallsAtOnceAgain() throws Exception {
+        AtTheModel early = new AtTheModel();
+        AtTheModel model = new AtTheModel();
+        final BookRunJob.Run run = runOn(early, model, millis -> {
+        }, Collections.synchronizedList(new ArrayList<String>()));
+        final MainModelChatResult[] results = new MainModelChatResult[4];
+        early.held = true;
+        Thread before = started(() -> results[0] = run.research.complete(ASK, 0.3, 512), "before");
+        assertTrue(early.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        dropTwo(run, model); // the repeat of the second dropped call is the first answer
+        for (int answer = 2; answer <= 19; answer++) {
+            assertTrue(run.writer.complete(ASK, 0.3, 512).isOk());
+        }
+        model.held = true;
+        Thread hasTheTurn = started(() -> results[1] = run.writer.complete(ASK, 0.3, 512), "has-the-turn");
+        assertTrue(model.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        Thread first = started(() -> results[2] = run.check.completeJson(ASK, 0, 512, ""), "waits-1");
+        Thread second = started(() -> results[3] = run.writer.complete(ASK, 0.3, 512), "waits-2");
+        awaitWaiting(4, before, hasTheTurn, first, second);
+        assertEquals(1, model.inside.get());
+        assertEquals(1, run.news.size());
+
+        early.go.release(); // the twentieth answer
+
+        assertTrue("both calls that waited are at the model beside the one that has the turn",
+                model.arrived.tryAcquire(2, WAIT_SECONDS, TimeUnit.SECONDS));
+        assertEquals(3, model.inside.get());
+        assertEquals(Arrays.asList(BookRunJob.Run.CALM_LINE, BookRunJob.Run.AT_ONCE_LINE),
+                new ArrayList<String>(run.news));
+        model.go.release(3);
+        join(before, hasTheTurn, first, second);
+        for (MainModelChatResult result : results) {
+            assertTrue(result.getDetail(), result.isOk());
+        }
+    }
+
+    /**
+     * A stop ends the calls that wait for the turn at once, with the result of a stopped run and while the call
+     * they waited for is still at the model; nothing reaches the model after it and nothing is counted.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void aStopEndsTheCallsThatWaitForTheTurnAtOnceAndNothingReachesTheModelAfterIt() throws Exception {
+        AtTheModel model = new AtTheModel();
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        BookRunJob.Run run = runOn(model, millis -> {
+        }, log);
+        dropTwo(run, model);
+        model.held = true;
+        MainModelChatResult[] results = new MainModelChatResult[3];
+        Semaphore ended = new Semaphore(0);
+        Thread[] callers = callers(run, results, ended);
+        assertTrue(model.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        awaitWaiting(3, callers);
+        assertEquals(1, model.inside.get());
+        int calls = model.calls.get();
+        int lines = log.size();
+
+        run.stop();
+
+        assertTrue("both calls that waited for the turn ended", ended.tryAcquire(2, WAIT_SECONDS, TimeUnit.SECONDS));
+        assertEquals("the call they waited for is still at the model", 1, model.inside.get());
+        int stopped = 0;
+        for (MainModelChatResult result : results) {
+            stopped += result != null && "book run stopped".equals(result.getDetail()) ? 1 : 0;
+        }
+        assertEquals(2, stopped);
+        model.go.release();
+        join(callers);
+
+        assertEquals("nothing reached the model after the stop", calls, model.calls.get());
+        assertEquals("book run stopped", run.research.complete(ASK, 0.3, 512).getDetail());
+        assertEquals(calls, model.calls.get());
+        assertEquals("the wait for the turn is no failure of any kind", 2, run.repeated.get());
+        assertEquals(0, run.givenUp.get());
+        assertEquals(1, run.calmed.get());
+        assertEquals(log.toString(), lines, log.size());
+
+        // a stop the waiting call is not woken for is seen as well: it asks by itself
+        AtTheModel other = new AtTheModel();
+        BookRunJob.Run asked = runOn(other, millis -> {
+        }, new ArrayList<String>());
+        dropTwo(asked, other);
+        other.held = true;
+        results = new MainModelChatResult[2];
+        ended = new Semaphore(0);
+        callers = callers(asked, results, ended);
+        assertTrue(other.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        awaitWaiting(2, callers);
+        asked.stopped = true;
+        assertTrue(ended.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        assertEquals(1, other.inside.get());
+        other.go.release();
+        join(callers);
+        assertEquals(4 + 1, other.calls.get());
+    }
+
+    /** The waits of a run, each of which a test can hold until it lets the run go on. */
+    private static final class HeldPause implements BookRun.Pause {
+        final List<Long> pauses = Collections.synchronizedList(new ArrayList<Long>());
+        final AtomicBoolean held = new AtomicBoolean();
+        final Semaphore begun = new Semaphore(0);
+        final Semaphore over = new Semaphore(0);
+        final Semaphore left = new Semaphore(0);
+
+        public void millis(long millis) throws InterruptedException {
+            pauses.add(millis);
+            if (held.get()) {
+                begun.release();
+                if (!over.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS)) {
+                    throw new InterruptedException("the test never ended the wait");
+                }
+                left.release();
+            }
+        }
+    }
+
+    /**
+     * A dropped call keeps the turn through the wait before its repeat. The service that has just dropped a call is
+     * not back yet: a call that took the turn meanwhile would go to it and be dropped as well, so that one crash
+     * cost every waiting call an attempt, as it did with four calls at once. With room for one call the wait holds
+     * up every other call too, and that is the run that lost nothing. A call the service drops while the run is
+     * already calm changes nothing and is not said again.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void aDroppedCallKeepsTheTurnThroughItsWaitSoNoOtherCallGoesToTheServiceThatIsNotBackYet()
+            throws Exception {
+        AtTheModel model = new AtTheModel();
+        HeldPause pause = new HeldPause();
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        final BookRunJob.Run run = runOn(model, pause, log);
+        dropTwo(run, model);
+        pause.held.set(true);
+        model.next.add(DOWN);
+        final MainModelChatResult[] dropped = new MainModelChatResult[1];
+        Thread repeating = started(() -> dropped[0] = run.writer.complete(ASK, 0.3, 512), "repeating");
+        assertTrue("the dropped call waits before its repeat", pause.begun.tryAcquire(WAIT_SECONDS,
+                TimeUnit.SECONDS));
+        int calls = model.calls.get();
+
+        // the model is not held: a call that got the turn would be answered and end
+        MainModelChatResult[] results = new MainModelChatResult[3];
+        Semaphore ended = new Semaphore(0);
+        Thread[] callers = callers(run, results, ended);
+        awaitWaiting(3, callers);
+
+        assertEquals("no call went to the service during the wait", calls, model.calls.get());
+        assertEquals(0, ended.availablePermits());
+        assertEquals("a dropped call of a calm run is no second change", 1, run.calmed.get());
+        assertEquals(1, run.news.size());
+        assertEquals(1, Collections.frequency(log, CALM_LOG));
+
+        pause.over.release();
+        join(repeating);
+        join(callers);
+
+        assertTrue(dropped[0].getDetail(), dropped[0].isOk());
+        for (MainModelChatResult result : results) {
+            assertTrue(result.getDetail(), result.isOk());
+        }
+        assertEquals("the crash cost one attempt: the repeat, then the three calls that waited", calls + 1 + 3,
+                model.calls.get());
+        assertEquals(Arrays.asList(10_000L, 10_000L, 10_000L), pause.pauses);
+        assertEquals(1, model.most.get());
+    }
+
+    /**
+     * A call that was dropped before the run was calm has no turn: it waits before its repeat without one and takes
+     * it after the wait. When the run is stopped while it waits for the turn, no attempt follows, so none is
+     * announced and none is counted.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void aRepeatTheStopFindsWaitingForItsTurnIsNeitherMadeNorAnnounced() throws Exception {
+        AtTheModel model = new AtTheModel();
+        HeldPause pause = new HeldPause();
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        final BookRunJob.Run run = runOn(model, pause, log);
+        model.next.add(DOWN);
+        assertTrue(run.research.complete(ASK, 0.3, 512).isOk());
+        pause.held.set(true);
+        model.next.add(DOWN); // the second dropped call: from it on the run makes one call at a time
+        final MainModelChatResult[] results = new MainModelChatResult[2];
+        Thread repeating = started(() -> results[0] = run.writer.complete(ASK, 0.3, 512), "repeating");
+        assertTrue(pause.begun.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        assertEquals(1, run.calmed.get());
+        model.held = true;
+        Thread atTheModel = started(() -> results[1] = run.research.complete(ASK, 0.3, 512), "at-the-model");
+        assertTrue(model.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        // taken while the repeat is still in its wait: whatever it announces or counts before it has the turn shows
+        int calls = model.calls.get();
+        int lines = log.size();
+        int repeated = run.repeated.get();
+        pause.over.release();
+        // only once the wait is left: from there on the turn is the one place the repeat can wait at
+        assertTrue(pause.left.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        awaitWaiting(2, repeating, atTheModel);
+        assertEquals("the repeat waits for the turn the other call has", 1, model.inside.get());
+
+        run.stop();
+        join(repeating);
+
+        assertEquals("book run stopped", results[0].getDetail());
+        assertEquals("the other call is still at the model", 1, model.inside.get());
+        assertEquals(calls, model.calls.get());
+        assertEquals("no attempt followed, so none was announced: " + log, lines, log.size());
+        assertEquals(repeated, run.repeated.get());
+        model.go.release();
+        join(atTheModel);
+    }
+
+    /**
+     * The turn is given back however the call ends. Nothing else frees it, so a chat that throws while it has the
+     * turn would otherwise leave every further call of the run waiting until the user stops the run.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void aChatThatThrowsGivesTheTurnBack() throws Exception {
+        AtTheModel model = new AtTheModel();
+        final BookRunJob.Run run = runOn(model, millis -> {
+        }, Collections.synchronizedList(new ArrayList<String>()));
+        dropTwo(run, model);
+        model.next.add(BROKEN);
+        try {
+            run.writer.complete(ASK, 0.3, 512);
+            fail("the exception of the chat reaches the caller");
+        } catch (IllegalStateException broke) {
+            assertEquals("the chat broke", broke.getMessage());
+        }
+
+        final MainModelChatResult[] results = new MainModelChatResult[1];
+        Thread next = started(() -> results[0] = run.check.completeJson(ASK, 0, 512, ""), "next");
+        join(next);
+
+        assertTrue(results[0].getDetail(), results[0].isOk());
+    }
+
+    /**
+     * A caller that is interrupted while it waits for the turn makes no attempt (the components shut their pool
+     * down when a task of it failed, which interrupts the others): the call ends as failed without going to the
+     * model beside the call that has the turn, and the thread keeps its interrupt.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void aCallInterruptedWhileItWaitsForTheTurnEndsWithoutGoingToTheModel() throws Exception {
+        AtTheModel model = new AtTheModel();
+        final BookRunJob.Run run = runOn(model, millis -> {
+        }, Collections.synchronizedList(new ArrayList<String>()));
+        dropTwo(run, model);
+        model.held = true;
+        final MainModelChatResult[] results = new MainModelChatResult[2];
+        final AtomicBoolean interrupted = new AtomicBoolean();
+        Thread hasTheTurn = started(() -> results[0] = run.writer.complete(ASK, 0.3, 512), "has-the-turn");
+        assertTrue(model.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+        Thread waits = started(() -> {
+            results[1] = run.check.completeJson(ASK, 0, 512, "");
+            interrupted.set(Thread.currentThread().isInterrupted());
+        }, "waits");
+        awaitWaiting(2, hasTheTurn, waits);
+        int calls = model.calls.get();
+
+        waits.interrupt();
+        join(waits);
+
+        assertEquals(MainModelChatResult.Status.PROVIDER_FAILURE, results[1].getStatus());
+        assertEquals("book run: interrupted before the call", results[1].getDetail());
+        assertTrue("the thread is still interrupted", interrupted.get());
+        assertEquals("no attempt was made", calls, model.calls.get());
+        assertEquals(1, model.inside.get());
+        assertEquals(2, run.repeated.get());
+        assertEquals(0, run.givenUp.get());
+        model.go.release();
+        join(hasTheTurn);
+        assertTrue(results[0].getDetail(), results[0].isOk());
+        assertEquals(1, model.most.get());
+    }
+
+    /**
+     * A call the stop aborted says nothing about the model service: when it comes back as dropped after the stop,
+     * the stopped run does not go on with one call at a time and tells the user no such thing.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void aCallThatComesBackDroppedAfterTheStopChangesNothing() throws Exception {
+        AtTheModel model = new AtTheModel();
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        final BookRunJob.Run run = runOn(model, millis -> {
+        }, log);
+        model.next.add(DOWN);
+        assertTrue(run.research.complete(ASK, 0.3, 512).isOk()); // the one dropped call before the stop
+        model.held = true;
+        model.next.add(DOWN);
+        final MainModelChatResult[] results = new MainModelChatResult[1];
+        Thread inFlight = started(() -> results[0] = run.writer.complete(ASK, 0.3, 512), "in-flight");
+        assertTrue(model.arrived.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS));
+
+        run.stop();
+        model.go.release();
+        join(inFlight);
+
+        assertEquals(DOWN.getDetail(), results[0].getDetail());
+        assertEquals(0, run.calmed.get());
+        assertTrue(run.news.toString(), run.news.isEmpty());
+        assertFalse(log.toString(), log.contains(CALM_LOG));
+    }
+
+    /**
+     * While nothing is repeated because the service stayed down for three calls in a row, a call it drops is still
+     * a dropped call: the run that goes on goes on with one call at a time.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void aDroppedCallCountsAlsoWhileNothingIsRepeated() {
+        AtTheModel model = new AtTheModel();
+        List<Long> pauses = new ArrayList<Long>();
+        BookRunJob.Run run = runOn(model, pauses::add, new ArrayList<String>());
+        run.givenUp.set(BookRunJob.Guarded.GIVE_UP_AFTER);
+
+        for (int call = 0; call < 2; call++) {
+            model.next.add(DOWN);
+            assertEquals(DOWN.getDetail(), run.writer.complete(ASK, 0.3, 512).getDetail());
+        }
+
+        assertEquals("each call was made once", 2, model.calls.get());
+        assertTrue(pauses.toString(), pauses.isEmpty());
+        assertEquals(1, run.calmed.get());
+    }
+
+    /**
+     * The scripted model behind a service that drops the first attempt of its first two calls. From the second
+     * dropped call on it answers no call before the user has heard that the run goes on with one call at a time: a
+     * line that waited for the next line of the run would not come, since the step cannot end without the answer.
+     */
+    private static final class DroppingTwo implements MainModelChat {
+        final MainModelChat script = ScriptedBookRun.model();
+        final Set<String> dropped = new HashSet<String>();
+        final CountDownLatch heard = new CountDownLatch(1);
+        volatile boolean unheard;
+
+        private boolean drops(List<ChatMessage> messages) {
+            StringBuilder call = new StringBuilder();
+            for (ChatMessage message : messages) {
+                call.append(message.getContent()).append('\n');
+            }
+            synchronized (dropped) {
+                if (dropped.size() < 2) {
+                    return dropped.add(call.toString());
+                }
+            }
+            try {
+                // one call that waited in vain shows it; the others go on, so that the run ends and the test says so
+                if (!unheard && !heard.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
+                    unheard = true;
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return false;
+        }
+
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return drops(messages) ? DOWN : script.complete(messages, temperature, maxOutputTokens);
+        }
+
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            return drops(messages) ? DOWN : script.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+        }
+
+        public String modelName() {
+            return script.modelName();
+        }
+    }
+
+    /**
+     * The user hears each change once and when it happens, in the middle of the step, though a model call sees it
+     * and not the thread of the run; the host still hears one line at a time, the lines of the run on its thread
+     * and none after the end. The figures and the summary say how often the run went on with one call at a time. A
+     * run the service dropped no call of says nothing of it.
+     */
+    @Test(timeout = TEST_MILLIS)
+    public void aRunSaysEachChangeOnceWhenItHappensAndCountsHowOftenItWentOnWithOneCallAtATime() throws Exception {
+        ResearchProjectContext project = workspace();
+        final List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        BookRunJob job = new BookRunJob(null, log::add, millis -> {
+        });
+        // the run has room for four calls at once
+        final DroppingTwo model = new DroppingTwo();
+        final List<String> threads = Collections.synchronizedList(new ArrayList<String>());
+        final AtomicInteger speaking = new AtomicInteger();
+        final AtomicBoolean together = new AtomicBoolean();
+        final AtomicBoolean afterTheEnd = new AtomicBoolean();
+        Heard heard = new Heard() {
+            @Override
+            public void progress(String line) {
+                if (speaking.incrementAndGet() > 1) {
+                    together.set(true);
+                }
+                if (done.getCount() == 0) {
+                    afterTheEnd.set(true);
+                }
+                threads.add(Thread.currentThread().getName());
+                super.progress(line);
+                if (BookRunJob.Run.CALM_LINE.equals(line)) {
+                    model.heard.countDown();
+                }
+                speaking.decrementAndGet();
+            }
+        };
+
+        assertNull(job.start(project, "de", new BookRunJob.Models(model, model, model, ScriptedBookRun.vectors(), 4,
+                0), heard));
+        BookRunJob.Outcome outcome = heard.await();
+
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
+        List<String> lines = new ArrayList<String>(heard.lines);
+        assertFalse("the line came while its step was still running, not with the next line of the run: " + lines,
+                model.unheard);
+        assertEquals(lines.toString(), 1, Collections.frequency(lines, "Der Modelldienst hat Aufrufe abgebrochen. "
+                + "Der Lauf macht mit einem Aufruf zur Zeit weiter."));
+        assertEquals(lines.toString(), 1, Collections.frequency(lines, "Der Modelldienst antwortet wieder "
+                + "verlässlich. Der Lauf nutzt wieder mehrere Aufrufe gleichzeitig."));
+        assertTrue("in the order of the changes: " + lines, lines.indexOf(BookRunJob.Run.CALM_LINE)
+                < lines.indexOf(BookRunJob.Run.AT_ONCE_LINE));
+        assertEquals(lines.size(), threads.size());
+        for (int line = 0; line < lines.size(); line++) {
+            if (!BookRunJob.Run.CALM_LINE.equals(lines.get(line))
+                    && !BookRunJob.Run.AT_ONCE_LINE.equals(lines.get(line))) {
+                assertEquals("a line of the run comes on its thread: " + lines.get(line), "research-book-run",
+                        threads.get(line));
+            }
+        }
+        assertFalse("one line at a time", together.get());
+        assertFalse("no line after the end", afterTheEnd.get());
+        assertEquals(log.toString(), 1, Collections.frequency(log, CALM_LOG));
+        assertEquals(log.toString(), 1, Collections.frequency(log, AT_ONCE_LOG));
+        assertTrue(log.toString(), log.indexOf(CALM_LOG) < log.indexOf(AT_ONCE_LOG));
+        JsonObject json = JsonParser.parseString(read(new File(project.getProjectDirectory(), BookRunJob.FOLDER
+                + "/ergebnis.json"))).getAsJsonObject();
+        assertEquals(1, json.get("phasenMitEinemAufruf").getAsInt());
+        assertEquals(4, json.getAsJsonObject("lauf").get("kapazitaet").getAsInt());
+        assertTrue(outcome.getText(), outcome.getText().contains(". Phasen mit einem Aufruf zur Zeit nach "
+                + "abgebrochenen Modellaufrufen: 1. Wiederholte Versuche nach ausgefallenen Modellaufrufen: "
+                + json.get("wiederholteVersuche").getAsInt() + ".\nDaneben im selben Ordner: "));
+
+        ResearchProjectContext quiet = folderWorkspace("workspace-quiet");
+        Heard undisturbed = new Heard();
+        MainModelChat script = ScriptedBookRun.model();
+        assertNull(job.start(quiet, "de", new BookRunJob.Models(script, script, script, ScriptedBookRun.vectors(), 4,
+                0), undisturbed));
+        BookRunJob.Outcome good = undisturbed.await();
+        assertEquals(good.getText(), BookRunJob.Outcome.Kind.FERTIG, good.getKind());
+        assertEquals(0, JsonParser.parseString(read(new File(quiet.getProjectDirectory(), BookRunJob.FOLDER
+                + "/ergebnis.json"))).getAsJsonObject().get("phasenMitEinemAufruf").getAsInt());
+        assertFalse(good.getText(), good.getText().contains("Phasen mit einem Aufruf"));
+        for (String line : undisturbed.lines) {
+            assertFalse(line, line.contains("Modelldienst"));
+        }
     }
 
     @Test

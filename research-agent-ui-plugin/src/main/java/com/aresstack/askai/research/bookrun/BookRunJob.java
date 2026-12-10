@@ -40,7 +40,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
@@ -204,7 +206,11 @@ public final class BookRunJob {
         }
     }
 
-    /** What the host hears of a run, on the thread of the run. */
+    /**
+     * What the host hears of a run: one call at a time, and none after {@link #finished}. The lines of the steps and
+     * the end come on the thread of the run. A line on a change a model call saw ({@link Run}) comes on the thread
+     * of that call, so that the user reads it when it happens and not at the end of a step that may last an hour.
+     */
     public interface Listener {
         /** One short German line: a step began or ended, a section is being written. */
         void progress(String line);
@@ -242,8 +248,38 @@ public final class BookRunJob {
         }
     }
 
-    /** The run in flight. */
+    /**
+     * The run in flight.
+     * <p>
+     * While the model service drops calls, the run goes on with one call at a time. A local model service on a host
+     * short of memory crashes under several calls at once, and each crash drops every call in flight: with four at
+     * once the repeats ran into the next crash and whole questions of the evidence check were lost, while the same
+     * host with one call at a time finished its book with every first repeat answered. So once the service has
+     * dropped {@value #CALM_AFTER} calls (calls with an attempt that came back as a provider failure the repeat rule
+     * makes again, {@link Guarded}) the run is calm: every call of every chat takes the one turn of the run before
+     * it goes to the model and keeps it until it is over, through the waits before its repeats. That is what a run
+     * with room for one call does, and the wait is why its repeats were answered: the service that has just dropped
+     * a call is not back yet, and a call that went to it meanwhile would be dropped as well. Calls already in flight
+     * are left alone; one of them that is dropped waits without the turn and takes it for its repeat. A call counts
+     * once however many of its attempts were dropped, since a request the provider rejects every time is no sign of
+     * a host that cannot bear the load. A run with room for one call has nothing to change, so the rule leaves it
+     * alone and says nothing.
+     * <p>
+     * After {@value #CALM_FOR} answers in a row the run makes its calls at once again and the count of dropped calls
+     * starts anew, also when the run was not calm: a single dropped call is no such sign either. Only an answer the
+     * run can use is one. A dropped call and a time-out end the row; an empty or a cut-off answer and a refusal of
+     * the port say nothing about the service, so they neither count nor end the row.
+     */
     static final class Run {
+        /** The dropped calls after which the run goes on with one call at a time. */
+        static final int CALM_AFTER = 2;
+        /** The answers in a row after which the run makes its calls at once again. */
+        static final int CALM_FOR = 20;
+        static final String CALM_LINE = "Der Modelldienst hat Aufrufe abgebrochen. Der Lauf macht mit einem Aufruf "
+                + "zur Zeit weiter.";
+        static final String AT_ONCE_LINE = "Der Modelldienst antwortet wieder verlässlich. Der Lauf nutzt wieder "
+                + "mehrere Aufrufe gleichzeitig.";
+
         final Guarded research;
         final Guarded writer;
         final Guarded check;
@@ -259,14 +295,131 @@ public final class BookRunJob {
         final AtomicInteger givenUp = new AtomicInteger();
         /** Attempts made again after a failed one, over the whole run. */
         final AtomicInteger repeated = new AtomicInteger();
+        /** How often the run went on with one call at a time, over the whole run. */
+        final AtomicInteger calmed = new AtomicInteger();
+        /**
+         * The German lines on a change between one call at a time and several, for the user, in the order of the
+         * changes. A change is seen on the thread of a model call, in the middle of a step: the call leaves the line
+         * here and has it said at once ({@link #told}), since the next line of the run itself may be an hour away.
+         */
+        final Queue<String> news = new ConcurrentLinkedQueue<String>();
+        /**
+         * Says what {@link #news} holds to the user; the job sets it for the run it starts. Called without the lock
+         * of the turn, so that a host that is slow to listen holds up no model call but the one that speaks.
+         */
+        volatile Runnable told = () -> {
+        };
+        /** The run is over, the host hears no further line; guarded by {@link #news}. */
+        boolean over;
+        /** Whether the run makes several calls at once at all; the rule is for such a run only. */
+        private final boolean several;
+        /** Guards the four fields below; the calls that wait for the turn wait on it. */
+        private final Object turn = new Object();
+        private boolean calm;
+        private boolean turnTaken;
+        /** Dropped calls since the last {@value #CALM_FOR} answers in a row. */
+        private int dropped;
+        /** Answers since the last dropped call or time-out. */
+        private int answered;
 
         Run(Models models, BookRun.Pause pause, Consumer<String> log) {
             this.pause = pause;
             this.log = log;
+            this.several = models.capacity > 1;
             this.research = new Guarded(models.research, this);
             this.writer = models.writer == models.research ? research : new Guarded(models.writer, this);
             this.check = models.check == models.research ? research
                     : models.check == models.writer ? writer : new Guarded(models.check, this);
+        }
+
+        /** Stops the run; the calls that wait for the turn of a calm run end at once. */
+        void stop() {
+            stopped = true;
+            synchronized (turn) {
+                turn.notifyAll();
+            }
+        }
+
+        /**
+         * Before a call goes to the model: in a calm run waits until no other call has the turn. The wait ends when
+         * the turn is free, when the run is no longer calm and when the run is stopped; it also looks for the stop
+         * by itself four times a second, so that it does not depend on being woken. It cannot last for ever: the
+         * turn is given back in a {@code finally} of the call that took it, however that call ends.
+         *
+         * @return whether the caller now has the turn and must give it back ({@link #giveTurn}); {@code false} in a
+         *         run that is not calm, which needs none, and in a stopped run, whose caller makes no attempt
+         */
+        boolean takeTurn() throws InterruptedException {
+            synchronized (turn) {
+                while (calm && turnTaken && !stopped) {
+                    turn.wait(250L);
+                }
+                if (!calm || stopped) {
+                    return false;
+                }
+                turnTaken = true;
+                return true;
+            }
+        }
+
+        void giveTurn() {
+            synchronized (turn) {
+                turnTaken = false;
+                turn.notifyAll();
+            }
+        }
+
+        /**
+         * An attempt came back as a call the model service dropped.
+         *
+         * @param again whether an earlier attempt of the same call was dropped too; the call then counted already
+         */
+        void dropped(boolean again) {
+            if (!several) {
+                return;
+            }
+            synchronized (turn) {
+                answered = 0;
+                if (again || calm || ++dropped < CALM_AFTER) {
+                    return;
+                }
+                calm = true;
+                calmed.incrementAndGet();
+                news.add(CALM_LINE);
+                log.accept("book run: the model service dropped " + dropped + " calls, the run goes on with one "
+                        + "call at a time");
+            }
+            told.run();
+        }
+
+        /** A call came back with an answer the run can use. */
+        void answered() {
+            if (!several) {
+                return;
+            }
+            synchronized (turn) {
+                if (++answered < CALM_FOR) {
+                    return;
+                }
+                answered = 0;
+                dropped = 0;
+                if (!calm) {
+                    return;
+                }
+                calm = false;
+                turn.notifyAll();
+                news.add(AT_ONCE_LINE);
+                log.accept("book run: " + CALM_FOR + " answers in a row without a dropped call, the run makes "
+                        + "several calls at once again");
+            }
+            told.run();
+        }
+
+        /** A call ran into its time limit: no call the service dropped, but the row of answers ends with it. */
+        void timedOut() {
+            synchronized (turn) {
+                answered = 0;
+            }
         }
 
         /** Waits between two attempts; ends early, with {@code false}, when the run is stopped meanwhile. */
@@ -379,7 +532,7 @@ public final class BookRunJob {
         if (!run.stopped && reason != null && !reason.trim().isEmpty()) {
             run.stopReason = reason.trim();
         }
-        run.stopped = true;
+        run.stop();
         for (Guarded chat : new LinkedHashSet<Guarded>(Arrays.asList(run.research, run.writer, run.check))) {
             try {
                 chat.cancelInFlight();
@@ -414,12 +567,13 @@ public final class BookRunJob {
     private void work(final Run run, ResearchProjectContext project, String language, Models models,
                       final Listener listener) {
         Outcome outcome = null;
+        run.told = () -> say(run, listener, null);
         try {
             WorkspaceBasket basket = WorkspaceBasket.read(project, language);
             File folder = new File(project.getProjectDirectory(), FOLDER);
             int sources = basket.getBasket().getSources().size();
             int without = basket.getSourcesWithoutPassages().size();
-            say(listener, "Korb: " + count(sources, "Quelle", "Quellen") + " mit "
+            say(run, listener, "Korb: " + count(sources, "Quelle", "Quellen") + " mit "
                     + count(basket.getPassageCount(), "Passage", "Passagen")
                     + (without == 0 ? "" : " (" + count(without, "weitere Quelle", "weitere Quellen")
                     + " ohne Passagen " + (without == 1 ? "bleibt" : "bleiben") + " außen vor)")
@@ -432,22 +586,23 @@ public final class BookRunJob {
                     log, pause).watch(new BookRun.Listener() {
                 public void stepStarted(String step) {
                     run.position = position(step);
-                    say(listener, run.position + " …");
+                    say(run, listener, run.position + " …");
                 }
 
                 public void stepFinished(BookRun.Step step) {
-                    say(listener, done(step));
+                    say(run, listener, done(step));
                 }
 
                 public void sectionStarted(int number, int total, String title) {
                     run.position = "Abschnitt " + number + " von " + total + ": „" + title + "“";
-                    say(listener, run.position);
+                    say(run, listener, run.position);
                 }
             }, () -> run.stopped);
             BookRun.Result result = bookRun.run(basket.getFence(), basket.getBasket(), basket.getReader());
             // a stop that came after the last section still holds: a stopped run writes nothing
             outcome = run.stopped ? stopped(run)
-                    : store(report(result, basket, settings, models, run.repeated.get()), folder);
+                    : store(report(result, basket, settings, models, run.repeated.get(), run.calmed.get()),
+                    folder);
         } catch (WorkspaceBasket.NotReadyException notReady) {
             outcome = new Outcome(Outcome.Kind.FEHLGESCHLAGEN, "Buchlauf abgebrochen, bevor er begann: "
                     + notReady.getMessage(), null);
@@ -464,6 +619,11 @@ public final class BookRunJob {
                     ? failed.getClass().getSimpleName() : failed.getMessage().trim())
                     + " Es wurde kein Buch geschrieben.", null);
         } finally {
+            synchronized (run.news) {
+                // a call that comes back from here on has nobody to tell: the host hears nothing after the end
+                say(run, listener, null);
+                run.over = true;
+            }
             if (run.repeated.get() > 0) {
                 // also of a run that failed or was stopped: part of its time was waiting for the model service
                 log.accept("book run: " + run.repeated.get() + " attempts were made again after a failed call");
@@ -512,6 +672,25 @@ public final class BookRunJob {
                 PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage()).withTopUp(false))
                 .withMissionLed(true).withEvidenceCalls(EVIDENCE_CALLS)
                 .withRequestedWords(basket.getRequestedMinWords(), basket.getRequestedMaxWords());
+    }
+
+    /**
+     * Says a line of the run, and before it what the model calls left for the user ({@link Run#news}); {@code null}
+     * says only that. The thread of the run and the threads of its model calls speak here, one after the other, and
+     * nobody once the run is over.
+     */
+    private void say(Run run, Listener listener, String line) {
+        synchronized (run.news) {
+            if (run.over) {
+                return;
+            }
+            for (String news = run.news.poll(); news != null; news = run.news.poll()) {
+                say(listener, news);
+            }
+            if (line != null) {
+                say(listener, line);
+            }
+        }
     }
 
     private void say(Listener listener, String line) {
@@ -861,9 +1040,11 @@ public final class BookRunJob {
      *
      * @param repeated the attempts made again after a failed one ({@link Guarded}); the steps count such a call
      *                 once, by its last attempt
+     * @param calmed   how often the run went on with one call at a time because the model service dropped calls
+     *                 ({@link Run})
      */
     private static Report report(BookRun.Result result, WorkspaceBasket basket, BookRun.Settings settings,
-                                 Models models, int repeated) {
+                                 Models models, int repeated, int calmed) {
         Report out = new Report();
         String title = basket.getTitle().isEmpty() ? result.getOpening().getTitle() : basket.getTitle();
         if (title.isEmpty()) {
@@ -1049,6 +1230,7 @@ public final class BookRunJob {
         json.addProperty("aufrufe", calls);
         json.addProperty("fehlgeschlageneAufrufe", failedCalls);
         json.addProperty("wiederholteVersuche", repeated);
+        json.addProperty("phasenMitEinemAufruf", calmed);
         json.addProperty("einbettungsVersuche", embeddingAttempts);
         json.addProperty("fehlgeschlageneEinbettungsVersuche", embeddingFailures);
         json.addProperty("arbeitOhneErgebnis", failedTasks);
@@ -1081,6 +1263,10 @@ public final class BookRunJob {
             text.append(", ").append(count(result.getModelSwitches(), "Modellwechsel", "Modellwechsel"));
         }
         text.append('.');
+        if (calmed > 0) {
+            text.append(" Phasen mit einem Aufruf zur Zeit nach abgebrochenen Modellaufrufen: ").append(calmed)
+                    .append('.');
+        }
         if (repeated > 0) {
             // not among the calls: a call made again counts once, so a run that lost none can still have waited
             text.append(" Wiederholte Versuche nach ausgefallenen Modellaufrufen: ").append(repeated).append('.');
@@ -1174,6 +1360,12 @@ public final class BookRunJob {
      * calls in a row that still ended in a provider failure after their repeats, nothing is repeated until a call
      * succeeds again, so that a service that is down for good does not cost the run a minute per call; a call that
      * only came back empty says nothing about the service and is not among them.
+     * <p>
+     * Every attempt tells the run how it came back, and in a run the model service drops calls of, a call is made
+     * in the one turn of the run ({@link Run}): it takes the turn before its next attempt and keeps it until it is
+     * over, also through the wait before a repeat, so that no other call goes to a service that is not back yet.
+     * Waiting for the turn is no failure: nothing is counted and no attempt is announced until the turn is there. A
+     * stop meanwhile ends the call like any call of a stopped run.
      */
     static final class Guarded implements MainModelChat {
         static final int PROVIDER_REPEATS = 2;
@@ -1219,29 +1411,70 @@ public final class BookRunJob {
             if (run.stopped) {
                 return stopped();
             }
-            MainModelChatResult result = call.once();
+            MainModelChatResult result = null;
             int providerRepeats = 0;
             int emptyRepeats = 0;
-            while (result != null && !result.isOk() && !run.stopped && run.givenUp.get() < GIVE_UP_AFTER) {
-                boolean provider = result.getStatus() == MainModelChatResult.Status.PROVIDER_FAILURE
-                        && !refused(result);
-                boolean empty = result.getStatus() == MainModelChatResult.Status.INVALID_RESPONSE && !cutOff(result);
-                if (!(provider && providerRepeats < PROVIDER_REPEATS) && !(empty && emptyRepeats < EMPTY_REPEATS)) {
-                    break;
+            String follows = null;
+            boolean turn = false;
+            try {
+                while (true) {
+                    if (!turn) {
+                        try {
+                            turn = run.takeTurn();
+                        } catch (InterruptedException interrupted) {
+                            // like an interrupt during the wait before a repeat: no attempt follows
+                            Thread.currentThread().interrupt();
+                            return run.stopped ? stopped() : result != null ? result : MainModelChatResult.failure(
+                                    MainModelChatResult.Status.PROVIDER_FAILURE,
+                                    "book run: interrupted before the call");
+                        }
+                    }
+                    if (run.stopped) {
+                        return stopped();
+                    }
+                    if (follows != null) {
+                        // said once the waits are over: a stop or an interrupt during them means that no attempt
+                        // follows
+                        run.log.accept(follows);
+                        run.repeated.incrementAndGet();
+                    }
+                    result = call.once();
+                    if (result == null || run.stopped) {
+                        break; // a call the stop aborted says nothing about the model service
+                    }
+                    boolean provider = result.getStatus() == MainModelChatResult.Status.PROVIDER_FAILURE
+                            && !refused(result);
+                    boolean empty = result.getStatus() == MainModelChatResult.Status.INVALID_RESPONSE
+                            && !cutOff(result);
+                    if (provider) {
+                        run.dropped(providerRepeats > 0);
+                    } else if (result.isOk()) {
+                        run.answered();
+                    } else if (result.getStatus() == MainModelChatResult.Status.TIMEOUT) {
+                        run.timedOut();
+                    }
+                    if (result.isOk() || run.givenUp.get() >= GIVE_UP_AFTER
+                            || !(provider && providerRepeats < PROVIDER_REPEATS)
+                            && !(empty && emptyRepeats < EMPTY_REPEATS)) {
+                        break;
+                    }
+                    if (provider && !run.waited(providerRepeats == 0 ? FIRST_WAIT_MILLIS : SECOND_WAIT_MILLIS)) {
+                        return run.stopped ? stopped() : result;
+                    }
+                    follows = "book run: a call of " + chat.modelName() + " failed (" + result.getStatus()
+                            + "), attempt " + (providerRepeats + emptyRepeats + 2) + " follows";
+                    if (provider) {
+                        providerRepeats++;
+                    } else {
+                        emptyRepeats++;
+                    }
                 }
-                if (provider && !run.waited(providerRepeats == 0 ? FIRST_WAIT_MILLIS : SECOND_WAIT_MILLIS)) {
-                    return run.stopped ? stopped() : result;
+            } finally {
+                // however the call ends, also with an exception of the chat: a turn that stayed taken would leave
+                // every further call of the run waiting
+                if (turn) {
+                    run.giveTurn();
                 }
-                // said once the wait is over: a stop or an interrupt during it means that no attempt follows
-                run.log.accept("book run: a call of " + chat.modelName() + " failed (" + result.getStatus()
-                        + "), attempt " + (providerRepeats + emptyRepeats + 2) + " follows");
-                if (provider) {
-                    providerRepeats++;
-                } else {
-                    emptyRepeats++;
-                }
-                run.repeated.incrementAndGet();
-                result = call.once();
             }
             if (result != null && result.isOk()) {
                 run.givenUp.set(0);
