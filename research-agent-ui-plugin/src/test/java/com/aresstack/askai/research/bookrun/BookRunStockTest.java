@@ -36,7 +36,11 @@ import java.time.Clock;
  * {@code OLLAMA_NUM_PARALLEL} or a cloud service), {@code auffuellen} (false),
  * {@code auftrag} (false; true: led by the mission, the outline with its questions from mission and fence alone, no
  * clustering and no questions from groups, so the cost follows the book's length and not the basket's size) with
- * {@code belegAufrufe} (1: the calls of the evidence check per question over the passages nearest to it).
+ * {@code belegAufrufe} (1: the calls of the evidence check per question over the passages nearest to it),
+ * {@code quellenrang} (true: in a run led by the mission the 60 nearest passages of a question are put in order by
+ * the kind of their source before the evidence check reads them; false: by nearness alone) and {@code doppelte}
+ * (true: the later of two sentences that say the same from one passage is taken out of the written book; false: the
+ * book stays as the writer left it).
  * {@code api=openai} sends the chat calls to an OpenAI-compatible API instead of Ollama ({@code apiUrl}, default
  * OpenRouter; the key from the environment variable named by {@code apiKeyEnv}, default {@code OPENROUTER};
  * {@code model} is then the API's model id and {@code numCtx} only sizes the bundles); the embeddings stay on
@@ -100,7 +104,9 @@ public class BookRunStockTest {
                 PlanSectionWriter.Options.defaults().withLanguage(stock.language)
                         .withTopUp(Boolean.parseBoolean(System.getProperty(P + "auffuellen", "false"))))
                 .withMissionLed(Boolean.parseBoolean(System.getProperty(P + "auftrag", "false")))
-                .withEvidenceCalls(Integer.getInteger(P + "belegAufrufe", 1));
+                .withEvidenceCalls(Integer.getInteger(P + "belegAufrufe", 1))
+                .withSourceTiers(Boolean.parseBoolean(System.getProperty(P + "quellenrang", "true")))
+                .withDuplicatesDropped(Boolean.parseBoolean(System.getProperty(P + "doppelte", "true")));
 
         System.out.println("[book] " + stock.title + ": " + stock.basket.getSources().size() + " sources, "
                 + stock.passageCount() + " passages, model " + model + ", embeddings " + embedModel);
@@ -116,6 +122,8 @@ public class BookRunStockTest {
         run.addProperty("numCtx", numCtx);
         run.addProperty("zielWoerter", stock.targetWords);
         run.addProperty("auftragsgefuehrt", settings.isMissionLed());
+        run.addProperty("quellenrang", settings.isSourceTiers());
+        run.addProperty("doppelteEntfernen", settings.isDuplicatesDropped());
         // the opening is written before the writing starts: a long run that breaks later keeps its questions
         BookRun.Opening opening = bookRun.open(stock.fence, stock.basket, stock);
         stock.writeOpening(opening, out, run);

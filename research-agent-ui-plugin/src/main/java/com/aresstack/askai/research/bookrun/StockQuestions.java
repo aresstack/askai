@@ -366,23 +366,35 @@ public final class StockQuestions {
      * answers. No passage is read: what the stock does not answer shows later as a gap, not as a missing section of
      * the plan.
      *
+     * <p>Both calls send the same request at temperature 0, so the same request in the same budget would bring the
+     * same answer once more. An answer that was cut off, or that is no outline, is therefore asked for again with
+     * twice the room for the answer, as far as the context window holds it beside the prompt; a call that failed
+     * for another reason (time, provider) is repeated as it was.
+     *
      * @param sections the number of sections the book's length holds (a wish to the model, not a limit of the
      *                 method); at least 1
      */
     public Outline draftOutline(int sections) {
         int wanted = Math.max(1, sections);
         int answerTokens = Math.max(options.draftAnswerTokens, 400 + OUTLINE_ANSWER_TOKENS_PER_SECTION * wanted);
+        String system = german ? OUTLINE_SYSTEM_DE : OUTLINE_SYSTEM_EN;
+        String prompt = outlinePrompt(wanted);
+        int widened = widened(answerTokens, system, prompt);
         String problem = "";
         for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
-            MainModelChatResult result = call(german ? OUTLINE_SYSTEM_DE : OUTLINE_SYSTEM_EN, outlinePrompt(wanted),
-                    answerTokens, outlineSchema());
+            MainModelChatResult result = call(system, prompt, answerTokens, outlineSchema());
             if (!result.isOk()) {
                 problem = "model call failed (" + result.getStatus() + "): " + result.getDetail();
+                if (result.getStatus() == MainModelChatResult.Status.INVALID_RESPONSE || result.isCutOff()) {
+                    answerTokens = widened;
+                }
                 continue;
             }
             JsonObject answer = object(result.getText());
             if (answer == null || !answer.has("kapitel") || !answer.get("kapitel").isJsonArray()) {
-                problem = "the answer is no object with a list \"kapitel\"";
+                problem = result.isCutOff() ? "the answer was cut off at " + answerTokens + " tokens"
+                        : "the answer is no object with a list \"kapitel\"";
+                answerTokens = widened;
                 continue;
             }
             Set<String> seen = new LinkedHashSet<String>();
@@ -424,6 +436,7 @@ public final class StockQuestions {
             }
             if (chapters.isEmpty()) {
                 problem = "the outline has no chapter with a section and a question";
+                answerTokens = widened;
                 continue;
             }
             Outline outline = new Outline(text(answer, "titel"), chapters, "");
@@ -436,6 +449,16 @@ public final class StockQuestions {
     }
 
     /**
+     * The room for the answer of a second attempt: twice the first, as far as the context window holds it beside
+     * system text and prompt, and never less than the first.
+     */
+    private int widened(int answerTokens, String system, String prompt) {
+        int promptTokens = (int) Math.ceil((system.length() + prompt.length()) / options.charsPerToken);
+        long room = Math.min(2L * answerTokens, (long) options.contextTokens - promptTokens);
+        return (int) Math.max(answerTokens, room);
+    }
+
+    /**
      * What makes two questions of an outline the same question: letters and digits compared, case and punctuation
      * ignored. This is how the research memory compares wordings when it takes a question in; a question the outline
      * repeated in other punctuation would be merged there into its first wording and then stand in no section of the
@@ -444,6 +467,16 @@ public final class StockQuestions {
     static String wording(String text) {
         return text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
     }
+
+    /**
+     * What keeps the questions of the chapters on law and cost with the book: without it the model asked about the
+     * law at large ("Welche Informationspflichten haben Arbeitgeber gegenüber den Beschäftigten?" in a book on
+     * wearables), and the passages nearest to such a question never name what the book is about.
+     */
+    static final String OUTLINE_SUBJECT_DE =
+            "Jede Frage nennt den Gegenstand des Buchs beim Namen, auch in Rechts- und Kostenkapiteln.";
+    static final String OUTLINE_SUBJECT_EN =
+            "Every question names the subject of the book by its name, also in chapters on law and cost.";
 
     String outlinePrompt(int sections) {
         StringBuilder text = new StringBuilder(fence.describe(german, MISSION_CHARS));
@@ -455,7 +488,7 @@ public final class StockQuestions {
                     .append(", ungefähr gleich auf die Kapitel verteilt.\n"
                     + "- Jeder Abschnitt hat einen kurzen Titel und ein oder zwei Sachfragen, die er beantwortet. "
                     + "Jede Frage ist ein vollständiger Fragesatz, der für sich allein verständlich ist und nach "
-                    + "Tatsachen fragt, die sich mit Quellen belegen lassen.\n"
+                    + "Tatsachen fragt, die sich mit Quellen belegen lassen. " + OUTLINE_SUBJECT_DE + "\n"
                     + "- Alles bleibt innerhalb von Rand, Ausschlüssen, räumlichem und zeitlichem Rahmen.\n"
                     + "- Keine Einleitung, kein Fazit, kein Abschnitt über das Buch selbst, keine Meinungsfrage, "
                     + "keine Frage zweimal.\n"
@@ -468,7 +501,8 @@ public final class StockQuestions {
                     + "- The whole book has about ").append(sections).append(sections == 1 ? " section" : " sections")
                     .append(", spread about evenly over the chapters.\n"
                     + "- Every section has a short title and one or two questions of fact it answers. Every question "
-                    + "is a complete question that stands on its own and asks for facts that sources can support.\n"
+                    + "is a complete question that stands on its own and asks for facts that sources can support. "
+                    + OUTLINE_SUBJECT_EN + "\n"
                     + "- Everything stays within the edge, the exclusions, place and time.\n"
                     + "- No introduction, no conclusion, no section about the book itself, no question of opinion, no "
                     + "question twice.\n"

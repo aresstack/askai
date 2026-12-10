@@ -3103,7 +3103,27 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         engine.registerEffect(EFFECT_WRITE_SECTIONS, new com.aresstack.askai.research.transition.TransitionEffect() {
             public void run(com.aresstack.askai.research.transition.PhaseTransition transition) {
                 // idempotent: the job only writes sections without text
-                writeRemainingSections();
+                final String refusal = writeRemainingSections();
+                if (!WRITING_BOOK_RUN_RUNNING.equals(refusal)) {
+                    return;
+                }
+                // the approval of the outline stands, the writing it would have started does not run beside a book
+                // run: the user reads why, and how the writing starts afterwards
+                technicalLog("writing -> not started: a book run is running");
+                uiExecutor.execute(new Runnable() {
+                    public void run() {
+                        if (disposed) {
+                            return;
+                        }
+                        if (sink != null) {
+                            String id = "writing-refused-" + System.currentTimeMillis();
+                            sink.appendInfoMessage(id, refusal);
+                            journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds.DRAFT);
+                            persistJournalNow();
+                        }
+                        fireStateChanged();
+                    }
+                });
             }
         });
     }
@@ -3199,6 +3219,10 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         com.aresstack.askai.research.drafting.WritingJobRunner runner = writingRunner;
         if (runner == null) {
             return "The writing job is not available in this session.";
+        }
+        if (bookRunJob.isRunning()) {
+            // one writer at a time: the book run writes a book of its own from the same sources and models
+            return WRITING_BOOK_RUN_RUNNING;
         }
         String refusal = manuscriptWriteRefusal();
         if (refusal != null) {
@@ -3297,7 +3321,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     /**
      * The book run from the basket to the book ({@link com.aresstack.askai.research.bookrun.BookRun}, led by the
      * mission), beside the writing job of the Document phase and independent of it. Nothing in the session starts
-     * it: only {@link #startBookRun()}, which the user's slash command calls.
+     * it: only {@link #startBookRun()}, which the user's slash command calls. The two never write at the same time:
+     * the run is refused while the job writes, and the job is refused while the run runs
+     * ({@link #WRITING_BOOK_RUN_RUNNING}).
      */
     private final com.aresstack.askai.research.bookrun.BookRunJob bookRunJob =
             new com.aresstack.askai.research.bookrun.BookRunJob(null, new java.util.function.Consumer<String>() {
@@ -3317,6 +3343,13 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             + "kein Arbeitsbereich geöffnet.";
     static final String BOOK_RUN_WRITING_RUNNING = "Der Schreibauftrag der Dokumentphase läuft noch. Warte, bis er "
             + "fertig ist, oder stoppe ihn; danach kann der Buchlauf starten.";
+    /**
+     * Why the writing job of the Document phase does not start while a book run runs: said by every start of the
+     * job, and posted into the chat when the approval of the outline would have started it.
+     */
+    static final String WRITING_BOOK_RUN_RUNNING = "Der Buchlauf läuft noch. Der Schreibauftrag der Dokumentphase "
+            + "startet nicht, solange er läuft: Warte, bis der Buchlauf fertig ist, oder beende ihn mit "
+            + "/stop-book-run; danach schreibt der Befehl write-sections die Abschnitte.";
     static final String BOOK_RUN_SOURCES_NOT_APPROVED = "Die Quellen sind noch nicht freigegeben. Der Buchlauf "
             + "schreibt aus den gesammelten Quellen: Schließe zuerst die Quellenphase ab (/finish-sources) und gib "
             + "die Quellen frei (/approve).";

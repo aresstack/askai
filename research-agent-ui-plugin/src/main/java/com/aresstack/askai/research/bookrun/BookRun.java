@@ -136,6 +136,8 @@ public final class BookRun {
         private final PlanSectionWriter.Options writer;
         private boolean missionLed;
         private int evidenceCalls = 1;
+        private boolean sourceTiers = true;
+        private boolean duplicatesDropped = true;
 
         /**
          * @param groupDistance passages joined at or below this cosine distance form one group (the setting of the
@@ -167,10 +169,8 @@ public final class BookRun {
          * the book, not the size of the basket.
          */
         public Settings withMissionLed(boolean value) {
-            Settings copy = new Settings(language, targetWords, groupDistance, capacity, rater, questions, judge,
-                    writer);
+            Settings copy = copy();
             copy.missionLed = value;
-            copy.evidenceCalls = evidenceCalls;
             return copy;
         }
 
@@ -179,15 +179,53 @@ public final class BookRun {
          * nearest to it, as many as that many calls hold (at least 1).
          */
         public Settings withEvidenceCalls(int value) {
+            Settings copy = copy();
+            copy.evidenceCalls = Math.max(1, value);
+            return copy;
+        }
+
+        /**
+         * Whether the candidates of a question led by the mission are put in order by the kind of their source
+         * before the evidence check reads them ({@link SourceTiers}); on unless switched off. It has no effect on a
+         * run that is not led by the mission: there a question is judged against the passages of its group, all of
+         * them.
+         */
+        public Settings withSourceTiers(boolean value) {
+            Settings copy = copy();
+            copy.sourceTiers = value;
+            return copy;
+        }
+
+        /**
+         * Whether the later of two sentences that say the same from one passage is taken out of the written book
+         * ({@link BookDuplicates}); on unless switched off.
+         */
+        public Settings withDuplicatesDropped(boolean value) {
+            Settings copy = copy();
+            copy.duplicatesDropped = value;
+            return copy;
+        }
+
+        private Settings copy() {
             Settings copy = new Settings(language, targetWords, groupDistance, capacity, rater, questions, judge,
                     writer);
             copy.missionLed = missionLed;
-            copy.evidenceCalls = Math.max(1, value);
+            copy.evidenceCalls = evidenceCalls;
+            copy.sourceTiers = sourceTiers;
+            copy.duplicatesDropped = duplicatesDropped;
             return copy;
         }
 
         public boolean isMissionLed() {
             return missionLed;
+        }
+
+        public boolean isSourceTiers() {
+            return sourceTiers;
+        }
+
+        public boolean isDuplicatesDropped() {
+            return duplicatesDropped;
         }
 
         public static Settings of(String language, int targetWords) {
@@ -510,9 +548,14 @@ public final class BookRun {
         private final List<QuestionLine> lines;
         private final List<Step> steps;
         private final int citedOutsideFence;
+        private final List<BookDuplicates.Dropped> duplicates;
+        private final SourceTiers.Shares evidenceTiers;
 
         Result(Opening opening, List<EvidenceVerdict> verdicts, SectionPlan plan, List<WrittenSection> sections,
-               MissionReport report, List<QuestionLine> lines, List<Step> steps, int citedOutsideFence) {
+               MissionReport report, List<QuestionLine> lines, List<Step> steps, int citedOutsideFence,
+               List<BookDuplicates.Dropped> duplicates, SourceTiers.Shares evidenceTiers) {
+            this.duplicates = Collections.unmodifiableList(new ArrayList<BookDuplicates.Dropped>(duplicates));
+            this.evidenceTiers = evidenceTiers;
             this.opening = opening;
             this.verdicts = Collections.unmodifiableList(new ArrayList<EvidenceVerdict>(verdicts));
             this.plan = plan;
@@ -564,6 +607,23 @@ public final class BookRun {
          */
         public int getCitedOutsideFence() {
             return citedOutsideFence;
+        }
+
+        /**
+         * The sentences taken out of the written book because an earlier sentence says the same from the same
+         * passage ({@link BookDuplicates}); empty when the setting is off or nothing was said twice.
+         */
+        public List<BookDuplicates.Dropped> getDuplicates() {
+            return duplicates;
+        }
+
+        /**
+         * The direct evidence of the run by the tier of its source ({@link SourceTiers}): how much of what the book
+         * can rest on comes from statute, authority and science, how much from trade press, law firm and
+         * association, how much from makers, sellers and reference works.
+         */
+        public SourceTiers.Shares getEvidenceTiers() {
+            return evidenceTiers;
         }
 
         /** The book as Markdown: chapter and section headings, the written text with its markers. */
@@ -973,6 +1033,9 @@ public final class BookRun {
             List<String> ids = question.vector == null
                     ? (group == null ? Collections.<String>emptyList() : group.passageIds)
                     : nearest(question.vector, opening);
+            if (question.vector != null && settings.missionLed && settings.sourceTiers) {
+                ids = SourceTiers.rank(ids, id -> SourceTiers.tierOf(opening.profiles.get(byId.get(id).getSourceId())));
+            }
             List<EvidenceBundleJudge.Candidate> candidates = new ArrayList<EvidenceBundleJudge.Candidate>();
             for (String id : ids) {
                 BasketPassage passage = byId.get(id);
@@ -998,6 +1061,16 @@ public final class BookRun {
         }
         judgeStep.tasks.set(work.size());
         finish(judgeStep, began);
+        List<Integer> tiersOfDirect = new ArrayList<Integer>();
+        for (EvidenceVerdict verdict : verdicts) {
+            if (verdict.getKind() == EvidenceVerdict.Kind.BELEGT) {
+                BasketPassage passage = byId.get(verdict.getPassageId());
+                tiersOfDirect.add(SourceTiers.tierOf(passage == null ? null
+                        : opening.profiles.get(passage.getSourceId())));
+            }
+        }
+        SourceTiers.Shares evidenceTiers = SourceTiers.shares(tiersOfDirect);
+        log.accept("book run: " + evidenceTiers.describe());
         if (withoutVerdict > 0) {
             log.accept("book run: the evidence check failed for " + judgeStep.getFailedTasks() + " of " + work.size()
                     + " questions, " + withoutVerdict + " passages are left without a verdict");
@@ -1077,9 +1150,18 @@ public final class BookRun {
             }
             return true;
         });
-        List<WrittenSection> sections = writer.writeAll(plan);
+        List<WrittenSection> written = writer.writeAll(plan);
         if (stopped()) {
             throw new Cancelled(writeStep.getName());
+        }
+        // what the book says twice from one passage is said once; the sentences that stay keep their wording, so the
+        // verdicts of the sentence check, found by the text of a sentence, still belong to them
+        BookDuplicates.Result duplicates = settings.duplicatesDropped ? BookDuplicates.drop(written)
+                : BookDuplicates.none(written);
+        List<WrittenSection> sections = duplicates.getSections();
+        if (!duplicates.getDropped().isEmpty()) {
+            log.accept("book run: " + duplicates.getDropped().size() + " sentences taken out that repeat an earlier "
+                    + "sentence from the same passage");
         }
         writeStep.tasks.set(plan.getSections().size());
         for (WrittenSection section : sections) {
@@ -1099,13 +1181,25 @@ public final class BookRun {
                         profile.getJurisdiction().name()));
             }
         }
+        // the report of a run that has no concept and no later round: the chapters of the outline are headings, the
+        // target of the run is the length asked for, and a question counts the sentences of its own section
+        Map<String, String> sectionOfQuestion = new LinkedHashMap<String, String>();
+        for (SectionPlan.Section section : plan.getSections()) {
+            for (SectionPlan.Question listed : section.getQuestions()) {
+                sectionOfQuestion.put(listed.getId(), section.getId());
+            }
+        }
         MissionReport report = new MissionCheck(memory).sections(book).sentences(writer.sentenceLookup())
-                .placements(plan.getPlacements()).sources(sourceInfo).report(clock.millis());
-        List<QuestionLine> lines = questionLines(opening.questions, memory, plan, sections, verdicts);
+                .placements(plan.getPlacements()).sources(sourceInfo)
+                .requested(Math.max(0, settings.targetWords), Math.max(0, settings.targetWords))
+                .headings(chapters).questionSections(sectionOfQuestion).withoutConcept(true).lastRound(true)
+                .report(clock.millis());
+        List<QuestionLine> lines = questionLines(opening.questions, memory, plan, sections, verdicts,
+                duplicates.getDropped());
         log.accept("book run: " + sections.size() + " sections" + failedNote(writeStep) + ", " + switches.count
                 + " model switches");
         return new Result(opening, verdicts, plan, sections, report, lines, steps,
-                citedOutside(sections, opening.profiles));
+                citedOutside(sections, opening.profiles), duplicates.getDropped(), evidenceTiers);
     }
 
     // ------------------------------------------------------------------------------------------------- helpers
@@ -1353,9 +1447,14 @@ public final class BookRun {
         return String.join(" · ", parts);
     }
 
-    /** Every question with where it is answered or why it stays open or outside. */
+    /**
+     * Every question with where it is answered or why it stays open or outside. A question whose section lost its
+     * only sentence on a direct passage because an earlier section says the same from that passage is answered
+     * there: the line names the section that keeps the sentence.
+     */
     static List<QuestionLine> questionLines(List<Question> questions, ResearchMemory memory, SectionPlan plan,
-                                            List<WrittenSection> sections, List<EvidenceVerdict> verdicts) {
+                                            List<WrittenSection> sections, List<EvidenceVerdict> verdicts,
+                                            List<BookDuplicates.Dropped> duplicates) {
         Map<String, WrittenSection> written = new LinkedHashMap<String, WrittenSection>();
         for (WrittenSection section : sections) {
             written.put(section.getSectionId(), section);
@@ -1400,9 +1499,17 @@ public final class BookRun {
             }
             WrittenSection done = planned == null ? null : written.get(planned.getId());
             boolean cited = false;
+            String answeredIn = planned == null ? "" : planned.getTitle();
             if (done != null && done.isOk()) {
                 for (WrittenSection.Citation citation : done.getCitations().values()) {
                     cited |= directIds.contains(citation.getPassageId());
+                }
+                for (BookDuplicates.Dropped dropped : duplicates) {
+                    if (!cited && dropped.getSectionId().equals(done.getSectionId())
+                            && !Collections.disjoint(directIds, dropped.getPassageIds())) {
+                        cited = true;
+                        answeredIn = dropped.getKeptSectionTitle();
+                    }
                 }
             }
             QuestionLine.State state;
@@ -1436,8 +1543,7 @@ public final class BookRun {
                         : done == null || !done.isOk() ? "Abschnitt nicht geschrieben"
                         : "Abschnitt zitiert keinen direkten Beleg der Frage";
             }
-            out.add(new QuestionLine(question, state, cited ? planned.getTitle() : "", reason, direct, leads,
-                    failed));
+            out.add(new QuestionLine(question, state, cited ? answeredIn : "", reason, direct, leads, failed));
         }
         return out;
     }

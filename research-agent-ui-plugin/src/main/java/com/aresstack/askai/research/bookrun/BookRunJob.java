@@ -740,6 +740,23 @@ public final class BookRunJob {
                     .append(line.getSection().isEmpty() ? "" : " → " + line.getSection())
                     .append(line.getReason().isEmpty() ? "" : " (" + line.getReason() + ")").append('\n');
         }
+        // what the run did to the evidence and to the written text beyond what the mission report counts
+        report.append("\nBelege nach Art der Quelle\n- ").append(result.getEvidenceTiers().describe()).append(".\n");
+        if (settings.isMissionLed()) {
+            report.append(settings.isSourceTiers()
+                    ? "- Unter den " + SourceTiers.WINDOW + " nächsten Passagen einer Frage wurden die der besseren "
+                    + "Quellenart zuerst geprüft.\n"
+                    : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
+        }
+        if (!result.getDuplicates().isEmpty()) {
+            report.append("\nDoppelte Aussagen\n- ").append(count(result.getDuplicates().size(), "Satz", "Sätze"))
+                    .append(" entfernt, weil ein früherer Satz dasselbe aus derselben Passage sagt:\n");
+            for (BookDuplicates.Dropped dropped : result.getDuplicates()) {
+                report.append("- ").append('„').append(dropped.getSectionTitle()).append("“: ")
+                        .append(dropped.getSentence()).append(" (steht in „").append(dropped.getKeptSectionTitle())
+                        .append("“)\n");
+            }
+        }
         out.files.put(REPORT, report.toString());
 
         // ergebnis.json: the figures
@@ -750,6 +767,8 @@ public final class BookRunJob {
         JsonObject run = new JsonObject();
         run.addProperty("auftragsgefuehrt", settings.isMissionLed());
         run.addProperty("belegAufrufe", EVIDENCE_CALLS);
+        run.addProperty("quellenrang", settings.isSourceTiers());
+        run.addProperty("doppelteEntfernen", settings.isDuplicatesDropped());
         run.addProperty("kapazitaet", models.capacity);
         run.addProperty("kontextTokens", models.contextTokens);
         run.addProperty("modell", models.research.modelName());
@@ -772,6 +791,14 @@ public final class BookRunJob {
         figures.addProperty("abschnitteGeplant", result.getPlan().getSections().size());
         figures.addProperty("zitierteQuellen", cited.size());
         figures.addProperty("zitiertAusserhalbWeidezaun", result.getCitedOutsideFence());
+        figures.addProperty("doppelteSaetzeEntfernt", result.getDuplicates().size());
+        JsonObject tiers = new JsonObject();
+        tiers.addProperty("direkteBelege", result.getEvidenceTiers().total());
+        for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {
+            tiers.addProperty("rang" + tier, result.getEvidenceTiers().count(tier));
+            tiers.addProperty("rang" + tier + "Prozent", result.getEvidenceTiers().percent(tier));
+        }
+        figures.add("belegeNachQuellenrang", tiers);
         json.add("buch", figures);
         JsonObject covered = new JsonObject();
         for (Map.Entry<BookRun.QuestionLine.State, Integer> state : states.entrySet()) {

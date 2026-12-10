@@ -797,6 +797,222 @@ public class SectionPlannerTest {
                 plan.getNotes());
     }
 
+    // ------------------------------------------------------------------------------------------------- outline
+
+    /**
+     * The outline of the first real book (9.12.2026, "Wearables auf Baustellen") with what its run found: per chapter
+     * its title, then per section the title and, for each of its two questions, the texts of direct evidence and
+     * their sources as the mission report of the run lists them ("0/0": the question only had leads).
+     */
+    static final String[][] WEARABLES = {
+            {"Technologien und Sensortypen",
+                    "Biometrische Sensoren", "11/6", "5/5",
+                    "Umweltsensorik in Wearables", "10/7", "0/0",
+                    "Positions- und Bewegungserfassung", "0/0", "1/1",
+                    "Kommunikationsinfrastruktur", "6/5", "2/1",
+                    "Systemarchitektur", "3/3", "1/1"},
+            {"Arbeitsschutz-Gefährdungen und Wirksamkeit",
+                    "Prävention von Sturzunfällen", "1/1", "4/4",
+                    "Überwachung von Hitze und Erschöpfung", "3/3", "0/0",
+                    "Schutz vor Gefahrenzonen", "5/4", "0/0",
+                    "Lärm- und Vibrationsschutz", "2/2", "0/0",
+                    "Wirksamkeitsprüfung", "2/2", "0/0"},
+            {"Recht, Datenschutz und Betriebsrat",
+                    "Rechtlicher Rahmen in Deutschland", "16/8", "6/5",
+                    "Datenschutz und DSGVO", "8/4", "2/1",
+                    "Mitbestimmung des Betriebsrats", "9/7", "1/1",
+                    "Transparenz und Information", "9/5", "1/1",
+                    "Verbot der Verhaltensüberwachung", "13/5", "4/4"},
+            {"Implementierung und Praxis",
+                    "Kosten-Nutzen-Analyse", "1/1", "0/0",
+                    "Technische Integration", "2/2", "4/4",
+                    "Schulung und Akzeptanz", "2/2", "0/0",
+                    "Praxisbeispiele und Fallstudien", "8/3", "3/3"}};
+
+    /** The outline as the book run puts it into the memory: chapters and sections as found topics, in order. */
+    Map<String, String> outline(String[][] rows) throws IOException {
+        Map<String, String> parents = new java.util.LinkedHashMap<String, String>();
+        for (int c = 0; c < rows.length; c++) {
+            found("teil-" + (c + 1), rows[c][0], ResearchTopic.Fence.INNEN);
+        }
+        for (int c = 0; c < rows.length; c++) {
+            for (int i = 1, n = 1; i < rows[c].length; i += 3, n++) {
+                String id = "thema-" + (c + 1) + "-" + n;
+                found(id, rows[c][i], ResearchTopic.Fence.INNEN);
+                parents.put(id, "teil-" + (c + 1));
+                for (String figures : new String[]{rows[c][i + 1], rows[c][i + 2]}) {
+                    int direct = Integer.parseInt(figures.split("/")[0]);
+                    if (direct > 0) {
+                        evidence(id, direct, Integer.parseInt(figures.split("/")[1]));
+                    } else {
+                        verdict(question(id), "p-hinweis-" + questions, id + "-hinweis", text(1000 + questions),
+                                EvidenceVerdict.Kind.HINWEIS);
+                    }
+                }
+            }
+        }
+        return parents;
+    }
+
+    static List<String> titles(List<SectionPlan.Section> sections) {
+        List<String> titles = new ArrayList<String>();
+        for (SectionPlan.Section section : sections) {
+            titles.add(section.getTitle());
+        }
+        return titles;
+    }
+
+    /**
+     * The first real book lost three sections of its outline: its chapters had 62, 31, 99 and 34 of the weight, so
+     * chapters 2 and 4 had words for three sections and their lightest topics ("Lärm- und Vibrationsschutz",
+     * "Wirksamkeitsprüfung", "Kosten-Nutzen-Analyse") went into other sections, while chapter 3 had words to spare,
+     * split a section by its questions and put a question over the part as its heading.
+     */
+    @Test
+    public void anOutlineKeepsEverySectionAndNoQuestionBecomesAHeading() throws IOException {
+        final Map<String, String> parents = outline(WEARABLES);
+        List<String> chapters = Arrays.asList("teil-1", "teil-2", "teil-3", "teil-4");
+
+        SectionPlan plan = bounded(9000).parents(id -> parents.getOrDefault(id, "")).outlineChapters(chapters)
+                .givenOrder(true).plan(TIME);
+
+        List<String> expected = new ArrayList<String>();
+        for (String[] row : WEARABLES) {
+            for (int i = 1; i < row.length; i += 3) {
+                expected.add(row[i]);
+            }
+        }
+        assertEquals(19, expected.size());
+        assertEquals("every section of the outline, in its order", expected, titles(plan.getSections()));
+        for (SectionPlan.Section section : plan.getSections()) {
+            assertFalse("no part of a split section: " + section.getId(), section.getId().contains("-teil-"));
+            assertFalse("no question as a heading: " + section.getTitle(), section.getTitle().endsWith("?"));
+            assertEquals("one topic per section", Collections.singletonList(section.getTopicId()),
+                    section.getTopicIds());
+            assertEquals("both questions of the outline stay with their section", 2, section.getQuestions().size());
+            int material = section.getEvidence().size() + section.getLeads().size();
+            assertTrue("bound by its material: " + section.getTitle(),
+                    section.getWords() <= SectionPlanner.WORDS_PER_PASSAGE * material);
+        }
+        for (String id : parents.keySet()) {
+            assertEquals(id, Placement.Fate.EIGENER_ABSCHNITT, placement(plan, id).getFate());
+        }
+        // The chapters weigh by their sections, 5, 5, 5 and 4 of 19, not by 62, 31, 99 and 34 of the evidence; the
+        // work list rounds every chapter down (2,368 / 2,368 / 2,368 / 1,895), the plan gives the word left over to
+        // the first, so that the chapters add up to the book.
+        List<Integer> chapterWords = new ArrayList<Integer>();
+        for (SectionPlan.Chapter chapter : plan.getChapters()) {
+            assertEquals(SectionPlan.ChapterKind.GLIEDERUNG, chapter.getKind());
+            chapterWords.add(chapter.getWords());
+        }
+        assertEquals(Arrays.asList(2369, 2368, 2368, 1895), chapterWords);
+        // A thin section is short, not padded: one text of direct evidence and one lead hold 140 words.
+        assertEquals(140, plan.section("abschnitt-thema-4-1").getWords());
+        assertEquals("Kosten-Nutzen-Analyse", plan.section("abschnitt-thema-4-1").getTitle());
+        for (String note : plan.getNotes()) {
+            assertFalse(note, note.contains("kein eigener Abschnitt") || note.contains("bildet aber nur"));
+        }
+        for (String id : chapters) {
+            assertEquals("a chapter is a heading, not a topic without a question", SectionPlanner.OUTLINE_HEADING,
+                    placement(plan, id).getReason());
+        }
+        assertEquals(plan.toJson(), SectionPlan.fromJson(plan.toJson()).toJson());
+        assertEquals(plan.toJson(), bounded(9000).parents(id -> parents.getOrDefault(id, ""))
+                .outlineChapters(chapters).givenOrder(true).plan(TIME).toJson());
+    }
+
+    @Test
+    public void anOutlineSectionWithLeadsAloneKeepsItsPlaceAndOneWithoutAnyEvidenceStaysOut() throws IOException {
+        found("teil-1", "Implementierung und Praxis", ResearchTopic.Fence.INNEN);
+        found("thema-1", "Technische Integration", ResearchTopic.Fence.INNEN);
+        found("thema-2", "Kosten-Nutzen-Analyse", ResearchTopic.Fence.INNEN);
+        found("thema-3", "Förderprogramme", ResearchTopic.Fence.INNEN);
+        final Map<String, String> parents = new HashMap<String, String>();
+        for (String id : new String[]{"thema-1", "thema-2", "thema-3"}) {
+            parents.put(id, "teil-1");
+        }
+        evidence("thema-1", 4, 4);
+        String roi = question("thema-2");
+        verdict(roi, "p-l1", "hinweis-a", text(901), EvidenceVerdict.Kind.HINWEIS);
+        verdict(roi, "p-l2", "hinweis-b", text(902), EvidenceVerdict.Kind.HINWEIS);
+        String funding = question("thema-3");
+        verdict(funding, "p-k1", "kein-a", text(903), EvidenceVerdict.Kind.KEIN);
+
+        SectionPlan plan = bounded(2000).parents(id -> parents.getOrDefault(id, ""))
+                .outlineChapters(Collections.singletonList("teil-1")).givenOrder(true).plan(TIME);
+
+        assertEquals(Arrays.asList("Technische Integration", "Kosten-Nutzen-Analyse"), titles(plan.getSections()));
+        SectionPlan.Section leads = plan.section("abschnitt-thema-2");
+        assertTrue("no direct evidence", leads.getEvidence().isEmpty());
+        assertEquals("the leads are its material", 2, leads.getLeads().size());
+        assertEquals("two leads hold 140 words: short, not padded", 140, leads.getWords());
+        assertEquals(QuestionEvidence.LABEL_LEAD, leads.getQuestions().get(0).getStanding());
+        assertEquals(Placement.Fate.EIGENER_ABSCHNITT, placement(plan, "thema-2").getFate());
+        Placement none = placement(plan, "thema-3");
+        assertEquals("nothing to write from", Placement.Fate.NICHT_AUFGENOMMEN, none.getFate());
+        assertEquals(QuestionEvidence.LABEL_NONE, none.getReason());
+
+        // The same memory without a given outline: a topic with leads alone is left out, as it always was.
+        SectionPlan free = bounded(2000).parents(id -> parents.getOrDefault(id, "")).plan(TIME);
+        assertEquals(Collections.singletonList("Technische Integration"), titles(free.getSections()));
+        assertEquals("keine direkten Belege, nur weiterführende Hinweise", placement(free, "thema-2").getReason());
+        assertEquals("noch keine Frage zu diesem Thema gestellt", placement(free, "teil-1").getReason());
+    }
+
+    @Test
+    public void anOutlineWhoseStockOnlyHoldsLeadsIsStillABookOfShortSections() throws IOException {
+        found("teil-1", "Implementierung und Praxis", ResearchTopic.Fence.INNEN);
+        found("teil-2", "Kosten", ResearchTopic.Fence.INNEN);
+        found("thema-1", "Schulung und Akzeptanz", ResearchTopic.Fence.INNEN);
+        found("thema-2", "Kosten-Nutzen-Analyse", ResearchTopic.Fence.INNEN);
+        final Map<String, String> parents = new HashMap<String, String>();
+        parents.put("thema-1", "teil-1");
+        parents.put("thema-2", "teil-2");
+        verdict(question("thema-1"), "p-l1", "hinweis-a", text(911), EvidenceVerdict.Kind.HINWEIS);
+        verdict(question("thema-2"), "p-l2", "hinweis-b", text(912), EvidenceVerdict.Kind.HINWEIS);
+        verdict(question("thema-2"), "p-l3", "hinweis-c", text(913), EvidenceVerdict.Kind.HINWEIS);
+
+        SectionPlan plan = bounded(3000).parents(id -> parents.getOrDefault(id, ""))
+                .outlineChapters(Arrays.asList("teil-1", "teil-2")).givenOrder(true).plan(TIME);
+
+        assertEquals(Arrays.asList("Schulung und Akzeptanz", "Kosten-Nutzen-Analyse"), titles(plan.getSections()));
+        assertEquals("one lead holds 70 words", 70, plan.getSections().get(0).getWords());
+        assertEquals(140, plan.getSections().get(1).getWords());
+        assertEquals("the chapters share the book by their sections", plan.getChapters().get(0).getWords(),
+                plan.getChapters().get(1).getWords());
+    }
+
+    /** A card beside the chapters of an outline keeps the words its weight earns; only the outline shares anew. */
+    @Test
+    public void theChaptersOfAnOutlineShareByTheirSectionsWhatTheirEvidenceEarnsTogether() throws IOException {
+        card("karte-rad", "Radverkehr", 0);
+        evidence("karte-rad", 6, 4);
+        found("teil-1", "Recht", ResearchTopic.Fence.INNEN);
+        found("teil-2", "Kosten", ResearchTopic.Fence.INNEN);
+        final Map<String, String> parents = new HashMap<String, String>();
+        for (String id : new String[]{"recht-a", "recht-b", "recht-c"}) {
+            found(id, "Recht " + id, ResearchTopic.Fence.INNEN);
+            parents.put(id, "teil-1");
+            evidence(id, 5, 3);
+        }
+        found("kosten-a", "Kosten a", ResearchTopic.Fence.INNEN);
+        parents.put("kosten-a", "teil-2");
+        evidence("kosten-a", 1, 1);
+
+        SectionPlan plan = planner(4500).parents(id -> parents.getOrDefault(id, ""))
+                .outlineChapters(Arrays.asList("teil-1", "teil-2")).plan(TIME);
+
+        // Weights 10, 24 and 2: the card gets 350 + 3450 * 10 / 36 words as before; the outline's 3192 go three to
+        // one by its sections, not twelve to one by its evidence.
+        assertEquals(Arrays.asList("kapitel-karte-rad", "kapitel-teil-1", "kapitel-teil-2"), chapterIds(plan));
+        assertEquals(1308, plan.getChapters().get(0).getWords());
+        assertEquals(2394, plan.getChapters().get(1).getWords());
+        assertEquals(798, plan.getChapters().get(2).getWords());
+        assertEquals("the card's chapter still splits by its questions and words, as before",
+                SectionPlan.ChapterKind.KARTE, plan.getChapters().get(0).getKind());
+        assertEquals(3, plan.getChapters().get(1).getSections().size());
+    }
+
     @Test
     public void thePlanIsTheSameEveryTimeAndSurvivesItsJson() throws IOException {
         city();

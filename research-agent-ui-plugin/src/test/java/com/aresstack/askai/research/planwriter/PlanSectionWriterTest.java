@@ -168,19 +168,21 @@ public class PlanSectionWriterTest {
         PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(full(), "Verkehr in der Stadt", lookup(),
                 options());
 
-        assertEquals(Arrays.asList(Q1, Q2, Q3 + PlanSectionWriter.LEAD_POINT, Q5),
+        assertEquals("a question with leads only is no key point: its lead stands under the section's title",
+                Arrays.asList(Q1, Q2, Q5, "Tempo 30" + PlanSectionWriter.LEAD_POINT),
                 prepared.assignment.getKeyPoints());
-        assertEquals("direct evidence first, the lead last, each bound to its question", Arrays.asList(
-                Collections.singletonList(1), Arrays.asList(2, 3), Collections.singletonList(5),
-                Collections.singletonList(4)), prepared.assignment.getKeyPointPassages());
+        assertEquals("direct evidence bound to its question, the lead of the open question last", Arrays.asList(
+                Collections.singletonList(1), Arrays.asList(2, 3), Collections.singletonList(4),
+                Collections.singletonList(5)), prepared.assignment.getKeyPointPassages());
         List<EvidencePassage> pack = prepared.assignment.getPassages();
         assertEquals(Arrays.asList("p1", "p2", "p4", "p3", "p5"), passageIds(pack));
         assertEquals("the stock has no text for it", Collections.singletonList("p6"), prepared.withoutText);
         assertEquals(PlanSectionWriter.NOTE_DIRECT, pack.get(0).getNote());
         assertEquals("direct evidence; Austrian law: say where a rule holds, e.g. „in Österreich“",
                 pack.get(2).getNote());
-        assertEquals("direct evidence; a maker or seller speaks: name it as the speaker in every sentence that takes "
-                + "a claim from here, e.g. „nach Angaben des Herstellers“", pack.get(3).getNote());
+        assertEquals("a source without a site has no name: its kind, and no maker where none is known",
+                "direct evidence; a maker or seller speaks: name it as the speaker in every sentence that takes "
+                + "a claim from here, e.g. „nach Angaben des Anbieters“", pack.get(3).getNote());
         assertEquals(PlanSectionWriter.NOTE_LEAD + "; an association speaks: name it as the speaker in every sentence "
                 + "that takes a claim from here, e.g. „nach Angaben des Verbands“", pack.get(4).getNote());
         assertEquals(P3, pack.get(3).getText());
@@ -203,8 +205,9 @@ public class PlanSectionWriterTest {
         assertEquals(450, prepared.assignment.getWordsPerCall());
         assertEquals(10, prepared.assignment.getPassagesPerCall());
         String prompt = SectionWriterPrompt.first(prepared.assignment).get(1).getContent();
-        assertTrue(prompt, prompt.contains("- " + Q3 + " (only leads: say what they show; no source answers it "
+        assertTrue(prompt, prompt.contains("- Tempo 30 (only leads: say what they show; no source answers it "
                 + "directly)\n"));
+        assertFalse("no key point for a question only leads speak to", prompt.contains(Q3));
         assertTrue("a source with a site is called by its name", prompt.contains("[1] \"\"\"" + P1 + "\"\"\" "
                 + "(source Stadt-A; direct evidence)\n"));
         assertTrue("one without keeps a letter", prompt.contains("[3] \"\"\"" + P4 + "\"\"\" (source B; direct "
@@ -226,6 +229,132 @@ public class PlanSectionWriterTest {
                 austrian.assignment.getPassages().get(2).getNote());
         assertEquals("but a German one", "direct evidence; German law: say where a rule holds, e.g. „in "
                 + "Deutschland“", austrian.assignment.getPassages().get(0).getNote());
+    }
+
+    /**
+     * Book run of 9.12.2026, section 2.2: the question on fatigue had leads only, was a key point all the same and got
+     * a paragraph that writes around it ("Hinsichtlich der Ermüdung von Bauarbeitern lassen sich …").
+     */
+    @Test
+    public void aQuestionWithOnlyLeadsIsAGapAndNoKeyPoint() {
+        String heat = "Wie unterstützen Wearables die Früherkennung von Hitzestress?";
+        String fatigue = "Welche Korrelation besteht zwischen biometrischen Daten und der Ermüdung von Bauarbeitern?";
+        PassageLookup stock = PassageLookup.of(Arrays.asList(
+                new PassageLookup.Passage("h1", "sichere-arbeit", "https://www.sicherearbeit.at/wearables",
+                        "Wearables können Temperaturabweichungen erkennen und Warnungen senden.", "FACHPRESSE", "AT"),
+                new PassageLookup.Passage("h2", "compdocs", "https://www.compdocs.de/blog/wearables",
+                        "Temperatursensoren überwachen die Körperkerntemperatur und warnen vor Überhitzung.",
+                        "HERSTELLER_HANDEL", "DE"),
+                new PassageLookup.Passage("l1", "dguv", "https://forum.dguv.de/wearables",
+                        "Körpergetragene Sensoren erfassen physiologische Kenngrößen.", "BEHOERDE", "DE"),
+                new PassageLookup.Passage("l2", "mokosmart", "https://www.mokosmart.com/de/iot",
+                        "Intelligente Geräte überwachen den Status der Arbeiter.", "HERSTELLER_HANDEL", "OHNE")));
+        SectionPlan.Section section = section("abschnitt-2-2", "Überwachung von Hitze und Erschöpfung", 400,
+                Arrays.asList(ev("h1", "sichere-arbeit", "f13"), ev("h2", "compdocs", "f13")),
+                Arrays.asList(ev("l1", "dguv", "f14"), ev("l2", "mokosmart", "f14")),
+                Arrays.asList(q("f13", heat, QuestionEvidence.LABEL_DIRECT),
+                        q("f14", fatigue, QuestionEvidence.LABEL_LEAD)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+
+        PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "Gefährdungen", stock, options());
+
+        assertEquals("the open question is no key point; its leads stand under the section's title",
+                Arrays.asList(heat, "Überwachung von Hitze und Erschöpfung" + PlanSectionWriter.LEAD_POINT),
+                prepared.assignment.getKeyPoints());
+        assertEquals(Arrays.asList(Arrays.asList(1, 2), Arrays.asList(3, 4)),
+                prepared.assignment.getKeyPointPassages());
+        assertEquals("the leads stay in the pack", Arrays.asList("h1", "h2", "l1", "l2"),
+                passageIds(prepared.assignment.getPassages()));
+        assertEquals(1, prepared.gaps.size());
+        assertEquals(WrittenSection.Gap.Kind.NUR_HINWEISE, prepared.gaps.get(0).getKind());
+        assertEquals("f14", prepared.gaps.get(0).getQuestionId());
+        assertEquals(fatigue, prepared.gaps.get(0).getText());
+        String prompt = SectionWriterPrompt.first(prepared.assignment).get(1).getContent();
+        assertFalse("the writer is not asked a question nothing answers", prompt.contains(fatigue));
+
+        // no question of the section has direct evidence: without the question there would be no key point at all,
+        // so it stays one that says what it is, as before
+        SectionPlan.Section onlyLeads = section("abschnitt-4-2", "Kosten-Nutzen-Analyse", 400,
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Arrays.asList(ev("l1", "dguv", "f14"), ev("l2", "mokosmart", "f14")),
+                Collections.singletonList(q("f14", fatigue, QuestionEvidence.LABEL_LEAD)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        PlanSectionWriter.Prepared open = PlanSectionWriter.prepare(onlyLeads, "Praxis", stock, options());
+        assertEquals(Collections.singletonList(fatigue + PlanSectionWriter.LEAD_POINT),
+                open.assignment.getKeyPoints());
+        assertEquals(Collections.singletonList(Arrays.asList(1, 2)), open.assignment.getKeyPointPassages());
+        assertEquals(WrittenSection.Gap.Kind.NUR_HINWEISE, open.gaps.get(0).getKind());
+    }
+
+    /**
+     * Book run of 9.12.2026, section 1.3: "Nach Angaben des Herstellers Android … Nach Angaben des Herstellers
+     * Lora-Wan …" in seven sentences in a row. The note's example was „nach Angaben des Herstellers“; the writer copied
+     * it and put the name behind it, also for Google's documentation and for blogs.
+     */
+    @Test
+    public void theNoteNamesTheSourceAndOffersNoRoleWord() {
+        PassageLookup stock = PassageLookup.of(Arrays.asList(
+                new PassageLookup.Passage("a1", "android", "https://source.android.com/docs/core/interaction/sensors",
+                        "Ein Beschleunigungsmesser meldet die Beschleunigung des Geräts entlang der drei "
+                                + "Sensorachsen.", "HERSTELLER_HANDEL", "OHNE"),
+                new PassageLookup.Passage("m1", "moko", "https://www.mokosmart.com/de/iot-in-construction/",
+                        "MOKOSmart bietet BLE-Beacons für die Echtzeitpositionierung an.", "HERSTELLER_HANDEL",
+                        "OHNE"),
+                new PassageLookup.Passage("g1", "gpa", "https://arbeitundtechnik.gpa.at/beschlagwortet/wearables/",
+                        "Wearables halten als Arbeitsutensilien Einzug in den Arbeitsalltag.", "VERBAND", "AT"),
+                new PassageLookup.Passage("d1", "dguv", "https://forum.dguv.de/ausgabe-9-2020/wearables",
+                        "Wearables sind häufig über Smartphones mit dem Internet verbunden.", "BEHOERDE", "DE")));
+        SectionPlan.Section section = section("abschnitt-1-3", "Positions- und Bewegungserfassung", 400,
+                Arrays.asList(ev("a1", "android", "f6"), ev("m1", "moko", "f6"), ev("g1", "gpa", "f6"),
+                        ev("d1", "dguv", "f6")),
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("f6", "Welche Daten liefern Beschleunigungssensoren zur Sturzerkennung?",
+                        QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+
+        PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "Technologien", stock, options());
+
+        List<EvidencePassage> pack = prepared.assignment.getPassages();
+        assertEquals("direct evidence; a maker or seller speaks: name it as the speaker in every sentence that takes "
+                + "a claim from here, e.g. „laut Android“", pack.get(0).getNote());
+        assertEquals("the name as the source's own text writes it", "direct evidence; a maker or seller speaks: name "
+                + "it as the speaker in every sentence that takes a claim from here, e.g. „laut MOKOSmart“",
+                pack.get(1).getNote());
+        assertEquals("direct evidence; an association speaks: name it as the speaker in every sentence that takes a "
+                + "claim from here, e.g. „laut GPA“; Austrian law: say where a rule holds, e.g. „in Österreich“",
+                pack.get(2).getNote());
+        assertEquals("an authority has no interest of its own: no note", PlanSectionWriter.NOTE_DIRECT,
+                pack.get(3).getNote());
+        String prompt = SectionWriterPrompt.first(prepared.assignment).get(1).getContent();
+        assertTrue("the name in the example is the name the pack shows", prompt.contains("(source Android; direct "
+                + "evidence; a maker or seller speaks: name it as the speaker in every sentence that takes a claim "
+                + "from here, e.g. „laut Android“)"));
+        assertFalse("no role word is offered to copy", prompt.contains("Hersteller"));
+        assertFalse(prompt.contains("Anbieter"));
+        assertFalse(prompt.contains("Verbands"));
+
+        assertEquals("„laut Android“", PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "Android", true));
+        assertEquals("\"according to Android\"", PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", " Android ",
+                false));
+        assertEquals("a source without a site has only its kind", "„nach Angaben des Anbieters“",
+                PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "", true));
+        assertEquals("„nach Angaben des Verbands“", PlanSectionWriter.speakerExample("VERBAND", null, true));
+        assertEquals("its source is a maker or seller (Android), and the sentence states its claim as a fact: name "
+                + "the maker or seller as the speaker in this sentence, e.g. „laut Android“",
+                PlanSectionWriter.speakerFinding("HERSTELLER_HANDEL", "Android", true));
+        String rewrite = PlanSectionWriter.rewritePrompt("German", "Positions- und Bewegungserfassung",
+                "Ein Beschleunigungsmesser liefert Daten entlang der drei Sensorachsen [1].", "", "",
+                Collections.singletonList("[1] x"), Collections.singletonList(pack.get(0)), "„laut Android“")
+                .get(1).getContent();
+        assertTrue(rewrite, rewrite.contains("When a maker, a seller or an association claims something, name it as "
+                + "the speaker in this sentence, e.g. „laut Android“; say where a rule of another legal space "
+                + "holds."));
+        assertFalse(rewrite, rewrite.contains("Hersteller"));
+        String plain = PlanSectionWriter.rewritePrompt("German", "Tempo 30", "Der Satz [1].",
+                Collections.singletonList("[1] x"), Collections.singletonList(pack.get(3))).get(1).getContent();
+        assertTrue("no example where the sentence cites no such source", plain.contains("name it as the speaker in "
+                + "this sentence; say where a rule of another legal space holds."));
+        assertFalse(plain, plain.contains("Hersteller"));
     }
 
     @Test
@@ -418,7 +547,11 @@ public class PlanSectionWriterTest {
                 + "[2].\"\"\""));
         assertTrue(prompt, prompt.contains("- [2] its source is a maker or seller, and the sentence states its claim "
                 + "as a fact: name the maker or seller as the speaker in this sentence, e.g. „nach Angaben des "
-                + "Herstellers“ or „wie ein Anbieter angibt“\n"));
+                + "Anbieters“\n"));
+        assertTrue(prompt, prompt.contains("name it as the speaker in this sentence, e.g. „nach Angaben des "
+                + "Anbieters“; say where a rule of another legal space holds."));
+        assertFalse("no maker is offered: the kind also holds software firms and blogs", prompt.contains(
+                "Hersteller"));
         assertTrue("the sentence around it", prompt.contains("THE SENTENCE BEFORE IT: \"\"\"Tempo 30 senkt den Lärm in "
                 + "Wohnstraßen deutlich.\"\"\"\n"));
         assertFalse("the last sentence has none after it", prompt.contains("THE SENTENCE AFTER IT"));
@@ -719,7 +852,10 @@ public class PlanSectionWriterTest {
         assertEquals("only the maker's sentence goes back", 1, writer.rewrites().size());
         String rewrite = writer.rewrites().get(0).get(1).getContent();
         assertTrue(rewrite, rewrite.contains("- [2] its source is a maker or seller (Blitzer), and the sentence "
-                + "states its claim as a fact"));
+                + "states its claim as a fact: name the maker or seller as the speaker in this sentence, e.g. „laut "
+                + "Blitzer“\n"));
+        assertTrue(rewrite, rewrite.contains("name it as the speaker in this sentence, e.g. „laut Blitzer“; say "
+                + "where a rule of another legal space holds."));
     }
 
     /** One speaker phrase for one marker group: an association's claim must not go to "a vendor". */
@@ -1096,10 +1232,10 @@ public class PlanSectionWriterTest {
                 SentenceVerdict.Kind.TEXT, "Blitzer erkennen jedes Fahrzeug", "Die Passage sagt das.",
                 SentenceVerdict.Attribution.ALS_TATSACHE, SentenceVerdict.Jurisdiction.NICHT_GEFRAGT, "m", 2, 1L, 1L);
         assertEquals("[3] its source is an association (verband.example), and the sentence states its claim as a "
-                + "fact: name the association as the speaker in this sentence, e.g. „nach Angaben des Verbands“",
+                + "fact: name the association as the speaker in this sentence, e.g. „laut verband.example“",
                 PlanSectionWriter.finding(3, asFact, "VERBAND", "verband.example", false, true));
         assertEquals("[3] its source is a maker or seller, and the sentence states its claim as a fact: name the "
-                + "maker or seller as the speaker in this sentence, e.g. \"according to the manufacturer\"",
+                + "maker or seller as the speaker in this sentence, e.g. \"according to the vendor\"",
                 PlanSectionWriter.finding(3, asFact, "HERSTELLER_HANDEL", "", false, false));
         assertEquals("its part names the speaker already", "", PlanSectionWriter.finding(3, asFact,
                 "HERSTELLER_HANDEL", "", true, true));

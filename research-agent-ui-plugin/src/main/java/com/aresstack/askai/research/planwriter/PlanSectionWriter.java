@@ -58,11 +58,13 @@ import java.util.regex.Pattern;
  *
  * <p>The write order comes from the plan: one key point per question of the section, in the plan's order, with the
  * passages that answer it bound to it, direct evidence ("Belegt") first, then leads ("Weiterführender Hinweis"); a
- * question with leads only is a key point that says so and a gap {@code NUR_HINWEISE}; a question without evidence
- * ("Kein Beleg gefunden") is no key point but a gap {@code FRAGE_OHNE_BELEG}, so the section says nothing on it. Every
- * passage carries a note next to it in the prompt: direct evidence or only a lead; a maker, seller or association
- * speaks (component 16: attribute its claims, „nach Angaben des Herstellers“); a rule of another legal space (say where
- * it holds); an open contradiction (component 17: present both views with their sources). The runtime's
+ * question with leads only is a gap {@code NUR_HINWEISE} and no key point, its leads go to the point under the
+ * section's title (only a section without any direct evidence keeps such questions as key points that say so); a
+ * question without evidence ("Kein Beleg gefunden") is no key point but a gap {@code FRAGE_OHNE_BELEG}, so the section
+ * says nothing on it. Every passage carries a note next to it in the prompt: direct evidence or only a lead; a maker,
+ * seller or association speaks (component 16: attribute its claims, by the name the pack shows, „laut Sturzwacht“); a
+ * rule of another legal space (say where it holds); an open contradiction (component 17: present both views with their
+ * sources). The runtime's
  * {@link SectionWriter} writes it (gemma4:12b on {@code phase.draft.writer}), split into parts by key points when it
  * needs more words than one call, each part with the passages bound to its key points.</p>
  *
@@ -93,9 +95,12 @@ public final class PlanSectionWriter {
      * the sentences around it. 3: sources named by their site's own name without its ending (by the public suffix
      * list; as the source writes it; their host where two sites share one); no speaker put in beside an attribution it
      * recognizes, where the clause cites another source, or twice in a sentence (the reviews of c10b and of
-     * 22.11.2026); the sentence check gets the source's names, so a number inside one is no claim.
+     * 22.11.2026); the sentence check gets the source's names, so a number inside one is no claim. 4 (book run of
+     * 9.12.2026): the example of an attribution names the source as the pack shows it („laut Sturzwacht“) and offers
+     * no role word, which the writer copied into every sentence ("Nach Angaben des Herstellers Android"); a question
+     * with leads only is a gap and no key point as long as the section has direct evidence for another.
      */
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
 
     static final double REWRITE_TEMPERATURE = 0.3;
     static final int CONTEXT_TOKENS = 8192;
@@ -649,11 +654,41 @@ public final class PlanSectionWriter {
             }
         }
         boolean german = options.german();
+        // the name the prompt gives each source comes first: the note of a source with an interest of its own names it
+        Map<String, Set<String>> sitesOfName = new LinkedHashMap<String, Set<String>>();
+        Map<String, StringBuilder> textsOfName = new LinkedHashMap<String, StringBuilder>();
+        for (Entry entry : entries) {
+            if (!entry.name.isEmpty()) {
+                String key = entry.name.toLowerCase(Locale.ROOT);
+                sitesOfName.computeIfAbsent(key, k -> new HashSet<String>()).add(siteOf(entry.passage));
+                textsOfName.computeIfAbsent(key, k -> new StringBuilder()).append(entry.passage.getText()).append('\n');
+            }
+        }
+        Map<String, String> names = new LinkedHashMap<String, String>();
+        for (Entry entry : entries) {
+            if (!entry.name.isEmpty() && !names.containsKey(entry.passage.getSourceId())) {
+                // two sites of one name under one domain (two authorities under one state's domain) keep their host,
+                // so the writer tells them apart; else (presse.adac.de and adac.de, conrad.de and conrad.at) the name
+                // as the passages of that name write it, the same for all of them
+                String key = entry.name.toLowerCase(Locale.ROOT);
+                String site = siteOf(entry.passage);
+                boolean apart = false;
+                for (String other : sitesOfName.get(key)) {
+                    apart |= distinctSites(site, other);
+                }
+                names.put(entry.passage.getSourceId(), apart ? site
+                        : spelled(entry.name, textsOfName.get(key).toString()));
+            }
+        }
+        for (Entry entry : entries) {
+            String shown = names.get(entry.passage.getSourceId());
+            entry.shown = shown == null ? "" : shown;
+        }
         for (int i = 0; i < entries.size(); i++) {
             Entry entry = entries.get(i);
             entry.number = i + 1;
             entry.notes.add(entry.direct ? NOTE_DIRECT : NOTE_LEAD);
-            String interest = interestNote(entry.passage.getSourceKind(), german);
+            String interest = interestNote(entry.passage.getSourceKind(), entry.shown, german);
             if (!interest.isEmpty()) {
                 entry.notes.add(interest);
             }
@@ -663,6 +698,19 @@ public final class PlanSectionWriter {
             }
             if (entry.contradiction) {
                 entry.notes.add(NOTE_CONTRADICTION);
+            }
+        }
+        // a question without direct evidence is a gap and no key point: the writer made a paragraph around a question
+        // nothing answers (book run of 9.12.2026). Its leads fall into the point under the section's title. Only a
+        // section without any question that has direct evidence keeps them as key points, or it would have none.
+        boolean answered = false;
+        for (SectionPlan.Question question : section.getQuestions()) {
+            if (QuestionEvidence.LABEL_NONE.equals(question.getStanding())) {
+                continue;
+            }
+            for (Entry entry : entries) {
+                answered |= entry.direct && !question.getId().isEmpty()
+                        && entry.evidence.getQuestionIds().contains(question.getId());
             }
         }
         List<KeyPoint> points = new ArrayList<KeyPoint>();
@@ -694,6 +742,9 @@ public final class PlanSectionWriter {
             if (direct.isEmpty()) {
                 gaps.add(new WrittenSection.Gap(WrittenSection.Gap.Kind.NUR_HINWEISE, question.getId(),
                         question.getText()));
+                if (answered) {
+                    continue;
+                }
                 text += LEAD_POINT;
             }
             List<Entry> bound = new ArrayList<Entry>(direct);
@@ -719,36 +770,9 @@ public final class PlanSectionWriter {
         }
         spread(points, entries, section.getWords(), options.wordsPerCall);
         List<EvidencePassage> pack = new ArrayList<EvidencePassage>();
-        Map<String, Set<String>> sitesOfName = new LinkedHashMap<String, Set<String>>();
-        Map<String, StringBuilder> textsOfName = new LinkedHashMap<String, StringBuilder>();
-        for (Entry entry : entries) {
-            if (!entry.name.isEmpty()) {
-                String key = entry.name.toLowerCase(Locale.ROOT);
-                sitesOfName.computeIfAbsent(key, k -> new HashSet<String>()).add(siteOf(entry.passage));
-                textsOfName.computeIfAbsent(key, k -> new StringBuilder()).append(entry.passage.getText()).append('\n');
-            }
-        }
-        Map<String, String> names = new LinkedHashMap<String, String>();
         for (Entry entry : entries) {
             pack.add(new EvidencePassage(entry.number, entry.passage.getSourceId(), "", entry.passage.getPassageId(),
                     entry.text, String.join("; ", entry.notes)));
-            if (!entry.name.isEmpty() && !names.containsKey(entry.passage.getSourceId())) {
-                // two sites of one name under one domain (two authorities under one state's domain) keep their host,
-                // so the writer tells them apart; else (presse.adac.de and adac.de, conrad.de and conrad.at) the name
-                // as the passages of that name write it, the same for all of them
-                String key = entry.name.toLowerCase(Locale.ROOT);
-                String site = siteOf(entry.passage);
-                boolean apart = false;
-                for (String other : sitesOfName.get(key)) {
-                    apart |= distinctSites(site, other);
-                }
-                names.put(entry.passage.getSourceId(), apart ? site
-                        : spelled(entry.name, textsOfName.get(key).toString()));
-            }
-        }
-        for (Entry entry : entries) {
-            String shown = names.get(entry.passage.getSourceId());
-            entry.shown = shown == null ? "" : shown;
         }
         List<String> keyPoints = new ArrayList<String>();
         List<List<Integer>> binding = new ArrayList<List<Integer>>();
@@ -876,15 +900,42 @@ public final class PlanSectionWriter {
      * sentence that makes the claim.
      */
     static String interestNote(String sourceKind, boolean german) {
+        return interestNote(sourceKind, "", german);
+    }
+
+    /**
+     * The note with the source's name in its example ({@link #speakerExample}).
+     *
+     * @param shown the name the prompt gives the source ({@link Entry#shown}); {@code ""} for one without a site
+     */
+    static String interestNote(String sourceKind, String shown, boolean german) {
         if ("HERSTELLER_HANDEL".equals(sourceKind)) {
             return "a maker or seller speaks: name it as the speaker in every sentence that takes a claim from here, "
-                    + "e.g. " + (german ? "„nach Angaben des Herstellers“" : "\"according to the manufacturer\"");
+                    + "e.g. " + speakerExample(sourceKind, shown, german);
         }
         if ("VERBAND".equals(sourceKind)) {
             return "an association speaks: name it as the speaker in every sentence that takes a claim from here, "
-                    + "e.g. " + (german ? "„nach Angaben des Verbands“" : "\"according to the association\"");
+                    + "e.g. " + speakerExample(sourceKind, shown, german);
         }
         return "";
+    }
+
+    /**
+     * The example of an attribution the prompt shows for a source with an interest of its own: the source by the name
+     * the pack shows, „laut Sturzwacht“. The book run of 9.12.2026 copied the former example, „nach Angaben des
+     * Herstellers“, word for word into most sentences and put the name behind it ("des Herstellers Android"), also for
+     * sources that make nothing (a software firm's documentation, a blog), so no word for the role is offered where
+     * the source has a name. One without a site has only its kind: a vendor, an association.
+     */
+    static String speakerExample(String sourceKind, String shown, boolean german) {
+        String name = shown == null ? "" : shown.trim();
+        if (!name.isEmpty()) {
+            return german ? "„laut " + name + "“" : "\"according to " + name + "\"";
+        }
+        if ("VERBAND".equals(sourceKind)) {
+            return german ? "„nach Angaben des Verbands“" : "\"according to the association\"";
+        }
+        return german ? "„nach Angaben des Anbieters“" : "\"according to the vendor\"";
     }
 
     /**
@@ -1686,6 +1737,7 @@ public final class PlanSectionWriter {
                            boolean letter, String before, String after) {
         List<String> findings = new ArrayList<String>();
         List<EvidencePassage> shown = new ArrayList<EvidencePassage>();
+        String example = "";
         for (Integer n : sentence.getCited()) {
             EvidencePassage passage = cited.get(n);
             if (passage == null) {
@@ -1695,6 +1747,9 @@ public final class PlanSectionWriter {
             BookSection.Citation citation = new BookSection.Citation(n, passage.getPassageId(),
                     passage.getSourceId(), passage.getText());
             Entry entry = prepared.entryOf(passage.getPassageId());
+            if (example.isEmpty() && entry != null && OWN_INTEREST.contains(entry.passage.getSourceKind())) {
+                example = speakerExample(entry.passage.getSourceKind(), entry.shown, options.german());
+            }
             String finding = finding(n, verdictOf(sentence.getText(), citation), entry == null ? ""
                     : entry.passage.getSourceKind(), entry == null ? sourceName(passages.find(citation.getPassageId()))
                     : entry.shown,
@@ -1712,7 +1767,7 @@ public final class PlanSectionWriter {
         MainModelChatResult result;
         try {
             result = writerChat.completeJson(rewritePrompt(options.bookLanguage(),
-                    prepared.section.getTitle(), sentence.getText(), before, after, findings, shown),
+                    prepared.section.getTitle(), sentence.getText(), before, after, findings, shown, example),
                     REWRITE_TEMPERATURE, options.rewriteTokens, REWRITE_SCHEMA);
         } catch (RuntimeException failed) {
             result = MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,
@@ -1759,14 +1814,13 @@ public final class PlanSectionWriter {
         String site = sourceName == null || sourceName.trim().isEmpty() ? "" : " (" + sourceName.trim() + ")";
         if ("HERSTELLER_HANDEL".equals(sourceKind)) {
             return "its source is a maker or seller" + site + ", and the sentence states its claim as a fact: name "
-                    + "the maker or seller as the speaker in this sentence, e.g. " + (german
-                    ? "„nach Angaben des Herstellers“ or „wie ein Anbieter angibt“"
-                    : "\"according to the manufacturer\"");
+                    + "the maker or seller as the speaker in this sentence, e.g. "
+                    + speakerExample(sourceKind, sourceName, german);
         }
         if ("VERBAND".equals(sourceKind)) {
             return "its source is an association" + site + ", and the sentence states its claim as a fact: name the "
-                    + "association as the speaker in this sentence, e.g. " + (german ? "„nach Angaben des Verbands“"
-                    : "\"according to the association\"");
+                    + "association as the speaker in this sentence, e.g. "
+                    + speakerExample(sourceKind, sourceName, german);
         }
         return "its source has an interest of its own (a maker, a seller or an association)" + site + ", and the "
                 + "sentence states its claim as a fact: name the speaker in this sentence";
@@ -1784,6 +1838,16 @@ public final class PlanSectionWriter {
      */
     static List<ChatMessage> rewritePrompt(String bookLanguage, String title, String sentence, String before,
                                            String after, List<String> findings, List<EvidencePassage> passages) {
+        return rewritePrompt(bookLanguage, title, sentence, before, after, findings, passages, "");
+    }
+
+    /**
+     * @param example the example of an attribution for the first source with an interest of its own the sentence
+     *                cites ({@link #speakerExample}); {@code ""} when it cites none, then the prompt shows no example
+     */
+    static List<ChatMessage> rewritePrompt(String bookLanguage, String title, String sentence, String before,
+                                           String after, List<String> findings, List<EvidencePassage> passages,
+                                           String example) {
         boolean german = "German".equals(bookLanguage);
         boolean neighbours = !before.isEmpty() || !after.isEmpty();
         StringBuilder sb = new StringBuilder();
@@ -1811,8 +1875,8 @@ public final class PlanSectionWriter {
         }
         sb.append("\nWrite this one sentence again, in ").append(bookLanguage).append(". Say only what the passages "
                 + "above state, and cite them as [n] with their numbers above. When a maker, a seller or an "
-                + "association claims something, name it as the speaker in this sentence, e.g. ")
-                .append(german ? "„nach Angaben des Herstellers“" : "\"according to the manufacturer\"")
+                + "association claims something, name it as the speaker in this sentence")
+                .append(example == null || example.isEmpty() ? "" : ", e.g. " + example)
                 .append("; say where a rule of another legal space holds. Never name a source by a letter such as ")
                 .append(german ? "„Quelle A“" : "\"source A\"")
                 .append(": name its kind or its site. Keep to the point of the old sentence; when the passages carry "

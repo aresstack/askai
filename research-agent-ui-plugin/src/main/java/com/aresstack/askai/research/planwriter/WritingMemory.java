@@ -284,12 +284,16 @@ public final class WritingMemory {
         return out;
     }
 
-    private static String markers(List<Integer> numbers) {
-        StringBuilder out = new StringBuilder();
+    /**
+     * The numbers as one marker group, {@code [1, 2]}: the form the writer is to cite in. A group per number
+     * ({@code [1][2]}) in the prompt came back as adjacent groups in the text of the book (book run of 9.12.2026).
+     */
+    static String markers(List<Integer> numbers) {
+        StringBuilder out = new StringBuilder("[");
         for (Integer number : numbers) {
-            out.append('[').append(number).append(']');
+            out.append(out.length() > 1 ? ", " : "").append(number);
         }
-        return out.toString();
+        return out.append(']').toString();
     }
 
     /** The last whole sentences of a text that fit into {@code chars}. */

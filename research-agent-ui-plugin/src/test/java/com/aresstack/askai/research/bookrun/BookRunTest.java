@@ -199,9 +199,12 @@ public class BookRunTest {
         assertEquals(Script.ANSWERS.size(), answered);
 
         String book = BookRunExport.markdown("", result, stock.basket, "de");
-        assertTrue(book, book.startsWith("# Regenwasser im eigenen Haus\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n"
-                + "  - 1.1 Aufbau der Anlage\n"));
-        assertTrue(book, book.contains("\n## 3 Kosten und Nutzen\n\n### 3.1 Kosten und Amortisation\n"));
+        assertTrue(book, book.startsWith("# Regenwasser im eigenen Haus\n\nDieses Buch ist aus "));
+        assertTrue(book, book.contains("“ Die Ziffern in eckigen Klammern nennen die Quelle einer Aussage; das "
+                + "Verzeichnis steht unter „Quellen“. Was das Buch nicht beantwortet, steht am Ende unter „Offene "
+                + "Fragen“.\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n  - 1.1 Aufbau der Anlage\n"));
+        assertTrue(book, book.contains("\n## 3 Kosten und Nutzen\n\nDieses Kapitel behandelt in "));
+        assertTrue(book, book.contains("\n\n### 3.1 Kosten und Amortisation\n"));
         int sources = 0;
         Matcher listed = Pattern.compile("(?m)^\\[(\\d+)] .*<https://[^>]+>$").matcher(book);
         while (listed.find()) {
@@ -220,7 +223,7 @@ public class BookRunTest {
         assertFalse("no marker without a source", text.contains("?]"));
         assertTrue(book, book.contains("## Offene Fragen\n"));
         assertTrue("the question the basket does not answer is named as open", book.contains("- " + Script.FUNDING
-                + " (vom Auftrag verlangt"));
+                + " In den ausgewerteten Quellen fand sich dazu keine belastbare Angabe.\n"));
     }
 
     @Test
@@ -346,8 +349,10 @@ public class BookRunTest {
                         "Trennung der Leitungen", "Kosten und Amortisation"), titles);
 
         String book = BookRunExport.markdown("", result, stock.basket, "de");
-        assertTrue(book, book.contains("- " + saving + " (Belegprüfung fehlgeschlagen: "));
-        assertTrue(book, book.contains("- " + Script.FUNDING + " (vom Auftrag verlangt"));
+        assertTrue(book, book.contains("- " + saving + " Die Prüfung der Quellen zu dieser Frage blieb unvollständig; "
+                + "ob sie eine Antwort enthalten, ist nicht geklärt.\n"));
+        assertTrue(book, book.contains("- " + Script.FUNDING + " In den ausgewerteten Quellen fand sich dazu keine "
+                + "belastbare Angabe.\n"));
         String report = result.getReport().text(ZoneId.of("Europe/Berlin"));
         assertTrue("the mission report keeps the failed passages on the question's line", report.contains(saving)
                 && report.contains("Fehler bei "));

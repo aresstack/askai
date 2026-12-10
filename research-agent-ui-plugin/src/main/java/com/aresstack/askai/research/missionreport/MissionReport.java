@@ -219,12 +219,21 @@ public final class MissionReport {
         private final String topicName;
         private final int citedSentences;
         private final int coveredSentences;
+        private final String sectionId;
+        private final String sectionTitle;
 
         QuestionLine(QuestionEvidence evidence, String topicName, int citedSentences, int coveredSentences) {
+            this(evidence, topicName, citedSentences, coveredSentences, "", "");
+        }
+
+        QuestionLine(QuestionEvidence evidence, String topicName, int citedSentences, int coveredSentences,
+                     String sectionId, String sectionTitle) {
             this.evidence = evidence;
             this.topicName = topicName;
             this.citedSentences = citedSentences;
             this.coveredSentences = coveredSentences;
+            this.sectionId = sectionId;
+            this.sectionTitle = sectionTitle;
         }
 
         public QuestionEvidence getEvidence() {
@@ -239,7 +248,23 @@ public final class MissionReport {
             return topicName;
         }
 
-        /** Sentences of the text that cite a direct evidence or a lead of the question. */
+        /**
+         * The section the plan gave the question, when the report counts by sections
+         * ({@link MissionCheck#questionSections}); {@code ""} when it does not or the plan has none for it.
+         */
+        public String getSectionId() {
+            return sectionId;
+        }
+
+        /** The title of {@link #getSectionId()}; {@code ""} without one. */
+        public String getSectionTitle() {
+            return sectionTitle;
+        }
+
+        /**
+         * Sentences that cite a direct evidence or a lead of the question: of its section when it has one
+         * ({@link #getSectionId()}), else of the whole text.
+         */
         public int getCitedSentences() {
             return citedSentences;
         }
@@ -270,6 +295,23 @@ public final class MissionReport {
         }
     }
 
+    /** How the report is read: what a run that writes a whole book in one go told {@link MissionCheck}. */
+    static final class Reading {
+        static final Reading DEFAULT = new Reading(Collections.<String>emptyList(), false, false, false);
+
+        private final List<String> headings;
+        private final boolean bySections;
+        private final boolean withoutConcept;
+        private final boolean lastRound;
+
+        Reading(List<String> headings, boolean bySections, boolean withoutConcept, boolean lastRound) {
+            this.headings = Collections.unmodifiableList(new ArrayList<String>(headings));
+            this.bySections = bySections;
+            this.withoutConcept = withoutConcept;
+            this.lastRound = lastRound;
+        }
+    }
+
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm 'Uhr'",
             Locale.GERMANY);
 
@@ -293,6 +335,7 @@ public final class MissionReport {
     private final Map<String, Integer> citationsByKind;
     private final Map<String, Integer> citationsByJurisdiction;
     private final int citedSources;
+    private final Reading reading;
 
     MissionReport(long timeMillis, int requestedMinWords, int requestedMaxWords, int writtenWords,
                   List<SectionLine> sections, Counts sentences, int statedAsFact, int foreignRuleUnmarked,
@@ -301,6 +344,20 @@ public final class MissionReport {
                   List<ContradictionLine> openContradictions, Map<String, Integer> contradictionStates,
                   boolean contradictionsChecked, int citations, Map<String, Integer> citationsByKind,
                   Map<String, Integer> citationsByJurisdiction, int citedSources) {
+        this(timeMillis, requestedMinWords, requestedMaxWords, writtenWords, sections, sentences, statedAsFact,
+                foreignRuleUnmarked, unknownMarkers, conceptTopics, foundTopics, unknownPlacements, questions,
+                openContradictions, contradictionStates, contradictionsChecked, citations, citationsByKind,
+                citationsByJurisdiction, citedSources, Reading.DEFAULT);
+    }
+
+    MissionReport(long timeMillis, int requestedMinWords, int requestedMaxWords, int writtenWords,
+                  List<SectionLine> sections, Counts sentences, int statedAsFact, int foreignRuleUnmarked,
+                  int unknownMarkers, List<TopicLine> conceptTopics, List<TopicLine> foundTopics,
+                  List<String> unknownPlacements, List<QuestionLine> questions,
+                  List<ContradictionLine> openContradictions, Map<String, Integer> contradictionStates,
+                  boolean contradictionsChecked, int citations, Map<String, Integer> citationsByKind,
+                  Map<String, Integer> citationsByJurisdiction, int citedSources, Reading reading) {
+        this.reading = reading == null ? Reading.DEFAULT : reading;
         this.timeMillis = timeMillis;
         this.requestedMinWords = requestedMinWords;
         this.requestedMaxWords = requestedMaxWords;
@@ -417,6 +474,16 @@ public final class MissionReport {
         return citedSources;
     }
 
+    /** The names of the topics that only head others (the chapters of an outline), see {@link MissionCheck#headings}. */
+    public List<String> getHeadings() {
+        return reading.headings;
+    }
+
+    /** Whether questions and placed topics count the sentences of their own section only. */
+    public boolean isCountedBySections() {
+        return reading.bySections;
+    }
+
     // ------------------------------------------------------------------------------------------------- text
 
     /** The report as a plain German text, dated in the given zone. */
@@ -428,6 +495,10 @@ public final class MissionReport {
                 + "des Buchs liegt beim Nutzer.\n");
         out.append("„Behandelt“ heißt: mindestens ein Satz im Text, den der Satzprüfer als gedeckt beurteilt hat und "
                 + "der eine Passage des Themas zitiert. Eine Überschrift allein zählt nicht.\n");
+        if (reading.bySections) {
+            out.append("Gezählt wird je Frage und je Thema im eigenen Abschnitt: Zitiert ein anderer Abschnitt dieselbe "
+                    + "Passage, zählt das dort, nicht hier.\n");
+        }
 
         out.append("\nLänge\n");
         out.append("  Verlangt: ").append(requested()).append(". Geschrieben: ").append(number(writtenWords))
@@ -452,9 +523,22 @@ public final class MissionReport {
             out.append("  Quellenangaben ohne Passage: ").append(number(unknownMarkers)).append(".\n");
         }
 
-        out.append("\nThemen des Konzepts (").append(number(conceptTopics.size())).append(")\n");
-        appendTopics(out, conceptTopics);
-        out.append("\nNeu gefundene Themen (").append(number(foundTopics.size())).append(")\n");
+        if (!reading.withoutConcept || !conceptTopics.isEmpty()) {
+            out.append("\nThemen des Konzepts (").append(number(conceptTopics.size())).append(")\n");
+            appendTopics(out, conceptTopics);
+        }
+        out.append(reading.withoutConcept ? "\nThemen (" : "\nNeu gefundene Themen (")
+                .append(number(foundTopics.size())).append(")\n");
+        if (!reading.headings.isEmpty()) {
+            List<String> names = new ArrayList<String>();
+            for (String name : reading.headings) {
+                names.add(quoted(name));
+            }
+            out.append("  Kapitel der Gliederung (").append(number(names.size())).append("): ")
+                    .append(String.join(", ", names)).append(names.size() == 1
+                            ? ". Es ist die Überschrift über seinen Abschnitten und kein eigenes Thema.\n"
+                            : ". Sie sind Überschriften über ihren Abschnitten und keine eigenen Themen.\n");
+        }
         appendTopics(out, foundTopics);
         if (!unknownPlacements.isEmpty()) {
             out.append("  Der Abschnittsplan nennt ").append(number(unknownPlacements.size()))
@@ -478,13 +562,20 @@ public final class MissionReport {
                 out.append(" (").append(number(evidence.getJudgedPassages()))
                         .append(evidence.getJudgedPassages() == 1 ? " Passage geprüft)" : " Passagen geprüft)");
             }
-            out.append(". Im Text zitiert: ").append(number(line.getCitedSentences()))
+            out.append(!reading.bySections ? ". Im Text zitiert: "
+                    : line.getSectionId().isEmpty() ? ". Ohne Abschnitt im Plan; im Text zitiert: "
+                    : ". Im Abschnitt " + quoted(line.getSectionTitle()) + " zitiert: ")
+                    .append(number(line.getCitedSentences()))
                     .append(line.getCitedSentences() == 1 ? " Satz" : " Sätze");
             if (line.getCitedSentences() > 0) {
                 out.append(", davon ").append(number(line.getCoveredSentences())).append(" gedeckt");
             }
             out.append('.');
-            if (evidence.getErrors() > 0) {
+            if (evidence.getErrors() > 0 && reading.lastRound) {
+                out.append(" Fehler bei ").append(number(evidence.getErrors()))
+                        .append(evidence.getErrors() == 1 ? " Passage" : " Passagen")
+                        .append(": Die Belegprüfung gab für sie kein Urteil.");
+            } else if (evidence.getErrors() > 0) {
                 out.append(" Fehler bei ").append(number(evidence.getErrors()))
                         .append(evidence.getErrors() == 1 ? " Passage, sie wird" : " Passagen, sie werden")
                         .append(" erneut geprüft.");
@@ -676,6 +767,13 @@ public final class MissionReport {
         json.add("saetze", sentenceJson);
         json.add("konzeptThemen", topicsJson(conceptTopics));
         json.add("gefundeneThemen", topicsJson(foundTopics));
+        if (!reading.headings.isEmpty()) {
+            JsonArray headingArray = new JsonArray();
+            for (String name : reading.headings) {
+                headingArray.add(name);
+            }
+            json.add("kapitelDerGliederung", headingArray);
+        }
         JsonArray unknown = new JsonArray();
         for (String id : unknownPlacements) {
             unknown.add(id);
@@ -694,6 +792,9 @@ public final class MissionReport {
                     : evidence.getLeadCount() > 0 ? "HINWEIS" : "KEIN_BELEG");
             for (Map.Entry<String, Integer> count : evidence.counts().entrySet()) {
                 q.addProperty(count.getKey(), count.getValue());
+            }
+            if (reading.bySections) {
+                q.addProperty("abschnitt", line.getSectionId());
             }
             q.addProperty("zitiertInSaetzen", line.getCitedSentences());
             q.addProperty("davonGedeckt", line.getCoveredSentences());

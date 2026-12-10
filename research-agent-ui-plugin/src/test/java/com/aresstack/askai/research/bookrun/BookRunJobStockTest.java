@@ -1,0 +1,100 @@
+package com.aresstack.askai.research.bookrun;
+
+import com.aresstack.askai.agent.model.embedding.EmbeddingEndpointDescriptor;
+import com.aresstack.askai.research.knowledge.processing.embedding.HttpEmbeddingPortAdapter;
+import com.aresstack.askai.research.knowledge.processing.embedding.UrlConnectionEmbeddingHttpTransport;
+import com.aresstack.askai.research.planwriter.OllamaStockChat;
+import com.aresstack.askai.research.planwriter.OpenAiStockChat;
+import com.aresstack.askai.research.runtime.team.MainModelChat;
+import com.aresstack.askai.research.store.ResearchProjectContext;
+import org.junit.Assume;
+import org.junit.Test;
+
+import java.io.File;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * The book run of the app ({@link BookRunJob}) on a real workspace with real models: the same job the chat command
+ * {@code /start-book-run} starts, fed by the workspace as the app stored it ({@link WorkspaceBasket}) and writing
+ * {@code book-run/} into it. Run it on a COPY of a workspace. Options ({@code -Daskai.stock.job.*}):
+ * {@code workspace} (the project folder; without it the test is skipped), {@code projekt} (the project id; empty skips
+ * the id check), {@code sprache} (empty takes the language of the passages), {@code url}, {@code model},
+ * {@code writerModel}, {@code checkModel}, {@code einbettung}, {@code numCtx}, {@code kapazitaet},
+ * {@code timeoutSekunden}, {@code stunden} (how long the test waits, default 6), and {@code api=openai} with
+ * {@code apiUrl} / {@code apiKeyEnv} as in {@link BookRunStockTest}.
+ */
+public class BookRunJobStockTest {
+
+    private static final String P = "askai.stock.job.";
+
+    @Test
+    public void run() throws Exception {
+        String workspace = System.getProperty(P + "workspace", "");
+        Assume.assumeTrue("book run of the app skipped (no -D" + P + "workspace)", !workspace.isEmpty());
+        File folder = new File(workspace);
+        assertTrue("the workspace folder exists: " + folder, folder.isDirectory());
+        String url = System.getProperty(P + "url", "http://127.0.0.1:11434");
+        String model = System.getProperty(P + "model", "gemma4:12b");
+        int numCtx = Integer.getInteger(P + "numCtx", 16384);
+        int timeout = Integer.getInteger(P + "timeoutSekunden", 900) * 1000;
+        String api = System.getProperty(P + "api", "ollama");
+        String apiUrl = System.getProperty(P + "apiUrl", "https://openrouter.ai/api/v1");
+        String apiKeyEnv = System.getProperty(P + "apiKeyEnv", "OPENROUTER");
+        Assume.assumeTrue("book run of the app skipped (no key in the environment variable " + apiKeyEnv + ")",
+                !"openai".equals(api) || (System.getenv(apiKeyEnv) != null && !System.getenv(apiKeyEnv).isEmpty()));
+        java.util.function.Function<String, MainModelChat> chat = name -> "openai".equals(api)
+                ? (MainModelChat) new OpenAiStockChat(apiUrl, System.getenv(apiKeyEnv), name, timeout)
+                : new OllamaStockChat(url, name, numCtx, false, timeout);
+        MainModelChat research = chat.apply(model);
+        String writerModel = System.getProperty(P + "writerModel", model);
+        MainModelChat writer = writerModel.equals(model) ? research : chat.apply(writerModel);
+        String checkModel = System.getProperty(P + "checkModel", model);
+        MainModelChat check = checkModel.equals(model) ? research : chat.apply(checkModel);
+        HttpEmbeddingPortAdapter embeddings = new HttpEmbeddingPortAdapter(new EmbeddingEndpointDescriptor(
+                System.getProperty(P + "einbettung", "bge-m3"), url, "/api/embed",
+                Integer.getInteger(P + "einbettungDimension", 1024), "none", "", timeout),
+                new UrlConnectionEmbeddingHttpTransport(timeout));
+        BookRunJob.Models models = new BookRunJob.Models(research, writer, check, embeddings,
+                Integer.getInteger(P + "kapazitaet", 1), numCtx);
+
+        ResearchProjectContext project = ResearchProjectContext.open(System.getProperty(P + "projekt", ""), folder);
+        final CountDownLatch done = new CountDownLatch(1);
+        final AtomicReference<BookRunJob.Outcome> outcome = new AtomicReference<BookRunJob.Outcome>();
+        BookRunJob job = new BookRunJob(null, line -> say("log", line));
+        String refusal = job.start(project, System.getProperty(P + "sprache", ""), models, new BookRunJob.Listener() {
+            @Override
+            public void progress(String line) {
+                say("chat", line);
+            }
+
+            @Override
+            public void finished(BookRunJob.Outcome result) {
+                outcome.set(result);
+                done.countDown();
+            }
+        });
+        assertNull("the run starts: " + refusal, refusal);
+        assertTrue("the run ends in time", done.await(Integer.getInteger(P + "stunden", 6), TimeUnit.HOURS));
+        BookRunJob.Outcome result = outcome.get();
+        assertNotNull(result);
+        say("ende", result.getKind() + "\n" + result.getText());
+        assertEquals(result.getText(), BookRunJob.Outcome.Kind.FERTIG, result.getKind());
+        assertNotNull("the finished run names its book", result.getBook());
+        assertTrue("the book is in the workspace: " + result.getBook(), result.getBook().isFile());
+        assertTrue("the book is not empty", result.getBook().length() > 2000);
+    }
+
+    private static void say(String who, String line) {
+        System.out.println("[job " + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")) + " " + who + "] "
+                + line);
+    }
+}

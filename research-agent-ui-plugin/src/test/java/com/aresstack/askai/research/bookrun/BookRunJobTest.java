@@ -110,7 +110,8 @@ public class BookRunJobTest {
         }
 
         String book = read(new File(out, "buch.md"));
-        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n"));
+        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\nDieses Buch ist aus "));
+        assertTrue(book, book.contains("\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n"));
         assertTrue("the sources carry the titles and addresses of the workspace", book.contains(
                 "[1] Regenwasser im Haus nutzen. ") && book.contains("<https://wasserratgeber.example/"));
         assertTrue(book, book.contains("## Offene Fragen\n") && book.contains("- " + ScriptedBookRun.UNANSWERED));
@@ -122,13 +123,30 @@ public class BookRunJobTest {
         assertTrue(questions, questions.contains(" → Abschnitt „Aufbau der Anlage“\n"));
         assertTrue(questions, questions.contains("## Nachrecherche nötig\n\n- F007 " + ScriptedBookRun.UNANSWERED
                 + " (vom Auftrag verlangt"));
-        assertTrue(read(new File(out, "bericht.txt")).contains("\n\nFragen des Buchs\n- F001 BEANTWORTET: "));
+        String report = read(new File(out, "bericht.txt"));
+        assertTrue(report, report.contains("\n\nFragen des Buchs\n- F001 BEANTWORTET: "));
+        assertTrue("the target of the run is the length asked for", report.contains("\n  Verlangt: "
+                + String.format(java.util.Locale.GERMANY, "%,d", ScriptedBookRun.TARGET_WORDS) + " Wörter. Geschrieben: "));
+        assertFalse("a book run has no concept and no later round", report.contains("Themen des Konzepts")
+                || report.contains("keine Länge angegeben") || report.contains("erneut geprüft")
+                || report.contains("noch keine Frage zu diesem Thema"));
+        assertTrue(report, report.contains("\nBelege nach Art der Quelle\n- ") && report.contains(" direkte Belege: ")
+                && report.contains("\n- Unter den 60 nächsten Passagen einer Frage wurden die der besseren "
+                + "Quellenart zuerst geprüft.\n"));
+        assertFalse("nothing was said twice, so nothing is listed as taken out", report.contains("Doppelte Aussagen"));
 
         JsonObject json = JsonParser.parseString(read(new File(out, "ergebnis.json"))).getAsJsonObject();
         JsonObject run = json.getAsJsonObject("lauf");
         assertTrue("led by the mission", run.get("auftragsgefuehrt").getAsBoolean());
         assertEquals(1, run.get("belegAufrufe").getAsInt());
         assertEquals(1, run.get("kapazitaet").getAsInt());
+        assertTrue("both are on unless switched off", run.get("quellenrang").getAsBoolean()
+                && run.get("doppelteEntfernen").getAsBoolean());
+        assertEquals(0, json.getAsJsonObject("buch").get("doppelteSaetzeEntfernt").getAsInt());
+        JsonObject tiers = json.getAsJsonObject("buch").getAsJsonObject("belegeNachQuellenrang");
+        assertTrue(tiers.toString(), tiers.get("direkteBelege").getAsInt() > 0);
+        assertEquals(tiers.get("direkteBelege").getAsInt(), tiers.get("rang1").getAsInt()
+                + tiers.get("rang2").getAsInt() + tiers.get("rang3").getAsInt());
         assertEquals(7, json.getAsJsonObject("korb").get("quellen").getAsInt());
         assertEquals(14, json.getAsJsonObject("korb").get("passagen").getAsInt());
         assertEquals(6, json.getAsJsonObject("buch").get("abschnitte").getAsInt());

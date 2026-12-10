@@ -83,6 +83,21 @@ public class BookRunSessionTest {
         }
     }
 
+    /** Waits until the chat holds the message; @return how often it holds it. */
+    private static int awaitInfo(Fx fx, String text) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 60000L;
+        int count = 0;
+        while (count == 0 && System.currentTimeMillis() < deadline) {
+            synchronized (fx.host.infos) {
+                count = java.util.Collections.frequency(fx.host.infos, text);
+            }
+            if (count == 0) {
+                Thread.sleep(20L);
+            }
+        }
+        return count;
+    }
+
     private static File bookFolder(Fx fx) {
         return new File(fx.resources.getProjectContext().getProjectDirectory(), BookRunJob.FOLDER);
     }
@@ -102,7 +117,8 @@ public class BookRunSessionTest {
             assertTrue(name, new File(out, name).isFile());
         }
         String book = new String(Files.readAllBytes(new File(out, "buch.md").toPath()), StandardCharsets.UTF_8);
-        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\n## Inhalt\n"));
+        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\nDieses Buch ist aus "));
+        assertTrue(book, book.contains("\n\n## Inhalt\n"));
         assertTrue("the open question of the mission is named in the book", book.contains("- "
                 + ScriptedBookRun.UNANSWERED));
 
@@ -268,19 +284,40 @@ public class BookRunSessionTest {
         });
         assertHandled(fx.session.executeCommand("approve", ""));
         assertEquals("draft/running", phase(fx));
-        awaitWriting(fx);
         assertTrue("the book run belongs to no phase", fx.session.bookRunRunning());
         assertFalse(model.wasAborted());
 
+        // the approval of the outline would have started the old writing job: beside a book run it does not start,
+        // and the chat says why
+        String refusal = "Der Buchlauf läuft noch. Der Schreibauftrag der Dokumentphase startet nicht, solange er "
+                + "läuft: Warte, bis der Buchlauf fertig ist, oder beende ihn mit /stop-book-run; danach schreibt der "
+                + "Befehl write-sections die Abschnitte.";
+        assertFalse("the old writing job did not start", fx.session.writingRunning());
+        assertEquals("it never ran: there is no outcome of a writing job", "", fx.session.writingStatus());
+        assertEquals("the refusal is one message in the chat", 1, awaitInfo(fx, refusal));
+        // every other start of the old writing job is refused the same way while the run runs
+        assertEquals("rejected: " + refusal, fx.session.executeCommand("write-sections", ""));
+        assertEquals("rejected: " + refusal, fx.session.executeCommand("rewrite-stale", ""));
+        assertEquals(refusal, fx.session.rewriteSection("any", ""));
+        assertFalse(fx.session.writingRunning());
+        assertTrue("the refusals leave the book run alone", fx.session.bookRunRunning());
+
         // back to Sources: the approval the run was started under is withdrawn, the run ends and writes nothing
         assertHandled(fx.session.executeCommand("reopen-sources", ""));
-        awaitEnd(fx);
+        // the run ends on its own thread while the transition goes on: its outcome and the line of the new phase
+        // reach the chat in either order, so the outcome is looked for in the chat, not at its end
+        String stopped = "Buchlauf gestoppt (Schritt 1 von 7: Quellensteckbriefe). Konzept oder Quellen wurden wieder "
+                + "geöffnet, die Freigabe der Quellen gilt nicht mehr. Es wurde kein Buch geschrieben; ein neuer "
+                + "Lauf beginnt von vorn.";
+        assertEquals("the reason is said in the chat, once", 1, awaitInfo(fx, stopped));
+        long deadline = System.currentTimeMillis() + 60000L;
+        while (fx.session.bookRunRunning() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20L);
+        }
+        assertFalse("the book run ended", fx.session.bookRunRunning());
 
         assertTrue("the call in flight was aborted", model.wasAborted());
-        assertEquals("Buchlauf gestoppt (Schritt 1 von 7: Quellensteckbriefe). Konzept oder Quellen wurden wieder "
-                + "geöffnet, die Freigabe der Quellen gilt nicht mehr. Es wurde kein Buch geschrieben; ein neuer "
-                + "Lauf beginnt von vorn.", fx.session.bookRunStatus());
-        assertEquals("the reason is said in the chat", fx.session.bookRunStatus(), lastInfo(fx));
+        assertEquals(stopped, fx.session.bookRunStatus());
         assertFalse(bookFolder(fx).exists());
     }
 

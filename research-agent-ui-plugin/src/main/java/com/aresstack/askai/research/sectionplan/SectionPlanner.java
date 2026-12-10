@@ -62,6 +62,14 @@ import java.util.function.Function;
  * stays unplanned, and a note gives the chapter's planned words and the shortfall. The chapter keeps its words
  * ({@link SectionPlan.Chapter#getShortfall()}).
  * <p>
+ * <b>Chapters of an outline given from outside</b> ({@link #outlineChapters}; the review of the first two books,
+ * 9.12.2026). The outline is the mission's own structure, so the plan keeps it: every topic under such a chapter is
+ * a section of its own, in the order of the outline; none goes into the section of another, none is split by its
+ * questions, and no question becomes a title. Such chapters share their words by their number of sections, not by
+ * the amount of evidence the stock happens to hold for them. A section stays bound by its material as every other: a
+ * thin one is short, not padded. A topic there whose questions only have leads keeps its section, written from the
+ * leads; one without any evidence has nothing to be written from and stays out with its reason.
+ * <p>
  * Each section lists the direct evidence of its topics' questions (one entry per text, with the questions it answers),
  * the leads apart, every question with "Belegt", "Weiterführender Hinweis" or "Kein Beleg gefunden", and the open
  * contradictions (component 17) of its questions and topics.
@@ -81,6 +89,8 @@ public final class SectionPlanner {
     public static final int FOUND_CHAPTER_WORDS = 2 * SECTION_FLOOR;
     public static final String COLLECTION_ID = "kapitel-weitere-themen";
     public static final String COLLECTION_TITLE = "Weitere Themen aus der Recherche";
+    /** Why the chapter of a given outline has no section of its own: it is the heading over its sections. */
+    public static final String OUTLINE_HEADING = "Kapitel der Gliederung: Überschrift über seinen Abschnitten";
 
     /** Words that say nothing about a topic's matter when names are compared. */
     private static final Set<String> STOP_WORDS = new HashSet<String>(Arrays.asList("oder", "sowie", "durch",
@@ -129,7 +139,7 @@ public final class SectionPlanner {
     /**
      * The sections of a chapter in the order the topics were added to the memory, not the heaviest first: for a plan
      * whose topics already come in the order of an outline. Which topics get a section of their own stays a matter of
-     * weight.
+     * weight, except in the chapters of {@link #outlineChapters}, where every topic has one.
      */
     public SectionPlanner givenOrder(boolean value) {
         this.givenOrder = value;
@@ -139,8 +149,11 @@ public final class SectionPlanner {
     /**
      * Found topics that are the chapters of an outline given from outside (the outline the book run drafts from the
      * mission): each one with material under it is a chapter, in the order of the memory, whether or not it has
-     * questions of its own. It is no card of the concept and has no share; its words follow the weight of the topics
-     * under it.
+     * questions of its own. It is no card of the concept and has no share. Every topic under it is a section of its
+     * own in the order of the memory: none is folded into another section and none is split by its questions. These
+     * chapters share the words their evidence earns together by their number of sections (in a plan of outline
+     * chapters alone: the whole book), so a chapter the stock holds little for is not planned away. A topic under such
+     * a chapter whose questions only have leads keeps its section.
      */
     public SectionPlanner outlineChapters(java.util.Collection<String> topicIds) {
         outlineChapters.clear();
@@ -188,6 +201,8 @@ public final class SectionPlanner {
         Family family;
         /** A found topic without a chapter of its own that joined the chapter of the topic it fits. */
         boolean joined;
+        /** Inside the fence, with questions, without direct evidence, but with leads. */
+        boolean leadsOnly;
 
         Node(ResearchTopic topic, int order, TopicEvidence evidence) {
             this.topic = topic;
@@ -248,6 +263,21 @@ public final class SectionPlanner {
             decideFate(node);
             nodes.put(topic.getId(), node);
         }
+        Map<String, String> cardByAnchor = new HashMap<String, String>();
+        for (Node node : nodes.values()) {
+            if (node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT && !node.topic.getCardAnchorId().isEmpty()) {
+                cardByAnchor.put(node.topic.getCardAnchorId(), node.id());
+            }
+        }
+        // A section of a given outline keeps its place with leads alone: the writer says what they show, and its
+        // questions stay open. Without any evidence there is nothing to write from, so it stays out.
+        for (Node node : nodes.values()) {
+            if (node.leadsOnly && !outlineChapters.isEmpty()
+                    && outlineChapters.contains(rootOf(node, nodes, cardByAnchor))) {
+                node.candidate = true;
+                node.reasonOut = "";
+            }
+        }
         List<Node> candidates = new ArrayList<Node>();
         for (Node node : nodes.values()) {
             if (node.candidate) {
@@ -266,12 +296,6 @@ public final class SectionPlanner {
         }
 
         // Families: a card with the found topics under it, or a found topic with its subtopics.
-        Map<String, String> cardByAnchor = new HashMap<String, String>();
-        for (Node node : nodes.values()) {
-            if (node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT && !node.topic.getCardAnchorId().isEmpty()) {
-                cardByAnchor.put(node.topic.getCardAnchorId(), node.id());
-            }
-        }
         Map<String, Family> families = new LinkedHashMap<String, Family>();
         for (Node node : candidates) {
             node.root = rootOf(node, nodes, cardByAnchor);
@@ -399,10 +423,12 @@ public final class SectionPlanner {
             if (family.root != null && family.root.candidate && ranked.remove(family.root)) {
                 ranked.add(0, family.root);
             }
-            family.slots = Math.max(1, family.words / SECTION_WORDS);
+            // A chapter of a given outline keeps every section of the outline, in its order: no fold, no split.
+            boolean outline = family.kind == SectionPlan.ChapterKind.GLIEDERUNG;
+            family.slots = outline ? ranked.size() : Math.max(1, family.words / SECTION_WORDS);
             int n = Math.min(ranked.size(), family.slots);
             family.own.addAll(ranked.subList(0, n));
-            if (givenOrder) {
+            if (givenOrder || outline) {
                 Collections.sort(family.own, (x, y) -> Integer.compare(x.order, y.order));
             }
             for (Node own : family.own) {
@@ -428,7 +454,11 @@ public final class SectionPlanner {
         return room >= (double) SECTION_FLOOR * chapters;
     }
 
-    /** The words of each chapter: its share of the book, or its part of the words the shares leave. */
+    /**
+     * The words of each chapter: its share of the book, or its part of the words the shares leave. The chapters of a
+     * given outline without a share then split what they got together by their number of sections: the outline says
+     * how much room a theme has, not the amount of evidence the stock holds for it.
+     */
     private static int[] budget(List<Family> chapters, int total) {
         long[] weights = new long[chapters.size()];
         double[] shares = new double[chapters.size()];
@@ -436,7 +466,26 @@ public final class SectionPlanner {
             weights[i] = chapters.get(i).weight;
             shares[i] = chapters.get(i).share;
         }
-        return WordBudget.spread(total, weights, shares, SECTION_FLOOR);
+        int[] words = WordBudget.spread(total, weights, shares, SECTION_FLOOR);
+        List<Integer> outline = new ArrayList<Integer>();
+        long together = 0;
+        for (int i = 0; i < chapters.size(); i++) {
+            if (chapters.get(i).kind == SectionPlan.ChapterKind.GLIEDERUNG && !WordBudget.hasShare(shares, i)) {
+                outline.add(i);
+                together += words[i];
+            }
+        }
+        if (outline.size() > 1) {
+            long[] sections = new long[outline.size()];
+            for (int k = 0; k < sections.length; k++) {
+                sections[k] = chapters.get(outline.get(k)).members.size();
+            }
+            int[] bySections = WordBudget.withFloor(together, sections, 0);
+            for (int k = 0; k < sections.length; k++) {
+                words[outline.get(k)] = bySections[k];
+            }
+        }
+        return words;
     }
 
     /**
@@ -484,7 +533,9 @@ public final class SectionPlanner {
                 break;
         }
         if (node.questionIds.isEmpty()) {
-            node.reasonOut = "noch keine Frage zu diesem Thema gestellt";
+            // the chapter of a given outline is a heading over its sections, not a topic waiting for a question
+            node.reasonOut = outlineChapters.contains(node.id()) ? OUTLINE_HEADING
+                    : "noch keine Frage zu diesem Thema gestellt";
             return;
         }
         int leads = 0;
@@ -499,6 +550,7 @@ public final class SectionPlanner {
             }
         }
         if (node.direct == 0) {
+            node.leadsOnly = leads > 0;
             node.reasonOut = leads > 0 ? "keine direkten Belege, nur weiterführende Hinweise"
                     : QuestionEvidence.LABEL_NONE;
             return;
@@ -799,7 +851,8 @@ public final class SectionPlanner {
 
     /**
      * The sections of a chapter: one per topic with a section of its own, the chapter's words spread by weight. When
-     * the words hold more sections than the chapter has topics, the section with the most words per part gets one part
+     * the words hold more sections than the chapter has topics (never in a chapter of a given outline, whose sections
+     * are the outline's), the section with the most words per part gets one part
      * more, as long as it has a question with direct evidence for it and every part keeps {@link #SECTION_WORDS}
      * words. A split section's first part keeps the topic's name, its questions without direct evidence and the topics
      * gone into it; every other part carries the text of its heaviest question. The parts share the section's words by

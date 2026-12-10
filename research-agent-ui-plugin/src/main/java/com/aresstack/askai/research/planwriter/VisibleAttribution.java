@@ -48,7 +48,7 @@ import java.util.regex.Pattern;
  * speaker of both); and at most once in a sentence (the reviews of c10b and of 22.11.2026). A construction it does not
  * know still gets the phrase.
  */
-final class VisibleAttribution {
+public final class VisibleAttribution {
 
     /** A marker group as the writer cites: {@code [2]}, {@code [3, 5]}. */
     private static final Pattern MARKER = Pattern.compile("\\[(\\d{1,3}(?:\\s*[,;]\\s*\\d{1,3})*)\\]");
@@ -574,7 +574,7 @@ final class VisibleAttribution {
      * "münchen.example"), and its own name ({@link #nameOf}). A name of up to three letters counts only as
      * {@link #nameOf} writes it, in capitals ("VDB"), so a short word does not count.
      */
-    static List<String> namesOf(String url) {
+    public static List<String> namesOf(String url) {
         String host = hostOf(url);
         if (host.isEmpty()) {
             return Collections.emptyList();
@@ -601,7 +601,7 @@ final class VisibleAttribution {
      * or a site hosting others itself: "gov.uk", "bund.de"); {@code ""} for no site. The review of c10b found 54
      * sentences with a domain as the speaker ("Der Hersteller conrad.at").
      */
-    static String nameOf(String url) {
+    public static String nameOf(String url) {
         String host = hostOf(url);
         String label = host.isEmpty() ? "" : labelOf(host);
         if (label.length() < 2 || label.startsWith("-") || label.endsWith("-") || label.contains("--")) {
@@ -652,7 +652,7 @@ final class VisibleAttribution {
     }
 
     /** The host of a URL or of a bare domain ({@code example.com/x}), lowercase, without {@code www.}. */
-    static String hostOf(String url) {
+    public static String hostOf(String url) {
         String t = url == null ? "" : url.trim().toLowerCase(Locale.ROOT);
         int scheme = t.indexOf("://");
         if (scheme >= 0) {

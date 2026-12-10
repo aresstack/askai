@@ -216,6 +216,14 @@ final class BasketStock implements BasketReader {
         steps(json, result.getSteps());
         json.addProperty("modellwechsel", result.getModelSwitches());
         json.addProperty("zitiertAusserhalbWeidezaun", result.getCitedOutsideFence());
+        json.addProperty("doppelteSaetzeEntfernt", result.getDuplicates().size());
+        JsonObject tiers = new JsonObject();
+        tiers.addProperty("direkteBelege", result.getEvidenceTiers().total());
+        for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {
+            tiers.addProperty("rang" + tier, result.getEvidenceTiers().count(tier));
+            tiers.addProperty("rang" + tier + "Prozent", result.getEvidenceTiers().percent(tier));
+        }
+        json.add("belegeNachQuellenrang", tiers);
         JsonArray questionLines = new JsonArray();
         Map<String, Integer> states = new LinkedHashMap<String, Integer>();
         for (BookRun.QuestionLine line : result.getQuestionLines()) {
