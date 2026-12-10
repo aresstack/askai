@@ -628,6 +628,65 @@ public class BookGapResearchSessionTest {
     }
 
     /**
+     * Review of PR #297: the cancel's chat line fails (the host's log refuses it), and so does the stop's own line
+     * about that: the stop still ends the start and the queue, and the caller gets the cancel's failure.
+     */
+    @Test
+    public void aStopWhoseCancelLineFailsStillEndsTheStartAndReportsTheCancelsFailure() throws Exception {
+        Fx fx = sessionWithApprovedSources();
+        writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0,
+                0));
+        final CountDownLatch asked = new CountDownLatch(1);
+        final CountDownLatch released = new CountDownLatch(1);
+        fx.session.setBookGapPlannerChat(new MainModelChat() {
+            @Override
+            public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxTokens) {
+                asked.countDown();
+                try {
+                    released.await(30L, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                return MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE, "cancelled");
+            }
+
+            @Override
+            public String modelName() {
+                return "slow-model";
+            }
+
+            @Override
+            public void cancelInFlight() {
+                released.countDown();
+            }
+        });
+        assertHandled(slash(fx, "/research-book-gaps"));
+        assertTrue("the planner was asked", asked.await(30L, TimeUnit.SECONDS));
+        fx.host.refusedTechnicalLines = new java.util.function.Predicate<String>() {
+            public boolean test(String line) {
+                return line.startsWith("book gaps -> Nachrecherche abgebrochen")
+                        || line.startsWith("search plan stop -> the cancel failed");
+            }
+        };
+        try {
+            fx.session.stopSearchPlan();
+            throw new AssertionError("the cancel's failure was lost");
+        } catch (IllegalStateException caught) {
+            assertTrue(caught.getMessage(), caught.getMessage().startsWith(
+                    "technical log down: book gaps -> Nachrecherche abgebrochen"));
+            assertEquals(1, caught.getSuppressed().length);
+            assertTrue(caught.getSuppressed()[0].getMessage(), caught.getSuppressed()[0].getMessage().startsWith(
+                    "technical log down: search plan stop -> the cancel failed"));
+        } finally {
+            fx.host.refusedTechnicalLines = null;
+        }
+        assertFalse("the start is cancelled", fx.session.bookGapPlanning());
+        awaitPlanningThreadGone();
+        assertFalse(fx.session.searchPlanQueue().isRunning());
+        assertTrue("nothing went into the plan", followUps(fx).isEmpty());
+    }
+
+    /**
      * Review of PR #297: a run whose searches are all held back at once (the follow-up research's source limit is
      * spent) ends inside its start; its summary comes after the line that announces the searches, in the singular.
      */

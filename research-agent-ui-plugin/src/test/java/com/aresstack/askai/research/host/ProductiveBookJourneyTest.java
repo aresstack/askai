@@ -703,6 +703,8 @@ public class ProductiveBookJourneyTest {
         final List<String> problems = java.util.Collections.synchronizedList(new ArrayList<String>());
         /** The host's settings; {@code null} unless a test needs some. */
         WorkspaceStateStore store;
+        /** Technical log lines the sink refuses (it throws); {@code null}: it takes every line. */
+        volatile java.util.function.Predicate<String> refusedTechnicalLines;
 
         public UiExecutor getUiExecutor() {
             return new UiExecutor() {
@@ -746,6 +748,11 @@ public class ProductiveBookJourneyTest {
                     new Class<?>[] {AgentConversationSink.class},
                     new java.lang.reflect.InvocationHandler() {
                         public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) {
+                            java.util.function.Predicate<String> refused = refusedTechnicalLines;
+                            if ("appendTechnicalLog".equals(method.getName()) && refused != null
+                                    && refused.test(String.valueOf(args[0]))) {
+                                throw new IllegalStateException("technical log down: " + args[0]);
+                            }
                             if ("appendInfoMessage".equals(method.getName())) {
                                 infos.add(String.valueOf(args[1]));
                             } else if ("appendUserMessage".equals(method.getName())) {

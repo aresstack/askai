@@ -257,6 +257,34 @@ public class OnceOnUiTest {
     }
 
     @Test
+    public void aLogThatThrowsTheTasksOwnFailureOnTheCallingThreadStillGivesThatFailure() throws Exception {
+        final IllegalStateException failure = new IllegalStateException("sink disposed");
+        Consumer<String> sameFailure = new Consumer<String>() {
+            public void accept(String line) {
+                if (line.startsWith("the task failed")) {
+                    throw failure; // the same sink, the same stored exception
+                }
+            }
+        };
+        CountDownLatch busy = new CountDownLatch(1);
+        blockEdt(busy);
+        try {
+            OnceOnUi.call(ui, new Supplier<String>() {
+                public String get() {
+                    throw failure;
+                }
+            }, "pending", 200, sameFailure);
+            fail("the failure was lost");
+        } catch (IllegalStateException caught) {
+            assertSame(failure, caught);
+            assertEquals(0, caught.getSuppressed().length);
+        } finally {
+            busy.countDown();
+        }
+        awaitEdtIdle();
+    }
+
+    @Test
     public void aFailureOnTheCallingThreadReachesTheCaller() throws Exception {
         CountDownLatch busy = new CountDownLatch(1);
         blockEdt(busy);

@@ -1789,7 +1789,13 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             cancelled = cancelBookGapStart(true);
         } catch (RuntimeException failed) {
             failure = failed; // the start is cancelled once the generation moved; its chat line failed
-            technicalLog("search plan stop -> the cancel failed: " + failed);
+            try {
+                technicalLog("search plan stop -> the cancel failed: " + failed);
+            } catch (RuntimeException logFailed) {
+                if (logFailed != failed) {
+                    failed.addSuppressed(logFailed); // the queue still stops, the cancel's failure stays the one
+                }
+            }
         }
         com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
         boolean wasRunning = queue != null && queue.isRunning();
