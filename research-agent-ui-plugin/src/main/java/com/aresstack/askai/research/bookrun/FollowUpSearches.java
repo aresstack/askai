@@ -434,8 +434,28 @@ public final class FollowUpSearches {
     }
 
     /**
-     * The subject's words a key-word search may add, at most {@link #SUBJECT_WORDS}: the key words of its core (a
-     * quoted title in it first), without words that only name the kind of text ("Ratgeber", "Leitfaden", "Thema").
+     * The book's subject for the key-word searches of a follow-up research: the run's title; without one (the run's
+     * outline drafted none) the approved book title; then the title the mission quotes ("… ein Praxisbuch „Wearables
+     * auf Baustellen: …“ für Sicherheitsfachkräfte"), as the approved book title takes it; the whole mission only when
+     * it quotes none. The mission's other words (the kind of book, its readers) name no subject: "Sachbuch für
+     * Hausbesitzer – Titel „Regenwasser im eigenen Haus“" is about rainwater, not about house owners.
+     */
+    public static String subjectOf(String runTitle, String bookTitle, String mission) {
+        if (runTitle != null && !runTitle.trim().isEmpty()) {
+            return runTitle.trim();
+        }
+        if (bookTitle != null && !bookTitle.trim().isEmpty()) {
+            return bookTitle.trim();
+        }
+        String text = mission == null ? "" : mission.trim();
+        String quoted = text.isEmpty() ? null : SearchKeywords.quotedTitle(text);
+        return quoted != null ? quoted : text;
+    }
+
+    /**
+     * The subject's words a key-word search may add, at most {@link #SUBJECT_WORDS}: the key words of its core,
+     * without words that only name the kind of text ("Ratgeber", "Leitfaden", "Thema"). A quoted phrase in a later
+     * part does not replace the core; a mission's quoted title is taken before it gets here ({@link #subjectOf}).
      * When the core has none ("Ratgeber: Regenwasser im eigenen Haus"), the next part of the title stands in, never
      * the parts after it ("Ratgeber: Zisternen im Garten – Planung und Bau" gives "Zisternen Garten"); the whole
      * subject's words only when no part has any.

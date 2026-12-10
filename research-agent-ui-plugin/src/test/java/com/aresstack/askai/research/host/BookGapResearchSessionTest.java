@@ -59,9 +59,13 @@ public class BookGapResearchSessionTest {
     }
 
     private static Fx sessionWithApprovedSources(Fx fx) throws Exception {
+        return sessionWithApprovedSources(fx, MISSION);
+    }
+
+    private static Fx sessionWithApprovedSources(Fx fx, String mission) throws Exception {
         fx.session.changeLanguage(ResearchLanguage.GERMAN);
         firstMessage(fx, "Ein Ratgeber über Regenwasser im eigenen Haus");
-        assertEquals(null, fx.session.editMission(MISSION));
+        assertEquals(null, fx.session.editMission(mission));
         ConceptTestSupport.makeSubmittable(fx.session);
         assertHandled(fx.session.executeCommand("submit-scope", ""));
         assertEquals("research/running", phase(fx));
@@ -147,9 +151,13 @@ public class BookGapResearchSessionTest {
     }
 
     private static void writeResult(Fx fx, String questions) throws Exception {
+        writeResult(fx, "Regenwasser im Haus", questions);
+    }
+
+    private static void writeResult(Fx fx, String title, String questions) throws Exception {
         File file = OpenQuestions.file(projectDir(fx));
         file.getParentFile().mkdirs();
-        Files.write(file.toPath(), ("{\"titel\":\"Regenwasser im Haus\",\"fragen\":[" + questions + "]}")
+        Files.write(file.toPath(), ("{\"titel\":\"" + title + "\",\"fragen\":[" + questions + "]}")
                 .getBytes(StandardCharsets.UTF_8));
     }
 
@@ -711,6 +719,26 @@ public class BookGapResearchSessionTest {
      * Review of PR #297: when the record of the follow-up research cannot be written, its searches do not run: they
      * would run without a summary and come back after a restart unasked.
      */
+    @Test
+    public void aRunWithoutATitleSearchesTheTitleTheMissionQuotesNotTheWordsAroundIt() throws Exception {
+        Fx fx = sessionWithApprovedSources(new Fx(), "Ein kompaktes, vollständig belegtes Sachbuch für Hausbesitzer "
+                + "– Titel „Zisternen im Garten“.");
+        // the run's stand-in title: it had none
+        writeResult(fx, "Buch", question("F001", "Braucht man eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0,
+                0));
+        fx.session.setBookGapPlannerChat(null);
+
+        assertHandled(slash(fx, "/research-book-gaps"));
+        awaitPlanned(fx);
+
+        List<SearchPlanEntry> entries = followUps(fx);
+        assertEquals(1, entries.size());
+        String query = entries.get(0).getQuery();
+        assertTrue(query, query.endsWith("Zisternen Garten"));
+        assertFalse("the readers are no subject: " + query, query.contains("Hausbesitzer"));
+        fx.session.stopSearchPlan();
+    }
+
     @Test
     public void aRecordThatCannotBeWrittenStopsTheStartAndLeavesNoSearchBehind() throws Exception {
         Fx fx = sessionWithApprovedSources();

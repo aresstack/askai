@@ -1744,8 +1744,13 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         /** It stopped a running search plan. */
         STOPPED_RUN,
         /** Nothing ran. */
-        NOTHING
+        NOTHING,
+        /** The UI thread began the stop but had not ended it within the wait; it ends it on its own. */
+        UNDER_WAY
     }
+
+    /** How long a stop from another thread waits for the UI thread, and once more for a stop there that began. */
+    private static final long STOP_WAIT_MILLIS = 15_000L;
 
     /**
      * "Stop search plan": cancel the current planned query, leave it pending, stop the queue. A follow-up research
@@ -1761,54 +1766,44 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * {@link #stopSearchPlan()}, saying what it did. It runs on the UI thread, like a start's last step (its searches
      * go into the plan and start there in one go): a cancel from an MCP client comes before that step, which then
      * drops the start, or after it, and the stop then ends the run it started. Should the UI thread not answer
-     * within 15 s, the stop runs on the calling thread; it runs once in any case.
+     * within 15 s, the stop runs on the calling thread; it runs once in any case, and the answer waits for the copy
+     * that runs it ({@link OnceOnUi}).
      */
     StopOutcome stopSearchPlanOutcome() {
-        final java.util.concurrent.atomic.AtomicBoolean claimed = new java.util.concurrent.atomic.AtomicBoolean();
-        final java.util.concurrent.atomic.AtomicReference<StopOutcome> outcome =
-                new java.util.concurrent.atomic.AtomicReference<StopOutcome>(StopOutcome.NOTHING);
-        final Runnable stop = new Runnable() {
-            public void run() {
-                if (!claimed.compareAndSet(false, true)) {
-                    return; // the other copy (UI thread or caller) stopped already
-                }
-                boolean cancelled = cancelBookGapStart(true);
-                com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
-                boolean wasRunning = queue != null && queue.isRunning();
-                if (queue != null) {
-                    queue.stop();
-                }
-                releaseSearchPlanJob();
-                outcome.set(cancelled ? StopOutcome.CANCELLED_START
-                        : wasRunning ? StopOutcome.STOPPED_RUN : StopOutcome.NOTHING);
+        return OnceOnUi.call(uiExecutor, new java.util.function.Supplier<StopOutcome>() {
+            public StopOutcome get() {
+                return stopSearchPlanNow();
             }
-        };
-        if (uiExecutor == null || uiExecutor.isUiThread()) {
-            stop.run();
-            return outcome.get();
-        }
-        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-        uiExecutor.execute(new Runnable() {
-            public void run() {
-                try {
-                    stop.run();
-                } finally {
-                    done.countDown();
-                }
+        }, StopOutcome.UNDER_WAY, STOP_WAIT_MILLIS, new java.util.function.Consumer<String>() {
+            public void accept(String line) {
+                technicalLog("search plan stop -> " + line);
             }
         });
-        boolean answered;
+    }
+
+    /** The stop itself: a follow-up research's start is cancelled, the queue stops (even when the cancel failed). */
+    private StopOutcome stopSearchPlanNow() {
+        boolean cancelled = false;
+        RuntimeException failure = null;
         try {
-            answered = done.await(15, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            answered = false;
+            cancelled = cancelBookGapStart(true);
+        } catch (RuntimeException failed) {
+            failure = failed; // the start is cancelled once the generation moved; its chat line failed
         }
-        if (!answered) {
-            technicalLog("search plan -> the UI thread did not answer: stopping on the calling thread");
-            stop.run(); // nothing when the UI thread's copy began meanwhile; that copy does nothing after this one
+        com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
+        boolean wasRunning = queue != null && queue.isRunning();
+        try {
+            if (queue != null) {
+                queue.stop();
+            }
+        } finally {
+            releaseSearchPlanJob();
         }
-        return outcome.get();
+        if (failure != null) {
+            throw failure;
+        }
+        return cancelled ? StopOutcome.CANCELLED_START
+                : wasRunning ? StopOutcome.STOPPED_RUN : StopOutcome.NOTHING;
     }
 
     private void releaseSearchPlanJob() {
@@ -3916,7 +3911,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
         final java.util.List<String> earlierSearches = searchedOrPlanned(queue);
         final String mission = currentScopeDraft().getMission();
-        final String subject = open.getTitle().isEmpty() ? mission : open.getTitle();
+        final String subject = com.aresstack.askai.research.bookrun.FollowUpSearches.subjectOf(open.getTitle(),
+                approvedBookTitle(), mission);
         final com.aresstack.askai.research.domain.scope.TypedBlacklist blacklist =
                 com.aresstack.askai.research.domain.scope.TypedBlacklist.of(currentScopeDraft());
         final java.util.List<String> terms = gapBlacklist();
@@ -4652,6 +4648,17 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     }, sourcePreference(), gapSubject(), gapBlacklist()).research(sectionId, sectionTitle, gap);
         } catch (Exception failed) {
             return "Not possible: the plan entry was not saved (" + failed.getMessage() + ")";
+        }
+    }
+
+    /** The approved concept's book title (its own, else the mission's quoted one); "" without one. */
+    private String approvedBookTitle() {
+        try {
+            com.aresstack.askai.research.book.FrozenConcept frozen = frozenConcept();
+            String title = frozen == null ? null : frozen.getBookTitle();
+            return title == null ? "" : title;
+        } catch (com.aresstack.askai.research.transition.CorruptProjectFileException corrupt) {
+            return "";
         }
     }
 

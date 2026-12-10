@@ -356,6 +356,33 @@ public class FollowUpSearchesTest {
     }
 
     @Test
+    public void aMissionThatQuotesItsTitleGivesTheTitleNotTheWordsAroundIt() {
+        String run4 = "Erstelle das Konzept für ein kompaktes, vollständig belegtes deutsches Praxisbuch „Wearables "
+                + "auf Baustellen: Sicherheit, Sensorik und Datenschutz“ für Sicherheitsfachkräfte, Umfang 20–30 Seiten.";
+        String dash = "Schreibe ein kompaktes, vollständig belegtes Sachbuch für Hausbesitzer – Titel „Regenwasser im "
+                + "eigenen Haus“.";
+        String colon = "Auftrag für Hausbesitzer: ein Ratgeber „Regenwasser im eigenen Haus“";
+        List<String> none = Collections.<String>emptyList();
+        assertEquals("Wearables auf Baustellen: Sicherheit, Sensorik und Datenschutz",
+                FollowUpSearches.subjectOf("", "", run4));
+        assertEquals("[Wearables, Baustellen]", FollowUpSearches.subjectWords(
+                FollowUpSearches.subjectOf("", null, run4), none).toString());
+        assertEquals("[Regenwasser, eigenen, Haus]", FollowUpSearches.subjectWords(
+                FollowUpSearches.subjectOf(null, "", dash), none).toString());
+        assertEquals("[Regenwasser, eigenen, Haus]", FollowUpSearches.subjectWords(
+                FollowUpSearches.subjectOf("", " ", colon), none).toString());
+        List<String> queries = FollowUpSearches.keyWordQueries("Welche Normen gelten für Exoskelette?",
+                FollowUpSearches.subjectOf("", "", run4), none);
+        assertTrue(queries.toString(), queries.get(0).endsWith("Wearables Baustellen"));
+        assertFalse(queries.toString(), queries.get(0).contains("Praxisbuch"));
+        // the run's title first, then the approved one; a mission that quotes none is taken whole
+        assertEquals("Zisternen im Garten", FollowUpSearches.subjectOf(" Zisternen im Garten ", "Anderes", run4));
+        assertEquals("Sicher bauen mit Wearables", FollowUpSearches.subjectOf("", "Sicher bauen mit Wearables", run4));
+        assertEquals(MISSION, FollowUpSearches.subjectOf("", "", " " + MISSION));
+        assertEquals("", FollowUpSearches.subjectOf(null, null, null));
+    }
+
+    @Test
     public void theRecordKeepsEveryEntryWithItsQuestionAndWhatItBroughtIn() throws IOException {
         OpenQuestions.Result open = open(
                 OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0),

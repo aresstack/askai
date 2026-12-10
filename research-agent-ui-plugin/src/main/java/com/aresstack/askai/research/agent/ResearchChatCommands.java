@@ -254,12 +254,18 @@ public final class ResearchChatCommands {
             if (session == null) {
                 return CommandExecutionResult.unknown();
             }
-            boolean running = session.searchPlanRunning();
+            // the start first: it hands over to its run (the run begins, then the start ends), so a start that is
+            // gone by now has either started its run, which counts as running below, or ended
             boolean starting = session.bookGapPlanning(); // the follow-up research still plans its searches
+            boolean running = session.searchPlanRunning();
             if (!running && !starting) {
                 return CommandExecutionResult.rejected("The search plan is not running.");
             }
             ResearchAgentSession.StopOutcome outcome = session.stopSearchPlanOutcome();
+            if (outcome == ResearchAgentSession.StopOutcome.UNDER_WAY) {
+                return CommandExecutionResult.handled("The stop is under way: the app is busy and ends the search "
+                        + "plan as soon as it is free.");
+            }
             if (!running && outcome == ResearchAgentSession.StopOutcome.CANCELLED_START) {
                 return CommandExecutionResult.handled(); // the chat says it already, once
             }
