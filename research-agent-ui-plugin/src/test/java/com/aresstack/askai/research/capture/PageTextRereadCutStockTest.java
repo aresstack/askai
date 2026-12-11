@@ -67,7 +67,8 @@ public class PageTextRereadCutStockTest {
                 continue;
             }
             String id = row.get("id").getAsString();
-            String textOld = row.get("textOld").getAsString();
+            // before package D every text, PDFs too, was cut at the page limit; the re-read used today's limits
+            String textOld = capped(row.get("textOld").getAsString());
             String textNew = row.get("textNew").getAsString();
             List<String> before = texts(keepAll.segment(capture(id, oldBlocks(textOld))).getPassages());
             SourceCapture after = capture(id, VisitedCaptureSourceCaptureAdapter.paragraphBlocks(textNew));
@@ -99,6 +100,13 @@ public class PageTextRereadCutStockTest {
                     .append('\n');
         }
         Files.write(new File(folder, "summary.tsv").toPath(), summary.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The text limit of every read before package D (BrowserLimits.defaults().maxTextChars()). */
+    static final int OLD_TEXT_LIMIT = 40_000;
+
+    static String capped(String text) {
+        return text.length() > OLD_TEXT_LIMIT ? text.substring(0, OLD_TEXT_LIMIT) : text;
     }
 
     /** The capture's blocks as they were before package D: one per blank-line paragraph, nothing joined. */
