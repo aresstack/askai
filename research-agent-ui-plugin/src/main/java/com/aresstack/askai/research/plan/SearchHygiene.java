@@ -155,6 +155,16 @@ public final class SearchHygiene {
         return Parts.of(query == null ? "" : query).key();
     }
 
+    /**
+     * The entry of {@code blacklist} that blocks {@code query}, or {@code null}: an entry found in the query's text,
+     * or a host entry that one of its {@code site:} restrictions points at. The same test {@link #check} applies,
+     * without its formal checks, for callers that only ask whether a query is blocked.
+     */
+    public static String blacklistHit(String query, TypedBlacklist blacklist) {
+        String text = query == null ? "" : query.replaceAll("\\s+", " ").trim();
+        return blacklistHit(text, Parts.of(text), blacklist);
+    }
+
     private static String blacklistHit(String text, Parts parts, TypedBlacklist blacklist) {
         if (blacklist == null || blacklist.isEmpty()) {
             return null;

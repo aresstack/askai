@@ -94,6 +94,22 @@ public final class ResearchRunProgress {
     public synchronized int getLinksAssessed() { return linksAssessed; }
     public synchronized int getLinksSelected() { return linksSelected; }
 
+    /**
+     * Pages given up for time while they waited on a security check (captcha, bot check, consent wall): the wait
+     * ran into the run's time budget or into the page's own wait cap, or the page was still deferred behind its
+     * site's check when the time ran out. The end of the search reports how many, so a search says why pages
+     * behind such a check were not read. A set, so a page waited on and later
+     * found again among the deferred pages counts once.
+     */
+    private final Set<String> challengePagesGivenUpForTime = new LinkedHashSet<String>();
+
+    /** @return true when this page (a canonical URL, or the site of a checked search page) was not counted yet. */
+    public synchronized boolean challengePageGivenUpForTime(String page) {
+        return page != null && !page.isEmpty() && challengePagesGivenUpForTime.add(page);
+    }
+
+    public synchronized int getChallengePagesGivenUpForTime() { return challengePagesGivenUpForTime.size(); }
+
     public synchronized void error() {
         consecutiveErrors++;
         totalErrors++;

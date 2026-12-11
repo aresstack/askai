@@ -25,7 +25,7 @@ import static org.junit.Assert.assertEquals;
 
 /**
  * A CAPTCHA on the ENGINE PAGES does not end the search: when the SERP delivered nothing because a
- * challenge blocked it, the run waits for the user (compensated time, cancel-aware) and then asks the
+ * challenge blocked it, the run waits for the user (within the time budget, cancel-aware) and then asks the
  * engines AGAIN. Solving the captcha leads back to the search — never into a dead end where the user
  * solved it for nothing.
  */

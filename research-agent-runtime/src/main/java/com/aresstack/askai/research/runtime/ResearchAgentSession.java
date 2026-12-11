@@ -1818,10 +1818,14 @@ public final class ResearchAgentSession {
                         .manualSearchFailed(requestId, reason.name());
             } else {
                 System.err.println("[manual-search] execute completed requestId=" + requestId + " sources="
-                        + progress.getAcceptedSources() + " reason=" + reason);
+                        + progress.getAcceptedSources() + " reason=" + reason + " challengePagesGivenUpForTime="
+                        + progress.getChallengePagesGivenUpForTime());
+                // The pages behind a security check that the time budget ended the wait on travel with the
+                // end of the search, so its chat line can say why they were not read.
                 terminal = com.aresstack.askai.research.runtime.loop.ResearchRunWire
                         .manualSearchCompleted(requestId, progress.getAcceptedSources(), reason.name(),
-                                plannedRanking != null && plannedRanking.fellBackToKeywords());
+                                plannedRanking != null && plannedRanking.fellBackToKeywords(),
+                                progress.getChallengePagesGivenUpForTime());
                 // Issue #29: the derived AI review no longer runs implicitly here. The host offers an
                 // explicit "Neue Quellen auswerten" action that arrives as a review_sources service
                 // command (see handleReviewSources) — the search turn ends with 'completed'.
@@ -2093,9 +2097,9 @@ public final class ResearchAgentSession {
             ctx.message(com.aresstack.askai.research.runtime.loop.ResearchRunWire.log("status: " + raw));
             com.aresstack.askai.research.runtime.team.TeamAgentStateView view =
                     com.aresstack.askai.research.runtime.team.ResearchStatusView.parse(raw);
-            // Best-effort: give the agent the bounded source overview (plan PR 16: counts per status and the
-            // ten newest titles, never every source) so it can reference what a web search just found
-            // instead of asking the user to re-describe it. Never fatal.
+            // Best-effort: give the agent the bounded source overview (plan PR 16: counts per status, the
+            // searches so far and the ten newest titles, never every source) so it can reference what a web
+            // search just found instead of asking the user to re-describe it. Never fatal.
             try {
                 String sources = researchCall("source_overview", Collections.<String, Object>emptyMap());
                 if (sources != null && !sources.trim().isEmpty()
