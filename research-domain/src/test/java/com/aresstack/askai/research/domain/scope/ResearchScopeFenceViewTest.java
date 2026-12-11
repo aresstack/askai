@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import java.util.Arrays;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -81,6 +82,52 @@ public class ResearchScopeFenceViewTest {
                 .build();
         String view = ResearchScopeFenceView.render(missionless);
         assertTrue(view, view.contains("(none yet — record the user's goal with setMission)"));
+    }
+
+    /** The scoping grammar cannot carry a length; the fence shows the length the mission names. */
+    @Test
+    public void aDeliverableWithoutALengthShowsTheLengthOfTheMission() {
+        ResearchScopeDraft draft = ResearchScopeDraft.builder()
+                .revision(8)
+                .mission("Erstelle das Konzept für ein Praxisbuch \"Balkonkraftwerke\" für Mieter, Umfang 20-30 Seiten.")
+                .putFacet(new ScopeFacet("technik", "Technik", ScopeFacet.Status.PROVISIONAL, ""))
+                .build();
+        String view = ResearchScopeFenceView.render(draft);
+        assertTrue(view, view.contains("- 20-30 pages (as the mission states)"));
+        assertFalse(view, view.contains("size not stated yet"));
+        assertTrue(view, view.contains("category-first"));
+    }
+
+    @Test
+    public void withTheSettingOffTheMissionLengthIsNotShown() {
+        ResearchScopeDraft draft = ResearchScopeDraft.builder()
+                .mission("Ein Buch, Umfang 20-30 Seiten.")
+                .putFacet(new ScopeFacet("technik", "Technik", ScopeFacet.Status.PROVISIONAL, ""))
+                .build();
+        String view = ResearchScopeFenceView.render(draft, false);
+        assertTrue(view, view.contains("- size not stated yet"));
+    }
+
+    @Test
+    public void aStatedLengthWinsOverTheMission() {
+        ResearchScopeDraft draft = ResearchScopeDraft.builder()
+                .mission("Ein Buch, Umfang 20-30 Seiten.")
+                .putFacet(new ScopeFacet("technik", "Technik", ScopeFacet.Status.PROVISIONAL, ""))
+                .deliverable(new ResearchDeliverable(8000, 9000, ResearchDeliverable.LengthUnit.WORDS,
+                        SynthesisPolicy.defaults()))
+                .build();
+        String view = ResearchScopeFenceView.render(draft);
+        assertTrue(view, view.contains("- 8000-9000 words\n"));
+        assertFalse(view, view.contains("as the mission states"));
+    }
+
+    @Test
+    public void aMissionWithoutALengthLeavesTheSizeOpen() {
+        ResearchScopeDraft draft = ResearchScopeDraft.builder()
+                .mission("Ein Buch über Wärmepumpen.")
+                .putFacet(new ScopeFacet("technik", "Technik", ScopeFacet.Status.PROVISIONAL, ""))
+                .build();
+        assertTrue(ResearchScopeFenceView.render(draft).contains("- size not stated yet"));
     }
 
     @Test

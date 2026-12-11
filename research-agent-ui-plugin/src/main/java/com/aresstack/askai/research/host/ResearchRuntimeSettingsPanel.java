@@ -553,7 +553,8 @@ public final class ResearchRuntimeSettingsPanel extends JPanel {
         bindNonNegativeLimit(teamSearchesPerPage, ResearchRuntimeSettings.KEY_TEAM_SEARCHES_PER_PAGE,
                 ResearchRuntimeSettings.DEFAULT_TEAM_SEARCHES_PER_PAGE,
                 "How many new search queries a page worker may suggest per page it reads. Each passes the Weidezaun "
-                        + "and the blacklist and then runs before the planned queries; 0 = none.");
+                        + "and the blacklist and then runs after every theme's first search, before the other planned queries; "
+                        + "0 = none.");
         bindLimit(teamNextSearchBelow, ResearchRuntimeSettings.KEY_TEAM_NEXT_SEARCH_BELOW,
                 ResearchRuntimeSettings.DEFAULT_TEAM_WORKERS,
                 "The next search starts when fewer pages than this are still open in the running one, so the "

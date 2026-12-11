@@ -1380,7 +1380,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 // The SAME fence rendering the model sees — a driver and the agent must never argue
                 // over two different projections of one scope.
                 return "revision=" + draft.getRevision() + "\n"
-                        + com.aresstack.askai.research.domain.scope.ResearchScopeFenceView.render(draft);
+                        + com.aresstack.askai.research.domain.scope.ResearchScopeFenceView.render(draft,
+                                com.aresstack.askai.research.host.ResearchRuntimeSettings.loadLengthFromMission(
+                                        hostStateStore));
             }
         };
     }
@@ -5461,6 +5463,14 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         discardTransientsAndReconcile(reason, newEpoch);
                     }
                 });
+        // the concept's title: the one the mission quotes, as every later phase already reads it (FrozenConcept)
+        service.setTitleSource(new com.aresstack.askai.research.concept.ConceptBranchService.TitleSource() {
+            public String title() {
+                String mission = currentMission();
+                return mission == null ? null
+                        : com.aresstack.askai.research.plan.ConceptPlanNodes.quotedTitle(mission);
+            }
+        });
     }
 
     /**
@@ -7676,7 +7686,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         if (coordinator == null || !coordinator.isUsable()) {
             return "";
         }
-        String area = com.aresstack.askai.research.domain.scope.ResearchScopeFenceView.render(coordinator.current());
+        String area = com.aresstack.askai.research.domain.scope.ResearchScopeFenceView.render(coordinator.current(),
+                com.aresstack.askai.research.host.ResearchRuntimeSettings.loadLengthFromMission(hostStateStore));
         return area == null ? "" : area.trim();
     }
 
@@ -7686,7 +7697,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return;
         }
         String fence = com.aresstack.askai.research.domain.scope.ResearchScopeFenceView.render(
-                coordinator.current());
+                coordinator.current(),
+                com.aresstack.askai.research.host.ResearchRuntimeSettings.loadLengthFromMission(hostStateStore));
         if (!lastScopeCheckQuestion.isEmpty()) {
             fence = fence + "\nLAST SCOPE CHECK — the assistant already asked the user this "
                     + "question; interpret their next answer against it:\n"
