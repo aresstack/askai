@@ -278,7 +278,7 @@ public final class SearchPlanQueue {
         private final String detail;
         private final List<String> weak;
         /** The searches the page workers suggested that waited for a further research cycle and never ran. */
-        private final int unsearched;
+        private final List<String> unsearched;
 
         Outcome(Reason reason, int nodes, List<String> uncovered, int cycles, int queriesRun, int sources,
                 int domains, List<String> nodeLines) {
@@ -293,12 +293,14 @@ public final class SearchPlanQueue {
 
         Outcome(Reason reason, int nodes, List<String> uncovered, int cycles, int queriesRun, int sources,
                 int domains, List<String> nodeLines, String detail, List<String> weak) {
-            this(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail, weak, 0);
+            this(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail, weak,
+                    Collections.<String>emptyList());
         }
 
         private Outcome(Reason reason, int nodes, List<String> uncovered, int cycles, int queriesRun, int sources,
-                        int domains, List<String> nodeLines, String detail, List<String> weak, int unsearched) {
-            this.unsearched = Math.max(0, unsearched);
+                        int domains, List<String> nodeLines, String detail, List<String> weak,
+                        List<String> unsearched) {
+            this.unsearched = Collections.unmodifiableList(new ArrayList<String>(unsearched));
             this.weak = Collections.unmodifiableList(new ArrayList<String>(weak == null
                     ? Collections.<String>emptyList() : weak));
             this.detail = detail == null ? "" : detail;
@@ -317,18 +319,24 @@ public final class SearchPlanQueue {
         }
 
         /** The same outcome naming the page workers' searches that waited for a further cycle and never ran. */
-        Outcome withUnsearched(int count) {
-            return count == unsearched ? this : new Outcome(reason, nodes, uncovered, cycles, queriesRun, sources,
-                    domains, nodeLines, detail, weak, count);
+        Outcome withUnsearched(List<String> queries) {
+            return queries.equals(unsearched) ? this : new Outcome(reason, nodes, uncovered, cycles, queriesRun,
+                    sources, domains, nodeLines, detail, weak, queries);
+        }
+
+        /** How many searches the page workers suggested waited for a further research cycle and never ran. */
+        public int getUnsearched() {
+            return unsearched.size();
         }
 
         /** The searches the page workers suggested that waited for a further research cycle and never ran. */
-        public int getUnsearched() {
+        public List<String> getUnsearchedQueries() {
             return unsearched;
         }
 
         private String unsearchedSentence() {
-            return unsearched == 0 ? "" : " " + unsearched + (unsearched == 1
+            int count = unsearched.size();
+            return count == 0 ? "" : " " + count + (count == 1
                     ? " search the page workers suggested waited for a further research cycle and was not run."
                     : " searches the page workers suggested waited for a further research cycle and were not run.");
         }
@@ -555,6 +563,8 @@ public final class SearchPlanQueue {
         this.clock = clock;
         this.caps = caps;
         this.replanner = replanner;
+        // a plan that ended before said its end line: a reopened plan does not tell the coverage again
+        this.allCoveredTold = store.outcomeFile().isFile();
     }
 
     public void setCaps(SearchPlanCoverage.Caps caps) {
@@ -938,12 +948,15 @@ public final class SearchPlanQueue {
         }
         int pending = 0;
         for (SearchPlanEntry entry : entries.values()) {
-            if (nodeId.equals(entry.getNodeId()) && entry.getStatus() == SearchPlanEntry.Status.PENDING) {
+            // the user's own searches of the node are no page worker's budget
+            if (nodeId.equals(entry.getNodeId()) && entry.getStatus() == SearchPlanEntry.Status.PENDING
+                    && entry.getOrigin() != SearchPlanEntry.Origin.USER
+                    && entry.getOrigin() != SearchPlanEntry.Origin.PRIORITY) {
                 pending++;
             }
         }
         int budget = caps.workerQueriesUpTo(record.getCycle());
-        if (node.getQueriesRun() + pending >= budget) {
+        if (node.getQueriesRun() - usersRuns(entries.values(), nodeId) + pending >= budget) {
             return "the node's " + budget + (budget == 1 ? " search" : " searches") + " up to research cycle "
                     + record.getCycle() + " ran or are planned";
         }
@@ -978,6 +991,21 @@ public final class SearchPlanQueue {
             if (status == SearchPlanEntry.Status.RUNNING || status == SearchPlanEntry.Status.DONE
                     || status == SearchPlanEntry.Status.FAILED
                     || (!startedOnly && status == SearchPlanEntry.Status.PENDING)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** The node's searches of the user's own and of no node's plan that run or ran: no page worker's budget. */
+    static int usersRuns(Collection<SearchPlanEntry> entries, String nodeId) {
+        int count = 0;
+        for (SearchPlanEntry entry : entries) {
+            SearchPlanEntry.Status status = entry.getStatus();
+            if (nodeId.equals(entry.getNodeId()) && (entry.getOrigin() == SearchPlanEntry.Origin.USER
+                    || entry.getOrigin() == SearchPlanEntry.Origin.PRIORITY)
+                    && (status == SearchPlanEntry.Status.RUNNING || status == SearchPlanEntry.Status.DONE
+                    || status == SearchPlanEntry.Status.FAILED)) {
                 count++;
             }
         }
@@ -1369,7 +1397,8 @@ public final class SearchPlanQueue {
                             }
                             // running entries are saved as RUNNING and already count in getQueriesRun(); a worker's
                             // search leaves the slots of the mission's publisher queries to those
-                            if (node.getQueriesRun() >= (worker ? c.workerQueriesUpTo(record.getCycle())
+                            if ((worker ? node.getQueriesRun() - usersRuns(entries.values(), entry.getNodeId())
+                                    : node.getQueriesRun()) >= (worker ? c.workerQueriesUpTo(record.getCycle())
                                     : c.queriesUpTo(record.getCycle()))
                                     || (worker && searchesThisCycle(entries.values(), entry.getNodeId(), true)
                                     >= c.getQueriesPerNode())) {
@@ -1667,8 +1696,9 @@ public final class SearchPlanQueue {
         Outcome outcome = ended;
         try {
             // the page workers' searches still held when the plan ends are named, never dropped silently
-            outcome = ended.withUnsearched(SearchPlanProgress.unsearched(store.loadEntries().values()));
-        } catch (RuntimeException unreadable) {
+            outcome = ended.withUnsearched(SearchPlanProgress.unsearched(store.loadRecord(),
+                    store.loadEntries().values()));
+        } catch (CorruptProjectFileException | RuntimeException unreadable) {
             System.err.println("[search-plan] held searches not counted: " + unreadable.getMessage());
         }
         try {
@@ -1859,7 +1889,7 @@ public final class SearchPlanQueue {
                 >= c.phaseSourcesFor(record);
         return outcome(record, entries, c, SearchPlanCoverage.of(record, entries.values(), c, sources),
                 capReached ? Reason.PHASE_CAP : null)
-                .withUnsearched(SearchPlanProgress.unsearched(entries.values()));
+                .withUnsearched(SearchPlanProgress.unsearched(record, entries.values()));
     }
 
     /** @param forced the reason when the caller knows it; {@code null} derives COVERED or BUDGET from coverage */

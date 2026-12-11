@@ -1610,14 +1610,20 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /** The gate message: the uncovered nodes and the planned queries that never ran ({@code null} when all is well). */
     static String gateCoverageText(java.util.List<String> uncovered, int pendingQueries) {
-        return gateCoverageText(uncovered, pendingQueries, 0);
+        return gateCoverageText(uncovered, pendingQueries, java.util.Collections.<String>emptyList());
     }
+
+    /** How many searches the page workers suggested the gate names; the rest it counts. */
+    static final int GATE_NAMED_SUGGESTIONS = 3;
 
     /**
      * The gate message: the uncovered nodes, the planned queries that never ran and the page workers' suggestions
-     * that waited for a further research cycle and never ran ({@code null} when all is well).
+     * that waited for a further research cycle and never ran, the first of them by name so that "Request changes"
+     * can ask for one ({@code null} when all is well).
      */
-    static String gateCoverageText(java.util.List<String> uncovered, int pendingQueries, int unsearched) {
+    static String gateCoverageText(java.util.List<String> uncovered, int pendingQueries,
+                                   java.util.List<String> unsearchedQueries) {
+        int unsearched = unsearchedQueries == null ? 0 : unsearchedQueries.size();
         boolean gaps = uncovered != null && !uncovered.isEmpty();
         if (!gaps && pendingQueries <= 0 && unsearched <= 0) {
             return null;
@@ -1638,7 +1644,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         if (unsearched > 0) {
             text.append(unsearched == 1 ? "1 search the page workers suggested" : unsearched
                     + " searches the page workers suggested").append(" waited for a further research cycle and")
-                    .append(unsearched == 1 ? " was" : " were").append(" not run. ");
+                    .append(unsearched == 1 ? " was" : " were").append(" not run: ");
+            for (int i = 0; i < Math.min(unsearched, GATE_NAMED_SUGGESTIONS); i++) {
+                text.append(i > 0 ? ", " : "").append('"').append(unsearchedQueries.get(i)).append('"');
+            }
+            text.append(unsearched > GATE_NAMED_SUGGESTIONS ? " and " + (unsearched - GATE_NAMED_SUGGESTIONS)
+                    + " more. " : ". ");
         }
         return text.append("Request changes to search for them, or approve the sources as they are.").toString();
     }
@@ -2157,7 +2168,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 final String text;
                 try {
                     com.aresstack.askai.research.plan.SearchPlanQueue.Outcome ended = queue.outcome();
-                    text = gateCoverageText(ended.getUncovered(), pendingPlanEntries(queue), ended.getUnsearched());
+                    text = gateCoverageText(ended.getUncovered(), pendingPlanEntries(queue),
+                            ended.getUnsearchedQueries());
                 } catch (Exception unreadable) {
                     System.err.println("[search-plan] coverage not read: " + unreadable.getMessage());
                     return;
