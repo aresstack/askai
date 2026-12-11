@@ -1633,7 +1633,7 @@ public final class BookRun {
         for (SourceRating profile : opening.profiles.values()) {
             if (profile.isOk()) {
                 sourceInfo.put(profile.getSourceId(), new MissionCheck.SourceInfo(profile.getKind().name(),
-                        profile.getJurisdiction().name()));
+                        profile.getJurisdiction().name(), profile.getAddress()));
             }
         }
         // the report of a run that has no concept and no later round: the chapters of the outline are headings, the

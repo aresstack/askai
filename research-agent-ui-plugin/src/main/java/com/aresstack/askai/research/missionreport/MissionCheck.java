@@ -120,14 +120,21 @@ public final class MissionCheck {
     public static final class SourceInfo {
         private final String kind;
         private final String jurisdiction;
+        private final String address;
 
         /**
          * @param kind         the kind of source ({@code BEHOERDE_UNFALLVERSICHERUNG}, {@code HERSTELLER_HANDEL}, ...)
          * @param jurisdiction its legal space ({@code DE}, {@code AT}, {@code EU}, ...), empty when unknown
          */
         public SourceInfo(String kind, String jurisdiction) {
+            this(kind, jurisdiction, "");
+        }
+
+        /** @param address the address of the source as the rating read it; empty when unknown */
+        public SourceInfo(String kind, String jurisdiction, String address) {
             this.kind = upper(kind).isEmpty() ? UNRATED : upper(kind);
             this.jurisdiction = upper(jurisdiction);
+            this.address = BookSection.clean(address);
         }
 
         public String getKind() {
@@ -136,6 +143,11 @@ public final class MissionCheck {
 
         public String getJurisdiction() {
             return jurisdiction;
+        }
+
+        /** The address of the source, empty when the rating gave none. */
+        public String getAddress() {
+            return address;
         }
     }
 
@@ -267,6 +279,7 @@ public final class MissionCheck {
         Map<String, String> titles = new HashMap<String, String>();
         int written = 0;
         int statedAsFact = 0;
+        List<MissionReport.FactLine> factLines = new ArrayList<MissionReport.FactLine>();
         int foreignRuleUnmarked = 0;
         int unknownMarkers = 0;
         int citations = 0;
@@ -296,6 +309,10 @@ public final class MissionCheck {
                 counts.add(state.getVerdict(), true);
                 all.add(state.getVerdict(), true);
                 statedAsFact += state.isStatedAsFact() ? 1 : 0;
+                if (state.isStatedAsFact()) {
+                    // listed where it is counted, so the list is as long as the count
+                    factLines.add(factLine(section, sentence.getText(), state));
+                }
                 foreignRuleUnmarked += state.isForeignRuleUnmarked() ? 1 : 0;
                 Set<String> keys = new HashSet<String>();
                 Set<String> counted = new HashSet<String>();
@@ -434,7 +451,24 @@ public final class MissionCheck {
                 statedAsFact, foreignRuleUnmarked, unknownMarkers, conceptTopics, foundTopics, unknownPlacements,
                 questions, open, states, contradictions != null, citations, byCount(byKind),
                 byCount(byJurisdiction), citedSources.size(),
-                new MissionReport.Reading(headingNames, sectionOfQuestion != null, withoutConcept, lastRound));
+                new MissionReport.Reading(headingNames, sectionOfQuestion != null, withoutConcept, lastRound),
+                factLines);
+    }
+
+    /**
+     * A sentence the sentence check found to state a claim of a maker, trader or association as a fact, as it judged
+     * it, with the passages the claim comes from and what the source rating says of their sources.
+     */
+    private MissionReport.FactLine factLine(BookSection section, String sentence, SentenceLookup.State state) {
+        List<MissionReport.FactSource> from = new ArrayList<MissionReport.FactSource>();
+        for (BookSection.Citation citation : state.getStatedAsFactBy()) {
+            SourceInfo info = sources.get(citation.getSourceId());
+            from.add(new MissionReport.FactSource(citation.getMarker(), citation.getPassageId(),
+                    citation.getSourceId(), info == null ? "" : info.getAddress(),
+                    info == null ? UNRATED : info.getKind()));
+        }
+        return new MissionReport.FactLine(section.getSectionId(), section.getTitle().isEmpty()
+                ? section.getSectionId() : section.getTitle(), sentence, state.getVerdict(), from);
     }
 
     /** The order of found topics in the report: placed, merged, left out, outside the fence, unclear, no fate. */

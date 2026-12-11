@@ -30,6 +30,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -187,9 +188,9 @@ public class PlanSectionWriterTest {
         assertEquals("direct evidence; Austrian law: say where a rule holds, e.g. „in Österreich“",
                 pack.get(2).getNote());
         assertEquals("a source without a site has no name: its kind, and no maker where none is known",
-                "direct evidence; a maker or seller speaks: name it as the speaker in every sentence that takes "
-                + "a claim from here, after the verb („nach Angaben des Anbieters“) or at the end („…, so der "
-                + "Anbieter“)", pack.get(3).getNote());
+                "direct evidence; a maker or seller speaks: name it in every sentence that takes a "
+                + "claim from here: „… nach Angaben des Anbieters …“ or „…, so der Anbieter.“",
+                pack.get(3).getNote());
         assertEquals(P3, pack.get(3).getText());
 
         List<WrittenSection.Gap> gaps = prepared.gaps;
@@ -209,7 +210,8 @@ public class PlanSectionWriterTest {
                 + "source. The first sentence of the section must stand on its own: name what it is about instead of "
                 + "pointing back (\"Dies\", \"dieser\"). Write about the subject, not about the text (no \"Dieser "
                 + "Abschnitt behandelt …\", no \"Es stellt sich die Frage, ob …\"). Put a speaker's name inside the "
-                + "sentence or at its end, never as its first words.", prepared.assignment.getBrief());
+                + "sentence or at its end, never as its first words."
+                + PlanSectionWriter.SPEAKER_LINE_DE, prepared.assignment.getBrief());
         assertEquals("German", prepared.assignment.getBookLanguage());
         assertEquals(400, prepared.assignment.getSectionWords());
         assertEquals(450, prepared.assignment.getWordsPerCall());
@@ -567,6 +569,198 @@ public class PlanSectionWriterTest {
     }
 
     /**
+     * The notes of a pack of seller passages (job B4, 11.12.2026): with the long example in every note (version 8 at
+     * first) the later part of ten seller passages came to 8,884 tokens of a context of 8,192, with the note of
+     * version 6 to 8,307, while the brief leaves 250 tokens for such notes. The note shows only the two places with
+     * the name, its passage's text makes room for it, and what the places mean the brief says once: the part holds
+     * the line and keeps room for lines of the writing memory.
+     */
+    @Test
+    public void aPackOfSellerPassagesCarriesShortNotesAndTheSpeakerLineOnce() throws Exception {
+        LaterPart plain = laterPart("FACHPRESSE");
+        LaterPart sellers = laterPart("HERSTELLER_HANDEL");
+        int passages = options().getPassagesPerCall();
+        assertFalse(plain.prompt, plain.prompt.contains(PlanSectionWriter.SPEAKER_LINE_DE.trim()));
+        assertEquals("the line once", 1, sellers.prompt.split(java.util.regex.Pattern.quote(
+                PlanSectionWriter.SPEAKER_LINE_DE.trim()), -1).length - 1);
+        assertTrue(sellers.prompt, sellers.prompt.contains("(source Solarhaendler-20; direct evidence; a maker or "
+                + "seller speaks: name it in every sentence that takes a claim from here: „… laut Solarhaendler-20 …“ "
+                + "or „…, so Solarhaendler-20.“)"));
+        assertFalse("not the long form in each note", sellers.prompt.contains("after the verb ("));
+        // the notes take their room from their passages' texts; the line (about 75 tokens) comes out of the 250
+        assertTrue("notes and line: " + (sellers.tokens - plain.tokens) + " tokens",
+                sellers.tokens - plain.tokens <= 100);
+        assertTrue("prompt and answer of the later part: " + sellers.tokens + " of "
+                + PlanSectionWriter.CONTEXT_TOKENS, sellers.tokens <= PlanSectionWriter.CONTEXT_TOKENS - 150);
+    }
+
+    /** A note on a speaker takes its length from its passage's text, so a full pack stays as long as one without. */
+    @Test
+    public void aSpeakersNoteTakesItsRoomFromItsPassage() {
+        PlanSectionWriter.Options options = options();
+        StringBuilder filler = new StringBuilder();
+        while (filler.length() < 2 * options.getPassageChars()) {
+            filler.append("Sensoren am Körper messen Lärm, Staub und Erschütterungen im laufenden Betrieb. ");
+        }
+        List<PassageLookup.Passage> passages = Arrays.asList(
+                new PassageLookup.Passage("d1", "quelle-1", "https://www.solarhaendler.de/ratgeber", filler.toString(),
+                        "HERSTELLER_HANDEL", ""),
+                new PassageLookup.Passage("d2", "quelle-2", "https://www.fachblatt.de/a", filler.toString(),
+                        "FACHPRESSE", ""),
+                new PassageLookup.Passage("d3", "quelle-3", "https://www.solarladen.de/b", "Kurz und klar [x].",
+                        "HERSTELLER_HANDEL", ""));
+        List<SectionPlan.Evidence> evidence = Arrays.asList(ev("d1", "quelle-1", "f2"), ev("d2", "quelle-2", "f2"),
+                ev("d3", "quelle-3", "f2"));
+        SectionPlan.Section section = section("abschnitt-1-1", "Sensorische Grundlagen", 300, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("f2", SENSORS, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        List<EvidencePassage> pack = PlanSectionWriter.prepare(section, "Technik", PassageLookup.of(passages), options)
+                .assignment.getPassages();
+        String note = pack.get(0).getNote().substring(PlanSectionWriter.NOTE_DIRECT.length());
+        assertTrue(note, note.contains("speaks"));
+        assertTrue(pack.get(0).getText().length() + " + " + note.length(),
+                pack.get(0).getText().length() + note.length() <= options.getPassageChars());
+        assertTrue(pack.get(0).getText().length() > options.getPassageChars() / 2);
+        assertEquals("no note, the whole cut", PlanSectionWriter.cut(filler.toString(), options.getPassageChars()),
+                pack.get(1).getText());
+        assertEquals("a short passage keeps its text", "Kurz und klar [x].", pack.get(2).getText());
+    }
+
+    /**
+     * Package C puts a section's direct evidence into the order in which the evidence check reads it before the
+     * writer's cut (PR 296, 11.12.2026). Twenty seller passages of one Austrian host, ten of them short, and ten full
+     * ones of ten further Austrian hosts: the plan's order gives the later part the short ones, the reading order the
+     * full ones, each with its notes on the speaker and on another legal space. With only the speaker's note taken
+     * from the text that part came to 8,250 tokens of 8,192 (the review of the merge); every note takes its room from
+     * its passage's text now, so it stays inside the writer's context (8,088 when this was written; the brief's lines
+     * on speakers and on the legal space leave less room for lines of the writing memory than a pack without them).
+     */
+    @Test
+    public void sellerPassagesTheReadingOrderSeatsStayInsideTheWritersContext() throws Exception {
+        PlanSectionWriter.Options options = options();
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        for (int i = 1; i <= 30; i++) {
+            String host = i <= 20 ? "photovoltaik-fachhandel-wien.at" : "solarhaendler-" + i + ".at";
+            String text = i <= 10 || i > 20 ? "Passage " + i + ". " + filler(options)
+                    : "Passage " + i + ". Sensoren messen Lärm im Betrieb.";
+            passages.add(new PassageLookup.Passage("d" + i, "quelle-" + i, "https://www." + host + "/seite-" + i, text,
+                    "HERSTELLER_HANDEL", "AT"));
+        }
+        SectionPlan.Section section = sellerSection(passages, options);
+        List<List<Integer>> read = SectionWriter.boundNumbers(PlanSectionWriter.prepare(section, "Technik",
+                PassageLookup.of(passages), options).assignment);
+        List<List<Integer>> planned = SectionWriter.boundNumbers(PlanSectionWriter.prepare(section, "Technik",
+                PassageLookup.of(passages), options.withReadingOrder(false)).assignment);
+        assertFalse("the reading order moves the cut: " + read + " vs " + planned, read.equals(planned));
+
+        LaterPart inReading = laterPart(passages, options);
+        LaterPart inPlan = laterPart(passages, options.withReadingOrder(false));
+        assertTrue("the reading order gives the later part the full passages: " + inReading.tokens + " vs "
+                + inPlan.tokens, inReading.tokens > inPlan.tokens + 1000);
+        assertTrue("prompt and answer of the later part: " + inReading.tokens + " of "
+                + PlanSectionWriter.CONTEXT_TOKENS, inReading.tokens <= PlanSectionWriter.CONTEXT_TOKENS);
+    }
+
+    /**
+     * The line on speakers goes with a passage whose note says who speaks: where the reading order (or the plan's cut)
+     * leaves every seller's passage out of what the writer is given, the brief has no such line (the review of the
+     * merge of PR 296).
+     */
+    @Test
+    public void noSpeakerLineWhereTheCutLeavesNoSellersPassage() throws Exception {
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        for (int i = 1; i <= 5; i++) {
+            passages.add(hosted("p" + i, "presse.example", "FACHPRESSE"));
+        }
+        for (int i = 6; i <= 10; i++) {
+            passages.add(hosted("p" + i, "shop" + i + ".example", "HERSTELLER_HANDEL"));
+        }
+        for (int i = 11; i <= 15; i++) {
+            passages.add(hosted("p" + i, "amt" + i + ".example", "BEHOERDE_UNFALLVERSICHERUNG"));
+        }
+        for (PassageLookup.Passage p : passages) {
+            evidence.add(ev(p.getPassageId(), p.getSourceId(), "q1"));
+        }
+        SectionPlan.Section section = section("s1", "Lärm", 400, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        Scripted writer = new Scripted(m -> MainModelChatResult.ok("Tempo 30 senkt den Lärm [1]."));
+        new PlanSectionWriter(writer, null, PassageLookup.of(passages), new SentenceVerdicts(), null, options(), CLOCK,
+                null).write(plan(section), section);
+        String prompt = prompts(writer).get(0);
+        assertFalse(prompt, prompt.contains("speaks: name it"));
+        assertFalse("no note, no speaker line", prompt.contains(PlanSectionWriter.SPEAKER_LINE_DE.trim()));
+        // in the plan's order the cut gives the writer the sellers, with the line
+        Scripted planned = new Scripted(m -> MainModelChatResult.ok("Tempo 30 senkt den Lärm [1]."));
+        new PlanSectionWriter(planned, null, PassageLookup.of(passages), new SentenceVerdicts(), null,
+                options().withReadingOrder(false), CLOCK, null).write(plan(section), section);
+        assertTrue(prompts(planned).get(0).contains(PlanSectionWriter.SPEAKER_LINE_DE.trim()));
+    }
+
+    /** Prompt and answer of the first call of a section's second part, from two full packs of the given kind. */
+    private LaterPart laterPart(String kind) throws Exception {
+        PlanSectionWriter.Options options = options();
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        for (int i = 1; i <= 2 * options.getPassagesPerCall(); i++) {
+            passages.add(new PassageLookup.Passage("d" + i, "quelle-" + i, "https://www.solarhaendler-" + i
+                    + ".de/ratgeber", "Passage " + i + ". " + filler(options), kind, ""));
+        }
+        return laterPart(passages, options);
+    }
+
+    private static String filler(PlanSectionWriter.Options options) {
+        StringBuilder filler = new StringBuilder();
+        while (filler.length() < options.getPassageChars()) {
+            filler.append("Sensoren am Körper messen Lärm, Staub und Erschütterungen im laufenden Betrieb. ");
+        }
+        return filler.toString();
+    }
+
+    /** A section of two parts whose one question has the given passages as direct evidence. */
+    private static SectionPlan.Section sellerSection(List<PassageLookup.Passage> passages,
+                                                     PlanSectionWriter.Options options) {
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        for (PassageLookup.Passage passage : passages) {
+            evidence.add(ev(passage.getPassageId(), passage.getSourceId(), "f2"));
+        }
+        return section("abschnitt-1-1", "Sensorische Grundlagen", 2 * options.getWordsPerCall(), evidence,
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("f2", SENSORS, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+    }
+
+    /** Prompt and answer of the first call of a section's second part. */
+    private LaterPart laterPart(List<PassageLookup.Passage> passages, PlanSectionWriter.Options options)
+            throws Exception {
+        SectionPlan.Section section = sellerSection(passages, options);
+        StringBuilder partOne = new StringBuilder();
+        for (int i = 1; i <= 30; i++) {
+            partOne.append(i == 1 ? "" : " ").append("Am Messpunkt ").append(i).append(" erfasst ein Sensor im "
+                    + "Betrieb Lärm, Staub und Erschütterungen [1].");
+        }
+        Scripted writer = new Scripted(messages -> MainModelChatResult.ok(messages.get(messages.size() - 1)
+                .getContent().contains("SECTION TEXT SO FAR") ? PART_TWO : partOne.toString()));
+        new PlanSectionWriter(writer, null, PassageLookup.of(passages), new SentenceVerdicts(), null, options, CLOCK,
+                null).write(plan(section), section);
+        int call = 0;
+        while (call < writer.requests.size() - 1 && !prompts(writer).get(call).contains("SECTION TEXT SO FAR")) {
+            call++;
+        }
+        LaterPart part = new LaterPart();
+        part.prompt = prompts(writer).get(call);
+        part.tokens = SectionWriterPrompt.estimatedTokens(writer.requests.get(call)) + options.getAnswerTokens();
+        return part;
+    }
+
+    private static final class LaterPart {
+        String prompt;
+        int tokens;
+    }
+
+    /**
      * Book run of 9.12.2026, section 1.3: "Nach Angaben des Herstellers Android … Nach Angaben des Herstellers
      * Lora-Wan …" in seven sentences in a row. The note's example was „nach Angaben des Herstellers“; the writer copied
      * it and put the name behind it, also for Google's documentation and for blogs.
@@ -595,45 +789,51 @@ public class PlanSectionWriterTest {
         PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "Technologien", stock, options());
 
         List<EvidencePassage> pack = prepared.assignment.getPassages();
-        assertEquals("direct evidence; a maker or seller speaks: name it as the speaker in every sentence that takes "
-                + "a claim from here, after the verb („laut Android“) or at the end („…, so Android“)",
+        assertEquals("direct evidence; a maker or seller speaks: name it in every sentence that takes "
+                + "a claim from here: „… laut Android …“ or „…, so Android.“",
                 pack.get(0).getNote());
         assertEquals("the name as the source's own text writes it", "direct evidence; a maker or seller speaks: name "
-                + "it as the speaker in every sentence that takes a claim from here, after the verb („laut MOKOSmart“) "
-                + "or at the end („…, so MOKOSmart“)",
+                + "it in every sentence that takes a claim from here: „… laut MOKOSmart …“ or „…, so "
+                + "MOKOSmart.“",
                 pack.get(1).getNote());
-        assertEquals("direct evidence; an association speaks: name it as the speaker in every sentence that takes a "
-                + "claim from here, after the verb („laut GPA“) or at the end („…, so GPA“); Austrian law: say where "
-                + "a rule holds, e.g. „in Österreich“",
+        assertEquals("direct evidence; an association speaks: name it in every sentence that takes a "
+                + "claim from here: „… laut GPA …“ or „…, so GPA.“; Austrian law: say where a rule holds, e.g. „in "
+                + "Österreich“",
                 pack.get(2).getNote());
         assertEquals("an authority has no interest of its own: no note", PlanSectionWriter.NOTE_DIRECT,
                 pack.get(3).getNote());
         String prompt = SectionWriterPrompt.first(prepared.assignment).get(1).getContent();
         assertTrue("the name in the example is the name the pack shows", prompt.contains("(source Android; direct "
-                + "evidence; a maker or seller speaks: name it as the speaker in every sentence that takes a claim "
-                + "from here, after the verb („laut Android“) or at the end („…, so Android“))"));
+                + "evidence; a maker or seller speaks: name it in every sentence that takes a claim "
+                + "from here: „… laut Android …“ or „…, so Android.“)"));
+        assertTrue("the brief says once what the places mean", prompt.contains(PlanSectionWriter.SPEAKER_LINE_DE));
         assertFalse("no role word is offered to copy", prompt.contains("Hersteller"));
         assertFalse(prompt.contains("Anbieter"));
         assertFalse(prompt.contains("Verbands"));
 
-        assertEquals("after the verb („laut Android“) or at the end („…, so Android“)",
-                PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "Android", true));
-        assertEquals("in the middle (\"…, according to Android, …\") or at the end (\"…, says Android\")",
+        assertEquals("after the verb („… laut Android …“) or at the very end („…, so Android.“), one of the two, never "
+                + "both together", PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "Android", true));
+        assertEquals("in the middle (\"…, according to Android, …\") or at the very end (\"…, says Android.\"), one "
+                + "of the two, never both together",
                 PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", " Android ", false));
-        assertEquals("a source without a site has only its kind", "after the verb („nach Angaben des Anbieters“) or "
-                + "at the end („…, so der Anbieter“)", PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "", true));
-        assertEquals("after the verb („nach Angaben des Verbands“) or at the end („…, so der Verband“)",
-                PlanSectionWriter.speakerExample("VERBAND", null, true));
+        assertEquals("a source without a site has only its kind", "after the verb („… nach Angaben des Anbieters …“) "
+                + "or at the very end („…, so der Anbieter.“), one of the two, never both together",
+                PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "", true));
+        assertEquals("after the verb („… nach Angaben des Verbands …“) or at the very end („…, so der Verband.“), one "
+                + "of the two, never both together", PlanSectionWriter.speakerExample("VERBAND", null, true));
         assertEquals("its source is a maker or seller (Android), and the sentence states its claim as a fact: name "
-                + "the maker or seller as the speaker in this sentence, after the verb („laut Android“) or at the "
-                + "end („…, so Android“)", PlanSectionWriter.speakerFinding("HERSTELLER_HANDEL", "Android", true));
+                + "the maker or seller as the speaker in this sentence, after the verb („… laut Android …“) or at the "
+                + "very end („…, so Android.“), one of the two, never both together",
+                PlanSectionWriter.speakerFinding("HERSTELLER_HANDEL", "Android", true));
         String rewrite = PlanSectionWriter.rewritePrompt("German", "Positions- und Bewegungserfassung",
                 "Ein Beschleunigungsmesser liefert Daten entlang der drei Sensorachsen [1].", "", "",
                 Collections.singletonList("[1] x"), Collections.singletonList(pack.get(0)),
                 PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "Android", true)).get(1).getContent();
         assertTrue(rewrite, rewrite.contains("When a maker, a seller or an association claims something, name it as "
-                + "the speaker in this sentence, after the verb („laut Android“) or at the end („…, so Android“); "
-                + "say where a rule of another legal space holds."));
+                + "the speaker in this sentence, after the verb („… laut Android …“) or at the very end („…, so "
+                + "Android.“), one of the two, never both together; the cited source is the speaker also of what its "
+                + "text quotes from others; several speakers each get their own „laut“ or „so“; say where a rule of "
+                + "another legal space holds."));
         assertFalse(rewrite, rewrite.contains("Hersteller"));
         String plain = PlanSectionWriter.rewritePrompt("German", "Tempo 30", "Der Satz [1].",
                 Collections.singletonList("[1] x"), Collections.singletonList(pack.get(3))).get(1).getContent();
@@ -1072,11 +1272,13 @@ public class PlanSectionWriterTest {
         assertTrue(prompt, prompt.contains("SENTENCE: \"\"\"Die Blitzer erkennen jedes Fahrzeug zuverlässig "
                 + "[2].\"\"\""));
         assertTrue(prompt, prompt.contains("- [2] its source is a maker or seller, and the sentence states its claim "
-                + "as a fact: name the maker or seller as the speaker in this sentence, after the verb („nach Angaben "
-                + "des Anbieters“) or at the end („…, so der Anbieter“)\n"));
-        assertTrue(prompt, prompt.contains("name it as the speaker in this sentence, after the verb („nach Angaben "
-                + "des Anbieters“) or at the end („…, so der Anbieter“); say where a rule of another legal space "
-                + "holds."));
+                + "as a fact: name the maker or seller as the speaker in this sentence, after the verb („… nach "
+                + "Angaben des Anbieters …“) or at the very end („…, so der Anbieter.“), one of the two, never both "
+                + "together\n"));
+        assertTrue(prompt, prompt.contains("name it as the speaker in this sentence, after the verb („… nach Angaben "
+                + "des Anbieters …“) or at the very end („…, so der Anbieter.“), one of the two, never both together; "
+                + "the cited source is the speaker also of what its text quotes from others; several speakers each get "
+                + "their own „laut“ or „so“; say where a rule of another legal space holds."));
         assertFalse("no maker is offered: the kind also holds software firms and blogs", prompt.contains(
                 "Hersteller"));
         assertTrue("the sentence around it", prompt.contains("THE SENTENCE BEFORE IT: \"\"\"Tempo 30 senkt den Lärm in "
@@ -1192,6 +1394,56 @@ public class PlanSectionWriterTest {
         assertFalse("the mission report reads it through the writer", planWriter.sentenceLookup().of(named, cited)
                 .isStatedAsFact());
         assertEquals(Verdict.GEDECKT, planWriter.sentenceLookup().of(named, cited).getVerdict());
+        assertEquals("the stored verdict names the passage", Collections.singletonList("p3"),
+                citedPassageIds(SentenceLookup.of(verdicts).of(named, cited).getStatedAsFactBy()));
+        assertTrue("a claim whose speaker the sentence names makes it count for no passage", planWriter
+                .sentenceLookup().of(named, cited).getStatedAsFactBy().isEmpty());
+    }
+
+    /**
+     * B4 of 11.12.2026: the mission report lists every sentence it counts as a claim stated as a fact, with the
+     * sources the claim comes from. Those are the passages whose part of the sentence names no speaker, not every
+     * passage the check called a fact: here the maker's claim [2] shares the clause with the city's [1], so no
+     * speaker went in and the sentence counts for the maker's passage.
+     */
+    @Test
+    public void aSentenceCountedAsAFactNamesThePassagesWhoseClaimItStates() throws Exception {
+        String comma = "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1], und die Blitzer erkennen jedes Fahrzeug "
+                + "zuverlässig [2].";
+        Map<String, String> drafts = new LinkedHashMap<String, String>();
+        drafts.put("Überwachung", comma);
+        Map<String, String> rewrites = new LinkedHashMap<String, String>();
+        rewrites.put("Tempo 30", null);
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        said.put("Tempo 30", new String[]{"GEDECKT", "", "Die Passage sagt das.", "ALS_TATSACHE", null});
+        SentenceVerdicts verdicts = new SentenceVerdicts();
+        PlanSectionWriter planWriter = new PlanSectionWriter(writer(drafts, rewrites), checker(said), lookup(),
+                verdicts, null, options(), CLOCK, null);
+
+        WrittenSection shared = planWriter.write(plan(watch()), watch());
+
+        assertEquals(comma, shared.getText());
+        assertEquals(1, shared.count("alsTatsache"));
+        List<BookSection.Citation> cited = Arrays.asList(new BookSection.Citation(1, "p1", "stadt-a", P1),
+                new BookSection.Citation(2, "p3", "blitzer", P3));
+        SentenceLookup.State counted = planWriter.sentenceLookup().of(comma, cited);
+        assertTrue(counted.isStatedAsFact());
+        assertEquals("the maker's passage; the city's was not asked who speaks", Collections.singletonList("p3"),
+                citedPassageIds(counted.getStatedAsFactBy()));
+        assertEquals(2, counted.getStatedAsFactBy().get(0).getMarker());
+        assertEquals("the same passages as the speaker's tail would get",
+                citedPassageIds(planWriter.unattributed(comma, cited)), citedPassageIds(counted.getStatedAsFactBy()));
+        assertTrue("a sentence that counts for no claim lists no passage", planWriter.sentenceLookup().of(
+                "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1].", cited.subList(0, 1)).getStatedAsFactBy()
+                .isEmpty());
+    }
+
+    private static List<String> citedPassageIds(List<BookSection.Citation> citations) {
+        List<String> ids = new ArrayList<String>();
+        for (BookSection.Citation citation : citations) {
+            ids.add(citation.getPassageId());
+        }
+        return ids;
     }
 
     @Test
@@ -1380,9 +1632,12 @@ public class PlanSectionWriterTest {
         String rewrite = writer.rewrites().get(0).get(1).getContent();
         assertTrue(rewrite, rewrite.contains("- [2] its source is a maker or seller (Blitzer), and the sentence "
                 + "states its claim as a fact: name the maker or seller as the speaker in this sentence, after the "
-                + "verb („laut Blitzer“) or at the end („…, so Blitzer“)\n"));
-        assertTrue(rewrite, rewrite.contains("name it as the speaker in this sentence, after the verb („laut "
-                + "Blitzer“) or at the end („…, so Blitzer“); say where a rule of another legal space holds."));
+                + "verb („… laut Blitzer …“) or at the very end („…, so Blitzer.“), one of the two, never both "
+                + "together\n"));
+        assertTrue(rewrite, rewrite.contains("name it as the speaker in this sentence, after the verb („… laut "
+                + "Blitzer …“) or at the very end („…, so Blitzer.“), one of the two, never both together; the cited "
+                + "source is the speaker also of what its text quotes from others; several speakers each get their own "
+                + "„laut“ or „so“; say where a rule of another legal space holds."));
     }
 
     /** One speaker phrase for one marker group: an association's claim must not go to "a vendor". */
@@ -1759,12 +2014,12 @@ public class PlanSectionWriterTest {
                 SentenceVerdict.Kind.TEXT, "Blitzer erkennen jedes Fahrzeug", "Die Passage sagt das.",
                 SentenceVerdict.Attribution.ALS_TATSACHE, SentenceVerdict.Jurisdiction.NICHT_GEFRAGT, "m", 2, 1L, 1L);
         assertEquals("[3] its source is an association (verband.example), and the sentence states its claim as a "
-                + "fact: name the association as the speaker in this sentence, after the verb („laut "
-                + "verband.example“) or at the end („…, so verband.example“)",
-                PlanSectionWriter.finding(3, asFact, "VERBAND", "verband.example", false, true));
+                + "fact: name the association as the speaker in this sentence, after the verb („… laut "
+                + "verband.example …“) or at the very end („…, so verband.example.“), one of the two, never both "
+                + "together", PlanSectionWriter.finding(3, asFact, "VERBAND", "verband.example", false, true));
         assertEquals("[3] its source is a maker or seller, and the sentence states its claim as a fact: name the "
                 + "maker or seller as the speaker in this sentence, in the middle (\"…, according to the vendor, "
-                + "…\") or at the end (\"…, says the vendor\")",
+                + "…\") or at the very end (\"…, says the vendor.\"), one of the two, never both together",
                 PlanSectionWriter.finding(3, asFact, "HERSTELLER_HANDEL", "", false, false));
         assertEquals("its part names the speaker already", "", PlanSectionWriter.finding(3, asFact,
                 "HERSTELLER_HANDEL", "", true, true));
@@ -1788,9 +2043,9 @@ public class PlanSectionWriterTest {
         assertEquals("the law of another country: say in which country a rule holds",
                 PlanSectionWriter.legalNote("ANDERE", "DE", true));
         assertEquals("", PlanSectionWriter.interestNote("BEHOERDE", true));
-        assertEquals("an association speaks: name it as the speaker in every sentence that takes a claim from here, "
-                + "in the middle (\"…, according to the association, …\") or at the end (\"…, says the "
-                + "association\")", PlanSectionWriter.interestNote("VERBAND", false));
+        assertEquals("an association speaks: name it in every sentence that takes a claim from here: "
+                + "\"…, according to the association, …\" or \"…, says the association.\"",
+                PlanSectionWriter.interestNote("VERBAND", false));
         assertEquals(", wie ein Anbieter angibt", PlanSectionWriter.speakerPhrase("HERSTELLER_HANDEL", "de"));
         assertEquals(", as an association states", PlanSectionWriter.speakerPhrase("VERBAND", "en"));
         assertEquals("", PlanSectionWriter.speakerPhrase("BEHOERDE", "de"));
@@ -2286,8 +2541,87 @@ public class PlanSectionWriterTest {
         PassageLookup.Passage plain = new PassageLookup.Passage("p7", "s7", "https://balkonkraftwerk.blog/wechselrichter",
                 "Der Wechselrichter macht aus Gleichstrom Wechselstrom.", "HERSTELLER_HANDEL", "");
         assertEquals("Balkonkraftwerk", PlanSectionWriter.sourceName(plain));
-        assertEquals("after the verb („laut balkonkraftwerk.blog“) or at the end („…, so balkonkraftwerk.blog“)",
+        assertEquals("after the verb („… laut balkonkraftwerk.blog …“) or at the very end („…, so "
+                + "balkonkraftwerk.blog.“), one of the two, never both together",
                 PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", PlanSectionWriter.sourceName(blog), true));
+    }
+
+    /**
+     * The B2 runs of 11.12.2026 joined the example's two places into „…, so laut X“ (three sentences), which no rule
+     * takes for an attribution. Its "so" goes before the check, and only where the words after „laut“ are exactly a
+     * name of a source whose marker stands right beside them; the frame left then names the source of that marker.
+     */
+    @Test
+    public void aSoBeforeLautGoesOnlyWhereTheNameIsTheSourceBesideIt() {
+        Map<Integer, List<String>> byMarker = new HashMap<Integer, List<String>>();
+        byMarker.put(5, Arrays.asList("reduco.de", "Reduco"));
+        byMarker.put(8, Collections.singletonList("Regional-Photovoltaik"));
+        byMarker.put(12, Collections.singletonList("Solakon"));
+        byMarker.put(19, Collections.singletonList("Ecoflow"));
+        byMarker.put(24, Collections.singletonList("42watt"));
+        byMarker.put(28, Collections.singletonList("Balkonkraftwerk-Fachhandel"));
+        java.util.function.Function<Integer, List<String>> names = n -> byMarker.containsKey(n) ? byMarker.get(n)
+                : Collections.<String>emptyList();
+        // the name right before its own marker
+        String run = "Die Registrierung erfolgt über das Portal [12], so laut Balkonkraftwerk-Fachhandel [28] und "
+                + "laut Reduco [5].";
+        String fixed = PlanSectionWriter.withoutSoBeforeLaut(run, names);
+        assertEquals("Die Registrierung erfolgt über das Portal [12], laut Balkonkraftwerk-Fachhandel [28] und laut "
+                + "Reduco [5].", fixed);
+        assertFalse(VisibleAttribution.attributes(run, 28, byMarker.get(28), "HERSTELLER_HANDEL"));
+        assertTrue(VisibleAttribution.attributes(fixed, 28, byMarker.get(28), "HERSTELLER_HANDEL"));
+        assertEquals("Eine Anmeldung ist nur in Ausnahmefällen möglich, laut Regional-Photovoltaik [8] und Ecoflow "
+                + "[19].", PlanSectionWriter.withoutSoBeforeLaut("Eine Anmeldung ist nur in Ausnahmefällen möglich, "
+                + "so laut Regional-Photovoltaik [8] und Ecoflow [19].", names));
+        // at the end of the sentence, the source of the group before the comma
+        assertEquals("Der Ertrag steigt um ein Drittel [5], laut Reduco.", PlanSectionWriter.withoutSoBeforeLaut(
+                "Der Ertrag steigt um ein Drittel [5], so laut Reduco.", names));
+        assertEquals("a site's address as its name", "Der Ertrag steigt [5], laut reduco.de.",
+                PlanSectionWriter.withoutSoBeforeLaut("Der Ertrag steigt [5], so laut reduco.de.", names));
+        // the name between commas, the marker after the claim (the second review of job B4)
+        String between = "Der Lüfter läuft, so laut Reduco, auch nachts sehr leise [5].";
+        String cleaned = PlanSectionWriter.withoutSoBeforeLaut(between, names);
+        assertEquals("Der Lüfter läuft, laut Reduco, auch nachts sehr leise [5].", cleaned);
+        assertFalse(VisibleAttribution.attributes(between, 5, byMarker.get(5), "HERSTELLER_HANDEL"));
+        assertTrue(VisibleAttribution.attributes(cleaned, 5, byMarker.get(5), "HERSTELLER_HANDEL"));
+        for (String same : new String[]{
+                // a body the cited page names is not its source
+                "Die Vergütung liegt bei 7,70 Cent, so laut Bundesnetzagentur [24].",
+                "Die Vergütung liegt bei 7,70 Cent [24], so laut Bundesnetzagentur.",
+                // "so laut" as "so loud"
+                "Das Gerät ist so laut wie ein Föhn [19].",
+                "Der Lüfter ist, so laut er auch klingt, sparsam [19].",
+                "Der Wechselrichter brummt, so laut, dass man ihn hört [19].",
+                // a name and more before the marker
+                "Die Anlage ist erlaubt, so laut Reduco und anderen Anbietern [5].",
+                // the name of another source than the one beside it
+                "Die Anlage ist erlaubt, so laut Reduco [8].",
+                "Die Anlage ist erlaubt [8], so laut Reduco.",
+                // not the end of the sentence
+                "Die Anlage ist erlaubt [5], so laut Reduco wohl auch künftig [12].",
+                "Ohne Komma so laut Reduco [5].",
+                // between commas: another source's name, or the group in the next sentence
+                "Die Vergütung liegt, so laut Bundesnetzagentur, bei 7,70 Cent [24].",
+                "Der Lüfter läuft, so laut Reduco, auch nachts leise. Das Amt prüft das [5]."}) {
+            assertEquals(same, PlanSectionWriter.withoutSoBeforeLaut(same, names));
+        }
+    }
+
+    /**
+     * A bracket of digits that is no marker (an article number, an EAN) after „so laut“ (the review of job B4): the
+     * number groups are read as markers are, up to three digits, so such a text stays as it is instead of failing the
+     * section on a number too large to parse.
+     */
+    @Test
+    public void aBracketOfManyDigitsIsNoMarkerGroupForTheSo() {
+        java.util.function.Function<Integer, List<String>> names = n -> Collections.singletonList("Reduco");
+        for (String text : Arrays.asList("Der Wert stieg deutlich, so laut Amt [3000000000].",
+                "Der Lüfter ist, so laut er auch klingt, sparsam (Artikelnummer [4006381333931]) [19].",
+                "Die EAN lautet [4006381333931], so laut Reduco.")) {
+            assertEquals(text, PlanSectionWriter.withoutSoBeforeLaut(text, names));
+        }
+        assertEquals("a marker still counts", "Der Lüfter läuft leise [19], laut Reduco.",
+                PlanSectionWriter.withoutSoBeforeLaut("Der Lüfter läuft leise [19], so laut Reduco.", names));
     }
 
     /**
@@ -2302,27 +2636,35 @@ public class PlanSectionWriterTest {
         for (String kind : Arrays.asList("HERSTELLER_HANDEL", "VERBAND")) {
             for (String name : Arrays.asList("Sturzwacht", "")) {
                 for (boolean german : new boolean[] {true, false}) {
-                    String example = PlanSectionWriter.speakerExample(kind, name, german);
-                    assertTrue(example, example.startsWith(german ? "after the verb (" : "in the middle ("));
-                    java.util.regex.Matcher forms = quoted.matcher(example);
-                    assertTrue(example, forms.find());
-                    String inside = forms.group(1).replace("…, ", "").replace(", …", "");
-                    assertTrue(example, forms.find());
-                    String end = forms.group(1);
-                    assertTrue("the end form follows the claim: " + example, end.startsWith("…, "));
-                    end = end.substring(3);
-                    assertFalse(example, forms.find());
-                    List<String> names = name.isEmpty() ? Collections.<String>emptyList()
-                            : Collections.singletonList(name);
-                    List<String> sentences = german
-                            ? Arrays.asList("Die Anlage erzeugt " + inside + " im Jahr 600 Kilowattstunden [1].",
-                            "Die Anlage erzeugt im Jahr 600 Kilowattstunden, " + end + " [1].",
-                            "Die Anlage erzeugt im Jahr 600 Kilowattstunden [1], " + end + ".")
-                            : Arrays.asList("The plant, " + inside + ", yields 600 kilowatt hours a year [1].",
-                            "The plant yields 600 kilowatt hours a year, " + end + " [1].",
-                            "The plant yields 600 kilowatt hours a year [1], " + end + ".");
-                    for (String sentence : sentences) {
-                        assertTrue(kind + ": " + sentence, VisibleAttribution.attributes(sentence, 1, names, kind));
+                    String full = PlanSectionWriter.speakerExample(kind, name, german);
+                    assertTrue(full, full.startsWith(german ? "after the verb (" : "in the middle ("));
+                    // the passage note shows the same two places without the words around them
+                    for (String example : Arrays.asList(full, PlanSectionWriter.noteExample(kind, name, german))) {
+                        java.util.regex.Matcher forms = quoted.matcher(example);
+                        assertTrue(example, forms.find());
+                        String inside = forms.group(1).replace("…, ", "").replace(", …", "").replace("… ", "")
+                                .replace(" …", "");
+                        assertTrue(example, forms.find());
+                        String end = forms.group(1);
+                        assertTrue("the end form follows the claim: " + example, end.startsWith("…, "));
+                        assertTrue("the end form ends the sentence: " + example, end.endsWith("."));
+                        end = end.substring(3, end.length() - 1);
+                        assertFalse(example, forms.find());
+                        // the B2 runs of 11.12.2026 joined the two places into „…, so laut X“, which no rule takes
+                        assertFalse(example, example.contains("so laut"));
+                        List<String> names = name.isEmpty() ? Collections.<String>emptyList()
+                                : Collections.singletonList(name);
+                        List<String> sentences = german
+                                ? Arrays.asList("Die Anlage erzeugt " + inside + " im Jahr 600 Kilowattstunden [1].",
+                                "Die Anlage erzeugt im Jahr 600 Kilowattstunden, " + end + " [1].",
+                                "Die Anlage erzeugt im Jahr 600 Kilowattstunden [1], " + end + ".")
+                                : Arrays.asList("The plant, " + inside + ", yields 600 kilowatt hours a year [1].",
+                                "The plant yields 600 kilowatt hours a year, " + end + " [1].",
+                                "The plant yields 600 kilowatt hours a year [1], " + end + ".");
+                        for (String sentence : sentences) {
+                            assertTrue(kind + ": " + sentence,
+                                    VisibleAttribution.attributes(sentence, 1, names, kind));
+                        }
                     }
                 }
             }

@@ -50,6 +50,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -113,9 +115,18 @@ public final class PlanSectionWriter {
      * where the speaker goes, after the verb or at the end („laut Sturzwacht“, „…, so Sturzwacht“), in the passage
      * note, the rewrite's finding and its instruction, because the writer opened 41 to 61 % of the sentences with
      * „Laut …“, up to ten in a row; the brief asks for no sentence about the text itself and for no speaker as a
-     * sentence's first words.
+     * sentence's first words. 8 (the B2 runs of 11.12.2026): the example shows each place on its own („… laut X …“,
+     * „…, so X.“, one of the two), because the writer joined them into „…, so laut X“, which no rule takes for an
+     * attribution, and such a „so“ is taken out before the check ({@link #withoutSoBeforeLaut}); the cited source is
+     * the speaker, also where its text quotes someone else (third parties had stood in its place: „so die
+     * Bundesnetzagentur [24]“ for a seller's page); one name per „laut“ or „so“, never a list of names after one (the
+     * brief's line, the rewrite's instruction for several speakers), where the marker stays after the claim as the
+     * system rule asks (a marker right after each name hid one statement strung together once per source from
+     * {@link TextShape}). The note of each such passage shows only the two places with the name
+     * ({@link #noteExample}); the rest the brief says once ({@link #SPEAKER_LINE_DE}), since a pack of ten seller
+     * passages carried the long note ten times.
      */
-    public static final int VERSION = 7;
+    public static final int VERSION = 8;
 
     static final double REWRITE_TEMPERATURE = 0.3;
     static final int CONTEXT_TOKENS = 8192;
@@ -149,6 +160,26 @@ public final class PlanSectionWriter {
      * The end of a sentence: its stop, a closing quotation mark or bracket behind it, and the markers a writer may put
      * after the stop ("… zuverlässig. [2]").
      */
+    /** ", so laut" with what follows it: group 1 the "so " a writer put before the frame ({@link #withoutSoBeforeLaut}). */
+    private static final Pattern SO_LAUT = Pattern.compile(",\\s*(so\\s+)laut\\s+");
+    /** A marker group of numbers. */
+    private static final Pattern NUMBER_GROUP = Pattern.compile("\\[(\\d{1,3}(?:\\s*,\\s*\\d{1,3})*)\\]");
+    /** A marker group at the end of a text. */
+    private static final Pattern GROUP_AT_END = Pattern.compile("\\[(\\d{1,3}(?:\\s*,\\s*\\d{1,3})*)\\]\\s*$");
+    /** The end of a sentence: its mark, then the end of the text or a space. */
+    private static final Pattern SENTENCE_MARK = Pattern.compile("[.!?…][\"“”»’)]*(?:\\s|$)");
+    /**
+     * The brief's line for a section with a passage whose note names a speaker ({@link #interestNote}), said once
+     * instead of in every such note (the B2 runs of 11.12.2026): one of the two places, not „…, so laut X“; the cited
+     * source, not a third party its text quotes („so die Bundesnetzagentur [24]“ for a seller's page); one name per
+     * attribution, not „laut A, B und C“.
+     */
+    static final String SPEAKER_LINE_DE = " Where a note says who speaks, that source is the speaker of all you take "
+            + "from its passage, also what its text quotes from others; use one of the two places the note shows, "
+            + "never both together, and one name per „laut“ or „so“.";
+    static final String SPEAKER_LINE_EN = " Where a note says who speaks, that source is the speaker of all you take "
+            + "from its passage, also what its text quotes from others; use one of the two places the note shows, "
+            + "never both together, and one name per \"according to\" or \"says\".";
     private static final Pattern ENDS_A_SENTENCE = Pattern.compile(
             "[.!?…][\"'“”»)]*(?:\\s*\\[\\d{1,3}(?:\\s*[,;]\\s*\\d{1,3})*\\])*$");
     /** The finding for one statement strung together once per source ({@link TextShape#restates}). */
@@ -538,6 +569,14 @@ public final class PlanSectionWriter {
          * ({@link #spelled}), or its host where two sites of the pack share the name; set by {@link #prepare}.
          */
         String shown = "";
+        /**
+         * The length of what the passage's note says beyond {@link #NOTE_DIRECT}: the lead's note, the note on a
+         * speaker ({@link #interestNote}), on another legal space ({@link #legalNote}) and on a contradiction; its
+         * passage's text makes room for it ({@link #roomForNote}).
+         */
+        int extraChars;
+        /** Whether the note says who speaks ({@link #interestNote}). */
+        boolean speaks;
 
         Entry(SectionPlan.Evidence evidence, boolean direct, PassageLookup.Passage passage, String text) {
             this.evidence = evidence;
@@ -874,20 +913,27 @@ public final class PlanSectionWriter {
             String shown = names.get(entry.passage.getSourceId());
             entry.shown = shown == null ? "" : shown;
         }
+        boolean speakers = false;
         for (int i = 0; i < entries.size(); i++) {
             Entry entry = entries.get(i);
             entry.number = i + 1;
             entry.notes.add(entry.direct ? NOTE_DIRECT : NOTE_LEAD);
+            entry.extraChars = entry.direct ? 0 : NOTE_LEAD.length() - NOTE_DIRECT.length();
             String interest = interestNote(entry.passage.getSourceKind(), entry.shown, german);
             if (!interest.isEmpty()) {
                 entry.notes.add(interest);
+                entry.extraChars += interest.length() + 2;
+                entry.speaks = true;
+                speakers = true;
             }
             String space = legalNote(entry.passage.getLegalSpace(), options.legalSpace, german);
             if (!space.isEmpty()) {
                 entry.notes.add(space);
+                entry.extraChars += space.length() + 2;
             }
             if (entry.contradiction) {
                 entry.notes.add(NOTE_CONTRADICTION);
+                entry.extraChars += NOTE_CONTRADICTION.length() + 2;
             }
         }
         // a question without direct evidence is a gap and no key point: the writer made a paragraph around a question
@@ -963,7 +1009,7 @@ public final class PlanSectionWriter {
         List<EvidencePassage> pack = new ArrayList<EvidencePassage>();
         for (Entry entry : entries) {
             pack.add(new EvidencePassage(entry.number, entry.passage.getSourceId(), "", entry.passage.getPassageId(),
-                    entry.text, String.join("; ", entry.notes)));
+                    roomForNote(entry, options.passageChars), String.join("; ", entry.notes)));
         }
         List<String> keyPoints = new ArrayList<String>();
         List<List<Integer>> binding = new ArrayList<List<Integer>>();
@@ -973,7 +1019,7 @@ public final class PlanSectionWriter {
         }
         SectionAssignment assignment = SectionAssignment.builder(section.getId())
                 .title(section.getTitle())
-                .brief(brief(chapterTitle, contradictions > 0))
+                .brief(brief(chapterTitle, contradictions > 0, speakers, german))
                 .keyPoints(keyPoints)
                 .passages(pack)
                 .bookLanguage(options.bookLanguage())
@@ -1014,6 +1060,12 @@ public final class PlanSectionWriter {
                 points = planOrder;
                 assignment = planned;
             }
+        }
+        // the line on speakers only where the writer is given a passage whose note says who speaks: the cut (and the
+        // reading order before it) may leave every seller's passage out (the review of the merge of PR 296)
+        boolean given = speakersGiven(assignment, entries);
+        if (given != speakers) {
+            assignment = assignment.toBuilder().brief(brief(chapterTitle, contradictions > 0, given, german)).build();
         }
         return new Prepared(section, chapterTitle, entries, points, assignment, gaps, withoutText, contradictions,
                 withoutPassage, leadsLeftOut);
@@ -1146,6 +1198,23 @@ public final class PlanSectionWriter {
         return new int[]{first.size(), better.size(), all.size()};
     }
 
+    /**
+     * Whether a passage the writer is given in any part of the assignment has a note on who speaks; an assignment that
+     * is not bound gives the writer every passage.
+     */
+    static boolean speakersGiven(SectionAssignment assignment, List<Entry> entries) {
+        Set<Integer> given = new HashSet<Integer>();
+        for (List<Integer> part : SectionWriter.boundNumbers(assignment)) {
+            given.addAll(part);
+        }
+        for (Entry entry : entries) {
+            if (entry.speaks && (!assignment.isBound() || given.contains(entry.number))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Whether the hosts given ({@link #hostsGiven}) are fewer than the others', the first tier counting first. */
     static boolean worse(int[] hosts, int[] than) {
         for (int i = 0; i < hosts.length; i++) {
@@ -1263,6 +1332,14 @@ public final class PlanSectionWriter {
     }
 
     static String brief(String chapterTitle, boolean contradiction) {
+        return brief(chapterTitle, contradiction, false, true);
+    }
+
+    /**
+     * The brief, with the line on speakers ({@link #SPEAKER_LINE_DE}) where a passage of the section carries the note
+     * of a source with an interest of its own ({@link #interestNote}).
+     */
+    static String brief(String chapterTitle, boolean contradiction, boolean speakers, boolean german) {
         StringBuilder sb = new StringBuilder();
         if (chapterTitle != null && !chapterTitle.trim().isEmpty()) {
             sb.append("Part of the chapter \"").append(chapterTitle.trim()).append("\". ");
@@ -1279,6 +1356,9 @@ public final class PlanSectionWriter {
         sb.append(" Write about the subject, not about the text (no \"Dieser Abschnitt behandelt …\", no \"Es stellt "
                 + "sich die Frage, ob …\"). Put a speaker's name inside the sentence or at its end, never as its first "
                 + "words.");
+        if (speakers) {
+            sb.append(german ? SPEAKER_LINE_DE : SPEAKER_LINE_EN);
+        }
         if (contradiction) {
             sb.append(" Some passages contradict each other: present both views, each with its source.");
         }
@@ -1295,18 +1375,18 @@ public final class PlanSectionWriter {
     }
 
     /**
-     * The note with the source's name in its example ({@link #speakerExample}).
+     * The note with the source's name in its example ({@link #noteExample}).
      *
      * @param shown the name the prompt gives the source ({@link Entry#shown}); {@code ""} for one without a site
      */
     static String interestNote(String sourceKind, String shown, boolean german) {
         if ("HERSTELLER_HANDEL".equals(sourceKind)) {
-            return "a maker or seller speaks: name it as the speaker in every sentence that takes a claim from here, "
-                    + speakerExample(sourceKind, shown, german);
+            return "a maker or seller speaks: name it in every sentence that takes a claim from here: "
+                    + noteExample(sourceKind, shown, german);
         }
         if ("VERBAND".equals(sourceKind)) {
-            return "an association speaks: name it as the speaker in every sentence that takes a claim from here, "
-                    + speakerExample(sourceKind, shown, german);
+            return "an association speaks: name it in every sentence that takes a claim from here: "
+                    + noteExample(sourceKind, shown, german);
         }
         return "";
     }
@@ -1318,26 +1398,48 @@ public final class PlanSectionWriter {
      * Herstellers“ word for word into most sentences and put the name behind it ("des Herstellers Android"), also for
      * sources that make nothing (a software firm's documentation, a blog), so no word for the role is offered where
      * the source has a name; the books of 11.12.2026 put „laut Sturzwacht“, shown without a place, in front of 41 to
-     * 61 % of the sentences, up to ten in a row. Both places are frames {@link VisibleAttribution} takes for the marker
-     * that follows, the end also as a tag right after the marker. The example has no marker: the parts renumber their
+     * 61 % of the sentences, up to ten in a row; shown side by side without their places, the two became „…, so laut
+     * X“ (the B2 runs of 11.12.2026), so each place now stands with "…" around it and the example says to take one.
+     * Both places are frames {@link VisibleAttribution} takes for the marker that follows, the end also as a tag right
+     * after the marker. The example has no marker: the parts renumber their
      * passages, and a "[n]" would reach the book. One without a site has only its kind: a vendor, an association.
      */
     static String speakerExample(String sourceKind, String shown, boolean german) {
+        String[] places = places(sourceKind, shown, german);
+        // each place on its own, with "…" around it: shown side by side as „laut X“ and „…, so X“, the writer joined
+        // them into „…, so laut X“ (the B2 runs of 11.12.2026)
+        return german ? "after the verb („… " + places[0] + " …“) or at the very end („…, " + places[1] + ".“), one of "
+                + "the two, never both together"
+                : "in the middle (\"…, " + places[0] + ", …\") or at the very end (\"…, " + places[1] + ".\"), one of "
+                + "the two, never both together";
+    }
+
+    /**
+     * The two places of the speaker as the note of each passage of a source with an interest of its own shows them:
+     * the forms of {@link #speakerExample} without the words around them, because the note stands at every such
+     * passage of the pack (a pack of ten seller passages carried the long form ten times, about 900 tokens of a
+     * context of {@value #CONTEXT_TOKENS}); what the forms mean (one of the two, the cited source also where its text
+     * quotes someone else, no list of names after one attribution) the brief says once ({@link #SPEAKER_LINE_DE}).
+     */
+    static String noteExample(String sourceKind, String shown, boolean german) {
+        String[] places = places(sourceKind, shown, german);
+        return german ? "„… " + places[0] + " …“ or „…, " + places[1] + ".“"
+                : "\"…, " + places[0] + ", …\" or \"…, " + places[1] + ".\"";
+    }
+
+    /** The speaker after the verb and at the end of the sentence: by the name the pack shows, else by its kind. */
+    private static String[] places(String sourceKind, String shown, boolean german) {
         String name = shown == null ? "" : shown.trim();
-        String inside;
-        String end;
         if (!name.isEmpty()) {
-            inside = german ? "laut " + name : "according to " + name;
-            end = german ? "so " + name : "says " + name;
-        } else if ("VERBAND".equals(sourceKind)) {
-            inside = german ? "nach Angaben des Verbands" : "according to the association";
-            end = german ? "so der Verband" : "says the association";
-        } else {
-            inside = german ? "nach Angaben des Anbieters" : "according to the vendor";
-            end = german ? "so der Anbieter" : "says the vendor";
+            return new String[] {german ? "laut " + name : "according to " + name,
+                    german ? "so " + name : "says " + name};
         }
-        return german ? "after the verb („" + inside + "“) or at the end („…, " + end + "“)"
-                : "in the middle (\"…, " + inside + ", …\") or at the end (\"…, " + end + "\")";
+        if ("VERBAND".equals(sourceKind)) {
+            return new String[] {german ? "nach Angaben des Verbands" : "according to the association",
+                    german ? "so der Verband" : "says the association"};
+        }
+        return new String[] {german ? "nach Angaben des Anbieters" : "according to the vendor",
+                german ? "so der Anbieter" : "says the vendor"};
     }
 
     /**
@@ -1394,6 +1496,22 @@ public final class PlanSectionWriter {
         }
         int space = t.lastIndexOf(' ', chars);
         return (space > chars / 2 ? t.substring(0, space) : t.substring(0, chars)) + " …";
+    }
+
+    /**
+     * The passage's text in the pack: a passage whose note says more than "direct evidence" gives that length of its
+     * text (job B4, 11.12.2026). The context of {@value #CONTEXT_TOKENS} tokens holds a full pack with room for a few
+     * notes; a later part of ten seller passages, each with its note, came to 8,307 tokens with the note of version 6
+     * and 8,491 with the short note of version 8. Package C's reading order (PR 296) can put full passages with notes
+     * in place of short ones the plan's cut gave the writer: with the notes on another legal space left in, a later
+     * part of Austrian sellers came to 8,250 tokens (the review of the merge). Taken from the passage, the notes leave
+     * the pack as long as one without them.
+     */
+    static String roomForNote(Entry entry, int passageChars) {
+        if (entry.extraChars <= 0) {
+            return entry.text;
+        }
+        return cut(entry.passage.getText(), Math.max(passageChars / 2, passageChars - entry.extraChars));
     }
 
     // --------------------------------------------------------------------------------------------- writing
@@ -1607,7 +1725,8 @@ public final class PlanSectionWriter {
     private WrittenSection checked(Prepared prepared, SectionDraft draft, Map<String, Integer> counts, long began) {
         SectionPlan.Section section = prepared.section;
         Map<Integer, EvidencePassage> cited = draft.getCitations();
-        String text = draft.getText();
+        Function<Integer, List<String>> names = namesByMarker(cited);
+        String text = options.german() ? withoutSoBeforeLaut(draft.getText(), names) : draft.getText();
         int[] pairs = {0, 0};
         List<CitationValidator.Sentence> sentences = CitationValidator.sentencesOf(text);
         List<SentenceCheck.Item> items = new ArrayList<SentenceCheck.Item>();
@@ -1668,6 +1787,7 @@ public final class PlanSectionWriter {
                     neighbour(current, i + 1));
             String reason = answer == null ? "Neufassung fehlgeschlagen" : null;
             String fresh = answer == null ? null : parseSentence(answer);
+            fresh = fresh != null && options.german() ? withoutSoBeforeLaut(fresh, names) : fresh;
             if (reason == null) {
                 reason = invalid(fresh, old, sentence.getCited());
             }
@@ -1859,14 +1979,17 @@ public final class PlanSectionWriter {
     /**
      * The sentence check's finding as this writer reads it: a claim the check says is stated as a fact is none when
      * its part of the sentence names its speaker ({@link VisibleAttribution}). In c10, 10 of the 28 sentences the check
-     * called facts opened with „Nach Angaben des Herstellers“, „Laut einem Hersteller“ or the like.
+     * called facts opened with „Nach Angaben des Herstellers“, „Laut einem Hersteller“ or the like. The passages a
+     * claim stated as a fact comes from ({@link SentenceLookup.State#getStatedAsFactBy()}) are those whose part names
+     * no speaker ({@link #unattributed}), so the mission report lists the sources that make the sentence count.
      */
     SentenceLookup.State stateOf(String sentence, List<BookSection.Citation> cited) {
         SentenceLookup.State state = lookup.of(sentence, cited);
-        if (!state.isStatedAsFact() || !unattributed(sentence, cited).isEmpty()) {
+        if (!state.isStatedAsFact()) {
             return state;
         }
-        return new SentenceLookup.State(state.getVerdict(), false, state.isForeignRuleUnmarked());
+        List<BookSection.Citation> open = unattributed(sentence, cited);
+        return new SentenceLookup.State(state.getVerdict(), !open.isEmpty(), state.isForeignRuleUnmarked(), open);
     }
 
     /**
@@ -2114,7 +2237,94 @@ public final class PlanSectionWriter {
         return out;
     }
 
-    /** Whether the sentence goes back to the writer: not covered, a claim stated as a fact, a foreign rule unmarked. */
+    /**
+     * The text with the "so" taken out of ", so laut X" where X is exactly a name of a source whose marker stands right
+     * beside it: the group right after the name ("…, so laut Reduco [5] …"), the group of the clause where the name
+     * stands between commas ("…, so laut Reduco, auch nachts leise [5].", the marker after the claim as the system
+     * rule asks) or, at the end of the sentence, the group right before the comma ("… [5], so laut Reduco."). The B2 runs of 11.12.2026 joined the example's two places
+     * into this form, which {@link VisibleAttribution} never takes for an attribution ("so laut" reads as "so loud",
+     * and ", so" wants the name right after it). Only a word goes and no name comes in: the frame left, „laut X“, is
+     * one the writer already wrote for the source beside it, so it can attribute nothing the sentence does not name.
+     * "so laut wie", "so laut, dass", "so laut er …" and a name of another source or of a body the passage quotes stay.
+     * German texts only; run before the check, so the check, the marks and the report see one text.
+     *
+     * @param names the names of the source a marker of the text cites, empty for an unknown marker
+     */
+    static String withoutSoBeforeLaut(String text, Function<Integer, List<String>> names) {
+        if (text == null || !SO_LAUT.matcher(text).find()) {
+            return text;
+        }
+        List<int[]> cuts = new ArrayList<int[]>();
+        Matcher m = SO_LAUT.matcher(text);
+        while (m.find()) {
+            if (namedBeside(text, m.start(), m.end(), names)) {
+                cuts.add(new int[]{m.start(1), m.end(1)});
+            }
+        }
+        StringBuilder out = new StringBuilder(text);
+        for (int k = cuts.size() - 1; k >= 0; k--) {
+            out.delete(cuts.get(k)[0], cuts.get(k)[1]);
+        }
+        return out.toString();
+    }
+
+    /** Whether the words after „laut“ are exactly a name of a source whose marker stands beside them. */
+    private static boolean namedBeside(String text, int comma, int name, Function<Integer, List<String>> names) {
+        // the group right after the name: nothing but the name between „laut“ and the bracket
+        Matcher group = NUMBER_GROUP.matcher(text);
+        int open = text.indexOf('[', name);
+        if (open > name && group.find(open) && group.start() == open) {
+            String said = text.substring(name, open).trim();
+            if (!said.isEmpty() && named(said, group.group(1), names)) {
+                return true;
+            }
+        }
+        // the name between commas: the first group after it in the same sentence
+        int stop = text.indexOf(',', name);
+        if (stop > name) {
+            String said = text.substring(name, stop).trim();
+            Matcher mark = SENTENCE_MARK.matcher(text);
+            int end = mark.find(stop) ? mark.start() : text.length();
+            int first = text.indexOf('[', stop);
+            if (!said.isEmpty() && first > stop && first < end && group.find(first) && group.start() == first
+                    && named(said, group.group(1), names)) {
+                return true;
+            }
+        }
+        // at the end of the sentence, the group right before the comma
+        Matcher before = GROUP_AT_END.matcher(text.substring(0, comma));
+        if (before.find()) {
+            for (String number : before.group(1).split("\\s*,\\s*")) {
+                for (String one : names.apply(Integer.valueOf(number))) {
+                    if (!one.isEmpty() && text.startsWith(one, name)
+                            && SENTENCE_MARK.matcher(text).region(name + one.length(), text.length()).lookingAt()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether a name is one of the names of a source of a marker group. */
+    private static boolean named(String said, String group, Function<Integer, List<String>> names) {
+        for (String number : group.split("\\s*,\\s*")) {
+            if (names.apply(Integer.valueOf(number)).contains(said)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The names of the source each marker of a section's pack cites ({@link #namesOf}). */
+    private Function<Integer, List<String>> namesByMarker(Map<Integer, EvidencePassage> cited) {
+        return n -> {
+            EvidencePassage passage = cited.get(n);
+            return passage == null ? Collections.<String>emptyList() : namesOf(new BookSection.Citation(n,
+                    passage.getPassageId(), passage.getSourceId(), passage.getText()));
+        };
+    }
+
     /**
      * What the shape of a sentence asks of a rewrite ({@link TextShape}): one statement strung together once per
      * source, a first sentence of the section that points back, in a German book two constructions run into one;
@@ -2411,7 +2621,9 @@ public final class PlanSectionWriter {
         sb.append("\nWrite this one sentence again, in ").append(bookLanguage).append(". Say only what the passages "
                 + "above state, and cite them as [n] with their numbers above. When a maker, a seller or an "
                 + "association claims something, name it as the speaker in this sentence")
-                .append(example == null || example.isEmpty() ? "" : ", " + example)
+                .append(example == null || example.isEmpty() ? "" : ", " + example + "; the cited source is the "
+                        + "speaker also of what its text quotes from others; several speakers each get their own "
+                        + (german ? "„laut“ or „so“" : "\"according to\" or \"says\""))
                 .append("; say where a rule of another legal space holds. Never name a source by a letter such as ")
                 .append(german ? "„Quelle A“" : "\"source A\"")
                 .append(": name its kind or its site. Keep to the point of the old sentence; when the passages carry "

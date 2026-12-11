@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * The mission report (component 18): what the stored data and the text of the book hold, listed against the mission.
@@ -295,6 +296,151 @@ public final class MissionReport {
         }
     }
 
+    /** A cited passage whose claim a sentence states as a fact, with what the source rating says of its source. */
+    public static final class FactSource {
+        private final int marker;
+        private final String passageId;
+        private final String sourceId;
+        private final String address;
+        private final String kind;
+
+        FactSource(int marker, String passageId, String sourceId, String address, String kind) {
+            this.marker = marker;
+            this.passageId = passageId;
+            this.sourceId = sourceId;
+            this.address = address;
+            this.kind = kind;
+        }
+
+        /** The marker of the section that cites the passage. */
+        public int getMarker() {
+            return marker;
+        }
+
+        public String getPassageId() {
+            return passageId;
+        }
+
+        public String getSourceId() {
+            return sourceId;
+        }
+
+        /** The address of the source as the rating read it; empty when no rating gave one. */
+        public String getAddress() {
+            return address;
+        }
+
+        /** The kind of the source as the run rated it; {@link MissionCheck#UNRATED} without a rating. */
+        public String getKind() {
+            return kind;
+        }
+    }
+
+    /**
+     * A sentence that states a claim of a maker, trader or association as a fact, as the sentence check judged it:
+     * the report counts these ({@link #getStatedAsFact()}), and lists each where it counts it.
+     */
+    public static final class FactLine {
+        private final String sectionId;
+        private final String sectionTitle;
+        private final String sentence;
+        private final Verdict verdict;
+        private final List<FactSource> sources;
+
+        FactLine(String sectionId, String sectionTitle, String sentence, Verdict verdict, List<FactSource> sources) {
+            this.sectionId = sectionId;
+            this.sectionTitle = sectionTitle;
+            this.sentence = sentence;
+            this.verdict = verdict;
+            this.sources = Collections.unmodifiableList(new ArrayList<FactSource>(sources));
+        }
+
+        public String getSectionId() {
+            return sectionId;
+        }
+
+        /** The title of the section, its id when it has none. */
+        public String getSectionTitle() {
+            return sectionTitle;
+        }
+
+        /** The sentence as the check judged it, with the markers of its section. */
+        public String getSentence() {
+            return sentence;
+        }
+
+        /** The sentence check's verdict, {@code null} when it is not checked against every passage it cites. */
+        public Verdict getVerdict() {
+            return verdict;
+        }
+
+        /**
+         * The cited passages whose claim the sentence states as a fact; empty when the sentence check's finding does
+         * not say which ({@link SentenceLookup.State#getStatedAsFactBy()}).
+         */
+        public List<FactSource> getSources() {
+            return sources;
+        }
+    }
+
+    /**
+     * Where the printed book holds a sentence of the text. The book is made of the text by an export that numbers
+     * the sources through the whole book, leaves out sentences the check found not covered and may rename a speaker,
+     * so a sentence of the report can read otherwise there, or not stand there at all.
+     */
+    public static final class BookPlace {
+        private final String section;
+        private final boolean printed;
+        private final String sentence;
+
+        private BookPlace(String section, boolean printed, String sentence) {
+            this.section = section == null ? "" : section;
+            this.printed = printed;
+            this.sentence = sentence == null ? "" : sentence;
+        }
+
+        /**
+         * @param section  the number and heading the book prints the section with: {@code 2.1 „Heading“}
+         * @param sentence the sentence as the book prints it, with the book's numbers
+         */
+        public static BookPlace printed(String section, String sentence) {
+            return new BookPlace(section, true, sentence);
+        }
+
+        /** The book prints the sentence, but not in a form that was found word for word. */
+        public static BookPlace notFound(String section) {
+            return new BookPlace(section, true, "");
+        }
+
+        /** The book leaves the sentence out; {@code section} is where it would have stood, empty for nowhere. */
+        public static BookPlace notPrinted(String section) {
+            return new BookPlace(section, false, "");
+        }
+
+        /** The number and heading of the section in the book, empty when the book prints no part of the section. */
+        public String getSection() {
+            return section;
+        }
+
+        public boolean isPrinted() {
+            return printed;
+        }
+
+        /** The sentence as the book prints it; empty when it does not print it or it was not found word for word. */
+        public String getSentence() {
+            return sentence;
+        }
+    }
+
+    /** Where the printed book holds the sentences and the sources of the text. */
+    public interface BookPlaces {
+        /** Where the book holds a sentence of a section, the sentence as the text holds it; never {@code null}. */
+        BookPlace placeOf(String sectionId, String sentence);
+
+        /** The number the book gives a source in its list, 0 when the book cites it nowhere. */
+        int numberOf(String sourceId);
+    }
+
     /** How the report is read: what a run that writes a whole book in one go told {@link MissionCheck}. */
     static final class Reading {
         static final Reading DEFAULT = new Reading(Collections.<String>emptyList(), false, false, false);
@@ -314,6 +460,8 @@ public final class MissionReport {
 
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm 'Uhr'",
             Locale.GERMANY);
+    /** A marker of the text and the blanks before it: {@code  [3]}, {@code  [1, 4]}. */
+    private static final Pattern MARKER = Pattern.compile("\\s*\\[\\d{1,3}(?:\\s*[,;]\\s*\\d{1,3})*\\]");
 
     private final long timeMillis;
     private final int requestedMinWords;
@@ -336,6 +484,7 @@ public final class MissionReport {
     private final Map<String, Integer> citationsByJurisdiction;
     private final int citedSources;
     private final Reading reading;
+    private final List<FactLine> statedAsFactLines;
 
     MissionReport(long timeMillis, int requestedMinWords, int requestedMaxWords, int writtenWords,
                   List<SectionLine> sections, Counts sentences, int statedAsFact, int foreignRuleUnmarked,
@@ -357,6 +506,22 @@ public final class MissionReport {
                   List<ContradictionLine> openContradictions, Map<String, Integer> contradictionStates,
                   boolean contradictionsChecked, int citations, Map<String, Integer> citationsByKind,
                   Map<String, Integer> citationsByJurisdiction, int citedSources, Reading reading) {
+        this(timeMillis, requestedMinWords, requestedMaxWords, writtenWords, sections, sentences, statedAsFact,
+                foreignRuleUnmarked, unknownMarkers, conceptTopics, foundTopics, unknownPlacements, questions,
+                openContradictions, contradictionStates, contradictionsChecked, citations, citationsByKind,
+                citationsByJurisdiction, citedSources, reading, Collections.<FactLine>emptyList());
+    }
+
+    /** @param statedAsFactLines the sentences {@code statedAsFact} counts, one line each, in the order of the text */
+    MissionReport(long timeMillis, int requestedMinWords, int requestedMaxWords, int writtenWords,
+                  List<SectionLine> sections, Counts sentences, int statedAsFact, int foreignRuleUnmarked,
+                  int unknownMarkers, List<TopicLine> conceptTopics, List<TopicLine> foundTopics,
+                  List<String> unknownPlacements, List<QuestionLine> questions,
+                  List<ContradictionLine> openContradictions, Map<String, Integer> contradictionStates,
+                  boolean contradictionsChecked, int citations, Map<String, Integer> citationsByKind,
+                  Map<String, Integer> citationsByJurisdiction, int citedSources, Reading reading,
+                  List<FactLine> statedAsFactLines) {
+        this.statedAsFactLines = Collections.unmodifiableList(new ArrayList<FactLine>(statedAsFactLines));
         this.reading = reading == null ? Reading.DEFAULT : reading;
         this.timeMillis = timeMillis;
         this.requestedMinWords = requestedMinWords;
@@ -412,6 +577,14 @@ public final class MissionReport {
     /** Sentences that state a claim of a maker, trader or association as a fact. */
     public int getStatedAsFact() {
         return statedAsFact;
+    }
+
+    /**
+     * The sentences {@link #getStatedAsFact()} counts, one line each, as the sentence check judged them and in the
+     * order of the text.
+     */
+    public List<FactLine> getStatedAsFactLines() {
+        return statedAsFactLines;
     }
 
     /** Sentences that give a rule of another legal space without saying where it holds. */
@@ -488,6 +661,16 @@ public final class MissionReport {
 
     /** The report as a plain German text, dated in the given zone. */
     public String text(ZoneId zone) {
+        return text(zone, null);
+    }
+
+    /**
+     * The report as a plain German text, dated in the given zone; each sentence it lists as a claim stated as a fact
+     * says where the printed book holds it.
+     *
+     * @param book where the book holds the sentences and sources of the text; {@code null} for a text without a book
+     */
+    public String text(ZoneId zone, BookPlaces book) {
         StringBuilder out = new StringBuilder();
         out.append("Auftragsabgleich vom ").append(DATE.format(Instant.ofEpochMilli(timeMillis).atZone(zone)))
                 .append("\n\n");
@@ -519,6 +702,7 @@ public final class MissionReport {
         out.append("  Aussagen von Herstellern, Händlern oder Verbänden als Tatsache wiedergegeben: ")
                 .append(number(statedAsFact)).append(". Regeln eines anderen Rechtsraums ohne Angabe, wo sie gelten: ")
                 .append(number(foreignRuleUnmarked)).append(".\n");
+        appendStatedAsFact(out, book);
         if (unknownMarkers > 0) {
             out.append("  Quellenangaben ohne Passage: ").append(number(unknownMarkers)).append(".\n");
         }
@@ -613,6 +797,51 @@ public final class MissionReport {
             out.append("  Rechtsraum: ").append(shares(citationsByJurisdiction)).append(".\n");
         }
         return out.toString();
+    }
+
+    /**
+     * The sentences counted as claims stated as a fact, each as the check judged it (without the markers of its
+     * section, which mean nothing to a reader of the book), the sources of the claims, and where the book holds it.
+     */
+    private void appendStatedAsFact(StringBuilder out, BookPlaces book) {
+        if (statedAsFactLines.isEmpty()) {
+            return;
+        }
+        out.append(book == null ? "  Die als Tatsache wiedergegebenen Sätze (wie geprüft):\n"
+                : "  Die als Tatsache wiedergegebenen Sätze (wie geprüft; Fundstelle im Buch):\n");
+        for (FactLine line : statedAsFactLines) {
+            out.append("  - ").append(quoted(line.getSectionTitle())).append(": ")
+                    .append(MARKER.matcher(line.getSentence()).replaceAll("").trim()).append('\n');
+            List<String> names = new ArrayList<String>();
+            List<String> seen = new ArrayList<String>();
+            for (FactSource source : line.getSources()) {
+                String id = source.getSourceId().isEmpty() ? "passage:" + source.getPassageId() : source.getSourceId();
+                if (seen.contains(id)) {
+                    continue; // two passages of one source: the source once
+                }
+                seen.add(id);
+                int number = book == null || source.getSourceId().isEmpty() ? 0 : book.numberOf(source.getSourceId());
+                String name = !source.getAddress().isEmpty() ? source.getAddress()
+                        : !source.getSourceId().isEmpty() ? source.getSourceId() : "Passage " + source.getPassageId();
+                names.add((number > 0 ? "[" + number + "] " : "") + name + " (" + source.getKind() + ")");
+            }
+            out.append(names.size() > 1 ? "    Quellen: " : "    Quelle: ")
+                    .append(names.isEmpty() ? "nicht angegeben" : String.join("; ", names)).append('\n');
+            if (book == null) {
+                continue;
+            }
+            BookPlace place = book.placeOf(line.getSectionId(), line.getSentence());
+            if (place == null || (place.isPrinted() && place.getSentence().isEmpty())) {
+                out.append("    im Buch nicht wörtlich gefunden").append(place == null || place.getSection().isEmpty()
+                        ? "" : " (Abschnitt " + place.getSection() + ")").append('\n');
+            } else if (place.isPrinted()) {
+                out.append(place.getSection().isEmpty() ? "    im Buch: " : "    im Buch " + place.getSection() + ": ")
+                        .append(place.getSentence()).append('\n');
+            } else {
+                out.append("    nicht im Buch gedruckt (nicht gedeckt oder mit einem nicht gedeckten Satz "
+                        + "entfernt)\n");
+            }
+        }
     }
 
     private void appendTopics(StringBuilder out, List<TopicLine> topics) {

@@ -286,13 +286,18 @@ final class BasketStock implements BasketReader {
         if (!classes.isEmpty()) {
             json.add("klassen", classes(result));
         }
+        // the sentences the report counts as claims stated as a fact, under "buch" as the app writes them
+        JsonObject printed = new JsonObject();
+        printed.add("alsTatsache", BookRunJob.statedAsFact(result.getReport(), book,
+                result.getOpening().getProfiles()));
+        json.add("buch", printed);
         json.add("bericht", result.getReport().toJson());
         String pretty = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(json);
         Files.write(new File(out, "ergebnis.json").toPath(), pretty.getBytes(StandardCharsets.UTF_8));
         // the book and the raw sections
         Files.write(new File(out, "buch.md").toPath(), book.getMarkdown().getBytes(StandardCharsets.UTF_8));
         Files.write(new File(out, "buch-roh.md").toPath(), result.book().getBytes(StandardCharsets.UTF_8));
-        StringBuilder report = new StringBuilder(result.getReport().text(ZoneId.of("Europe/Berlin")));
+        StringBuilder report = new StringBuilder(result.getReport().text(ZoneId.of("Europe/Berlin"), book));
         report.append("\n\nFragen aus dem Korb\n");
         for (BookRun.QuestionLine line : result.getQuestionLines()) {
             report.append("- ").append(line.getQuestion().getId()).append(' ').append(line.getState()).append(": ")
