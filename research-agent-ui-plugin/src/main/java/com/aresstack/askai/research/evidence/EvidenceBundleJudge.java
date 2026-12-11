@@ -264,6 +264,54 @@ public final class EvidenceBundleJudge {
             + "question of the book's mission. You judge each passage only by itself and invent nothing. Answer only "
             + "with JSON.";
 
+    /** The task the prompt sets after the passages, German. */
+    static final String TASK_DE = "Aufgabe: Prüfe jede Passage für sich, ob sie etwas zur Antwort auf genau "
+            + "diese Frage beiträgt. Überschrift und Steckbrief zeigen, wovon der Teil der Quelle handelt: "
+            + "Eine Quelle kann mehrere Gegenstände behandeln, und nur Teile davon liegen im Weidezaun.\n\n"
+            + "Für jede Passage, in dieser Reihenfolge:\n"
+            + "1. zitat: das wörtliche Zitat aus der Passage (höchstens 25 Wörter), das am ehesten zur "
+            + "Antwort beiträgt, genau so, wie es dort steht; leer, wenn nichts beiträgt.\n"
+            + "2. aussage: in einem Satz, was die Passage zur Frage sagt. Nennt die Aussage eine Zahl, muss "
+            + "sie im Zitat stehen. Sagt die Passage nichts dazu: \"nichts\".\n"
+            + "3. anwendbar: \"JA\", wenn das Gesagte für den Gegenstand des Buchs innerhalb des Weidezauns "
+            + "gilt; \"NEIN\", wenn es einen anderen Gegenstand, einen ausgeschlossenen Bereich oder einen "
+            + "anderen Rahmen betrifft; \"UNKLAR\", wenn sich das nicht entscheiden lässt.\n"
+            + "4. urteil: \"BELEGT\" (eine konkrete Aussage, die einen Teil der Frage beantwortet), "
+            + "\"HINWEIS\" (berührt die Frage, bleibt aber allgemein oder betrifft einen Randaspekt) oder "
+            + "\"KEIN\" (beantwortet die Frage nicht, etwa anderes Thema, nur Überschrift, "
+            + "Inhaltsverzeichnis, Literaturliste oder Werbung).\n\n"
+            + "Antworte nur mit JSON: {\"urteile\": [...]} mit einem Eintrag je Passage, jeweils mit den "
+            + "Feldern \"nr\" (die Kennung der Passage, etwa \"P1\"), \"zitat\", \"aussage\", "
+            + "\"anwendbar\" und \"urteil\".";
+    /** The task the prompt sets after the passages, English. */
+    static final String TASK_EN = "Task: Check each passage on its own whether it contributes to the answer to "
+            + "exactly this question. Heading and profile show what the part of the source is about: a source "
+            + "may treat several subjects, and only parts of it lie inside the fence.\n\n"
+            + "For each passage, in this order:\n"
+            + "1. zitat: the verbatim quote from the passage (at most 25 words) that contributes most, "
+            + "exactly as it stands there; empty if nothing contributes.\n"
+            + "2. aussage: in one sentence, what the passage says on the question. If it names a number, the "
+            + "number must stand in the quote. If the passage says nothing on it: \"nothing\".\n"
+            + "3. anwendbar: \"JA\" when what it says holds for the subject of the book inside the fence; "
+            + "\"NEIN\" when it concerns another subject, an excluded field or another frame; \"UNKLAR\" when "
+            + "this cannot be decided.\n"
+            + "4. urteil: \"BELEGT\" (a concrete statement that answers part of the question), \"HINWEIS\" "
+            + "(touches the question but stays general or concerns a side aspect) or \"KEIN\" (does not "
+            + "answer the question, such as another subject, only a heading, a table of contents, a "
+            + "reference list or advertising).\n\n"
+            + "Answer only with JSON: {\"urteile\": [...]} with one entry per passage, each with the fields "
+            + "\"nr\" (the passage's label, such as \"P1\"), \"zitat\", \"aussage\", \"anwendbar\" and "
+            + "\"urteil\".";
+
+    /**
+     * The fixed part of the check's request in a language: system text, task and the schema of the answer. A verdict
+     * an earlier run gave holds for a later one only under the same ({@code belegurteile.json} of a book run).
+     */
+    public static String rules(String language) {
+        boolean german = !"en".equalsIgnoreCase(language == null ? "" : language.trim());
+        return (german ? SYSTEM_DE : SYSTEM_EN) + "\n" + (german ? TASK_DE : TASK_EN) + "\n" + schema();
+    }
+
     private final MainModelChat chat;
     private final ResearchFence fence;
     private final boolean german;
@@ -632,45 +680,7 @@ public final class EvidenceBundleJudge {
         for (int i = 0; i < bundle.size(); i++) {
             text.append(block(bundle.get(i), i)).append('\n');
         }
-        if (german) {
-            text.append("Aufgabe: Prüfe jede Passage für sich, ob sie etwas zur Antwort auf genau diese Frage "
-                    + "beiträgt. Überschrift und Steckbrief zeigen, wovon der Teil der Quelle handelt: Eine Quelle "
-                    + "kann mehrere Gegenstände behandeln, und nur Teile davon liegen im Weidezaun.\n\n"
-                    + "Für jede Passage, in dieser Reihenfolge:\n"
-                    + "1. zitat: das wörtliche Zitat aus der Passage (höchstens 25 Wörter), das am ehesten zur "
-                    + "Antwort beiträgt, genau so, wie es dort steht; leer, wenn nichts beiträgt.\n"
-                    + "2. aussage: in einem Satz, was die Passage zur Frage sagt. Nennt die Aussage eine Zahl, muss "
-                    + "sie im Zitat stehen. Sagt die Passage nichts dazu: \"nichts\".\n"
-                    + "3. anwendbar: \"JA\", wenn das Gesagte für den Gegenstand des Buchs innerhalb des Weidezauns "
-                    + "gilt; \"NEIN\", wenn es einen anderen Gegenstand, einen ausgeschlossenen Bereich oder einen "
-                    + "anderen Rahmen betrifft; \"UNKLAR\", wenn sich das nicht entscheiden lässt.\n"
-                    + "4. urteil: \"BELEGT\" (eine konkrete Aussage, die einen Teil der Frage beantwortet), "
-                    + "\"HINWEIS\" (berührt die Frage, bleibt aber allgemein oder betrifft einen Randaspekt) oder "
-                    + "\"KEIN\" (beantwortet die Frage nicht, etwa anderes Thema, nur Überschrift, "
-                    + "Inhaltsverzeichnis, Literaturliste oder Werbung).\n\n"
-                    + "Antworte nur mit JSON: {\"urteile\": [...]} mit einem Eintrag je Passage, jeweils mit den "
-                    + "Feldern \"nr\" (die Kennung der Passage, etwa \"P1\"), \"zitat\", \"aussage\", "
-                    + "\"anwendbar\" und \"urteil\".");
-        } else {
-            text.append("Task: Check each passage on its own whether it contributes to the answer to exactly this "
-                    + "question. Heading and profile show what the part of the source is about: a source may treat "
-                    + "several subjects, and only parts of it lie inside the fence.\n\n"
-                    + "For each passage, in this order:\n"
-                    + "1. zitat: the verbatim quote from the passage (at most 25 words) that contributes most, "
-                    + "exactly as it stands there; empty if nothing contributes.\n"
-                    + "2. aussage: in one sentence, what the passage says on the question. If it names a number, the "
-                    + "number must stand in the quote. If the passage says nothing on it: \"nothing\".\n"
-                    + "3. anwendbar: \"JA\" when what it says holds for the subject of the book inside the fence; "
-                    + "\"NEIN\" when it concerns another subject, an excluded field or another frame; \"UNKLAR\" when "
-                    + "this cannot be decided.\n"
-                    + "4. urteil: \"BELEGT\" (a concrete statement that answers part of the question), \"HINWEIS\" "
-                    + "(touches the question but stays general or concerns a side aspect) or \"KEIN\" (does not "
-                    + "answer the question, such as another subject, only a heading, a table of contents, a "
-                    + "reference list or advertising).\n\n"
-                    + "Answer only with JSON: {\"urteile\": [...]} with one entry per passage, each with the fields "
-                    + "\"nr\" (the passage's label, such as \"P1\"), \"zitat\", \"aussage\", \"anwendbar\" and "
-                    + "\"urteil\".");
-        }
+        text.append(german ? TASK_DE : TASK_EN);
         return text.toString();
     }
 

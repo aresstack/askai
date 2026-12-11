@@ -155,6 +155,7 @@ public final class BookRun {
         private int requestedMinWords;
         private int requestedMaxWords;
         private KeptOutline kept;
+        private List<EvidenceVerdict> keptVerdicts = Collections.emptyList();
 
         /**
          * @param targetWords   the length the book is planned for; also the length asked for, unless
@@ -279,10 +280,25 @@ public final class BookRun {
             return copy;
         }
 
+        /**
+         * The evidence check's verdicts of the run whose outline this run takes ({@link #withKeptOutline}): a
+         * question's verdict on a text still among its candidates stands, and the model is asked only for texts without
+         * one ({@link EvidenceRounds}). They count only in a run that takes an outline; the caller hands over only
+         * verdicts of that outline's questions, judged by the same model under the same rules. Empty or {@code null}
+         * for none.
+         */
+        public Settings withKeptVerdicts(Collection<EvidenceVerdict> value) {
+            Settings copy = copy();
+            copy.keptVerdicts = value == null ? Collections.<EvidenceVerdict>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<EvidenceVerdict>(value));
+            return copy;
+        }
+
         private Settings copy() {
             Settings copy = new Settings(language, targetWords, groupDistance, capacity, rater, questions, judge,
                     writer);
             copy.kept = kept;
+            copy.keptVerdicts = keptVerdicts;
             copy.missionLed = missionLed;
             copy.evidenceCalls = evidenceCalls;
             copy.rounds = rounds;
@@ -301,6 +317,11 @@ public final class BookRun {
         /** The outline of an earlier run this run takes ({@link #withKeptOutline}); {@code null} when it drafts one. */
         public KeptOutline getKeptOutline() {
             return kept;
+        }
+
+        /** The verdicts of the run whose outline this run takes ({@link #withKeptVerdicts}); empty for none. */
+        public List<EvidenceVerdict> getKeptVerdicts() {
+            return keptVerdicts;
         }
 
         /** The language of the book ({@code de} unless another is given). */
@@ -333,6 +354,11 @@ public final class BookRun {
         /** The context the bundles of the evidence check are sized for, in tokens. */
         public int getBundleContextTokens() {
             return judge.getContextTokens();
+        }
+
+        /** The characters of a passage the evidence check reads (its text key depends on them). */
+        public int getEvidencePassageChars() {
+            return judge.getPassageChars();
         }
 
         /** The length the book is planned for; 0 or less when none is given. */
@@ -1340,9 +1366,12 @@ public final class BookRun {
                 whole.add(asked);
             }
         }
-        // the first reading, then a call per round for the questions still short of what the rule asks
+        // the first reading, then a call per round for the questions still short of what the rule asks; a run that
+        // takes the last run's outline takes its verdicts too and asks the model only for texts without one
+        List<EvidenceVerdict> keptVerdicts = opening.isKept() ? settings.keptVerdicts
+                : Collections.<EvidenceVerdict>emptyList();
         EvidenceRounds.Outcome read = settings.rounds.read(judge, ordered, whole, settings.evidenceCalls,
-                sourceId -> SourceTiers.tierOf(opening.profiles.get(sourceId)), this::stopped, log);
+                keptVerdicts, sourceId -> SourceTiers.tierOf(opening.profiles.get(sourceId)), this::stopped, log);
         if (stopped()) {
             throw new Cancelled(judgeStep.getName());
         }
@@ -1354,6 +1383,12 @@ public final class BookRun {
         finish(judgeStep, began);
         if (read.getRounds() > 0) {
             log.accept("book run: " + readingsNote(read.getReadings().values()));
+        }
+        if (!keptVerdicts.isEmpty()) {
+            EvidenceRounds.Totals totals = EvidenceRounds.totals(read.getReadings().values());
+            log.accept("book run: " + totals.getKept() + " of " + keptVerdicts.size() + " verdicts of the last run "
+                    + "taken (their text is still a candidate of its question), " + totals.getFresh()
+                    + " texts judged anew");
         }
         List<Integer> tiersOfDirect = new ArrayList<Integer>();
         for (EvidenceVerdict verdict : verdicts) {

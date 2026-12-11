@@ -9,6 +9,7 @@ import com.aresstack.askai.agent.model.port.resource.SlotBinding;
 import com.aresstack.askai.research.domain.basket.SourceBasket;
 import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
 import com.aresstack.askai.research.knowledge.EmbeddingPort;
+import com.aresstack.askai.research.memory.EvidenceVerdict;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.inference.ResearchModelSlots;
@@ -36,6 +37,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -667,11 +669,15 @@ public final class BookRunJob {
                     + basket.getRequestedMinWords() + " bis " + basket.getRequestedMaxWords() + ")")
                     : ", kein Umfang vorgegeben") + ".");
             BookRun.Settings settings = settings(basket, models);
+            say(run, listener, startLine(settings, models));
             KeptOutline kept = fresh ? null : kept(folder, basket, settings, models, run, listener);
             if (fresh) {
                 say(run, listener, "Gliederung und Fragen werden auf Wunsch neu aus dem Auftrag entworfen.");
             }
             settings = settings.withKeptOutline(kept);
+            if (kept != null) {
+                settings = settings.withKeptVerdicts(keptVerdicts(folder, kept, settings, models, run, listener));
+            }
             run.kept = kept != null;
             // what the last run and its follow-up research left: read before this run writes over the result
             FollowUpEffect.Before followUp = followUp(folder);
@@ -854,13 +860,74 @@ public final class BookRunJob {
         }
     }
 
+    /**
+     * The line at the start of a run that says what context the calls of the questions and of the evidence check are
+     * cut for and how the check reads (round 4 of 11.12.2026: a setting under a key the provider does not read left
+     * the context at 131,072 tokens, and nothing showed it until the report; 17 minutes were lost).
+     */
+    static String startLine(BookRun.Settings settings, Models models) {
+        String tokens = String.format(Locale.GERMANY, "%,d", settings.getBundleContextTokens());
+        return (models.contextTokens >= MIN_CONTEXT_TOKENS
+                ? "Kontext des Forschungsmodells: " + tokens + " Tokens (aus seiner Bindung); Fragen und "
+                + "Belegprüfung bemessen ihre Aufrufe danach."
+                : "Kontext des Forschungsmodells: unbekannt; Fragen und Belegprüfung bemessen ihre Aufrufe nach der "
+                + "Voreinstellung von " + tokens + " Tokens.")
+                + " " + settings.getEvidenceRounds().describe(settings.getEvidenceCalls());
+    }
+
     /** The line that says a run takes the outline of the last one, and how to have it drafted anew. */
     static String keptLine(KeptOutline kept) {
         return "Auftrag und Weidezaun sind seit dem letzten Buchlauf unverändert: Gliederung und Fragen kommen aus "
                 + "diesem Lauf (" + count(kept.questionCount(), "Frage", "Fragen") + " in "
-                + count(kept.getOutline().size(), "Abschnitt", "Abschnitten") + ", dieselben Nummern), die "
-                + "Belegprüfung liest jede Frage im heutigen Korb neu. „/start-book-run neu“ entwirft sie neu.";
+                + count(kept.getOutline().size(), "Abschnitt", "Abschnitten") + ", dieselben Nummern). "
+                + "„/start-book-run neu“ entwirft sie neu.";
     }
+
+    /**
+     * The evidence check's verdicts of the last run when this run takes its outline and the check is the same: the
+     * same model bound to its slot, the same rules ({@link KeptVerdicts#whyNot}). Says in the chat which it is.
+     *
+     * @return the verdicts of the outline's questions; empty when the check asks every text anew
+     */
+    private List<EvidenceVerdict> keptVerdicts(File folder, KeptOutline kept, BookRun.Settings settings,
+                                               Models models, Run run, Listener listener) {
+        KeptVerdicts earlier;
+        try {
+            earlier = KeptVerdicts.read(folder, KeptVerdicts.checksumOf(folder));
+        } catch (IOException unreadable) {
+            log.accept("book run: the verdicts of the last run cannot be read: " + unreadable.getMessage());
+            say(run, listener, VERDICTS_UNREADABLE + VERDICTS_ANEW);
+            return Collections.emptyList();
+        }
+        if (earlier == null) {
+            // a run of an older version, or a folder only partly written: no verdicts that belong to the result
+            say(run, listener, NO_VERDICTS + VERDICTS_ANEW);
+            return Collections.emptyList();
+        }
+        String why = earlier.whyNot(models.boundResearchModel, settings.getLanguage(),
+                settings.getEvidencePassageChars());
+        if (!why.isEmpty()) {
+            say(run, listener, why + VERDICTS_ANEW);
+            return Collections.emptyList();
+        }
+        List<EvidenceVerdict> verdicts = earlier.of(kept);
+        say(run, listener, keptVerdictsLine(verdicts.size()));
+        return verdicts;
+    }
+
+    /** The line that says the check takes the verdicts of the last run. */
+    static String keptVerdictsLine(int verdicts) {
+        return "Die Belegprüfung übernimmt " + count(verdicts, "Urteil", "Urteile") + " des letzten Laufs (dasselbe "
+                + "Modell, dieselben Vorgaben) für Texte, die noch unter den Passagen ihrer Frage stehen, und fragt "
+                + "das Modell nur nach Texten ohne Urteil.";
+    }
+
+    /** The end of a line that says why the check takes no verdicts of the last run. */
+    static final String VERDICTS_ANEW = " Die Belegprüfung fragt das Modell nach jedem Text im heutigen Korb neu.";
+    /** No verdicts belong to the last result: an older version of the program, or a folder only partly written. */
+    static final String NO_VERDICTS = "Zum letzten Ergebnis liegen keine Urteile der Belegprüfung vor.";
+    /** The stored verdicts cannot be read. */
+    static final String VERDICTS_UNREADABLE = "Die Urteile der Belegprüfung des letzten Laufs sind nicht lesbar.";
 
     /** The name of a step as the user reads it: {@link #position(String)}, for a run that keeps an earlier outline. */
     static String position(String step, boolean kept) {
@@ -1086,8 +1153,13 @@ public final class BookRunJob {
         if (readings.isEmpty()) {
             return "";
         }
-        StringBuilder out = new StringBuilder("\nLesung der Belegprüfung\n- ")
-                .append(EvidenceRounds.totals(readings.values()).describe()).append(".\n");
+        EvidenceRounds.Totals totals = EvidenceRounds.totals(readings.values());
+        StringBuilder out = new StringBuilder("\nLesung der Belegprüfung\n- ").append(totals.describe()).append(".\n");
+        if (totals.getKept() > 0) {
+            out.append("- Urteile aus dem letzten Lauf übernommen (Texte, die noch unter den Passagen ihrer Frage "
+                    + "stehen; das Modell wurde nach ihnen nicht gefragt): ").append(totals.getKept())
+                    .append("; neu gelesene Texte: ").append(totals.getFresh()).append(".\n");
+        }
         for (Map.Entry<String, EvidenceRounds.Reading> reading : readings.entrySet()) {
             out.append("- ").append(reading.getKey()).append(": ").append(reading.getValue().describe())
                     .append('\n');
@@ -1117,6 +1189,8 @@ public final class BookRunJob {
         out.addProperty("regelErfuellt", totals.getMet());
         out.addProperty("deckel", totals.getCapped());
         out.addProperty("korbErschoepft", totals.getExhausted());
+        out.addProperty("urteileAusLetztemLauf", totals.getKept());
+        out.addProperty("neuGeleseneTexte", totals.getFresh());
         return out;
     }
 
@@ -1132,6 +1206,14 @@ public final class BookRunJob {
         line.addProperty("gelesenePassagen", reading.getPassages());
         line.addProperty("modellAufrufe", reading.getModelCalls());
         line.addProperty("lesungEnde", reading.getEnd().name());
+        line.addProperty("urteileAusLetztemLauf", reading.getKept());
+        line.addProperty("neuGeleseneTexte", reading.getFresh());
+    }
+
+    /** {@code "Belegprüfung: 412 Urteile aus dem letzten Lauf übernommen, 96 Texte neu gelesen."} */
+    static String keptVerdictsSummary(EvidenceRounds.Totals reading) {
+        return "Belegprüfung: " + count(reading.getKept(), "Urteil", "Urteile") + " aus dem letzten Lauf übernommen, "
+                + count(reading.getFresh(), "Text", "Texte") + " neu gelesen.";
     }
 
     /**
@@ -1601,6 +1683,7 @@ public final class BookRunJob {
         run.addProperty("kapazitaet", models.capacity);
         run.addProperty("kontextTokens", models.contextTokens);
         run.addProperty("gliederungAusLetztemLauf", result.getOpening().isKept());
+        run.addProperty("urteileAusLetztemLauf", EvidenceRounds.totals(result.getReadings().values()).getKept());
         run.addProperty("modell", models.research.modelName());
         run.addProperty("schreibModell", models.writer.modelName());
         run.addProperty("pruefModell", models.check.modelName());
@@ -1620,6 +1703,12 @@ public final class BookRunJob {
         figures.addProperty("woerter", words);
         figures.addProperty("abschnitte", written);
         figures.addProperty("abschnitteGeplant", result.getPlan().getSections().size());
+        figures.addProperty("abschnitteGliederung", outlineSections(result));
+        JsonArray withoutText = new JsonArray();
+        for (String section : withoutText(result)) {
+            withoutText.add(section);
+        }
+        figures.add("abschnitteOhneText", withoutText);
         figures.addProperty("zitierteQuellen", cited.size());
         figures.addProperty("zitiertAusserhalbWeidezaun", result.getCitedOutsideFence());
         figures.addProperty("doppelteSaetzeEntfernt", result.getDuplicates().size());
@@ -1700,6 +1789,16 @@ public final class BookRunJob {
                 models.boundResearchModel) : null;
         if (keep != null) {
             json.add(KeptOutline.KEY, keep.toJson());
+            // the verdicts of the check beside it, for the next run that takes this outline; the result names them
+            Map<String, String> wording = new LinkedHashMap<String, String>();
+            for (BookRun.Question question : result.getOpening().getQuestions()) {
+                wording.put(question.getId(), question.getText());
+            }
+            String verdicts = KeptVerdicts.of(wording, result.getVerdicts(), settings.getKeptVerdicts(),
+                    models.boundResearchModel, settings.getLanguage(), settings.getEvidencePassageChars())
+                    .toJsonText();
+            out.files.put(KeptVerdicts.FILE, verdicts);
+            run.addProperty(KeptVerdicts.CHECKSUM_KEY, KeptVerdicts.sha256(verdicts));
         }
         if (effect != null) {
             json.add(FollowUpEffect.KEY, effect.toJson());
@@ -1720,15 +1819,24 @@ public final class BookRunJob {
 
         // the lines of the summary for the chat
         int planned = result.getPlan().getSections().size();
+        List<String> untold = withoutText(result);
+        int outline = outlineSections(result);
         StringBuilder text = new StringBuilder();
         text.append("Umfang: ").append(count(words, "Wort", "Wörter")).append(" in ")
-                .append(written == planned ? count(written, "Abschnitt", "Abschnitten")
+                .append(outline > 0 ? (untold.isEmpty() ? count(outline, "Abschnitt", "Abschnitten")
+                        + " der Gliederung" : (outline - untold.size()) + " von " + count(outline,
+                        "Abschnitt", "Abschnitten") + " der Gliederung; ohne Text: " + quoted(untold))
+                        : written == planned ? count(written, "Abschnitt", "Abschnitten")
                         : written + " von " + count(planned, "geplantem Abschnitt", "geplanten Abschnitten"))
-                .append(", ").append(count(cited.size(), "zitierte Quelle", "zitierte Quellen")).append(" von ")
+                .append(outline > 0 && !untold.isEmpty() ? ";" : ",").append(" ").append(count(cited.size(), "zitierte Quelle", "zitierte Quellen")).append(" von ")
                 .append(basket.getBasket().getSources().size()).append(" im Korb.\n");
         text.append("Fragen: ").append(coverage(states)).append(".\n");
         if (result.getOpening().isKept()) {
             text.append(KEPT_SUMMARY).append('\n');
+        }
+        EvidenceRounds.Totals reading = EvidenceRounds.totals(result.getReadings().values());
+        if (reading.getKept() > 0) {
+            text.append(keptVerdictsSummary(reading)).append('\n');
         }
         text.append("Modellaufrufe: ").append(calls).append(", davon ").append(failedCalls)
                 .append(" fehlgeschlagen.");
@@ -1791,6 +1899,54 @@ public final class BookRunJob {
         }
         return text.append(". /research-book-gaps sucht Quellen dafür; du gibst die Funde frei, dann schreibt "
                 + "/start-book-run das Buch mit denselben Fragen erneut.").toString();
+    }
+
+    /** The sections of the outline of a run led by the mission; 0 for a run the basket led. */
+    static int outlineSections(BookRun.Result result) {
+        int n = 0;
+        for (BookRun.Group group : result.getOpening().getGroups()) {
+            n += group.getChapterId().isEmpty() ? 0 : 1;
+        }
+        return n;
+    }
+
+    /**
+     * The titles of the sections of the outline the book prints no text for, in the order of the outline (round 4 of
+     * 11.12.2026: the summary said 19 sections in both books, and nowhere that one of the 20 was left without text,
+     * let alone which): a section the plan left out (none of its questions has direct evidence) or one whose text the
+     * writer or the check lost. A section folded into its neighbour has text. Empty for a run the basket led.
+     */
+    static List<String> withoutText(BookRun.Result result) {
+        Map<String, com.aresstack.askai.research.sectionplan.SectionPlan.Section> plan =
+                new LinkedHashMap<String, com.aresstack.askai.research.sectionplan.SectionPlan.Section>();
+        for (com.aresstack.askai.research.sectionplan.SectionPlan.Section section : result.getPlan().getSections()) {
+            plan.put(section.getId(), section);
+        }
+        Set<String> told = new LinkedHashSet<String>();
+        for (WrittenSection section : result.getSections()) {
+            com.aresstack.askai.research.sectionplan.SectionPlan.Section planned = plan.get(section.getSectionId());
+            if (planned == null || !section.isOk() || BookRunExport.withoutUncovered(section).isEmpty()) {
+                continue;
+            }
+            told.add(planned.getTopicId());
+            told.addAll(planned.getTopicIds());
+        }
+        List<String> out = new ArrayList<String>();
+        for (BookRun.Group group : result.getOpening().getGroups()) {
+            if (!group.getChapterId().isEmpty() && !told.contains(group.getId())) {
+                out.add(group.getTitle().isEmpty() ? group.getId() : group.getTitle());
+            }
+        }
+        return out;
+    }
+
+    /** {@code „A“, „B“}. */
+    private static String quoted(List<String> titles) {
+        List<String> out = new ArrayList<String>();
+        for (String title : titles) {
+            out.add("„" + title + "“");
+        }
+        return String.join(", ", out);
     }
 
     /** "5 beantwortet, 1 nur mit Hinweisen, 0 offen, 1 mit Nachrecherchebedarf", then what else occurs. */

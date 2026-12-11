@@ -37,6 +37,15 @@ import java.util.function.Function;
  * the check read 117 passages per question and found direct evidence for 25 questions, for 23 from two sources; with
  * these rounds 137 calls instead of 66 found it for all 33, all from two sources. A question the cap leaves without
  * direct evidence stays a gap; nothing is padded.
+ *
+ * <p>Verdicts of the last run ({@link #read(EvidenceBundleJudge, Map, Set, int, Collection, Function,
+ * BooleanSupplier, Consumer)}, a run that keeps the last run's outline and questions): a question's kept verdict on a
+ * text that is still among its candidates stands for that text, on the first candidate that carries it now, and the
+ * model is not asked for it again; the rule counts it from the start, and in the reading a candidate with such a text
+ * rides along like a judged one. The model is asked only for texts without a verdict, so a second run loses no
+ * answer by the variance of the check (round 4 of 11.12.2026: the same two calls on the same passages gave a question
+ * 10 and 7 direct texts, and a question answered from 3 sources lost all of them) and its check costs only the new
+ * texts. A kept FEHLER is no verdict and is asked again.
  */
 public final class EvidenceRounds {
 
@@ -161,12 +170,20 @@ public final class EvidenceRounds {
         private final int passages;
         private final int modelCalls;
         private final End end;
+        private final int kept;
+        private final int fresh;
 
         Reading(int calls, int passages, int modelCalls, End end) {
+            this(calls, passages, modelCalls, end, 0, 0);
+        }
+
+        Reading(int calls, int passages, int modelCalls, End end, int kept, int fresh) {
             this.calls = calls;
             this.passages = passages;
             this.modelCalls = modelCalls;
             this.end = end;
+            this.kept = Math.max(0, kept);
+            this.fresh = Math.max(0, fresh);
         }
 
         /** The context-sized calls of the reading (bundles), the first reading included. */
@@ -188,10 +205,24 @@ public final class EvidenceRounds {
             return end;
         }
 
-        /** {@code "117 Passagen in 2 Aufrufen, Regel erfüllt"}. */
+        /** The texts whose verdict came from the last run: the model was not asked for them. */
+        public int getKept() {
+            return kept;
+        }
+
+        /** The texts the model gave a verdict on in this run (a text the check could not judge left out). */
+        public int getFresh() {
+            return fresh;
+        }
+
+        /**
+         * {@code "117 Passagen in 2 Aufrufen, Regel erfüllt"}; with verdicts of the last run
+         * {@code "117 Passagen in 1 Aufruf, 40 Urteile aus dem letzten Lauf, Regel erfüllt"}.
+         */
         public String describe() {
             return passages + (passages == 1 ? " Passage" : " Passagen") + " in " + calls
-                    + (calls == 1 ? " Aufruf" : " Aufrufen") + ", " + label(end);
+                    + (calls == 1 ? " Aufruf" : " Aufrufen") + (kept == 0 ? "" : ", " + kept
+                    + (kept == 1 ? " Urteil" : " Urteile") + " aus dem letzten Lauf") + ", " + label(end);
         }
 
         static String label(End end) {
@@ -215,8 +246,13 @@ public final class EvidenceRounds {
         private final int met;
         private final int capped;
         private final int exhausted;
+        private final int kept;
+        private final int fresh;
 
-        Totals(int questions, int calls, int passages, int modelCalls, int met, int capped, int exhausted) {
+        Totals(int questions, int calls, int passages, int modelCalls, int met, int capped, int exhausted, int kept,
+               int fresh) {
+            this.kept = kept;
+            this.fresh = fresh;
             this.questions = questions;
             this.calls = calls;
             this.passages = passages;
@@ -257,6 +293,16 @@ public final class EvidenceRounds {
             return exhausted;
         }
 
+        /** The verdicts taken from the last run ({@link Reading#getKept()}). */
+        public int getKept() {
+            return kept;
+        }
+
+        /** The texts the model gave a verdict on in this run ({@link Reading#getFresh()}). */
+        public int getFresh() {
+            return fresh;
+        }
+
         /** {@code "33 Fragen: 7360 Passagen in 137 Aufrufen; Regel erfüllt bei 31, ..."}, in German. */
         public String describe() {
             return questions + (questions == 1 ? " Frage: " : " Fragen: ") + passages
@@ -275,6 +321,8 @@ public final class EvidenceRounds {
         int met = 0;
         int capped = 0;
         int exhausted = 0;
+        int kept = 0;
+        int fresh = 0;
         for (Reading reading : readings) {
             if (reading == null) {
                 continue;
@@ -286,8 +334,10 @@ public final class EvidenceRounds {
             met += reading.getEnd() == End.REGEL_ERFUELLT ? 1 : 0;
             capped += reading.getEnd() == End.DECKEL ? 1 : 0;
             exhausted += reading.getEnd() == End.KORB_ERSCHOEPFT ? 1 : 0;
+            kept += reading.getKept();
+            fresh += reading.getFresh();
         }
-        return new Totals(questions, calls, passages, modelCalls, met, capped, exhausted);
+        return new Totals(questions, calls, passages, modelCalls, met, capped, exhausted, kept, fresh);
     }
 
     /** The outcome of the check over all questions. */
@@ -348,25 +398,55 @@ public final class EvidenceRounds {
     public Outcome read(EvidenceBundleJudge judge, Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>>
             ordered, Set<EvidenceJudge.Question> whole, int firstCalls, Function<String, Integer> tierOfSource,
                         BooleanSupplier stop, Consumer<String> log) {
+        return read(judge, ordered, whole, firstCalls, Collections.<EvidenceVerdict>emptyList(), tierOfSource, stop,
+                log);
+    }
+
+    /**
+     * Reads every question as {@link #read(EvidenceBundleJudge, Map, Set, int, Function, BooleanSupplier, Consumer)}
+     * does, with the verdicts of the last run: a question's verdict on a text still among its candidates is taken, on
+     * the first candidate that carries the text now, and the model is asked only for texts without one. The rule
+     * counts the taken verdicts from the start; the first reading reads the same candidates as without them, and
+     * asks the model only for those without a verdict; its calls are the calls those texts take.
+     *
+     * @param kept the verdicts of the last run; FEHLER ones and those of other questions are left out; may be empty
+     */
+    public Outcome read(EvidenceBundleJudge judge, Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>>
+            ordered, Set<EvidenceJudge.Question> whole, int firstCalls, Collection<EvidenceVerdict> kept,
+                        Function<String, Integer> tierOfSource, BooleanSupplier stop, Consumer<String> log) {
         int first = Math.max(1, firstCalls);
         int cap = capOf(first);
+        Map<String, Map<String, EvidenceVerdict>> keptOf = byText(kept);
         Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> work =
                 new LinkedHashMap<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>>();
-        Map<String, int[]> state = new LinkedHashMap<String, int[]>(); // calls, passages read, model calls
+        // calls, passages read, model calls, verdicts taken from the last run
+        Map<String, int[]> state = new LinkedHashMap<String, int[]>();
+        List<EvidenceVerdict> verdicts = new ArrayList<EvidenceVerdict>();
+        Map<String, List<EvidenceVerdict>> byQuestion = new LinkedHashMap<String, List<EvidenceVerdict>>();
+        Set<EvidenceVerdict> recorded = Collections.newSetFromMap(new IdentityHashMap<EvidenceVerdict, Boolean>());
+        Set<EvidenceVerdict> taken = Collections.newSetFromMap(new IdentityHashMap<EvidenceVerdict, Boolean>());
         for (Map.Entry<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> entry : ordered.entrySet()) {
+            String id = entry.getKey().getId();
             List<EvidenceBundleJudge.Candidate> candidates = entry.getValue();
             List<EvidenceBundleJudge.Candidate> read = whole != null && whole.contains(entry.getKey()) ? candidates
                     : judge.fitting(entry.getKey(), candidates, first);
             work.put(entry.getKey(), read);
-            state.put(entry.getKey().getId(), new int[]{callsOf(judge, entry.getKey(), read), read.size(), 0});
+            List<EvidenceVerdict> own = carried(judge, candidates, keptOf.get(id));
+            for (EvidenceVerdict verdict : own) {
+                recorded.add(verdict);
+                taken.add(verdict);
+                verdicts.add(verdict);
+                byQuestion.computeIfAbsent(id, k -> new ArrayList<EvidenceVerdict>()).add(verdict);
+            }
+            int calls = own.isEmpty() ? callsOf(judge, entry.getKey(), read)
+                    : callsOf(judge, entry.getKey(), asked(judge, read, own));
+            state.put(id, new int[]{calls, read.size(), 0, own.size()});
         }
-        List<EvidenceVerdict> verdicts = new ArrayList<EvidenceVerdict>();
-        Map<String, List<EvidenceVerdict>> byQuestion = new LinkedHashMap<String, List<EvidenceVerdict>>();
-        Set<EvidenceVerdict> recorded = Collections.newSetFromMap(new IdentityHashMap<EvidenceVerdict, Boolean>());
         Set<String> failedQuestions = new LinkedHashSet<String>();
         int[] withoutVerdict = new int[1];
-        // the first reading as the check has always recorded it: a text read twice in it gives its verdict twice
-        take(judge.judgeAll(work, Collections.<EvidenceVerdict>emptyList(), 1), work, false, verdicts, byQuestion,
+        // the first reading as the check has always recorded it: a text read twice in it gives its verdict twice; a
+        // verdict taken from the last run is recorded once, above
+        take(judge.judgeAll(work, new ArrayList<EvidenceVerdict>(taken), 1), work, taken, verdicts, byQuestion,
                 recorded, state, failedQuestions, withoutVerdict);
 
         Map<String, End> ended = new LinkedHashMap<String, End>();
@@ -416,26 +496,35 @@ public final class EvidenceRounds {
                 s[0]++;
                 s[1] += entry.getValue().size();
             }
-            take(judge.judgeAll(next, verdicts, 1), next, true, verdicts, byQuestion, recorded, state,
+            take(judge.judgeAll(next, verdicts, 1), next, recorded, verdicts, byQuestion, recorded, state,
                     failedQuestions, withoutVerdict);
         }
         Map<String, Reading> readings = new LinkedHashMap<String, Reading>();
         for (EvidenceJudge.Question question : ordered.keySet()) {
             int[] s = state.get(question.getId());
-            readings.put(question.getId(), new Reading(s[0], s[1], s[2], ended.get(question.getId())));
+            Set<String> fresh = new java.util.HashSet<String>();
+            for (EvidenceVerdict verdict : byQuestion.getOrDefault(question.getId(),
+                    Collections.<EvidenceVerdict>emptyList())) {
+                if (!taken.contains(verdict) && verdict.getKind() != EvidenceVerdict.Kind.FEHLER) {
+                    fresh.add(verdict.getTextKey());
+                }
+            }
+            readings.put(question.getId(), new Reading(s[0], s[1], s[2], ended.get(question.getId()), s[3],
+                    fresh.size()));
         }
         return new Outcome(verdicts, readings, failedQuestions, withoutVerdict[0], rounds);
     }
 
     /**
-     * The results of one round into the verdicts. In a later round a verdict the check took over from an earlier one
-     * (same question, same text) is not recorded again: it would only move that evidence behind the new one.
+     * The results of one round into the verdicts. A verdict among {@code skip} is not recorded again: in a later round
+     * one the check took over from an earlier round (same question, same text), which would only move that evidence
+     * behind the new one; in the first reading one taken from the last run, recorded before it.
      */
     private static void take(List<EvidenceBundleJudge.Result> results,
-                             Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> asked, boolean later,
-                             List<EvidenceVerdict> verdicts, Map<String, List<EvidenceVerdict>> byQuestion,
-                             Set<EvidenceVerdict> recorded, Map<String, int[]> state, Set<String> failedQuestions,
-                             int[] withoutVerdict) {
+                             Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> asked,
+                             Set<EvidenceVerdict> skip, List<EvidenceVerdict> verdicts,
+                             Map<String, List<EvidenceVerdict>> byQuestion, Set<EvidenceVerdict> recorded,
+                             Map<String, int[]> state, Set<String> failedQuestions, int[] withoutVerdict) {
         List<EvidenceJudge.Question> questions = new ArrayList<EvidenceJudge.Question>(asked.keySet());
         for (int i = 0; i < results.size() && i < questions.size(); i++) {
             String id = questions.get(i).getId();
@@ -447,7 +536,7 @@ public final class EvidenceRounds {
             state.get(id)[2] += attempts;
             int failed = 0;
             for (EvidenceVerdict verdict : result.getVerdicts()) {
-                if (later && recorded.contains(verdict)) {
+                if (skip.contains(verdict)) {
                     continue;
                 }
                 recorded.add(verdict);
@@ -460,6 +549,64 @@ public final class EvidenceRounds {
                 withoutVerdict[0] += failed;
             }
         }
+    }
+
+    /** The kept verdicts by question id and text key, the first per text; FEHLER and keyless ones left out. */
+    static Map<String, Map<String, EvidenceVerdict>> byText(Collection<EvidenceVerdict> kept) {
+        Map<String, Map<String, EvidenceVerdict>> out = new java.util.HashMap<String, Map<String, EvidenceVerdict>>();
+        if (kept == null) {
+            return out;
+        }
+        for (EvidenceVerdict verdict : kept) {
+            if (verdict.getKind() != EvidenceVerdict.Kind.FEHLER && !verdict.getTextKey().startsWith("passage:")) {
+                out.computeIfAbsent(verdict.getQuestionId(), k -> new java.util.HashMap<String, EvidenceVerdict>())
+                        .putIfAbsent(verdict.getTextKey(), verdict);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The kept verdicts of one question whose text is among its candidates, each on the first candidate that carries
+     * the text now, in the order of the candidates; empty without kept verdicts.
+     */
+    static List<EvidenceVerdict> carried(EvidenceBundleJudge judge, List<EvidenceBundleJudge.Candidate> candidates,
+                                         Map<String, EvidenceVerdict> kept) {
+        List<EvidenceVerdict> out = new ArrayList<EvidenceVerdict>();
+        if (kept == null || kept.isEmpty()) {
+            return out;
+        }
+        Set<String> seen = new java.util.HashSet<String>();
+        for (EvidenceBundleJudge.Candidate candidate : candidates) {
+            String key = judge.textKey(candidate);
+            EvidenceVerdict verdict = key.isEmpty() ? null : kept.get(key);
+            if (verdict != null && seen.add(key)) {
+                EvidenceJudge.Passage passage = candidate.getPassage();
+                out.add(verdict.atPassage(passage.getPassageId(), passage.getSourceId(), passage.getSourceUrl()));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The candidates of a reading the model is asked for: those whose text has no verdict among {@code known} and is
+     * not one asked before it in the same reading (a passage without words is always asked).
+     */
+    static List<EvidenceBundleJudge.Candidate> asked(EvidenceBundleJudge judge,
+                                                     List<EvidenceBundleJudge.Candidate> read,
+                                                     Collection<EvidenceVerdict> known) {
+        Set<String> keys = new java.util.HashSet<String>();
+        for (EvidenceVerdict verdict : known) {
+            keys.add(verdict.getTextKey());
+        }
+        List<EvidenceBundleJudge.Candidate> out = new ArrayList<EvidenceBundleJudge.Candidate>();
+        for (EvidenceBundleJudge.Candidate candidate : read) {
+            String key = judge.textKey(candidate);
+            if (key.isEmpty() || keys.add(key)) {
+                out.add(candidate);
+            }
+        }
+        return out;
     }
 
     /**
