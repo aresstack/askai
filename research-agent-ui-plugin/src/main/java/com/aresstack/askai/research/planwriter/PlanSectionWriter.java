@@ -118,7 +118,9 @@ public final class PlanSectionWriter {
      * attribution, and such a „so“ is taken out before the check ({@link #withoutSoBeforeLaut}); the cited source is
      * the speaker, also where its text quotes someone else (third parties had stood in its place: „so die
      * Bundesnetzagentur [24]“ for a seller's page); a named source's marker stands right after its name (the brief,
-     * and the rewrite's instruction for several speakers), never a list of names after one „laut“ or „so“.
+     * and the rewrite's instruction for several speakers), never a list of names after one „laut“ or „so“. The note of
+     * each such passage shows only the two places with the name ({@link #noteExample}); the rest the brief says once
+     * ({@link #SPEAKER_LINE_DE}), since a pack of ten seller passages carried the long note ten times.
      */
     public static final int VERSION = 8;
 
@@ -162,6 +164,18 @@ public final class PlanSectionWriter {
     private static final Pattern GROUP_AT_END = Pattern.compile("\\[(\\d+(?:\\s*,\\s*\\d+)*)\\]\\s*$");
     /** The end of a sentence: its mark, then the end of the text or a space. */
     private static final Pattern SENTENCE_MARK = Pattern.compile("[.!?…][\"“”»’)]*(?:\\s|$)");
+    /**
+     * The brief's line for a section with a passage whose note names a speaker ({@link #interestNote}), said once
+     * instead of in every such note (the B2 runs of 11.12.2026): one of the two places, not „…, so laut X“; the cited
+     * source, not a third party its text quotes („so die Bundesnetzagentur [24]“ for a seller's page); one name per
+     * attribution, not „laut A, B und C“.
+     */
+    static final String SPEAKER_LINE_DE = " Where a note says who speaks, that source is the speaker of all you take "
+            + "from its passage, also what its text quotes from others; use one of the two places the note shows, "
+            + "never both together, and one name per „laut“ or „so“.";
+    static final String SPEAKER_LINE_EN = " Where a note says who speaks, that source is the speaker of all you take "
+            + "from its passage, also what its text quotes from others; use one of the two places the note shows, "
+            + "never both together, and one name per \"according to\" or \"says\".";
     private static final Pattern ENDS_A_SENTENCE = Pattern.compile(
             "[.!?…][\"'“”»)]*(?:\\s*\\[\\d{1,3}(?:\\s*[,;]\\s*\\d{1,3})*\\])*$");
     /** The finding for one statement strung together once per source ({@link TextShape#restates}). */
@@ -814,6 +828,7 @@ public final class PlanSectionWriter {
             String shown = names.get(entry.passage.getSourceId());
             entry.shown = shown == null ? "" : shown;
         }
+        boolean speakers = false;
         for (int i = 0; i < entries.size(); i++) {
             Entry entry = entries.get(i);
             entry.number = i + 1;
@@ -821,6 +836,7 @@ public final class PlanSectionWriter {
             String interest = interestNote(entry.passage.getSourceKind(), entry.shown, german);
             if (!interest.isEmpty()) {
                 entry.notes.add(interest);
+                speakers = true;
             }
             String space = legalNote(entry.passage.getLegalSpace(), options.legalSpace, german);
             if (!space.isEmpty()) {
@@ -913,7 +929,7 @@ public final class PlanSectionWriter {
         }
         SectionAssignment assignment = SectionAssignment.builder(section.getId())
                 .title(section.getTitle())
-                .brief(brief(chapterTitle, contradictions > 0))
+                .brief(brief(chapterTitle, contradictions > 0, speakers, german))
                 .keyPoints(keyPoints)
                 .passages(pack)
                 .bookLanguage(options.bookLanguage())
@@ -1015,6 +1031,14 @@ public final class PlanSectionWriter {
     }
 
     static String brief(String chapterTitle, boolean contradiction) {
+        return brief(chapterTitle, contradiction, false, true);
+    }
+
+    /**
+     * The brief, with the line on speakers ({@link #SPEAKER_LINE_DE}) where a passage of the section carries the note
+     * of a source with an interest of its own ({@link #interestNote}).
+     */
+    static String brief(String chapterTitle, boolean contradiction, boolean speakers, boolean german) {
         StringBuilder sb = new StringBuilder();
         if (chapterTitle != null && !chapterTitle.trim().isEmpty()) {
             sb.append("Part of the chapter \"").append(chapterTitle.trim()).append("\". ");
@@ -1031,6 +1055,9 @@ public final class PlanSectionWriter {
         sb.append(" Write about the subject, not about the text (no \"Dieser Abschnitt behandelt …\", no \"Es stellt "
                 + "sich die Frage, ob …\"). Put a source's name inside the sentence or at its end, never as its first "
                 + "words, and its marker right after the name.");
+        if (speakers) {
+            sb.append(german ? SPEAKER_LINE_DE : SPEAKER_LINE_EN);
+        }
         if (contradiction) {
             sb.append(" Some passages contradict each other: present both views, each with its source.");
         }
@@ -1047,18 +1074,18 @@ public final class PlanSectionWriter {
     }
 
     /**
-     * The note with the source's name in its example ({@link #speakerExample}).
+     * The note with the source's name in its example ({@link #noteExample}).
      *
      * @param shown the name the prompt gives the source ({@link Entry#shown}); {@code ""} for one without a site
      */
     static String interestNote(String sourceKind, String shown, boolean german) {
         if ("HERSTELLER_HANDEL".equals(sourceKind)) {
-            return "a maker or seller speaks: name this source as the speaker in every sentence that takes a claim "
-                    + "from here, also where its text quotes someone else, " + speakerExample(sourceKind, shown, german);
+            return "a maker or seller speaks: name it in every sentence that takes a claim from here: "
+                    + noteExample(sourceKind, shown, german);
         }
         if ("VERBAND".equals(sourceKind)) {
-            return "an association speaks: name this source as the speaker in every sentence that takes a claim "
-                    + "from here, also where its text quotes someone else, " + speakerExample(sourceKind, shown, german);
+            return "an association speaks: name it in every sentence that takes a claim from here: "
+                    + noteExample(sourceKind, shown, german);
         }
         return "";
     }
@@ -1077,25 +1104,41 @@ public final class PlanSectionWriter {
      * passages, and a "[n]" would reach the book. One without a site has only its kind: a vendor, an association.
      */
     static String speakerExample(String sourceKind, String shown, boolean german) {
-        String name = shown == null ? "" : shown.trim();
-        String inside;
-        String end;
-        if (!name.isEmpty()) {
-            inside = german ? "laut " + name : "according to " + name;
-            end = german ? "so " + name : "says " + name;
-        } else if ("VERBAND".equals(sourceKind)) {
-            inside = german ? "nach Angaben des Verbands" : "according to the association";
-            end = german ? "so der Verband" : "says the association";
-        } else {
-            inside = german ? "nach Angaben des Anbieters" : "according to the vendor";
-            end = german ? "so der Anbieter" : "says the vendor";
-        }
+        String[] places = places(sourceKind, shown, german);
         // each place on its own, with "…" around it: shown side by side as „laut X“ and „…, so X“, the writer joined
         // them into „…, so laut X“ (the B2 runs of 11.12.2026)
-        return german ? "after the verb („… " + inside + " …“) or at the very end („…, " + end + ".“), one of the two, "
-                + "never both together"
-                : "in the middle (\"…, " + inside + ", …\") or at the very end (\"…, " + end + ".\"), one of the two, "
-                + "never both together";
+        return german ? "after the verb („… " + places[0] + " …“) or at the very end („…, " + places[1] + ".“), one of "
+                + "the two, never both together"
+                : "in the middle (\"…, " + places[0] + ", …\") or at the very end (\"…, " + places[1] + ".\"), one of "
+                + "the two, never both together";
+    }
+
+    /**
+     * The two places of the speaker as the note of each passage of a source with an interest of its own shows them:
+     * the forms of {@link #speakerExample} without the words around them, because the note stands at every such
+     * passage of the pack (a pack of ten seller passages carried the long form ten times, about 900 tokens of a
+     * context of {@value #CONTEXT_TOKENS}); what the forms mean (one of the two, the cited source also where its text
+     * quotes someone else, no list of names after one attribution) the brief says once ({@link #SPEAKER_LINE_DE}).
+     */
+    static String noteExample(String sourceKind, String shown, boolean german) {
+        String[] places = places(sourceKind, shown, german);
+        return german ? "„… " + places[0] + " …“ or „…, " + places[1] + ".“"
+                : "\"…, " + places[0] + ", …\" or \"…, " + places[1] + ".\"";
+    }
+
+    /** The speaker after the verb and at the end of the sentence: by the name the pack shows, else by its kind. */
+    private static String[] places(String sourceKind, String shown, boolean german) {
+        String name = shown == null ? "" : shown.trim();
+        if (!name.isEmpty()) {
+            return new String[] {german ? "laut " + name : "according to " + name,
+                    german ? "so " + name : "says " + name};
+        }
+        if ("VERBAND".equals(sourceKind)) {
+            return new String[] {german ? "nach Angaben des Verbands" : "according to the association",
+                    german ? "so der Verband" : "says the association"};
+        }
+        return new String[] {german ? "nach Angaben des Anbieters" : "according to the vendor",
+                german ? "so der Anbieter" : "says the vendor"};
     }
 
     /**
