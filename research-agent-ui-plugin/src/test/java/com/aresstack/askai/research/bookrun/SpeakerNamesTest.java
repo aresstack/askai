@@ -141,6 +141,52 @@ public class SpeakerNamesTest {
     }
 
     /**
+     * The books of 11.12.2026 show the writer the speaker at the end of the sentence (", so …"). Such a speaker is read
+     * as one in front: somebody the source quotes gets the bracket, before the marker group behind it or before the
+     * one in front of it; a role of a maker's own site becomes its name; the cited source itself, a word that is no
+     * name ("so dass") and somebody the passage does not give the word stay. A role word before a figure is a speaker
+     * as well ("Laut Hersteller 800 Watt …"); a norm with its number is none.
+     */
+    @Test
+    public void aSpeakerAtTheEndOfTheSentenceIsReadAsOneInFront() {
+        AttributionStyle style = balcony(true);
+        assertEquals("Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung, so die HTW Berlin "
+                        + "(zitiert nach n-tv.de) [29].",
+                style.paragraph("Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung, so die "
+                        + "HTW Berlin [29]."));
+        assertEquals("Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung (zitiert nach "
+                        + "n-tv.de) [29], so die HTW Berlin.",
+                style.paragraph("Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung [29], so "
+                        + "die HTW Berlin."));
+        assertEquals(2, style.quotesCredited());
+        assertEquals("Ein Balkonkraftwerk ist wetterfest, so balkonkraftwerk.blog [7].",
+                style.paragraph("Ein Balkonkraftwerk ist wetterfest, so ein Anbieter [7]."));
+        assertEquals("Ein Mikrowechselrichter sitzt direkt am Modul [17], so Ecoflow.",
+                style.paragraph("Ein Mikrowechselrichter sitzt direkt am Modul [17], so der Hersteller."));
+        assertEquals("Laut Ecoflow 800 Watt liefert der Mikrowechselrichter direkt am Modul [17].",
+                style.paragraph("Laut Hersteller 800 Watt liefert der Mikrowechselrichter direkt am Modul [17]."));
+        assertEquals(3, style.speakersNamed());
+        for (String same : new String[]{
+                // the cited source itself
+                "Ein Balkonkraftwerk besteht vor allem aus Solarmodulen, so Regional-Photovoltaik [5].",
+                // no name behind "so"
+                "Der Wechselrichter begrenzt die Einspeisung, so dass das Netz geschützt ist [7].",
+                // two speakers: no one of them is read
+                "Ein Mikrowechselrichter ist wetterfest, so Ecoflow und Stern [17].",
+                // a norm with its number
+                "Der Anschluss muss gemäß DIN VDE 0100-551 erfolgen [5]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(2, style.quotesCredited());
+        assertEquals(3, style.speakersNamed());
+        // somebody the passage does not give the word stays, and is counted
+        int left = style.speakersLeft();
+        String unknown = "Der Wechselrichter wandelt Gleichstrom in Wechselstrom um, so Fraunhofer [1].";
+        assertEquals(unknown, style.paragraph(unknown));
+        assertEquals(left + 1, style.speakersLeft());
+    }
+
+    /**
      * The review of 11.12.2026: a speaker is one the passage gives the word to, not any word it holds; the subject
      * stands before the verb; a statute or a norm is no speaker.
      */

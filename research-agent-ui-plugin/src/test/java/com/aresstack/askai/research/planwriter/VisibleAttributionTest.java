@@ -211,6 +211,57 @@ public class VisibleAttributionTest {
                 + "Hersteller erkannte die Kamera Fußgänger [1] und Radfahrer [2].", 2, MAKER));
     }
 
+    /**
+     * The books of 11.12.2026: the writer is shown the speaker after the verb or at the end of the sentence. A frame
+     * after the subject and the verb of the one clause, or a tag that ends the sentence, speaks for every claim of
+     * that clause; a mark of a clause, "und", a conjunction of its own clause, a second frame or a contrast keep it to
+     * its own part.
+     */
+    @Test
+    public void aSpeakerAfterTheVerbOrAtTheEndSpeaksForTheWholeClause() {
+        String afterVerb = "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht rund 800 Kilowattstunden [1] "
+                + "und senkt die Stromrechnung um 200 Euro [2].";
+        assertTrue(named(afterVerb, 1, MAKER, "Sturzwacht"));
+        assertTrue("the frame after the verb carries the clause", named(afterVerb, 2, MAKER, "Sturzwacht"));
+        assertTrue(named("Die Anlage liefert nach Angaben des Verbands rund 600 Watt [1] und hält 20 Jahre [2].", 2,
+                ASSOCIATION));
+        assertFalse("a mark of a clause in the front", named("Ein Modul, das auf dem Balkon hängt, erzeugt laut "
+                + "Sturzwacht 800 Kilowattstunden [1] und senkt die Rechnung [2].", 2, MAKER, "Sturzwacht"));
+        assertFalse("\"und\" in the front", named("Die Anlage und der Speicher liefern laut Sturzwacht 800 Watt [1] "
+                + "und halten 20 Jahre [2].", 2, MAKER, "Sturzwacht"));
+        assertFalse("a conjunction of its own clause", named("Weil das Modul im Sommer mehr erzeugt laut Sturzwacht "
+                + "die Anlage 800 Watt [1] und hält 20 Jahre [2].", 2, MAKER, "Sturzwacht"));
+        assertFalse("the front ends in a noun, not the verb", named("Im vergangenen Jahr auf der Messe in Köln laut "
+                + "Hersteller erkannte die Kamera Fußgänger [1] und Radfahrer [2].", 2, MAKER, "Sturzwacht"));
+        assertFalse("more than ten words before the frame", named("Ein kleines Balkonkraftwerk mit zwei großen Modulen "
+                + "auf dem Geländer einer Wohnung im Süden erzeugt laut Sturzwacht 800 Watt [1] und hält 20 Jahre [2].",
+                2, MAKER, "Sturzwacht"));
+
+        String atEnd = "Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so Sturzwacht.";
+        assertTrue(named(atEnd, 2, MAKER, "Sturzwacht"));
+        assertTrue("the tag at the end carries the clause", named(atEnd, 1, MAKER, "Sturzwacht"));
+        assertTrue("markers after the tag", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre, so der "
+                + "Hersteller [2].", 1, MAKER, "Sturzwacht"));
+        assertTrue("an association at the end", named("Die Zahl der Anlagen steigt [1] und verdoppelt sich bis 2030 "
+                + "[2], so der Verband.", 1, ASSOCIATION));
+        assertTrue("two names at the end", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so "
+                + "Sturzwacht und Solarix.", 1, MAKER, "Sturzwacht"));
+        assertTrue("two names at the end, the markers after them", named("Ein Modul liefert bis zu 800 Watt, so "
+                + "Sturzwacht und Solarix [1, 2].", 1, MAKER, "Sturzwacht"));
+        assertFalse("a new clause between the claim and the tag", named("Die Stadt misst weniger Lärm [1], und die "
+                + "Kamera erkennt jedes Fahrzeug [2], so der Hersteller.", 1, MAKER, "Sturzwacht"));
+        assertFalse("a contrast between the claim and the tag", named("Das Modul liefert 800 Watt [1], aber es hält "
+                + "nur 10 Jahre [2], so der Hersteller.", 1, MAKER, "Sturzwacht"));
+        assertFalse("a second frame in the sentence", named("Laut der Stadt sinkt der Lärm [1] und die Kamera erkennt "
+                + "jedes Fahrzeug [2], so der Hersteller.", 1, MAKER, "Sturzwacht"));
+        assertFalse("another speaker no frame of the source sees", named("Das Modul liefert 800 Watt [1] und hält "
+                + "laut Solarix 25 Jahre [2], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
+        assertFalse("a tag of another kind of source", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so "
+                + "der Verband.", 1, MAKER, "Sturzwacht"));
+        assertFalse("text after the tag", named("Das Modul liefert 800 Watt [1], so der Hersteller, und hält 25 Jahre "
+                + "[2].", 2, MAKER, "Sturzwacht"));
+    }
+
     @Test
     public void theSourcesSiteIsANameOfItsSpeaker() {
         Collection<String> names = VisibleAttribution.namesOf("https://www.verkehrstechnik-nord.example/kameras");

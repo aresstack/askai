@@ -95,9 +95,10 @@ public final class BookDuplicates {
     static final Pattern POINTS_BACK_INSIDE = TextShape.POINTS_BACK_PLAINLY;
     /**
      * Who speaks, as the writer names it: "Nach Angaben des Herstellers Hinte-Messe", "laut dem Verband
-     * Sicherearbeit", "der Hersteller Compdocs", "laut Compdocs", "according to the vendor Acme". The words of saying
-     * and the role words are those of {@link AttributionStyle}; the name is the one word in capitals behind them. It is
-     * no content of the sentence.
+     * Sicherearbeit", "der Hersteller Compdocs", "laut Compdocs", "according to the vendor Acme", and at the end of a
+     * sentence ", so Compdocs", ", so der Verband", ", says Acme" (the books of 11.12.2026: the writer is shown the
+     * speaker there). The words of saying and the role words are those of {@link AttributionStyle}; the name is the one
+     * word in capitals behind them. It is no content of the sentence.
      */
     static final Pattern SPEAKER;
 
@@ -105,12 +106,18 @@ public final class BookDuplicates {
         String role = "(?:" + AttributionStyle.ROLE_GENITIVE + "|" + AttributionStyle.ROLE + ")(?![\\p{L}\\p{N}])";
         String name = "(?:\\s+\\p{Lu}[\\p{L}\\p{N}&'’]*(?:-[\\p{L}\\p{N}]+)*)";
         String article = "(?:\\s+(?:von|vom|des|der|dem|den|eines|einer|einem))?";
+        // a speaker at the end: up to three words in capitals or a site ("so die HTW Berlin", "so balkonkraftwerk.blog")
+        String tagged = "(?:\\s+(?:\\p{Lu}[\\p{L}\\p{N}&'’]*(?:-[\\p{L}\\p{N}]+)*|[\\p{Ll}\\p{N}][\\p{L}\\p{N}-]*"
+                + "(?:\\.[\\p{L}\\p{N}-]+)+)){1,3}";
+        String tagEnd = "(?=\\s*(?:\\[|[,.;:!?)]|$))";
         SPEAKER = Pattern.compile("(?<![\\p{L}\\p{N}-])(?:"
                 + "(?:[Nn]ach|[Ll]aut)\\s+" + AttributionStyle.SAID + "(?![\\p{L}\\p{N}])" + article + "(?:\\s+" + role
                 + ")?" + name + "?"
                 + "|[Ll]aut(?![\\p{L}\\p{N}])" + article + "(?:\\s+" + role + ")?" + name + "?"
                 + "|" + role + name
-                + "|[Aa]ccording\\s+to(?:\\s+the)?(?:\\s+(?:manufacturer|vendor|association))?" + name + "?)");
+                + "|[Aa]ccording\\s+to(?:\\s+the)?(?:\\s+(?:manufacturer|vendor|association))?" + name + "?)"
+                + "|,\\s*so(?:\\s+(?:der|die|das|ein|eine))?(?:\\s+" + role + ")?" + tagged + "?" + tagEnd
+                + "|,\\s*says(?:\\s+the)?(?:\\s+(?:manufacturer|vendor|association))?" + tagged + "?" + tagEnd);
     }
 
     /** Words that carry no content of their own (articles, pronouns, prepositions, conjunctions, auxiliaries). */

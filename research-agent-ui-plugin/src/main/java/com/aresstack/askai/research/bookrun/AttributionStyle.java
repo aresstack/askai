@@ -253,6 +253,14 @@ final class AttributionStyle {
             + "|[Ll]aut|[Gg]emäß)(?:\\s+(?:von|vom))?)\\s+(?:(?:dem|der|den|des|einem|einer|eines|eine|ein)\\s+)?"
             + "(?:\\p{Ll}[\\p{L}-]*(?:e|en|er|es|em)\\s+)?(?!" + SAID + "(?![\\p{L}]))(" + NAME_PHRASE + ")"
             + "((?:\\s+(?:eines|einer|des|der)\\s+(?:\\p{Ll}[\\p{L}-]*\\s+)?\\p{Lu}[\\p{L}\\d-]*)?)");
+    /**
+     * A speaker that ends its sentence, group 1 the name or role word: ", so die HTW Berlin [29].", "…[29], so ein
+     * Anbieter." (the books of 11.12.2026: the writer is shown the speaker there). A dot belongs to the name only
+     * inside it ("so ntv.de"), never the full stop behind it.
+     */
+    private static final Pattern TAGGED = Pattern.compile(",\\s*so\\s+(?:(?:der|die|das|ein|eine|einem)\\s+)?("
+            + "\\p{Lu}[\\p{L}\\d&'’-]*(?:\\.[\\p{L}\\d-]+)*(?:\\s+\\p{Lu}[\\p{L}\\d&'’-]*(?:\\.[\\p{L}\\d-]+)*){0,2})"
+            + "(?=\\s*(?:\\[|[,.;:!?)]|$))");
     /** A speaker as the subject of a verb of saying that opens what it says: "Die Verbraucherzentrale gibt an, dass". */
     private static final Pattern SUBJECT = Pattern.compile("^(?:(?:Die|Der|Das)\\s+)?(" + NAME_PHRASE + ")"
             + OPENS_WHAT_IT_SAYS + ")");
@@ -703,14 +711,21 @@ final class AttributionStyle {
         final boolean role;
         /** Whether words hang on the role that say whose it is ("des Verbands der Privatangestellten"). */
         final boolean attribute;
+        /** Whether the speaker ends the sentence (", so …"), so it may speak of the marker group before it. */
+        final boolean tag;
 
         Speaker(int start, int end, String said, String frame, boolean role, boolean attribute) {
+            this(start, end, said, frame, role, attribute, false);
+        }
+
+        Speaker(int start, int end, String said, String frame, boolean role, boolean attribute, boolean tag) {
             this.start = start;
             this.end = end;
             this.said = said;
             this.frame = frame;
             this.role = role;
             this.attribute = attribute;
+            this.tag = tag;
         }
 
         /** The words that name the source in its place: "laut Stern", "nach Angaben von Stern", "Inoutic". */
@@ -723,18 +738,22 @@ final class AttributionStyle {
         }
     }
 
-    /** The speakers of a sentence after "laut", "gemäß", "nach Angaben", and as the subject of a verb of saying. */
+    /**
+     * The speakers of a sentence after "laut", "gemäß", "nach Angaben", as the subject of a verb of saying, and at its
+     * end after ", so".
+     */
     private static List<Speaker> speakers(String sentence) {
         List<Speaker> out = new ArrayList<Speaker>();
         Matcher framed = FRAMED.matcher(sentence);
         while (framed.find()) {
             String said = framed.group(2);
-            // a statute or a norm is no speaker: "gemäß Art. 9 DSGVO", "gemäß DIN VDE 0100-551"
-            if (said.endsWith(".") || DIGIT_NEXT.matcher(sentence).region(framed.end(2), sentence.length())
+            boolean role = ROLE_WORD.matcher(said.split("\\s+")[0]).matches();
+            // a statute or a norm is no speaker: "gemäß Art. 9 DSGVO", "gemäß DIN VDE 0100-551"; a role word is one
+            // also before a figure ("laut Hersteller 30 Prozent weniger")
+            if (said.endsWith(".") || !role && DIGIT_NEXT.matcher(sentence).region(framed.end(2), sentence.length())
                     .lookingAt()) {
                 continue;
             }
-            boolean role = ROLE_WORD.matcher(said.split("\\s+")[0]).matches();
             // a role word with a name behind it is that name ("laut dem Anbieter Compdocs")
             if (role && said.indexOf(' ') > 0) {
                 said = said.substring(said.indexOf(' ') + 1);
@@ -742,6 +761,12 @@ final class AttributionStyle {
             }
             out.add(new Speaker(framed.start(), framed.end(), said, framed.group(1), role,
                     !framed.group(3).trim().isEmpty()));
+        }
+        Matcher tagged = TAGGED.matcher(sentence);
+        while (tagged.find()) {
+            String said = tagged.group(1);
+            out.add(new Speaker(tagged.start(), tagged.end(), said, ", so",
+                    ROLE_WORD.matcher(said.split("\\s+")[0]).matches(), false, true));
         }
         Matcher subject = SUBJECT.matcher(sentence);
         if (subject.find()) {
@@ -793,7 +818,7 @@ final class AttributionStyle {
                 continue;
             }
             Matcher group = GROUP.matcher(text);
-            if (!group.find(speaker.end)) {
+            if (!group.find(speaker.end) && !(speaker.tag && groupBefore(group, text, speaker, found))) {
                 continue;
             }
             List<Source> its = new ArrayList<Source>();
@@ -862,6 +887,28 @@ final class AttributionStyle {
             }
         }
         return text;
+    }
+
+    /**
+     * Puts {@code group} on the last marker group before a speaker that ends the sentence ("… [29], so die HTW
+     * Berlin."): the group it speaks of. None where another speaker stands between that group and it, since a bracket
+     * put in before the group would move that speaker's words.
+     */
+    private static boolean groupBefore(Matcher group, String text, Speaker speaker, List<Speaker> found) {
+        int at = -1;
+        Matcher every = GROUP.matcher(text);
+        while (every.find() && every.end() <= speaker.start) {
+            at = every.start();
+        }
+        if (at < 0) {
+            return false;
+        }
+        for (Speaker other : found) {
+            if (other != speaker && other.start >= at && other.start < speaker.start) {
+                return false;
+            }
+        }
+        return group.find(at);
     }
 
     /** Whether the words of a speaker name one of the sources, by any of its names, as a whole or as a part. */

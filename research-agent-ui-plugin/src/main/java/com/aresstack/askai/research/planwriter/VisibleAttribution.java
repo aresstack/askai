@@ -197,6 +197,26 @@ public final class VisibleAttribution {
             + "|gleichzeitig|zugleich|hingegen|dagegen|and|but|while|whereas|although|because|however|yet|which"
             + "|who)(?![\\p{L}])|\\]\\s*(?iu:und|aber|doch|sondern|oder|and|but|or)\\s+(?iu:der|die|das|ein|eine|er"
             + "|sie|es|wir|man|the|a|an|it|they|this|these)(?![\\p{L}])");
+    /** Words an opening frame may stand behind when they are the front of one clause ({@link #opens}). */
+    static final int FRONT_WORDS = 10;
+    /** What ends the front of one clause before a frame: a mark of a clause, "und", "oder". */
+    private static final Pattern FRONT_BREAK = Pattern.compile("[,;:()–—]|(?<![\\p{L}])(?iu:und|oder|sowie|and|or)"
+            + "(?![\\p{L}])");
+    /** A conjunction that opens a clause of its own, so a frame behind it speaks only there. */
+    private static final Pattern SUBORDINATE = Pattern.compile("(?iu:während|wobei|weil|da|obwohl|wenn|nachdem|zumal"
+            + "|falls|sobald|solange|bevor|indem|ob|dass|while|whereas|although|because|if|when)(?![\\p{L}])");
+    /**
+     * A word that hands a claim to a speaker whom no frame of {@link Kind#ANY} may see ("laut der Stadt", "laut
+     * Solarix" when only another source's name is known): a tag at the end then speaks for its own part alone.
+     */
+    private static final Pattern RAW_SPEAKER = Pattern.compile("(?<![\\p{L}])(?iu:laut|zufolge|according\\s+to"
+            + "|nach\\s+(?:eigenen\\s+)?angaben)(?![\\p{L}])");
+    /**
+     * What may follow a frame that ends a sentence, its markers taken out: further names of the speaker (", so
+     * Sturzwacht und Solarix") and the closing marks.
+     */
+    private static final Pattern SENTENCE_END = Pattern.compile("(?:\\s*(?:und|sowie|and)\\s+\\p{Lu}"
+            + "[\\p{L}\\p{N}&'’.-]*)*[\\s.!?…\"“”»)]*");
     /**
      * A tag right after a marker group that refers back to it (", so der Hersteller", "(wie der Verband betont)"),
      * up to a comma, a semicolon, a bracket or the sentence's end; never up to the next marker.
@@ -344,7 +364,8 @@ public final class VisibleAttribution {
                 continue;
             }
             found = true;
-            if (!frames.in(groups.part(i)) && !opens(text, groups, i, frames, names)) {
+            if (!frames.in(groups.part(i)) && !opens(text, groups, i, frames, names)
+                    && !closes(text, groups, i, frames, names)) {
                 return false;
             }
         }
@@ -464,8 +485,12 @@ public final class VisibleAttribution {
 
     /**
      * Whether group {@code i} takes its speaker from the frame that opens the sentence: the only frame of the sentence
-     * (of any kind), at most three words after its start, before the first marker, of the source's kind, and no new
-     * clause, no ";" and no contrast between it and the group.
+     * (of any kind), before the first marker, of the source's kind, and no new clause, no ";" and no contrast between
+     * it and the group. Before the frame stand at most three words, or the subject and the first verb of one clause
+     * ("Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht …"; the books of 11.12.2026, whose writer is shown
+     * the speaker after the verb): at most {@link #FRONT_WORDS} words without a mark of a clause, without "und" or
+     * "oder", not after a conjunction that opens a clause of its own, and ending in a word in small letters, the verb
+     * of a German clause ("… auf der Messe in Köln laut Hersteller erkannte …" stays out).
      */
     private static boolean opens(String text, Groups groups, int i, Frames frames, Collection<String> names) {
         List<int[]> any = Frames.of(Kind.ANY, names).spans(text);
@@ -477,7 +502,10 @@ public final class VisibleAttribution {
             return false;
         }
         String before = text.substring(0, frame[0]).trim();
-        if (!before.isEmpty() && before.split("\\s+").length > 3) {
+        String[] front = before.isEmpty() ? new String[0] : before.split("\\s+");
+        if (front.length > 3 && (front.length > FRONT_WORDS || FRONT_BREAK.matcher(before).find()
+                || SUBORDINATE.matcher(before).lookingAt() || !Character.isLowerCase(front[front.length - 1]
+                .codePointAt(0)))) {
             return false;
         }
         List<int[]> own = frames.spans(text);
@@ -485,6 +513,33 @@ public final class VisibleAttribution {
             return false;
         }
         String between = text.substring(Math.min(frame[1], groups.start(i)), groups.start(i));
+        return between.indexOf(';') < 0 && !CLAUSE_BREAK.matcher(between).find()
+                && !CONTRAST.matcher(between).find();
+    }
+
+    /**
+     * Whether group {@code i} takes its speaker from the frame that ends the sentence, the mirror of {@link #opens}:
+     * "Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so Sturzwacht." The only frame of the sentence (of any
+     * kind), of the source's kind, after the group, with nothing but markers and the closing marks after it, no other
+     * word of saying before it ({@link #RAW_SPEAKER}), and no new clause, no ";" and no contrast between the group and
+     * it. The books of 11.12.2026: the writer is shown the
+     * speaker at the end of the sentence, and a tag there speaks for the whole clause before it.
+     */
+    private static boolean closes(String text, Groups groups, int i, Frames frames, Collection<String> names) {
+        List<int[]> any = Frames.of(Kind.ANY, names).spans(text);
+        if (any.size() != 1) {
+            return false;
+        }
+        int[] frame = any.get(0);
+        if (frame[0] < groups.end(i)
+                || !SENTENCE_END.matcher(MARKER.matcher(text.substring(frame[1])).replaceAll(" ")).matches()) {
+            return false;
+        }
+        List<int[]> own = frames.spans(text);
+        if (own.size() != 1 || own.get(0)[0] != frame[0] || RAW_SPEAKER.matcher(text.substring(0, frame[0])).find()) {
+            return false;
+        }
+        String between = text.substring(groups.end(i), frame[0]);
         return between.indexOf(';') < 0 && !CLAUSE_BREAK.matcher(between).find()
                 && !CONTRAST.matcher(between).find();
     }
@@ -743,7 +798,9 @@ public final class VisibleAttribution {
                     // dem Hersteller zufolge, Angaben des Verbands zufolge
                     "(?<![\\p{L}])(?:" + npAny + "|" + npOf + ")\\s+zufolge(?![\\p{L}])",
                     // …, so der Hersteller; …, so ein Sprecher des Verbands
-                    "(?:^|[,;:(–—])\\s*so\\s+" + npSubject + "(?:\\s+weiter)?\\s*(?=\\[|[,.;:!?)–—]|$)",
+                    // …, so Sturzwacht und Solarix: the first name, as "laut Sturzwacht und Solarix"
+                    "(?:^|[,;:(–—])\\s*so\\s+" + npSubject + "(?:\\s+weiter)?\\s*(?=\\[|[,.;:!?)–—]|$|(?:und|sowie)"
+                            + "\\s+\\p{Lu})",
                     // …, says the company
                     "(?:^|[,;:(–—])\\s*(?:says|said|states|stated|writes|wrote|explains|explained|notes|noted|adds"
                             + "|added|claims|claimed|reports|reported)\\s+" + npEnglish

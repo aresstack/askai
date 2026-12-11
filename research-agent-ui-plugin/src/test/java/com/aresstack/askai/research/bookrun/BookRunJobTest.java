@@ -357,7 +357,9 @@ public class BookRunJobTest {
             assertTrue(source.toString(), tier >= 1 && tier <= SourceTiers.TIERS);
             String kind = source.get("quellenart").getAsString();
             assertEquals(source.toString(), kind.equals("HERSTELLER_HANDEL") || kind.equals("VERBAND"),
-                    source.get("eigeninteresse").getAsBoolean());
+                    source.get("zuschreibungVerlangt").getAsBoolean());
+            assertTrue(source.toString(), Arrays.asList("JA", "NEIN", "UNKLAR", "")
+                    .contains(source.get("eigeninteresse").getAsString()));
         }
 
         String text = outcome.getText();

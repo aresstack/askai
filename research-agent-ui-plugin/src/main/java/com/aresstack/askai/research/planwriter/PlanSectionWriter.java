@@ -1074,7 +1074,7 @@ public final class PlanSectionWriter {
             end = german ? "so der Anbieter" : "says the vendor";
         }
         return german ? "after the verb („" + inside + "“) or at the end („…, " + end + "“)"
-                : "inside the sentence (\"…, " + inside + ", …\") or at the end (\"…, " + end + "\")";
+                : "in the middle (\"…, " + inside + ", …\") or at the end (\"…, " + end + "\")";
     }
 
     /**

@@ -1399,7 +1399,11 @@ public final class BookRunJob {
             source.addProperty("quelleId", id);
             source.addProperty("adresse", profile == null ? "" : profile.getAddress());
             source.addProperty("quellenart", rated ? profile.getKind().name() : "");
-            source.addProperty("eigeninteresse", rated && profile.needsAttribution());
+            // the rater's own answer (JA, NEIN, UNKLAR) under the name the rating log gives it, and whether the
+            // writer is told to name the source as the speaker (a maker, seller or association)
+            source.addProperty("eigeninteresse", rated && profile.getSelfInterest() != null
+                    ? profile.getSelfInterest().name() : "");
+            source.addProperty("zuschreibungVerlangt", rated && profile.needsAttribution());
             source.addProperty("rang", SourceTiers.tierOf(profile));
             sources.add(source);
         }

@@ -616,7 +616,7 @@ public class PlanSectionWriterTest {
 
         assertEquals("after the verb („laut Android“) or at the end („…, so Android“)",
                 PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "Android", true));
-        assertEquals("inside the sentence (\"…, according to Android, …\") or at the end (\"…, says Android\")",
+        assertEquals("in the middle (\"…, according to Android, …\") or at the end (\"…, says Android\")",
                 PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", " Android ", false));
         assertEquals("a source without a site has only its kind", "after the verb („nach Angaben des Anbieters“) or "
                 + "at the end („…, so der Anbieter“)", PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "", true));
@@ -1520,7 +1520,7 @@ public class PlanSectionWriterTest {
                 + "verband.example“) or at the end („…, so verband.example“)",
                 PlanSectionWriter.finding(3, asFact, "VERBAND", "verband.example", false, true));
         assertEquals("[3] its source is a maker or seller, and the sentence states its claim as a fact: name the "
-                + "maker or seller as the speaker in this sentence, inside the sentence (\"…, according to the vendor, "
+                + "maker or seller as the speaker in this sentence, in the middle (\"…, according to the vendor, "
                 + "…\") or at the end (\"…, says the vendor\")",
                 PlanSectionWriter.finding(3, asFact, "HERSTELLER_HANDEL", "", false, false));
         assertEquals("its part names the speaker already", "", PlanSectionWriter.finding(3, asFact,
@@ -1546,7 +1546,7 @@ public class PlanSectionWriterTest {
                 PlanSectionWriter.legalNote("ANDERE", "DE", true));
         assertEquals("", PlanSectionWriter.interestNote("BEHOERDE", true));
         assertEquals("an association speaks: name it as the speaker in every sentence that takes a claim from here, "
-                + "inside the sentence (\"…, according to the association, …\") or at the end (\"…, says the "
+                + "in the middle (\"…, according to the association, …\") or at the end (\"…, says the "
                 + "association\")", PlanSectionWriter.interestNote("VERBAND", false));
         assertEquals(", wie ein Anbieter angibt", PlanSectionWriter.speakerPhrase("HERSTELLER_HANDEL", "de"));
         assertEquals(", as an association states", PlanSectionWriter.speakerPhrase("VERBAND", "en"));
@@ -2060,7 +2060,7 @@ public class PlanSectionWriterTest {
             for (String name : Arrays.asList("Sturzwacht", "")) {
                 for (boolean german : new boolean[] {true, false}) {
                     String example = PlanSectionWriter.speakerExample(kind, name, german);
-                    assertTrue(example, example.startsWith(german ? "after the verb (" : "inside the sentence ("));
+                    assertTrue(example, example.startsWith(german ? "after the verb (" : "in the middle ("));
                     java.util.regex.Matcher forms = quoted.matcher(example);
                     assertTrue(example, forms.find());
                     String inside = forms.group(1).replace("…, ", "").replace(", …", "");

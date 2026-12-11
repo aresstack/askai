@@ -578,6 +578,25 @@ public class BookDuplicatesTest {
                 "According to the vendor Compdocs false alarms lead to alarm fatigue [4].").get(0), false, false);
         assertEquals(Arrays.asList("false", "alarms", "lead", "alarm", "fatigue"),
                 new ArrayList<String>(english.content));
+        // at the end of a sentence, as the writer is shown it since the books of 11.12.2026
+        for (String tagged : new String[]{"False alarms lead to alarm fatigue, so Regional-Photovoltaik [4].",
+                "False alarms lead to alarm fatigue [4], so die HTW Berlin.",
+                "False alarms lead to alarm fatigue, so balkonkraftwerk.blog [4].",
+                "False alarms lead to alarm fatigue, so der Verband [4].",
+                "False alarms lead to alarm fatigue, says the vendor Compdocs [4]."}) {
+            BookDuplicates.Seen end = new BookDuplicates.Seen(section, CitationValidator.sentencesOf(tagged).get(0),
+                    false, false);
+            assertEquals(tagged, Arrays.asList("false", "alarms", "lead", "alarm", "fatigue"),
+                    new ArrayList<String>(end.content));
+        }
+        // "so" that names nobody is no speaker: "so dass", "so viel"
+        BookDuplicates.Seen soThat = new BookDuplicates.Seen(section, CitationValidator.sentencesOf(
+                "Die Sensoren melden jeden Sturz, so dass Helfer schnell kommen [3].").get(0), false, false);
+        assertTrue(soThat.content.toString(), soThat.content.contains("helfer"));
+        // two sentences of one source that both end with its name say different things: both stay
+        assertKept("Die Modulleistung bestimmt, wie viel Solarstrom ein Balkonkraftwerk erzeugen kann, so "
+                + "Regional-Photovoltaik [2].", "Eine größere Modulfläche sorgt dafür, dass auch bei Bewölkung mehr "
+                + "Strom erzeugt wird, so Regional-Photovoltaik [2].");
     }
 
     /**
