@@ -143,7 +143,7 @@ public final class ModelProviderPanel extends JPanel {
         int row = 0;
         addRow(form, constraints, row++, "Provider of the model slots", provider);
         addRow(form, constraints, row++, "Context the research tasks plan with", effectiveContext);
-        fileProblems.setForeground(new java.awt.Color(0xB0, 0x30, 0x20));
+        fileProblems.setForeground(com.aresstack.comiccontrols.theme.ThemeColor.of("models.statusWarningText"));
         addRow(form, constraints, row++, " ", fileProblems);
         addRow(form, constraints, row++, "API key and URL come from", keySource);
         JPanel entryRow = new JPanel(new BorderLayout(6, 0));
