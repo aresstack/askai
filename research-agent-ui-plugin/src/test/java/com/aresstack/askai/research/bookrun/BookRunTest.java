@@ -1055,6 +1055,8 @@ public class BookRunTest {
         static final String DRINKING = "Wie bereitet man Regenwasser zu Trinkwasser auf?";
         /** Demanded by the mission, answered by no passage of the basket. */
         static final String FUNDING = "Welche Förderprogramme gibt es für Regenwasseranlagen?";
+        /** The words a passage answers {@link #FUNDING} with; none of the basket has them, a follow-up source may. */
+        static final String FUNDING_ANSWER = "Zuschuss zur Zisterne";
         /** The questions the invented passages answer, each with words of the passages that answer it. */
         static final Map<String, List<String>> ANSWERS = new LinkedHashMap<String, List<String>>();
         /** Questions outside the fence a careless draft would ask, with the words that tempt it. */
@@ -1229,7 +1231,7 @@ public class BookRunTest {
         private static String evidence(String prompt) {
             String question = between(prompt, "Frage, die das Buch beantworten muss:\n", "\n");
             List<String> answersTo = ANSWERS.containsKey(question) ? ANSWERS.get(question)
-                    : new ArrayList<String>();
+                    : FUNDING.equals(question) ? Arrays.asList(FUNDING_ANSWER) : new ArrayList<String>();
             JsonArray list = new JsonArray();
             Matcher block = BLOCK.matcher(prompt);
             while (block.find()) {

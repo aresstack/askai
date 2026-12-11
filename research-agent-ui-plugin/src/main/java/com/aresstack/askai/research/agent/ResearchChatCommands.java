@@ -283,13 +283,18 @@ public final class ResearchChatCommands {
      * person, never a phase effect, a tag or an agent tool; a slash line an MCP client sends counts as the person's,
      * as for every slash command. The session refuses with its German reason while a book run or the writing job
      * runs and before the sources are approved; a workspace that cannot feed a run ends the run at once with its
-     * reason in the chat.
+     * reason in the chat. A run of unchanged mission and fence takes the outline and questions of the last finished
+     * run; {@code /start-book-run neu} drafts them anew.
      */
     private static final class StartBookRunCommand extends Base {
+        /** The argument that drafts outline and questions anew. */
+        static final String FRESH = "neu";
+
         public ChatCommandDescriptor getDescriptor() {
             return ChatCommandDescriptor.of("start-book-run",
                     "Buchlauf starten: schreibt aus Auftrag, Weidezaun und den freigegebenen Quellen das Buch "
-                            + "(Ordner book-run im Arbeitsbereich)");
+                            + "(Ordner book-run im Arbeitsbereich); bei unverändertem Auftrag mit Gliederung und "
+                            + "Fragen des letzten Laufs, „/start-book-run neu“ entwirft sie neu");
         }
 
         public CommandExecutionResult execute(CommandInvocation invocation, AgentSessionContext context) {
@@ -297,7 +302,13 @@ public final class ResearchChatCommands {
             if (session == null) {
                 return CommandExecutionResult.unknown();
             }
-            String refusal = session.startBookRun();
+            String argument = String.join(" ", invocation.getArguments()).trim();
+            if (!argument.isEmpty() && !FRESH.equalsIgnoreCase(argument)) {
+                return CommandExecutionResult.rejected("Unbekannte Angabe „" + argument + "“. /start-book-run "
+                        + "nimmt bei unverändertem Auftrag und Weidezaun Gliederung und Fragen des letzten Buchlaufs; "
+                        + "„/start-book-run neu“ entwirft sie neu aus dem Auftrag.");
+            }
+            String refusal = session.startBookRun(!argument.isEmpty());
             return refusal == null ? CommandExecutionResult.handled(ResearchAgentSession.BOOK_RUN_STARTED)
                     : CommandExecutionResult.rejected(refusal);
         }
