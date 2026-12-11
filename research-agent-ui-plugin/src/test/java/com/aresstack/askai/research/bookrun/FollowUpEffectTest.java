@@ -434,6 +434,27 @@ public class FollowUpEffectTest {
                 .isEmpty());
         assertEquals(Collections.singletonList("Passagen ohne Aussage mitgelesen, der letzte Lauf legte sie beiseite"),
                 now.differences(FollowUpEffect.ReadingRule.of(setAside)));
+        // review of PR #297: only a run that set some aside read otherwise; the first run after package D on a
+        // basket without such passages reads what the last one read
+        assertTrue(now.withStatementless(true, 0).differences(FollowUpEffect.ReadingRule.of(sameRun)).isEmpty());
+        assertEquals(Collections.singletonList("Passagen ohne Aussage beiseitegelegt, der letzte Lauf las sie mit"),
+                now.withStatementless(true, 4).differences(FollowUpEffect.ReadingRule.of(sameRun)));
+        // the whole result gives the count the last run set aside (korb.passagenOhneAussage)
+        JsonObject lastResult = new JsonObject();
+        lastResult.add("lauf", setAside);
+        JsonObject stock = new JsonObject();
+        stock.addProperty("passagenOhneAussage", 0);
+        lastResult.add("korb", stock);
+        assertTrue("the last run set none aside: both read alike",
+                now.differences(FollowUpEffect.ReadingRule.ofResult(lastResult)).isEmpty());
+        stock.addProperty("passagenOhneAussage", 5);
+        assertEquals(Collections.singletonList("Passagen ohne Aussage mitgelesen, der letzte Lauf legte sie beiseite"),
+                now.differences(FollowUpEffect.ReadingRule.ofResult(lastResult)));
+        lastResult.remove("korb");
+        assertEquals("a result without the count: the switch alone",
+                Collections.singletonList("Passagen ohne Aussage mitgelesen, der letzte Lauf legte sie beiseite"),
+                now.differences(FollowUpEffect.ReadingRule.ofResult(lastResult)));
+        assertNull(FollowUpEffect.ReadingRule.ofResult(new JsonObject()));
         // a model of unknown context (0) had bundles of the check's default size: another context is a difference
         JsonObject unknownContext = sameRun.deepCopy();
         unknownContext.addProperty("kontextTokens", 0);

@@ -983,8 +983,11 @@ public final class FollowUpSearches {
                         }
                     }
                 }
+                com.google.gson.JsonElement late = s.get("nachtraeglich");
                 out.add(new RecordedSearch(text(s, "eintrag"), text(s, "frage"), text(s, "frageText"),
-                        text(s, "art"), text(s, "stand"), sources, ids).withRequests(requests));
+                        text(s, "art"), text(s, "stand"), sources, ids).withRequests(requests)
+                        .withLate(late != null && late.isJsonPrimitive() && late.getAsJsonPrimitive().isBoolean()
+                                && late.getAsBoolean(), text(s, "liefAls")));
             }
             return out;
         }
@@ -1167,6 +1170,25 @@ public final class FollowUpSearches {
         public List<String> getRequestIds() {
             return requests;
         }
+
+        private boolean late;
+        private String ranAs = "";
+
+        RecordedSearch withLate(boolean late, String ranAs) {
+            this.late = late;
+            this.ranAs = ranAs == null ? "" : ranAs;
+            return this;
+        }
+
+        /** Whether its outcome was written after the research ended ({@code nachtraeglich}, {@link Recorded#updated}). */
+        public boolean isLate() {
+            return late;
+        }
+
+        /** The plan entry it ran as when another took its place ({@code liefAls}); empty when its own. */
+        public String getRanAs() {
+            return ranAs;
+        }
     }
 
     /** What one plan entry of a follow-up search came to. */
@@ -1229,11 +1251,16 @@ public final class FollowUpSearches {
                 }
                 search.add("quellenIds", ids);
             }
+            // a later outcome replaces an earlier one whole (a late one over the first, a rerun over a late skip)
             if (!note.isEmpty()) {
                 search.addProperty("hinweis", note);
+            } else {
+                search.remove("hinweis");
             }
             if (!ranAs.isEmpty()) {
                 search.addProperty("liefAls", ranAs);
+            } else {
+                search.remove("liefAls");
             }
             if (requests != null) {
                 JsonArray ids = new JsonArray();

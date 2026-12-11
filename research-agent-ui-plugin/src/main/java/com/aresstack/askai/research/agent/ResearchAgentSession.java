@@ -2017,22 +2017,17 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 + "(/stop-search-plan).";
     }
 
-    /** The pending (never run) entries of the plan. */
-    /**
-     * The pending (never run) entries of the plan: those of the follow-up research of a book run
-     * ({@link com.aresstack.askai.research.plan.SearchPlanQueue#BOOK_GAP_PREFIX}), or all the others.
-     */
     /**
      * The pending searches of the follow-up research of a book run that the source limit of their phase holds back:
      * the plan starts them only once "Sources for the Sources phase" is higher than what that phase accepted (the
      * same check {@link com.aresstack.askai.research.plan.SearchPlanQueue} makes before it starts an entry).
      */
-    private int heldFollowUpEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue) {
+    private static int heldFollowUpEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue,
+                                           com.aresstack.askai.research.plan.SearchPlanCoverage.Caps caps) {
         try {
             com.aresstack.askai.research.plan.SearchPlanRecord record = queue.store().loadRecord();
             java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> entries = queue.entriesInOrder();
-            int limit = com.aresstack.askai.research.host.ResearchRuntimeSettings.loadSearchPlanCaps(hostStateStore)
-                    .phaseSourcesFor(record);
+            int limit = caps.phaseSourcesFor(record);
             int held = 0;
             for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries) {
                 if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
@@ -2048,6 +2043,10 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
     }
 
+    /**
+     * The pending (never run) entries of the plan: those of the follow-up research of a book run
+     * ({@link com.aresstack.askai.research.plan.SearchPlanQueue#BOOK_GAP_PREFIX}), or all the others.
+     */
     private static int pendingPlanEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue,
                                           boolean followUp) {
         int pending = 0;
@@ -2651,8 +2650,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
                 final String text;
                 try {
+                    // the caps as the settings stand now, for the plan's outcome and the held follow-up searches
+                    // alike: "Request changes" runs the plan with them (startSearchPlanRun), and the user may have
+                    // changed "Sources for the Sources phase" since the plan last ran (review of PR #297)
+                    com.aresstack.askai.research.plan.SearchPlanCoverage.Caps caps =
+                            com.aresstack.askai.research.host.ResearchRuntimeSettings.loadSearchPlanCaps(
+                                    hostStateStore);
+                    queue.setCaps(caps);
                     text = gateCoverageText(queue.outcome(), pendingPlanEntries(queue, false),
-                            pendingPlanEntries(queue, true), heldFollowUpEntries(queue), playbook.isGerman());
+                            pendingPlanEntries(queue, true), heldFollowUpEntries(queue, caps), playbook.isGerman());
                 } catch (Exception unreadable) {
                     System.err.println("[search-plan] coverage not read: " + unreadable.getMessage());
                     return;
@@ -4067,6 +4073,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             + "Suchplan (Reiter „Sources“).";
     static final String BOOK_GAPS_RUNNING = "Die Suchen der Nachrecherche laufen noch. /stop-search-plan hält sie an; "
             + "/research-book-gaps setzt sie danach fort.";
+    static final String BOOK_GAPS_LATE_RUNNING = "Eine zurückgehaltene Suche der letzten Nachrecherche läuft gerade. "
+            + "Warte ihr Ende ab (die Zeile „Nachrecherche, nachträglich: …“) oder halte den Suchplan an "
+            + "(/stop-search-plan); dann plant /research-book-gaps neu.";
     static final String BOOK_GAPS_NO_PLAN = "Dieser Arbeitsbereich hat keinen Suchplan, in den die Nachrecherche ihre "
             + "Suchen legen könnte.";
     static final String BOOK_GAPS_NO_RESULT = "Es gibt in diesem Arbeitsbereich noch kein Ergebnis eines Buchlaufs "
@@ -4293,6 +4302,18 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded earlier = readBookGapRecord(projectDir);
         java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> entries = planEntries(queue);
         final java.util.List<String> pending = new java.util.ArrayList<String>();
+        if (earlier != null && earlier.isFinished()) {
+            // a search its source limit held back runs now (the limit was raised): its end goes into that record,
+            // which a new research would replace while it plans (review of PR #297)
+            for (java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain
+                    : bookGapChains(earlier, entries).values()) {
+                for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain) {
+                    if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.RUNNING) {
+                        return BOOK_GAPS_LATE_RUNNING;
+                    }
+                }
+            }
+        }
         if (earlier != null && !earlier.isFinished()) {
             for (java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain
                     : bookGapChains(earlier, entries).values()) {
@@ -4366,7 +4387,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
                     && entry.getId().startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.BOOK_GAP_PREFIX)) {
                 try {
-                    queue.drop(entry.getId(), BOOK_GAPS_SUPERSEDED);
+                    if (queue.drop(entry.getId(), BOOK_GAPS_SUPERSEDED) && earlier != null && earlier.isFinished()) {
+                        // a search the ended research's source limit held back: its record no longer names it as
+                        // held back, also when this start is given up (review of PR #297)
+                        bookGapSearchEndedLate(entry, false);
+                    }
                 } catch (Exception failed) {
                     technicalLog("book gaps -> pending entry " + entry.getId() + " not dropped: "
                             + failed.getMessage());
@@ -4716,6 +4741,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * Does nothing for any other entry.
      */
     private void bookGapSearchEndedLate(com.aresstack.askai.research.plan.SearchPlanEntry ended) {
+        bookGapSearchEndedLate(ended, true);
+    }
+
+    /**
+     * @param say whether the chat gets its line; a search of an ended research a new one takes out of the plan
+     *            (superseded) is only written into the record, so a new start that is given up leaves no search there
+     *            as held back that can no longer run
+     */
+    private void bookGapSearchEndedLate(com.aresstack.askai.research.plan.SearchPlanEntry ended, boolean say) {
         com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
         com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
         if (resources == null || resources.isClosed() || queue == null || resources.getProjectContext() == null) {
@@ -4745,9 +4779,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     stored = search;
                 }
             }
-            // only a search the record names as held back (still pending when the research ended)
-            if (key == null || stored == null || !com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
-                    .name().equals(stored.getStatus())) {
+            if (key == null || stored == null) {
                 return;
             }
             java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain = chains.get(key);
@@ -4756,6 +4788,16 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     || entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.RUNNING) {
                 return; // replaced after its retries: the replacement still runs
             }
+            String ranAs = entry.getId().equals(key) ? "" : entry.getId();
+            // a search the record names as held back (still pending when the research ended), or one whose late
+            // outcome a later run of it has since overtaken (the user ran a dropped or turned-away search again)
+            boolean held = com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING.name()
+                    .equals(stored.getStatus());
+            boolean overtaken = stored.isLate() && (!entry.getStatus().name().equals(stored.getStatus())
+                    || !ranAs.equals(stored.getRanAs()));
+            if (!held && !overtaken) {
+                return;
+            }
             java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> one =
                     new java.util.LinkedHashMap<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>>();
             one.put(key, chain);
@@ -4763,15 +4805,23 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             java.util.Map<String, com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult> results =
                     new java.util.LinkedHashMap<String, com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult>();
             results.put(key, new com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult(
-                    entry.getStatus().name(), brought, entry.getNote(), entry.getId().equals(key) ? "" : entry.getId())
-                    .withRequests(requestsOf(chain)));
+                    entry.getStatus().name(), brought, entry.getNote(), ranAs).withRequests(requestsOf(chain)));
             try {
                 writeBookGapFile(projectDir, record.updated(results, brought));
             } catch (java.io.IOException failed) {
                 technicalLog("book gaps -> record not updated after a late search: " + failed.getMessage());
                 return;
             }
-            text = bookGapLateLine(stored.getQuestionId(), entry.getStatus(), entry.getNote(), brought.size(),
+            if (!say) {
+                return;
+            }
+            // new to the user: what the summary or an earlier late line did not name yet (a held search may have
+            // accepted a source before it was stopped and held; the record keeps the whole set)
+            java.util.Set<String> fresh = new java.util.LinkedHashSet<String>(brought);
+            if (stored.getSourceIds() != null) {
+                fresh.removeAll(stored.getSourceIds());
+            }
+            text = bookGapLateLine(stored.getQuestionId(), entry.getStatus(), entry.getNote(), fresh.size(),
                     com.aresstack.askai.research.bookrun.FollowUpEffect.plannedForTheResult(
                             com.aresstack.askai.research.bookrun.FollowUpSearches.recordFile(projectDir)
                                     .getParentFile(), record));

@@ -1157,6 +1157,11 @@ public class BookRunJobTest {
         File file = new File(dir, BookRunJob.FOLDER + "/ergebnis.json");
         JsonObject stored = result(project);
         stored.getAsJsonObject("lauf").remove("belegRegel");
+        // a result of a version before package D does not say whether it set passages without a statement aside;
+        // this basket has none, so the run that sets them aside reads the same passages (review of PR #297)
+        stored.getAsJsonObject("lauf").remove("ohneAussageAuslassen");
+        assertEquals(0, stored.getAsJsonObject("korb").get("passagenOhneAussage").getAsInt());
+        stored.getAsJsonObject("korb").remove("passagenOhneAussage");
         for (com.google.gson.JsonElement line : stored.getAsJsonArray("fragen")) {
             line.getAsJsonObject().addProperty("gelesenePassagen", 5);
         }
@@ -1183,6 +1188,8 @@ public class BookRunJobTest {
         JsonObject effect = result(project).getAsJsonObject(FollowUpEffect.KEY);
         assertEquals("bis zu 6 Aufrufe je Frage statt 2 ohne weitere Runden",
                 effect.getAsJsonArray("liestAnders").get(0).getAsString());
+        assertEquals("no passage set aside, no other reading by it: " + effect, 1,
+                effect.getAsJsonArray("liestAnders").size());
     }
 
     /**

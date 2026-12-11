@@ -119,6 +119,11 @@ public final class FollowUpEffect {
          * {@link BookRun.Settings#isStatementlessDropped()}); a result of a version before it read every passage.
          */
         boolean statementlessSetAside;
+        /**
+         * How many passages the run set aside as saying nothing ({@code korb.passagenOhneAussage}); -1 when unknown.
+         * A run whose switch was on but that set none aside read like one with the switch off.
+         */
+        int statementlessCount = -1;
 
         /**
          * @param minDirect 0 when the run had no rounds (a version before them)
@@ -141,11 +146,38 @@ public final class FollowUpEffect {
                     .withStatementlessSetAside(settings.isStatementlessDropped());
         }
 
-        /** This rule with passages that say nothing set aside or read. */
+        /** This rule with passages that say nothing set aside or read; how many is unknown. */
         ReadingRule withStatementlessSetAside(boolean value) {
+            return withStatementless(value, -1);
+        }
+
+        /**
+         * This rule with passages that say nothing set aside or read.
+         *
+         * @param count how many the run set aside; -1 when unknown
+         */
+        ReadingRule withStatementless(boolean setAside, int count) {
             ReadingRule copy = new ReadingRule(calls, cap, minDirect, minSources, goodTier, context);
-            copy.statementlessSetAside = value;
+            copy.statementlessSetAside = setAside;
+            copy.statementlessCount = count < 0 ? -1 : count;
             return copy;
+        }
+
+        /**
+         * The rule a whole result states: its block {@code lauf}, with the number of passages it set aside as saying
+         * nothing from {@code korb.passagenOhneAussage}; {@code null} when it states no rule.
+         */
+        static ReadingRule ofResult(JsonObject result) {
+            JsonElement run = result == null ? null : result.get("lauf");
+            ReadingRule rule = of(run != null && run.isJsonObject() ? run.getAsJsonObject() : null);
+            if (rule == null) {
+                return null;
+            }
+            JsonElement stock = result.get("korb");
+            JsonElement count = stock != null && stock.isJsonObject()
+                    ? stock.getAsJsonObject().get("passagenOhneAussage") : null;
+            return rule.withStatementless(rule.statementlessSetAside, count != null && count.isJsonPrimitive()
+                    && count.getAsJsonPrimitive().isNumber() ? count.getAsInt() : -1);
         }
 
         /** The rule the block {@code lauf} of a result states; {@code null} when it states none. */
@@ -185,10 +217,13 @@ public final class FollowUpEffect {
                 out.add("Kontext " + context + " statt " + before.context + " Tokens");
             }
             // package D: a run that sets aside passages without a statement offers the check other passages, and
-            // a question's number of passages read changes without any new source
-            if (before.statementlessSetAside != statementlessSetAside) {
-                out.add(statementlessSetAside ? "Passagen ohne Aussage beiseitegelegt, der letzte Lauf las sie mit"
-                        : "Passagen ohne Aussage mitgelesen, der letzte Lauf legte sie beiseite");
+            // a question's number of passages read changes without any new source. Only a run that set some aside
+            // read otherwise: with none set aside (e.g. the first run after package D on a basket without such
+            // passages) both runs read the same passages
+            if (statementlessSetAside && !before.statementlessSetAside && statementlessCount != 0) {
+                out.add("Passagen ohne Aussage beiseitegelegt, der letzte Lauf las sie mit");
+            } else if (!statementlessSetAside && before.statementlessSetAside && before.statementlessCount != 0) {
+                out.add("Passagen ohne Aussage mitgelesen, der letzte Lauf legte sie beiseite");
             }
             return out;
         }
@@ -429,7 +464,8 @@ public final class FollowUpEffect {
             }
             return after(result.getQuestionLines(), result.getOpening().isKept(), basket, new Evidence(
                     result.getVerdicts(), result.getReadings(), ReadingRule.of(settings,
-                    settings.getBundleContextTokens()), carriers(result.getOpening().getPassages(), stale,
+                    settings.getBundleContextTokens()).withStatementless(settings.isStatementlessDropped(),
+                    result.getOpening().getStatementless().size()), carriers(result.getOpening().getPassages(), stale,
                     passageChars), EvidenceRounds.totals(result.getReadings().values()).getKept()));
         }
 
@@ -1390,11 +1426,9 @@ public final class FollowUpEffect {
         if (idsKnown && record.getFurtherSources() != null) {
             sources.addAll(record.getFurtherSources()); // found over a link: no search of it counted them
         }
-        JsonElement run = last.get("lauf");
         return new Before(record.getTime(), record.isFinished(), new ArrayList<Searched>(searched.values()),
-                earlier, idsKnown ? sources : null, ReadingRule.of(run != null && run.isJsonObject()
-                ? run.getAsJsonObject() : null)).withSourcesBefore(record.getSourcesBefore())
-                .withNewSources(record.getNewSources());
+                earlier, idsKnown ? sources : null, ReadingRule.ofResult(last))
+                .withSourcesBefore(record.getSourcesBefore()).withNewSources(record.getNewSources());
     }
 
     private static OpenQuestions.Kind kind(String name) {
