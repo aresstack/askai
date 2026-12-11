@@ -2611,6 +2611,59 @@ public class SearchPlanQueueTest {
         SearchPlanQueue.Outcome outcome = outcomes.get(outcomes.size() - 1);
         assertEquals(SearchPlanQueue.Reason.ENTRIES_DONE, outcome.getReason());
         assertEquals("Follow-up searches finished: 0 queries run, 0 sources from 0 domains.", outcome.text());
+        // review of PR #297: both have ended for their research, as skipped (e.g. one its source limit held back
+        // that the plan reaches later would otherwise stay held back in its record)
+        assertEquals(Arrays.asList(GAP_1, GAP_2), endedFollowUps());
+        for (SearchPlanEntry entry : ended) {
+            if (entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                assertEquals(SearchPlanEntry.Status.SKIPPED, entry.getStatus());
+                assertTrue(entry.getNote(), entry.getNote().startsWith(SearchPlanQueue.GATE_REJECTED));
+            }
+        }
+    }
+
+    /**
+     * Review of PR #297: a follow-up search the user drops or edits in the checklist has ended for its research; the
+     * plan's own entries and the session's own drops (a new research replaces the searches of the last) tell nothing.
+     */
+    @Test
+    public void aFollowUpSearchTheUserDropsOrEditsHasEndedForItsResearch() throws Exception {
+        build(Collections.singletonList(node("a", "A", "Alpha Query")), Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        String gap3 = SearchPlanQueue.BOOK_GAP_PREFIX + "r1-3";
+        queue.addPriority(GAP_1, "nachrecherche", "Funkortung Helm Baustelle Studie", "Nachrecherche F001");
+        queue.addPriority(GAP_2, "nachrecherche", "Exoskelett Rücken Belastung Messung", "Nachrecherche F002");
+        queue.addPriority(gap3, "nachrecherche", "Lärmschutz Gehörschutz Baustelle Pflicht", "Nachrecherche F003");
+        String planned = null;
+        for (SearchPlanEntry entry : store.loadEntries().values()) {
+            planned = entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX) ? planned : entry.getId();
+        }
+        assertNotNull(planned);
+
+        assertTrue(queue.drop(GAP_1));
+        assertTrue(queue.drop(planned));
+        assertTrue(queue.drop(GAP_2, "Replaced by a newer follow-up research"));
+        String edited = queue.edit(gap3, "Gehörschutz Baustelle Lärm Pflicht Arbeitgeber");
+        assertNotNull(edited);
+        assertFalse("dropped already", queue.drop(GAP_1));
+
+        assertEquals(Arrays.asList(GAP_1, gap3), endedFollowUps());
+        assertEquals(2, ended.size());
+        assertEquals(SearchPlanQueue.DROPPED_BY_THE_USER, ended.get(0).getNote());
+        assertEquals(SearchPlanEntry.Status.SKIPPED, ended.get(0).getStatus());
+        assertEquals(SearchPlanQueue.EDITED_BY_THE_USER, ended.get(1).getNote());
+        assertEquals(SearchPlanEntry.Status.SKIPPED, store.loadEntries().get(GAP_2).getStatus());
+        assertEquals(SearchPlanEntry.Origin.USER, store.loadEntries().get(edited).getOrigin());
+    }
+
+    private List<String> endedFollowUps() {
+        List<String> ids = new ArrayList<String>();
+        for (SearchPlanEntry entry : ended) {
+            if (entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                ids.add(entry.getId());
+            }
+        }
+        return ids;
     }
 
     @Test

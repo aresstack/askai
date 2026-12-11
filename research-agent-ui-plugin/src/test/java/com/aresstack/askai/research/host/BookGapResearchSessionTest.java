@@ -910,6 +910,112 @@ public class BookGapResearchSessionTest {
         assertNotNull("the end names what came in with the research", ended.getNewSources());
         assertFalse(ended.getNewSources().contains("src-late-1"));
 
+        String late = runHeldSearch(fx, store, queue, held);
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: 1 neue Quelle. "
+                + "Schließe die Quellen wieder ab (/finish-sources, /approve); der nächste /start-book-run zählt sie "
+                + "dann zur Nachrecherche.", late);
+        FollowUpSearches.Recorded after = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx)));
+        assertTrue("the end stays", after.isFinished());
+        assertEquals(ended.getTime(), after.getTime());
+        FollowUpSearches.RecordedSearch search = after.getSearches().get(0);
+        assertEquals("DONE", search.getStatus());
+        assertEquals(java.util.Collections.singletonList("src-late-1"), search.getSourceIds());
+        assertNotNull(search.getRequestIds());
+        assertFalse(search.getRequestIds().isEmpty());
+        assertEquals(1, after.getLateSearches());
+        assertTrue(after.getNewSources().contains("src-late-1"));
+        assertFalse(after.getFurtherSources().contains("src-late-1"));
+        synchronized (fx.host.infos) {
+            int lines = 0;
+            for (String info : fx.host.infos) {
+                lines += info.startsWith("Nachrecherche, nachträglich: ") ? 1 : 0;
+            }
+            assertEquals("said once: " + fx.host.infos, 1, lines);
+        }
+        fx.session.stopSearchPlan();
+
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: keine neue Quelle.",
+                lateLine(SearchPlanEntry.Status.DONE, "", 0, true));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: 2 neue Quellen. "
+                + "Schließe die Quellen wieder ab (/finish-sources, /approve); der nächste /start-book-run zählt sie "
+                + "dann zur Nachrecherche.", lateLine(SearchPlanEntry.Status.DONE, "", 2, true));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 lief nicht: Die Suchhygiene wies "
+                + "sie ab, weil sie eine Suche wiederholt, die inzwischen lief.", lateLine(SearchPlanEntry.Status.SKIPPED,
+                SearchPlanQueue.GATE_REJECTED + "repeats the search \"Pumpe Regenwasser Haus\"", 0, true));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 lief nicht: Die Suchhygiene wies "
+                + "sie ab, weil sie ein Wort der Sperrliste enthält.", lateLine(SearchPlanEntry.Status.SKIPPED,
+                SearchPlanQueue.GATE_REJECTED + "blacklist \"shop\"", 0, true));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 lief nicht: Die Suchhygiene wies "
+                + "sie ab.", lateLine(SearchPlanEntry.Status.SKIPPED, SearchPlanQueue.GATE_REJECTED + "too short", 0,
+                true));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 lief nicht: Sie wurde von Hand "
+                + "geändert; die geänderte Suche zählt nicht zur Nachrecherche.",
+                lateLine(SearchPlanEntry.Status.SKIPPED, SearchPlanQueue.EDITED_BY_THE_USER, 0, true));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 lief nicht: Sie wurde "
+                + "übersprungen.", lateLine(SearchPlanEntry.Status.SKIPPED, "Replaced", 0, true));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist fehlgeschlagen.",
+                lateLine(SearchPlanEntry.Status.FAILED, "engine down", 0, true));
+    }
+
+    /**
+     * Review of PR #297: a held-back search that ends after a newer book run replaced the result its research was
+     * planned for goes into the record too, but the line promises no count as the research's: the next run compares
+     * against the newer result.
+     */
+    @Test
+    public void aHeldBackSearchThatEndsAfterANewerRunPromisesNoCountAsTheResearchs() throws Exception {
+        MemoryStore store = new MemoryStore();
+        Fx fx = sessionWithApprovedSources(new Fx(ProductiveBookJourneyTest.newTempDir(), store));
+        SearchPlanQueue queue = heldBack(fx, store);
+        String held = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx))).getSearches().get(0)
+                .getEntry();
+        // a newer run wrote its result meanwhile
+        writeResult(fx, "Regenwasser im Haus, neuer Lauf", question("F001", "Welche Pumpe fördert Regenwasser?",
+                "BEANTWORTET", 2, 2));
+
+        String late = runHeldSearch(fx, store, queue, held);
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: 1 neue Quelle. "
+                + "Seit der Nachrecherche lief ein neuer Buchlauf; der nächste zählt sie darum nicht mehr zu ihr, "
+                + "nimmt sie nach der Freigabe (/finish-sources, /approve) aber mit.", late);
+        FollowUpSearches.RecordedSearch search = FollowUpSearches.Recorded.read(
+                FollowUpSearches.recordFile(projectDir(fx))).getSearches().get(0);
+        assertEquals("DONE", search.getStatus());
+        fx.session.stopSearchPlan();
+    }
+
+    /**
+     * Review of PR #297: a held-back search the user drops from the plan's checklist after the research ended no
+     * longer stands in the record as held back: it is marked as skipped, late, and the chat says the user took it out.
+     */
+    @Test
+    public void aHeldBackSearchTheUserDropsLaterGoesIntoTheRecordAsSkipped() throws Exception {
+        MemoryStore store = new MemoryStore();
+        Fx fx = sessionWithApprovedSources(new Fx(ProductiveBookJourneyTest.newTempDir(), store));
+        SearchPlanQueue queue = heldBack(fx, store);
+        String held = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx))).getSearches().get(0)
+                .getEntry();
+        int from = infoCount(fx);
+        assertTrue(queue.drop(held));
+        String late = awaitInfoStarting(fx, "Nachrecherche, nachträglich: ", from);
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 lief nicht: Sie wurde von Hand "
+                + "aus dem Suchplan genommen.", late);
+        FollowUpSearches.Recorded after = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx)));
+        assertTrue(after.isFinished());
+        assertEquals("SKIPPED", after.getSearches().get(0).getStatus());
+        assertEquals(1, after.getLateSearches());
+        assertTrue(after.getSearches().get(0).getSourceIds().isEmpty());
+    }
+
+    private static String lateLine(SearchPlanEntry.Status status, String note, int sources, boolean counted) {
+        return com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.lateLine("F009", status, note,
+                sources, counted);
+    }
+
+    /**
+     * Raises the follow-up research's source limit and runs the plan on until the held-back search {@code held} has
+     * ended; it finds one source, every other search none. Returns the chat line about it.
+     */
+    private String runHeldSearch(Fx fx, MemoryStore store, SearchPlanQueue queue, String held) throws Exception {
         store.putInt(ResearchRuntimeSettings.KEY_PLAN_PHASE_SOURCES, 5);
         int from = infoCount(fx);
         assertTrue(fx.session.runSearchPlan());
@@ -934,41 +1040,7 @@ public class BookGapResearchSessionTest {
             }
             Thread.sleep(20L);
         }
-        String late = awaitInfoStarting(fx, "Nachrecherche, nachträglich: ", from);
-        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: 1 neue Quelle. Die "
-                + "nächste /start-book-run zählt sie zur Nachrecherche.", late);
-        FollowUpSearches.Recorded after = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx)));
-        assertTrue("the end stays", after.isFinished());
-        assertEquals(ended.getTime(), after.getTime());
-        FollowUpSearches.RecordedSearch search = after.getSearches().get(0);
-        assertEquals("DONE", search.getStatus());
-        assertEquals(java.util.Collections.singletonList("src-late-1"), search.getSourceIds());
-        assertNotNull(search.getRequestIds());
-        assertFalse(search.getRequestIds().isEmpty());
-        assertEquals(1, after.getLateSearches());
-        assertTrue(after.getNewSources().contains("src-late-1"));
-        assertFalse(after.getFurtherSources().contains("src-late-1"));
-        synchronized (fx.host.infos) {
-            int lines = 0;
-            for (String info : fx.host.infos) {
-                lines += info.startsWith("Nachrecherche, nachträglich: ") ? 1 : 0;
-            }
-            assertEquals("said once: " + fx.host.infos, 1, lines);
-        }
-        fx.session.stopSearchPlan();
-
-        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: keine neue Quelle.",
-                com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.lateLine("F009",
-                        SearchPlanEntry.Status.DONE, 0));
-        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: 2 neue Quellen. Die "
-                + "nächste /start-book-run zählt sie zur Nachrecherche.", com.aresstack.askai.research.agent
-                .ResearchAgentSessionGateAccess.lateLine("F009", SearchPlanEntry.Status.DONE, 2));
-        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 wurde übersprungen (Suchhygiene "
-                + "oder ersetzt).", com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.lateLine("F009",
-                SearchPlanEntry.Status.SKIPPED, 0));
-        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist fehlgeschlagen.",
-                com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.lateLine("F009",
-                        SearchPlanEntry.Status.FAILED, 0));
+        return awaitInfoStarting(fx, "Nachrecherche, nachträglich: ", from);
     }
 
     /**

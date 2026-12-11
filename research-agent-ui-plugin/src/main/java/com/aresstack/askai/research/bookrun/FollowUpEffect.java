@@ -1323,6 +1323,17 @@ public final class FollowUpEffect {
      * its searches ended is read, marked as not finished
      * @throws IOException when the result or the record cannot be read
      */
+    /**
+     * Whether the run's result in {@code folder} is still the one the follow-up research was planned for (its mark
+     * {@link FollowUpSearches.Recorded#getBasis()}): only then does the next book run compare against it and count
+     * the research's sources as its own.
+     */
+    public static boolean plannedForTheResult(File folder, FollowUpSearches.Recorded record) {
+        File result = new File(folder, OpenQuestions.FILE);
+        return record != null && result.isFile()
+                && record.getBasis().equals(result.lastModified() + ":" + result.length());
+    }
+
     public static Before read(File folder) throws IOException {
         File result = new File(folder, OpenQuestions.FILE);
         FollowUpSearches.Recorded record = FollowUpSearches.Recorded.read(new File(folder, FollowUpSearches.RECORD));
@@ -1330,8 +1341,7 @@ public final class FollowUpEffect {
             return null;
         }
         // the mark of the result the research was planned for: a newer run (or none) since then, nothing to compare
-        if (!record.getBasis().equals(result.lastModified() + ":" + result.length())
-                || !record.getAborted().isEmpty()) {
+        if (!plannedForTheResult(folder, record) || !record.getAborted().isEmpty()) {
             return null;
         }
         JsonObject last = json(result);

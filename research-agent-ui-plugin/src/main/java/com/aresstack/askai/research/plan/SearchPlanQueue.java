@@ -52,7 +52,11 @@ public final class SearchPlanQueue {
     static final String NODE_COVERED = "The node is covered";
     static final String NODE_BUDGET = "The query budget of the node is spent";
     /** The prefix of the skip reason of a query the search hygiene rejected. */
-    static final String GATE_REJECTED = "Rejected: ";
+    public static final String GATE_REJECTED = "Rejected: ";
+    /** The note of an entry the user dropped from the checklist. */
+    public static final String DROPPED_BY_THE_USER = "Dropped by the user";
+    /** The note of an entry whose query the user edited (a user entry took its place). */
+    public static final String EDITED_BY_THE_USER = "Edited by the user";
     /** The reason a worker's search was dropped for asking what the plan already searches in other words. */
     static final String ASKS_THE_SAME = "asks the same as the search ";
     /** The same for a search that asks what a search held for the next research cycle asks. */
@@ -1779,6 +1783,7 @@ public final class SearchPlanQueue {
         boolean fillMore = false;
         int[] coveredNotice = null;
         Map<String, String> reportLater = java.util.Collections.emptyMap();
+        List<SearchPlanEntry> followUpsTurnedAway = new ArrayList<SearchPlanEntry>();
         synchronized (this) {
             if (!running || replanning || busy.busy() || !deferred.isEmpty()
                     || runningEntries.size() >= slots() || teamStillReading()) {
@@ -1832,6 +1837,9 @@ public final class SearchPlanQueue {
                             if (why != null) {
                                 skip(entries, entry, GATE_REJECTED + why);
                                 rejectedNow.put(entry.getQuery(), why);
+                                if (entry.getId().startsWith(BOOK_GAP_PREFIX)) {
+                                    followUpsTurnedAway.add(entries.get(entry.getId()));
+                                }
                                 continue;
                             }
                         }
@@ -1917,6 +1925,9 @@ public final class SearchPlanQueue {
             }
         }
         reportRejected(reportLater);
+        // a follow-up search the hygiene turns away at its start has ended too: its research learns it (e.g. one its
+        // source limit held back that the plan reaches only later, review of PR #297)
+        endedOutsideTheLock(followUpsTurnedAway);
         if (coveredNotice != null) {
             listener.allNodesCovered(coveredNotice[0], coveredNotice[1]);
         }
@@ -2758,25 +2769,52 @@ public final class SearchPlanQueue {
 
     // ---- the user's edits (checklist) --------------------------------------------------------------------
 
-    /** Drop a pending entry (it becomes skipped). */
-    public synchronized boolean drop(String entryId) throws IOException, CorruptProjectFileException {
-        return drop(entryId, "Dropped by the user");
+    /**
+     * Drop a pending entry (it becomes skipped). A follow-up search ({@link #BOOK_GAP_PREFIX}) the user drops has
+     * ended for its research ({@link Listener#entryEnded}), told outside the queue's lock.
+     */
+    public boolean drop(String entryId) throws IOException, CorruptProjectFileException {
+        SearchPlanEntry dropped = dropEntry(entryId, DROPPED_BY_THE_USER);
+        endedOutsideTheLock(dropped == null ? Collections.<SearchPlanEntry>emptyList()
+                : Collections.singletonList(dropped));
+        return dropped != null;
     }
 
-    /** Drop a pending entry with the reason the checklist shows (it becomes skipped). */
+    /**
+     * Drop a pending entry with the reason the checklist shows (it becomes skipped). The session's own drops (e.g. the
+     * searches of a follow-up research a new one replaces) tell no end: their research ends by itself.
+     */
     public synchronized boolean drop(String entryId, String reason) throws IOException, CorruptProjectFileException {
+        return dropEntry(entryId, reason) != null;
+    }
+
+    private synchronized SearchPlanEntry dropEntry(String entryId, String reason)
+            throws IOException, CorruptProjectFileException {
         SearchPlanEntry entry = store.loadEntries().get(entryId);
         if (entry == null || entry.getStatus() != SearchPlanEntry.Status.PENDING) {
-            return false;
+            return null;
         }
-        store.save(entry.skipped(reason == null || reason.trim().isEmpty() ? "Dropped by the user" : reason.trim(),
-                clock.now()));
+        SearchPlanEntry dropped = entry.skipped(reason == null || reason.trim().isEmpty() ? DROPPED_BY_THE_USER
+                : reason.trim(), clock.now());
+        store.save(dropped);
         listener.changed();
-        return true;
+        return dropped;
     }
 
-    /** Edit a pending entry's query: the old entry is skipped, a user entry takes its place. */
-    public synchronized String edit(String entryId, String query) throws IOException, CorruptProjectFileException {
+    /**
+     * Edit a pending entry's query: the old entry is skipped, a user entry takes its place. The user's edit of a
+     * follow-up search ends it for its research ({@link Listener#entryEnded}); the edited query is the user's own.
+     */
+    public String edit(String entryId, String query) throws IOException, CorruptProjectFileException {
+        SearchPlanEntry[] replaced = new SearchPlanEntry[1];
+        String id = editEntry(entryId, query, replaced);
+        endedOutsideTheLock(replaced[0] == null ? Collections.<SearchPlanEntry>emptyList()
+                : Collections.singletonList(replaced[0]));
+        return id;
+    }
+
+    private synchronized String editEntry(String entryId, String query, SearchPlanEntry[] replaced)
+            throws IOException, CorruptProjectFileException {
         SearchPlanEntry entry = store.loadEntries().get(entryId);
         if (entry == null || entry.getStatus() != SearchPlanEntry.Status.PENDING || blank(query)) {
             return null;
@@ -2785,13 +2823,34 @@ public final class SearchPlanQueue {
         SearchPlanEntry edited = SearchPlanEntry.submit(newId(), entry.getPhase(), entry.getNodeId(),
                 entry.getNodeLabel(), query, SearchPlanEntry.Origin.USER, now);
         store.save(edited);
-        store.save(entry.skipped("Edited by the user", now));
+        SearchPlanEntry old = entry.skipped(EDITED_BY_THE_USER, now);
+        store.save(old);
         SearchPlanRecord record = store.loadRecord();
         if (record != null) {
             store.saveRecord(replaceInOrder(record, entryId, edited.getId()));
         }
         listener.changed();
+        replaced[0] = old;
         return edited.getId();
+    }
+
+    /**
+     * Tells {@link Listener#entryEnded} of follow-up searches ({@link #BOOK_GAP_PREFIX}) that ended without running:
+     * turned away by the hygiene at their start, dropped or edited by the user. Never under the queue's lock (the
+     * session reads the plan back).
+     */
+    private void endedOutsideTheLock(List<SearchPlanEntry> ended) {
+        for (SearchPlanEntry entry : ended) {
+            if (entry == null || !entry.getId().startsWith(BOOK_GAP_PREFIX)) {
+                continue;
+            }
+            try {
+                listener.entryEnded(entry);
+            } catch (RuntimeException failed) {
+                System.err.println("[search-plan] entry " + entry.getId() + " end not handled: "
+                        + failed.getMessage());
+            }
+        }
     }
 
     /** Add a user entry for a node (empty node id: a free entry) at the end of the plan. */

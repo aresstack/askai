@@ -4535,8 +4535,13 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return;
         }
         try {
-            writeBookGapFile(projectDir, com.aresstack.askai.research.bookrun.FollowUpSearches.record(open, plan, ids,
-                    open.getBasis(), null, System.currentTimeMillis(), bookGapSourceIds()));
+            String record = com.aresstack.askai.research.bookrun.FollowUpSearches.record(open, plan, ids,
+                    open.getBasis(), null, System.currentTimeMillis(), bookGapSourceIds());
+            synchronized (bookGapLock) {
+                // under the lock: a held-back search of the earlier research that ends now reads, updates and writes
+                // the earlier record under it, and must not write it back over this one (review of PR #297)
+                writeBookGapFile(projectDir, record);
+            }
         } catch (java.io.IOException failed) {
             // without its record the searches would run without a summary and come back after a restart unasked
             technicalLog("book gaps -> record not written: " + failed.getMessage());
@@ -4766,7 +4771,10 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 technicalLog("book gaps -> record not updated after a late search: " + failed.getMessage());
                 return;
             }
-            text = bookGapLateLine(stored.getQuestionId(), entry.getStatus(), brought.size());
+            text = bookGapLateLine(stored.getQuestionId(), entry.getStatus(), entry.getNote(), brought.size(),
+                    com.aresstack.askai.research.bookrun.FollowUpEffect.plannedForTheResult(
+                            com.aresstack.askai.research.bookrun.FollowUpSearches.recordFile(projectDir)
+                                    .getParentFile(), record));
         }
         postBookGapInfo(text);
     }
@@ -4775,16 +4783,42 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * The chat line for a held-back search of the follow-up research that ended later.
      *
      * @param question the id of its question in the run the research was planned for
+     * @param note     the note of the entry that ended (why it was skipped)
+     * @param counted  whether the run's result is still the one the research was planned for: only then does the next
+     *                 book run count the sources as the research's
      */
     static String bookGapLateLine(String question, com.aresstack.askai.research.plan.SearchPlanEntry.Status status,
-                                  int sources) {
+                                  String note, int sources, boolean counted) {
         String head = "Nachrecherche, nachträglich: Die zurückgehaltene Suche zu " + question;
         if (status == com.aresstack.askai.research.plan.SearchPlanEntry.Status.DONE) {
-            return head + " ist gelaufen: " + (sources == 0 ? "keine neue Quelle." : count(sources, "neue Quelle",
-                    "neue Quellen") + ". Die nächste /start-book-run zählt sie zur Nachrecherche.");
+            if (sources == 0) {
+                return head + " ist gelaufen: keine neue Quelle.";
+            }
+            return head + " ist gelaufen: " + count(sources, "neue Quelle", "neue Quellen") + ". " + (counted
+                    ? "Schließe die Quellen wieder ab (/finish-sources, /approve); der nächste /start-book-run zählt "
+                    + "sie dann zur Nachrecherche."
+                    : "Seit der Nachrecherche lief ein neuer Buchlauf; der nächste zählt sie darum nicht mehr zu ihr, "
+                    + "nimmt sie nach der Freigabe (/finish-sources, /approve) aber mit.");
         }
-        return head + (status == com.aresstack.askai.research.plan.SearchPlanEntry.Status.SKIPPED
-                ? " wurde übersprungen (Suchhygiene oder ersetzt)." : " ist fehlgeschlagen.");
+        if (status != com.aresstack.askai.research.plan.SearchPlanEntry.Status.SKIPPED) {
+            return head + " ist fehlgeschlagen.";
+        }
+        String why = note == null ? "" : note;
+        if (why.startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.GATE_REJECTED)) {
+            // the hygiene's reasons are the queue's English notes; the chat names the two a later start meets
+            String reason = why.substring(com.aresstack.askai.research.plan.SearchPlanQueue.GATE_REJECTED.length());
+            return head + " lief nicht: Die Suchhygiene wies sie ab" + (reason.startsWith("repeats the search")
+                    ? ", weil sie eine Suche wiederholt, die inzwischen lief." : reason.startsWith("blacklist")
+                    ? ", weil sie ein Wort der Sperrliste enthält." : ".");
+        }
+        if (why.startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.DROPPED_BY_THE_USER)) {
+            return head + " lief nicht: Sie wurde von Hand aus dem Suchplan genommen.";
+        }
+        if (why.startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.EDITED_BY_THE_USER)) {
+            return head + " lief nicht: Sie wurde von Hand geändert; die geänderte Suche zählt nicht zur "
+                    + "Nachrecherche.";
+        }
+        return head + " lief nicht: Sie wurde übersprungen.";
     }
 
     /**
