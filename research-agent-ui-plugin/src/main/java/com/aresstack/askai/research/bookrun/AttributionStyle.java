@@ -253,8 +253,11 @@ final class AttributionStyle {
             + "|[Ll]aut|[Gg]emäß)(?:\\s+(?:von|vom))?)\\s+(?:(?:dem|der|den|des|einem|einer|eines|eine|ein)\\s+)?"
             + "(?:\\p{Ll}[\\p{L}-]*(?:e|en|er|es|em)\\s+)?(?!" + SAID + "(?![\\p{L}]))(" + NAME_PHRASE + ")"
             + "((?:\\s+(?:eines|einer|des|der)\\s+(?:\\p{Ll}[\\p{L}-]*\\s+)?\\p{Lu}[\\p{L}\\d-]*)?)");
-    /** The end of a sentence after a speaker: its marker group, the full stop, closing quotation marks. */
-    private static final String SENTENCE_END = "(?=\\s*(?:\\[[^\\]]*\\]\\s*)?[.!?…]?[\"“”»]*\\s*$)";
+    /**
+     * The end of a sentence after a speaker, also after "weiter" ("so X weiter"): marker groups, the full stop, closing
+     * quotation marks and brackets, in any order.
+     */
+    private static final String SENTENCE_END = "(?=(?:\\s+weiter)?(?:\\s*(?:\\[[^\\]]*\\]|[.!?…\"“”»’)]))*+\\s*$)";
     /** A speaker as the subject of a verb of saying that opens what it says: "Die Verbraucherzentrale gibt an, dass". */
     private static final Pattern SUBJECT = Pattern.compile("^(?:(?:Die|Der|Das)\\s+)?(" + NAME_PHRASE + ")"
             + OPENS_WHAT_IT_SAYS + ")");

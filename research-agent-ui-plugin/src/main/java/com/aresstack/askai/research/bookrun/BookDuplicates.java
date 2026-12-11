@@ -103,13 +103,15 @@ public final class BookDuplicates {
     /**
      * A tag that ends the sentence, its markers taken out: ", so Regional-Photovoltaik.", ", so der Verband.", ",
      * says the vendor." (the books of 11.12.2026: the writer is shown the speaker there). "so" also opens an example
-     * ("so Freiburg"), so its words are kept apart ({@link Seen#tag}) and count only where two sentences end
-     * differently.
+     * ("so Freiburg"), so two sentences leave out of their comparison only the words of a tag both end with
+     * ({@link #same}); their content stays as it was.
      */
     static final Pattern END_TAG = Pattern.compile(",\\s*(?:so|says)\\s+((?:(?:der|die|das|ein|eine|einem|the)\\s+)?"
             + "(?:(?:manufacturer|vendor|association)\\s+)?(?:\\p{Lu}[\\p{L}\\p{N}&'’-]*|[\\p{Ll}\\p{N}][\\p{L}\\p{N}-]*"
             + "(?:\\.[\\p{L}\\p{N}-]+)+)(?:\\s+\\p{Lu}[\\p{L}\\p{N}&'’-]*){0,2}|(?:the\\s+)?(?:manufacturer|vendor"
             + "|association))\\s*[.!?…]?[\"“”»]*\\s*$");
+    /** How far from the end of a sentence {@link #END_TAG} looks: a tag is a few words, a long dotted token no tag. */
+    static final int TAG_REACH = 200;
 
     static {
         String role = "(?:" + AttributionStyle.ROLE_GENITIVE + "|" + AttributionStyle.ROLE + ")(?![\\p{L}\\p{N}])";
@@ -365,20 +367,26 @@ public final class BookDuplicates {
     }
 
     static boolean same(Seen earlier, Seen later) {
-        // the words of a tag at the end count only where the two sentences end differently: the same speaker is no
-        // shared content, two examples ("so Freiburg", "so Hannover") are content of their own
-        Set<String> before = earlier.content;
-        Set<String> after = later.content;
-        if (!earlier.tag.equals(later.tag)) {
-            before = new LinkedHashSet<String>(earlier.content);
-            before.addAll(earlier.tag);
-            after = new LinkedHashSet<String>(later.content);
-            after.addAll(later.tag);
-        }
         if (Collections.disjoint(earlier.passages, later.passages) || (earlier.marked && !later.marked)
                 || earlier.uncovered || !earlier.numbers.containsAll(later.numbers)
-                || !earlier.limits.equals(later.limits) || opposite(before, after)) {
+                || !earlier.limits.equals(later.limits) || opposite(earlier.content, later.content)) {
             return false;
+        }
+        // the same speaker at the end of both sentences is no shared content: the words of that tag both hold are
+        // left out of the shares, which can only lower them; where the sentences end differently ("so Freiburg",
+        // "so Hannover") nothing is left out
+        Set<String> before = earlier.content;
+        Set<String> after = later.content;
+        if (!earlier.tag.isEmpty() && earlier.tag.equals(later.tag)) {
+            Set<String> spoken = new LinkedHashSet<String>(earlier.tag);
+            spoken.retainAll(earlier.content);
+            spoken.retainAll(later.content);
+            if (!spoken.isEmpty()) {
+                before = new LinkedHashSet<String>(earlier.content);
+                before.removeAll(spoken);
+                after = new LinkedHashSet<String>(later.content);
+                after.removeAll(spoken);
+            }
         }
         int found = held(after, before);
         if (found * 100 >= SHARE_PERCENT * after.size()) {
@@ -506,7 +514,7 @@ public final class BookDuplicates {
         final boolean uncovered;
         final Set<String> passages = new LinkedHashSet<String>();
         final Set<String> content = new LinkedHashSet<String>();
-        /** The content words of a tag that ends the sentence ({@link #END_TAG}), kept apart from {@link #content}. */
+        /** The words of a tag that ends the sentence ({@link #END_TAG}), also its verb; empty without one. */
         final Set<String> tag = new LinkedHashSet<String>();
         final Set<String> numbers = new LinkedHashSet<String>();
         /** Whether one of the numbers stands for itself ({@link #FIGURE}) or is written as a word. */
@@ -533,11 +541,9 @@ public final class BookDuplicates {
                 numbers.add(number.group());
             }
             boolean own = FIGURE.matcher(plain).find();
-            Matcher end = END_TAG.matcher(plain);
+            Matcher end = END_TAG.matcher(plain).region(Math.max(0, plain.length() - TAG_REACH), plain.length());
             if (end.find()) {
-                // numbers and words that deny or restrict count as before; only its content words stand apart
-                own |= words(end.group(1), tag, numbers, limits);
-                plain = plain.substring(0, end.start()) + " .";
+                words(end.group(), tag, new LinkedHashSet<String>(), new LinkedHashSet<String>());
             }
             // who speaks is no content: two sentences of one source share its name before they say anything
             plain = SPEAKER.matcher(plain).replaceAll(" ");

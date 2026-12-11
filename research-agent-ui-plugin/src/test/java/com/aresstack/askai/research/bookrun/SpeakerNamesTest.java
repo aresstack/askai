@@ -167,6 +167,12 @@ public class SpeakerNamesTest {
                 style.paragraph("In Berlin amortisiert sich eine Anlage meist in drei bis fünf Jahren, so Solaranlage "
                         + "[33]."));
         assertEquals(1, style.sitesNamed());
+        // also "so X weiter" and a marker after the full stop (the fifth check)
+        assertEquals("Eine Anlage spart Geld, so solaranlage.blog weiter [33].",
+                style.paragraph("Eine Anlage spart Geld, so Solaranlage weiter [33]."));
+        assertEquals("In Berlin amortisiert sich eine Anlage in fünf Jahren, so solaranlage.blog. [33]",
+                style.paragraph("In Berlin amortisiert sich eine Anlage in fünf Jahren, so Solaranlage. [33]"));
+        assertEquals(3, style.sitesNamed());
     }
 
     /**
