@@ -195,6 +195,34 @@ public class BookRunJobTest {
     }
 
     /**
+     * Per section, what it held and what its writer was given: direct evidence, of it from statute, authority and
+     * science, and the questions with direct evidence. A section the writer had nothing for is left out.
+     */
+    @Test
+    public void theReportSaysPerSectionHowMuchEvidenceItHeldAndHowMuchTheWriterWasGiven() {
+        Map<String, Integer> counts = new java.util.LinkedHashMap<String, Integer>();
+        counts.put("belegt", 54);
+        counts.put("belegeAnSchreiber", 10);
+        counts.put("ersteStufe", 6);
+        counts.put("ersteStufeAnSchreiber", 2);
+        counts.put("fragenMitBeleg", 3);
+        counts.put("fragenMitBelegAnSchreiber", 3);
+        WrittenSection held = new WrittenSection("abschnitt-1-1", "Schutzwesten", "Technik", 400,
+                WrittenSection.Status.OK, "", "Ein Satz [1].", 3, null, null, null, null, counts, "modell", "hash", 4,
+                0L, 0L);
+        WrittenSection empty = new WrittenSection("abschnitt-1-2", "Helme", "Technik", 400,
+                WrittenSection.Status.OHNE_STOFF, "", "", 0, null, null, null, null, null, "modell", "hash", 4, 0L,
+                0L);
+
+        assertEquals("\nSchreiberpaket je Abschnitt (im Abschnitt / dem Schreiber gegeben)\n"
+                + "- abschnitt-1-1 „Schutzwesten“: direkte Belege 54 / 10, davon aus Gesetz, Behörde und "
+                + "Wissenschaft 6 / 2; Fragen mit Beleg 3 / 3\n"
+                + "- Zusammen: direkte Belege 54 / 10, davon aus Gesetz, Behörde und Wissenschaft 6 / 2; Fragen mit "
+                + "Beleg 3 / 3\n", BookRunJob.packReport(Arrays.asList(held, empty)));
+        assertEquals("", BookRunJob.packReport(Collections.singletonList(empty)));
+    }
+
+    /**
      * The mission of the second real book asked for 20 to 30 pages; its report said "Verlangt: 9.000 Wörter". The
      * run states the range the scope asks for; the plan keeps its one target, the upper end of the range.
      */

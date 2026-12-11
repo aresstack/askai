@@ -7,6 +7,7 @@ import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
 import com.aresstack.askai.research.runtime.writer.EvidencePassage;
+import com.aresstack.askai.research.runtime.writer.SectionWriter;
 import com.aresstack.askai.research.runtime.writer.PartContextCriteria;
 import com.aresstack.askai.research.runtime.writer.SectionWriterPrompt;
 import com.aresstack.askai.research.sectionplan.SectionPlan;
@@ -688,6 +689,135 @@ public class PlanSectionWriterTest {
                 Collections.singletonList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT)),
                 Collections.<SectionPlan.Contradiction>emptyList()), "", PassageLookup.of(passages), options());
         assertEquals("one call is enough", 1, short_.assignment.getKeyPoints().size());
+    }
+
+    /** A passage of the writer-pack tests: its source by host and kind. */
+    private static PassageLookup.Passage hosted(String id, String host, String kind) {
+        return new PassageLookup.Passage(id, "quelle-" + id, "https://" + host + "/" + id, "Absatz " + id
+                + ": Tempo 30 senkt den Lärm.", kind, "DE");
+    }
+
+    private static List<Integer> given(PlanSectionWriter.Prepared prepared) {
+        List<Integer> out = new ArrayList<Integer>();
+        for (List<Integer> part : SectionWriter.boundNumbers(prepared.assignment)) {
+            out.addAll(part);
+        }
+        return out;
+    }
+
+    /**
+     * The writer sees 10 passages of a part; in the plan's order those were the first 10 of a question, and the
+     * authority's passage at place 13 never reached it (book of 11.12.2026 at a context of 131,072 tokens: 16
+     * official texts of direct evidence in the sections, none given). Now the pack is cut as the evidence check
+     * reads: the stronger half (5) stays, behind it one seat per further host by tier, then the rest. The passages
+     * are made up.
+     */
+    @Test
+    public void theWriterIsGivenAKeyPointsEvidenceInTheOrderOfTheEvidenceCheck() {
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        for (int i = 1; i <= 12; i++) {
+            passages.add(hosted("x" + i, "shop" + (i % 3) + ".example", "HERSTELLER_HANDEL"));
+        }
+        passages.add(hosted("x13", "www.amt.example", "BEHOERDE_UNFALLVERSICHERUNG"));
+        passages.add(hosted("x14", "presse.example", "FACHPRESSE"));
+        passages.add(hosted("x15", "shop9.example", "HERSTELLER_HANDEL"));
+        for (PassageLookup.Passage passage : passages) {
+            evidence.add(ev(passage.getPassageId(), passage.getSourceId(), "q1"));
+        }
+        SectionPlan.Section section = section("s1", "Lärm", 400, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+
+        PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "", PassageLookup.of(passages),
+                options());
+
+        assertEquals("the first 5 stay; the authority, the trade press and the further shop take seats; the rest",
+                Collections.singletonList(Arrays.asList(1, 2, 3, 4, 5, 13, 14, 15, 6, 7, 8, 9, 10, 11, 12)),
+                prepared.assignment.getKeyPointPassages());
+        assertEquals("the writer is given 10, in the pack's order", Arrays.asList(1, 2, 3, 4, 5, 6, 7, 13, 14, 15),
+                given(prepared));
+        Map<String, Integer> counts = prepared.handed();
+        assertEquals(10, counts.get("belegeAnSchreiber").intValue());
+        assertEquals(1, counts.get("ersteStufe").intValue());
+        assertEquals(1, counts.get("ersteStufeAnSchreiber").intValue());
+        assertEquals(1, counts.get("fragenMitBelegAnSchreiber").intValue());
+        assertEquals("the pack keeps the plan's order and numbers", "x13",
+                prepared.assignment.getPassages().get(12).getPassageId());
+
+        PlanSectionWriter.Prepared all = PlanSectionWriter.prepare(section, "", PassageLookup.of(passages),
+                options().withPassagesPerCall(0));
+        assertEquals("a writer that sees all keeps the plan's order", 15, given(all).size());
+        assertEquals(Arrays.asList(1, 2, 3, 4, 5, 6), all.assignment.getKeyPointPassages().get(0).subList(0, 6));
+    }
+
+    /**
+     * Each question of a section keeps evidence in the pack: the cut is ordered per key point, so the 12 passages
+     * of the first question do not take the seats of the second, and each question's own further hosts come in
+     * behind its own stronger half. Ordered over the whole section, the plan's order (question by question) would
+     * have put the first question's passages into the stronger half. The passages are made up.
+     */
+    @Test
+    public void eachQuestionOfASectionKeepsItsEvidenceInThePack() {
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        for (int i = 1; i <= 12; i++) {
+            passages.add(hosted("a" + i, "shop" + (i % 2) + ".example", "HERSTELLER_HANDEL"));
+            evidence.add(ev("a" + i, "quelle-a" + i, "q1"));
+        }
+        passages.add(hosted("a13", "norm.example", "GESETZ_NORM"));
+        evidence.add(ev("a13", "quelle-a13", "q1"));
+        for (int i = 1; i <= 4; i++) {
+            passages.add(hosted("b" + i, i == 4 ? "uni.example" : "blog.example", i == 4 ? "WISSENSCHAFT" : ""));
+            evidence.add(ev("b" + i, "quelle-b" + i, "q2"));
+        }
+        SectionPlan.Section section = section("s2", "Lärm", 400, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Arrays.asList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT), q("q2", Q2, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+
+        PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "", PassageLookup.of(passages),
+                options());
+
+        assertEquals("the first question gets 6: 3 stay, the norm takes a seat; the second is given all 4",
+                Arrays.asList(Arrays.asList(1, 2, 3, 13, 4, 5, 6, 7, 8, 9, 10, 11, 12), Arrays.asList(14, 15, 16, 17)),
+                prepared.assignment.getKeyPointPassages());
+        List<Integer> given = given(prepared);
+        assertEquals("one part of 10 passages: 6 of the first question, 4 of the second", 10, given.size());
+        assertTrue(given.toString(), given.containsAll(Arrays.asList(13, 14, 15, 16, 17)));
+        Map<String, Integer> counts = prepared.handed();
+        assertEquals(2, counts.get("fragenMitBeleg").intValue());
+        assertEquals(2, counts.get("fragenMitBelegAnSchreiber").intValue());
+        assertEquals("the norm and the university", 2, counts.get("ersteStufeAnSchreiber").intValue());
+    }
+
+    /** Contradiction passages stay first and leads behind the direct evidence when the cut is ordered. */
+    @Test
+    public void contradictionsStayFirstAndLeadsBehindWhenTheCutIsOrdered() {
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        for (int i = 1; i <= 11; i++) {
+            passages.add(hosted("c" + i, "shop" + (i % 2) + ".example", "HERSTELLER_HANDEL"));
+            evidence.add(ev("c" + i, "quelle-c" + i, "q1"));
+        }
+        passages.add(hosted("c12", "amt.example", "BEHOERDE_UNFALLVERSICHERUNG"));
+        evidence.add(ev("c12", "quelle-c12", "q1"));
+        passages.add(hosted("h1", "forum.example", ""));
+        SectionPlan.Section section = section("s3", "Lärm", 400, evidence,
+                Collections.singletonList(ev("h1", "quelle-h1", "q1")),
+                Collections.singletonList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT)),
+                Collections.singletonList(new SectionPlan.Contradiction("W1", "FRAGE", "q1", "quelle-c9",
+                        "quelle-c10", "WIDERSPRUCH")));
+
+        PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "", PassageLookup.of(passages),
+                options());
+
+        assertEquals("2 contradiction passages, 8 more given: 4 stay, the authority takes a seat",
+                Collections.singletonList(Arrays.asList(9, 10, 1, 2, 3, 4, 12, 5, 6, 7, 8, 11, 13)),
+                prepared.assignment.getKeyPointPassages());
+        assertTrue(given(prepared).contains(12));
+        assertFalse("the lead is not given", given(prepared).contains(13));
     }
 
     // --------------------------------------------------------------------------------------------- writing

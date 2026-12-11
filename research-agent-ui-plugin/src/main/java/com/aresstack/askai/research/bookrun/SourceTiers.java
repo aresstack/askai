@@ -1,13 +1,11 @@
 package com.aresstack.askai.research.bookrun;
 
 import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
+import com.aresstack.askai.research.runtime.sourcerating.SourceTier;
 
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -50,18 +48,19 @@ public final class SourceTiers {
     /** The tier of a kind of source, 1 (first) to {@link #TIERS}; 2 for {@code null} and for a kind without a rank. */
     public static int tierOf(SourceRating.Kind kind) {
         // One mapping for the book run and for the reading order of a search (SourceKindOrder).
-        return com.aresstack.askai.research.runtime.sourcerating.SourceTier.of(kind);
+        return SourceTier.of(kind);
     }
 
     /** The nearest candidates that stay in their place when the evidence check reads {@code read} of them: half. */
     public static int keptOf(int read) {
-        return Math.max(0, (read + 1) / 2);
+        return SourceTier.keptOf(read);
     }
 
     /**
      * The candidates of a question, nearest first: the first {@code kept} stay in their place whatever their source;
      * then the nearest candidate of every host that has none among them, by tier (1 first) and then nearness; then
-     * the rest in nearness order. Nothing is dropped and nothing is doubled.
+     * the rest in nearness order. Nothing is dropped and nothing is doubled. One code with the order of the evidence
+     * a section's writer is given ({@link SourceTier#rank}).
      *
      * @param nearest the candidates, nearest to the question first
      * @param tier    the tier of a candidate, 1 first; {@code null} counts as 2
@@ -70,42 +69,11 @@ public final class SourceTiers {
      */
     public static <T> List<T> rank(List<T> nearest, Function<? super T, Integer> tier,
                                    Function<? super T, String> host, int kept) {
-        int fixed = Math.max(0, Math.min(kept, nearest.size()));
-        Set<String> seen = new HashSet<String>();
-        List<Integer> seats = new ArrayList<Integer>();
-        for (int i = 0; i < nearest.size(); i++) {
-            String name = host.apply(nearest.get(i));
-            String key = name == null || name.trim().isEmpty() ? "\u0000" + i : name.trim().toLowerCase(Locale.ROOT);
-            if (seen.add(key) && i >= fixed) {
-                seats.add(i);
-            }
-        }
-        final List<T> list = nearest;
-        final Function<? super T, Integer> tierOf = tier;
-        Collections.sort(seats, (a, b) -> {
-            int byTier = Integer.compare(clamp(tierOf.apply(list.get(a))), clamp(tierOf.apply(list.get(b))));
-            return byTier != 0 ? byTier : Integer.compare(a, b);
-        });
-        List<T> out = new ArrayList<T>(nearest.size());
-        boolean[] taken = new boolean[nearest.size()];
-        for (int i = 0; i < fixed; i++) {
-            out.add(nearest.get(i));
-            taken[i] = true;
-        }
-        for (int i : seats) {
-            out.add(nearest.get(i));
-            taken[i] = true;
-        }
-        for (int i = fixed; i < nearest.size(); i++) {
-            if (!taken[i]) {
-                out.add(nearest.get(i));
-            }
-        }
-        return out;
+        return SourceTier.rank(nearest, tier, host, kept);
     }
 
     private static int clamp(Integer tier) {
-        return tier == null ? 2 : Math.max(1, Math.min(TIERS, tier.intValue()));
+        return SourceTier.clamp(tier);
     }
 
     /** How the direct evidence of a run spreads over the tiers. */
