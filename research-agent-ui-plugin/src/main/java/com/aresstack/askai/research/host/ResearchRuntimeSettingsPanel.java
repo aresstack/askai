@@ -101,6 +101,7 @@ public final class ResearchRuntimeSettingsPanel extends JPanel {
     private final JCheckBox teamEnabled = ComicControls.checkBox("Parallel page workers in Sources", true);
     private final JTextField teamWorkers = ComicControls.textField(3);
     private final JTextField planIdleCycles = ComicControls.textField(3);
+    private final JTextField planDeepeningCycles = ComicControls.textField(3);
     private final JCheckBox planNearness = ComicControls.checkBox("Old similarity rule for queries", false);
     private final JTextField teamFollowLinks = ComicControls.textField(3);
     private final JTextField teamPageCharacters = ComicControls.textField(6);
@@ -276,7 +277,8 @@ public final class ResearchRuntimeSettingsPanel extends JPanel {
         com.aresstack.comiccontrols.control.ComicForm team =
                 com.aresstack.comiccontrols.control.ComicForm.titled("Research team");
         team.row("Sources phase", group(teamEnabled, labelled("Workers", teamWorkers)));
-        team.row("Sources end", group(labelled("Idle cycles", planIdleCycles), planNearness));
+        team.row("Sources end", group(labelled("Idle cycles", planIdleCycles),
+                labelled("Thin cycles", planDeepeningCycles), planNearness));
         team.row("Page worker", group(labelled("Links to follow", teamFollowLinks),
                 labelled("Page characters", teamPageCharacters), labelled("Answer tokens", teamAnswerTokens)));
         team.row("New searches", group(labelled("Per page", teamSearchesPerPage),
@@ -526,6 +528,12 @@ public final class ResearchRuntimeSettingsPanel extends JPanel {
                 ResearchRuntimeSettings.DEFAULT_PLAN_IDLE_CYCLES,
                 "The search plan ends by itself when every concept node is covered or no admissible new query is "
                         + "left; it also ends after this many research cycles in a row without a new source. 0 = off.");
+        bindNonNegativeLimit(planDeepeningCycles, ResearchRuntimeSettings.KEY_PLAN_DEEPENING_CYCLES,
+                ResearchRuntimeSettings.DEFAULT_PLAN_DEEPENING_CYCLES,
+                "Once every concept node has its sources, a node whose evidence the cycle check still finds thin "
+                        + "gets at most this many further research cycles; then the search plan ends and names it, "
+                        + "and /research-book-gaps can research it later. Your own searches never count. 0 = the plan "
+                        + "ends as soon as every node has its sources.");
         planNearness.setSelected(ResearchRuntimeSettings.loadPlanQueryNeedsConceptNearness(store));
         planNearness.setToolTipText("Every planned query passes the search hygiene: its form, a repeat of an "
                 + "earlier search, the blacklist. Its nearness to the mind map is only logged. On (comparisons "

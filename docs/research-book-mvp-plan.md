@@ -468,7 +468,22 @@ them, and outcomes that carry an old run token or another phase are dropped. Eac
   and every planned query of its research cycle has run (the planner's variants are the node's angles; a base query
   that meets the number alone does not cover the node). A node whose query budget is spent before that is exhausted:
   the plan runs no more automatic queries for it in this cycle, but it stays uncovered. Uncovered nodes, exhausted or not, are named on the checklist, in the run outcome and at the review
-  gate. Caps per query, per node and for the phase keep the run bounded.
+  gate. Caps per query, per node and for the phase keep the run bounded. Since the research cycles with a gap review,
+  the outcome, the gate, the next cycle's planner and the plan's end share one rule (`SearchPlanCoverage.covered`): a
+  node is covered when it has its sources and the last cycle check (the gap review's verdict) has no finding for it.
+  When every node has its sources in the middle of a cycle, the chat says that the themes have sources and that the
+  check at the end of the cycle decides whether the evidence is enough; it never calls them covered there. At each
+  cycle boundary at which the plan goes on, one line names the cycle checked, how many themes are covered and which
+  themes the next cycle researches, each with "thin evidence" or "too few sources". The gate names a node without its
+  sources as such, a node with its sources but a finding as thin at the last cycle check (with its distinct passages
+  against the threshold), and the page workers' held suggestions as kept for another cycle, not as a shortcoming.
+- **End of deepening.** Once every node has its sources at a cycle boundary, a node that stays thin by the cycle
+  check gets at most "Thin cycles" further research cycles (`research.plan.deepeningCycles`, default 3; 0 ends the
+  plan at the first boundary at which every node has its sources). The plan record keeps the cycle at whose boundary
+  every node first had its sources (`sourcedSinceCycle`); only a cycle the plan's planner adds counts, so the user's
+  own searches and "Request changes" never use up this bound. The plan then ends with the reason `stayed_thin`, names
+  each thin node with its distinct passages and the threshold (or its finding), and points to the book run's open
+  questions and `/research-book-gaps`. The phase cap still comes first; the stall rule and the cycle cap stay behind it.
 - **Control.** "Stop search plan" cancels the current query, leaves it pending and stops the queue. Its typed twin
   `/stop-search-plan` does the same on every surface, so an MCP client can stop the plan as well; the refusal of
   `/finish-sources` under a running plan names it. At session start

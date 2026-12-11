@@ -1614,6 +1614,101 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     static final String EFFECT_PRIORITY_ENTRY = "search-plan-priority";
     static final String EFFECT_GATE_COVERAGE = "search-plan-gate-coverage";
 
+    /**
+     * The gate message from the plan's outcome ({@link com.aresstack.askai.research.plan.SearchPlanQueue#outcome()}):
+     * the nodes without their sources, the nodes whose evidence the last cycle check found thin (and whether it
+     * stayed thin after the bounded further cycles), the planned queries that never ran and the page workers'
+     * suggestions kept for another research cycle ({@code null} when all is well).
+     */
+    static String gateCoverageText(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
+                                   int pendingQueries) {
+        boolean stayedThin = outcome.getReason()
+                == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.STAYED_THIN;
+        return gateCoverageText(outcome.getUncovered(), outcome.getThin(),
+                stayedThin ? Math.max(0, outcome.getDeepeningCycles()) : -1, pendingQueries,
+                outcome.getUnsearchedQueries());
+    }
+
+    /**
+     * The gate message ({@code null} when all is well). A node without its sources is named as such; a node with its
+     * sources but a finding in the last cycle check is named thin with what the check found; the page workers'
+     * suggestions kept for another research cycle are named as kept, never as a shortcoming. "Request changes to
+     * search for them" closes the message only while a node lacks its sources or planned queries did not run.
+     *
+     * @param uncovered         the uncovered nodes in concept order
+     * @param thin              the uncovered nodes that have their sources, each with what the last cycle check found
+     *                          ("15 distinct passages, threshold 16" or the finding); every other uncovered node
+     *                          lacks its sources
+     * @param stayedThinAfter   the further research cycles after which the thin nodes stayed thin when the plan ended
+     *                          there ({@link com.aresstack.askai.research.plan.SearchPlanQueue.Reason#STAYED_THIN}),
+     *                          {@code -1} otherwise
+     * @param pendingQueries    the planned queries that did not run (the plan was stopped)
+     * @param unsearchedQueries the page workers' suggestions kept for another research cycle, oldest first
+     */
+    static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                                   int stayedThinAfter, int pendingQueries,
+                                   java.util.List<String> unsearchedQueries) {
+        java.util.Map<String, String> thinNodes = thin == null
+                ? java.util.Collections.<String, String>emptyMap() : thin;
+        List<String> noSources = new ArrayList<String>();
+        if (uncovered != null) {
+            for (String node : uncovered) {
+                if (!thinNodes.containsKey(node)) {
+                    noSources.add(node);
+                }
+            }
+        }
+        int unsearched = unsearchedQueries == null ? 0 : unsearchedQueries.size();
+        if (noSources.isEmpty() && thinNodes.isEmpty() && pendingQueries <= 0 && unsearched <= 0) {
+            return null;
+        }
+        StringBuilder text = new StringBuilder();
+        if (!noSources.isEmpty()) {
+            text.append(noSources.size() == 1 ? "1 node has" : noSources.size() + " nodes have")
+                    .append(" no covering sources yet: ");
+            for (int i = 0; i < noSources.size(); i++) {
+                text.append(i > 0 ? ", " : "").append(noSources.get(i));
+            }
+            text.append(". ");
+        }
+        if (!thinNodes.isEmpty()) {
+            StringBuilder names = new StringBuilder();
+            for (java.util.Map.Entry<String, String> node : thinNodes.entrySet()) {
+                names.append(names.length() > 0 ? ", " : "").append(node.getKey())
+                        .append(node.getValue().isEmpty() ? "" : " (" + node.getValue() + ")");
+            }
+            int count = thinNodes.size();
+            if (stayedThinAfter >= 0) {
+                text.append("Evidence stayed thin ").append(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome
+                        .furtherCycles(stayedThinAfter)).append(" for ")
+                        .append(count == 1 ? "1 node: " : count + " nodes: ").append(names)
+                        .append(". The book run lists its open questions; /research-book-gaps researches them. ");
+            } else {
+                text.append(count == 1 ? "1 node has its sources, but its evidence is"
+                        : count + " nodes have their sources, but their evidence is")
+                        .append(" thin at the last cycle check: ").append(names).append(". ");
+            }
+        }
+        if (pendingQueries > 0) {
+            text.append(pendingQueries == 1 ? "1 planned query has" : pendingQueries + " planned queries have")
+                    .append(" not run (the search plan was stopped). ");
+        }
+        if (unsearched > 0) {
+            text.append(unsearched == 1 ? "1 further search the page workers suggested is"
+                    : unsearched + " further searches the page workers suggested are")
+                    .append(" kept for another research cycle and").append(unsearched == 1 ? " was" : " were")
+                    .append(" not run: ");
+            for (int i = 0; i < Math.min(unsearched, GATE_NAMED_SUGGESTIONS); i++) {
+                text.append(i > 0 ? ", " : "").append('"').append(unsearchedQueries.get(i)).append('"');
+            }
+            text.append(unsearched > GATE_NAMED_SUGGESTIONS ? " and " + (unsearched - GATE_NAMED_SUGGESTIONS)
+                    + " more. " : ". ");
+        }
+        return text.append(!noSources.isEmpty() || pendingQueries > 0
+                ? "Request changes to search for them, or approve the sources as they are."
+                : "Approve the sources, or request changes naming the searches you want run.").toString();
+    }
+
     /** The gate line naming the uncovered nodes, or {@code null} when every node is covered (plan PR 14). */
     static String gateCoverageText(java.util.List<String> uncovered) {
         return gateCoverageText(uncovered, 0);
@@ -1628,41 +1723,14 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     static final int GATE_NAMED_SUGGESTIONS = 3;
 
     /**
-     * The gate message: the uncovered nodes, the planned queries that never ran and the page workers' suggestions
-     * that waited for a further research cycle and never ran, the first of them by name so that "Request changes"
-     * can ask for one ({@code null} when all is well).
+     * The gate message: the uncovered nodes, all named as without their sources, the planned queries that never ran
+     * and the page workers' suggestions kept for another research cycle, the first of them by name so that "Request
+     * changes" can ask for one ({@code null} when all is well).
      */
     static String gateCoverageText(java.util.List<String> uncovered, int pendingQueries,
                                    java.util.List<String> unsearchedQueries) {
-        int unsearched = unsearchedQueries == null ? 0 : unsearchedQueries.size();
-        boolean gaps = uncovered != null && !uncovered.isEmpty();
-        if (!gaps && pendingQueries <= 0 && unsearched <= 0) {
-            return null;
-        }
-        StringBuilder text = new StringBuilder();
-        if (gaps) {
-            text.append(uncovered.size() == 1 ? "1 node has" : uncovered.size() + " nodes have")
-                    .append(" no covering sources yet: ");
-            for (int i = 0; i < uncovered.size(); i++) {
-                text.append(i > 0 ? ", " : "").append(uncovered.get(i));
-            }
-            text.append(". ");
-        }
-        if (pendingQueries > 0) {
-            text.append(pendingQueries == 1 ? "1 planned query has" : pendingQueries + " planned queries have")
-                    .append(" not run (the search plan was stopped). ");
-        }
-        if (unsearched > 0) {
-            text.append(unsearched == 1 ? "1 search the page workers suggested" : unsearched
-                    + " searches the page workers suggested").append(" waited for a further research cycle and")
-                    .append(unsearched == 1 ? " was" : " were").append(" not run: ");
-            for (int i = 0; i < Math.min(unsearched, GATE_NAMED_SUGGESTIONS); i++) {
-                text.append(i > 0 ? ", " : "").append('"').append(unsearchedQueries.get(i)).append('"');
-            }
-            text.append(unsearched > GATE_NAMED_SUGGESTIONS ? " and " + (unsearched - GATE_NAMED_SUGGESTIONS)
-                    + " more. " : ". ");
-        }
-        return text.append("Request changes to search for them, or approve the sources as they are.").toString();
+        return gateCoverageText(uncovered, java.util.Collections.<String, String>emptyMap(), -1, pendingQueries,
+                unsearchedQueries);
     }
 
     /**
@@ -2112,6 +2180,25 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         });
                     }
 
+                    public void cycleGoesOn(
+                            final com.aresstack.askai.research.plan.SearchPlanQueue.CycleCheck check) {
+                        technicalLog("search-plan cycle " + check.getCycle() + " checked: " + check.getCovered()
+                                + " of " + check.getNodes() + " nodes covered, the plan goes on for "
+                                + check.getOpen());
+                        uiExecutor.execute(new Runnable() {
+                            public void run() {
+                                if (sink != null) {
+                                    String id = "search-plan-cycle-" + System.currentTimeMillis();
+                                    sink.appendInfoMessage(id, com.aresstack.askai.research.plan.SearchPlanQueue
+                                            .cycleGoesOnLine(playbook.isGerman(), check));
+                                    journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds
+                                            .RESEARCH);
+                                    persistJournalNow();
+                                }
+                            }
+                        });
+                    }
+
                     public void entryEnded(final com.aresstack.askai.research.plan.SearchPlanEntry entry) {
                         if (com.aresstack.askai.research.drafting.GapResearch.isGapEntry(entry)
                                 && !entry.getAcceptedSourceIds().isEmpty()) {
@@ -2283,9 +2370,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
                 final String text;
                 try {
-                    com.aresstack.askai.research.plan.SearchPlanQueue.Outcome ended = queue.outcome();
-                    text = gateCoverageText(ended.getUncovered(), pendingPlanEntries(queue),
-                            ended.getUnsearchedQueries());
+                    text = gateCoverageText(queue.outcome(), pendingPlanEntries(queue));
                 } catch (Exception unreadable) {
                     System.err.println("[search-plan] coverage not read: " + unreadable.getMessage());
                     return;

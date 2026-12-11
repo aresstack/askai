@@ -13,7 +13,7 @@ import java.util.Set;
 
 /**
  * The later research cycles of the search plan. A cycle ends when the queue has no pending entry left; the nodes
- * that are still not {@link SearchPlanCoverage.State#COVERED} are then planned again, once per cycle, from
+ * that are still not covered ({@link SearchPlanCoverage#covered}) are then planned again, once per cycle, from
  * another angle: the planner gets every query already run and the domains the earlier cycles found for the node
  * ({@code DOMAINS FOUND SO FAR}), so three shop listings of one handbook are no reason to stop. Pure: it builds the
  * planner request and turns the answer into the entries and the record of the next cycle.
@@ -80,8 +80,9 @@ public final class SearchPlanCycles {
     /**
      * The planner request of the next cycle with the gaps of the evidence analysis: a node the analysis finds
      * thin, redundant or missing is planned again even when its source count covers it (many pages saying the same
-     * are no coverage), and carries the findings; a covered node without a gap is not deepened; the new topics
-     * inside the Weidezaun ride along. A gap node also counts as uncovered in the plan's outcome.
+     * are no coverage), and carries the findings; a covered node ({@link SearchPlanCoverage#covered}) is not
+     * deepened; the new topics inside the Weidezaun ride along. A gap node also counts as uncovered in the plan's
+     * outcome.
      */
     public static ConceptQueryPlan.Request nextCycleRequest(SearchPlanRecord record,
                                                             Collection<SearchPlanEntry> entries,
@@ -95,8 +96,8 @@ public final class SearchPlanCycles {
             }
             SearchPlanCoverage.NodeCoverage nc = coverage.get(node.getId());
             List<String> evidence = g.getEvidenceByNode().get(node.getId());
-            if (evidence == null && nc != null && nc.getState() == SearchPlanCoverage.State.COVERED) {
-                continue; // covered by its sources and no gap in the analysis: not deepened for now
+            if (SearchPlanCoverage.coveredAtBoundary(nc, g)) {
+                continue; // it has its sources and the cycle check found nothing: not deepened for now
             }
             uncovered.add(planNode(node, nc, entries, caps, evidence, record.getCycle()));
         }
