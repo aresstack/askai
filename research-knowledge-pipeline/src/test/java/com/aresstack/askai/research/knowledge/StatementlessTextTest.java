@@ -335,13 +335,18 @@ public class StatementlessTextTest {
     }
 
     @Test
-    public void aSingleQuestionCanBeAnsweredByAnythingButAQuestionNavigationOrTheFrame() {
-        assertTrue(StatementlessText.canAnswer(Kind.CONTENTS));
-        assertTrue(StatementlessText.canAnswer(Kind.NO_WORDS));
-        assertTrue(StatementlessText.canAnswer(Kind.HEADING));
-        assertFalse(StatementlessText.canAnswer(Kind.MENU));
-        assertFalse(StatementlessText.canAnswer(Kind.QUESTIONS));
-        assertFalse(StatementlessText.canAnswer(Kind.FRAME));
+    public void aSingleQuestionPairsWithAShortAnswerButNotWithALongStatementAQuestionNavigationOrTheFrame() {
+        assertTrue(StatementlessText.pairsWithQuestion(Kind.CONTENTS, "1 Zweck\n2 Geltung\n3 Fristen"));
+        assertTrue(StatementlessText.pairsWithQuestion(Kind.NO_WORDS, "01.07.2026"));
+        assertTrue(StatementlessText.pairsWithQuestion(Kind.HEADING, "Beim Netzbetreiber"));
+        assertTrue("a short statement means nothing without its question",
+                StatementlessText.pairsWithQuestion(Kind.STATEMENT, "Nicht erforderlich"));
+        assertFalse("a longer statement stays on its own, the question alone is its heading",
+                StatementlessText.pairsWithQuestion(Kind.STATEMENT, "Jede Anlage muss binnen eines Monats nach der "
+                        + "Inbetriebnahme im Register gemeldet werden, auch wenn sie nur wenig Strom erzeugt."));
+        assertFalse(StatementlessText.pairsWithQuestion(Kind.MENU, "Startseite\nKontakt\nImpressum"));
+        assertFalse(StatementlessText.pairsWithQuestion(Kind.QUESTIONS, "Wer prüft das?\nWas kostet das?"));
+        assertFalse(StatementlessText.pairsWithQuestion(Kind.FRAME, "© 2026 Beispiel GmbH"));
         assertEquals(1, StatementlessText.questions("Häufige Fragen\nWas kostet die Meldung?"));
         assertEquals(2, StatementlessText.questions("Was kostet die Meldung?\nWer meldet an?"));
         assertEquals("a question with its options is one", 1,
@@ -356,5 +361,17 @@ public class StatementlessTextTest {
         assertEquals(2, StatementlessText.units("Gilt seit 2024. Vorher war es anders.").size());
         assertEquals(1, StatementlessText.units("Die Frist endet am 3. Juni des Jahres.").size());
         assertTrue(StatementlessText.isLead("Abschnitt 3."));
+    }
+
+    @Test
+    public void aStatementEndingInAColonAnnouncesTheListAfterIt() {
+        assertTrue(StatementlessText.announces("Der Standort entscheidet zuerst. Prüfen Sie in dieser Reihenfolge:"));
+        assertTrue(StatementlessText.announces("Mitzubringen sind folgende Unterlagen:"));
+        assertFalse("a heading with a colon announces nothing", StatementlessText.announces("Inhalt:"));
+        assertFalse(StatementlessText.announces("Die Meldung ist kostenlos."));
+        assertTrue(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.QUESTIONS));
+        assertTrue(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.CONTENTS));
+        assertFalse(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.MENU));
+        assertFalse(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.FRAME));
     }
 }

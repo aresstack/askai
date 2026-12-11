@@ -235,13 +235,34 @@ public final class StatementlessText {
     }
 
     /**
-     * Whether a text of kind {@code next}, right after a text with a single question, can be that question's answer:
-     * anything but a further question, navigation or the page frame. A short answer ("Nicht erforderlich"), a date
-     * alone ("01.07.2026") or a list that the shape rules read as contents may be the answer, so both texts stay.
+     * True when {@code text} is a statement that announces what follows: it ends in a colon ("Prüfen Sie in dieser
+     * Reihenfolge:", "Mitzubringen sind:"). The list after it is what the text says, even a list of questions to check
+     * or a list of titles, so it stays ({@link #canFollowAnnouncement}).
+     */
+    public static boolean announces(String text) {
+        String trimmed = text == null ? "" : text.trim();
+        return trimmed.endsWith(":") && classify(trimmed) == Kind.STATEMENT;
+    }
+
+    /** Whether a text of kind {@code next} can be the list a statement announces: anything but navigation or frame. */
+    public static boolean canFollowAnnouncement(Kind next) {
+        return next != null && next != Kind.MENU && next != Kind.FRAME;
+    }
+
+    /**
+     * Whether a text of kind {@code next}, right after a text with a single question, is a short answer that keeps
+     * the question with it: anything that says nothing on its own except a further question, navigation or the page
+     * frame. A short answer ("Nicht erforderlich"), a date alone ("01.07.2026") or a list that the shape rules read as
+     * contents may be the answer, so both texts stay; so may a short statement ("Ja, das ist Pflicht.", at most
+     * {@value #LEAD_WORDS} words) that means nothing without its question. A longer statement stays anyway, and the
+     * question alone would only repeat the question (the passages that crowd the top ranks), so it does not pair.
      * Navigation needs two entries of the site frame, so a list of nouns as an answer is no navigation.
      */
-    public static boolean canAnswer(Kind next) {
-        return next != null && next != Kind.QUESTIONS && next != Kind.MENU && next != Kind.FRAME;
+    public static boolean pairsWithQuestion(Kind next, String nextText) {
+        if (next == null || next == Kind.QUESTIONS || next == Kind.MENU || next == Kind.FRAME) {
+            return false;
+        }
+        return next != Kind.STATEMENT || words(nextText == null ? "" : nextText) <= LEAD_WORDS;
     }
 
     /**

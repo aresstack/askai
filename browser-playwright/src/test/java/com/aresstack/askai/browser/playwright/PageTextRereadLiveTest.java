@@ -81,6 +81,13 @@ public class PageTextRereadLiveTest {
                         start = System.nanoTime();
                         BrowserPageSnapshot plain = session.currentPage();
                         long plainMillis = (System.nanoTime() - start) / 1_000_000L;
+                        // the first read of a page may pay for work the page still does (styles, late scripts); a
+                        // second scripted read after the plain one shows the script's own cost
+                        System.clearProperty(PageTextCapture.SWITCH_PROPERTY);
+                        start = System.nanoTime();
+                        session.currentPage();
+                        long againMillis = (System.nanoTime() - start) / 1_000_000L;
+                        row.addProperty("millisScriptedAgain", againMillis);
                         row.addProperty("finalUrl", scripted.getUrl());
                         row.addProperty("title", scripted.getTitle());
                         row.addProperty("pageTextLog", log);

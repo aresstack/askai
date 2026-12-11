@@ -64,8 +64,10 @@ public final class PassageSegmentation {
      * or question on its own, a table of contents, the page frame) becomes no passage; its sentences are still
      * recorded. The WHOLE block is judged once, with its line breaks, before it is cut: a question keeps the answer
      * on its next line, and every piece of one block shares its verdict. A block with a single question and the block
-     * after it both stay when that block can answer it ({@link StatementlessText#canAnswer}): a capture stored before
-     * package D has its question and its short answer in blocks of their own. The system property
+     * after it both stay when that block is a short answer ({@link StatementlessText#pairsWithQuestion}): a capture
+     * stored before package D has its question and its short answer in blocks of their own. A block after a statement
+     * ending in a colon stays unless it is navigation or the frame ({@link StatementlessText#announces}). The system
+     * property
      * {@value #KEEP_STATEMENTLESS_PROPERTY}{@code =true} turns this off. The segmentation version stays: stored
      * passages are not cut again (that would embed every workspace anew); the book run sets such stored passages
      * aside by the same rules.
@@ -200,9 +202,16 @@ public final class PassageSegmentation {
             drop[i] = kind[i] != StatementlessText.Kind.STATEMENT;
         }
         for (int i = 0; i + 1 < n; i++) {
-            if (kind[i] == StatementlessText.Kind.QUESTIONS && StatementlessText.canAnswer(kind[i + 1])
+            if (kind[i] == StatementlessText.Kind.QUESTIONS && StatementlessText.pairsWithQuestion(kind[i + 1],
+                    blocks.get(i + 1).getText())
                     && StatementlessText.questions(blocks.get(i).getText()) == 1) {
                 drop[i] = false;
+                drop[i + 1] = false;
+            }
+            // a statement ending in a colon announces the list after it ("Prüfen Sie in dieser Reihenfolge:")
+            if (kind[i] == StatementlessText.Kind.STATEMENT && StatementlessText.canFollowAnnouncement(kind[i + 1])
+                    && blocks.get(i).getKind() == SourceCapture.BlockKind.PARAGRAPH
+                    && StatementlessText.announces(blocks.get(i).getText())) {
                 drop[i + 1] = false;
             }
         }

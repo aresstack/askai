@@ -74,6 +74,24 @@ public class PassageSegmentationStatementlessTest {
     }
 
     @Test
+    public void aQuestionBlockBeforeAStatementIsItsHeadingAndNoPassage() {
+        String statement = "Jede Anlage muss binnen eines Monats nach der Inbetriebnahme im Register gemeldet werden, "
+                + "auch wenn sie nur wenig Strom erzeugt.";
+        SourceCapture capture = capture("Muss die Anlage gemeldet werden?", statement);
+        assertEquals(Arrays.asList(statement), texts(segmentation().segment(capture)));
+    }
+
+    @Test
+    public void aStatementEndingInAColonKeepsTheListItAnnounces() {
+        SourceCapture capture = capture("Der Standort entscheidet zuerst. Prüfen Sie in dieser Reihenfolge:",
+                "Wie viel freie Fläche gibt es?\nWie werden die Module befestigt?\nPasst der Wechselrichter dazu?",
+                "Wer prüft die Daten?\nWas kostet die Meldung?", "Mehr dazu:", "Startseite\nKontakt\nImpressum\nDatenschutz");
+        assertEquals(Arrays.asList("Der Standort entscheidet zuerst. Prüfen Sie in dieser Reihenfolge:",
+                "Wie viel freie Fläche gibt es? Wie werden die Module befestigt? Passt der Wechselrichter dazu?"),
+                texts(segmentation().segment(capture)));
+    }
+
+    @Test
     public void theSwitchKeepsEveryBlock() {
         System.setProperty(PassageSegmentation.KEEP_STATEMENTLESS_PROPERTY, "true");
         SourceCapture capture = capture("Startseite\nThemen\nKontakt", "Die Meldung ist kostenlos und dauert zehn Minuten.");

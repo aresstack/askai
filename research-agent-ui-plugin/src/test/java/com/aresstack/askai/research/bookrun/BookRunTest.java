@@ -351,6 +351,30 @@ public class BookRunTest {
                 "Wer zahlt den Zähler? Der Mieter oder der Vermieter?"));
         options.add(new BasketReader.Passage("cap-7#p2@seg-v2-fp", "", "Der Vermieter"));
         assertTrue(BookRun.statementlessKinds(options).isEmpty());
+
+        // a question before a statement is the statement's heading: the statement stays alone, the question is aside
+        List<BasketReader.Passage> heading = new ArrayList<BasketReader.Passage>();
+        heading.add(new BasketReader.Passage("cap-6#p1@seg-v2-fp", "", "Muss die Anlage gemeldet werden?"));
+        heading.add(new BasketReader.Passage("cap-6#p2@seg-v2-fp", "",
+                "Jede Anlage muss binnen eines Monats nach der Inbetriebnahme im Register gemeldet werden, auch wenn "
+                        + "sie nur wenig Strom erzeugt."));
+        Map<String, StatementlessText.Kind> aside = new LinkedHashMap<String, StatementlessText.Kind>();
+        aside.put("cap-6#p1@seg-v2-fp", StatementlessText.Kind.QUESTIONS);
+        assertEquals(aside, BookRun.statementlessKinds(heading));
+    }
+
+    @Test
+    public void aStoredStatementEndingInAColonKeepsTheListItAnnouncesButNotNavigation() {
+        List<BasketReader.Passage> reads = new ArrayList<BasketReader.Passage>();
+        reads.add(new BasketReader.Passage("cap-9#p1@seg-v2-fp", "",
+                "Der Standort entscheidet zuerst. Prüfen Sie in dieser Reihenfolge:"));
+        reads.add(new BasketReader.Passage("cap-9#p2@seg-v2-fp", "",
+                "Wie viel freie Fläche gibt es?\nWie werden die Module befestigt?\nPasst der Wechselrichter dazu?"));
+        reads.add(new BasketReader.Passage("cap-9#p3@seg-v2-fp", "", "Weitere Informationen finden Sie hier:"));
+        reads.add(new BasketReader.Passage("cap-9#p4@seg-v2-fp", "", "Startseite\nKontakt\nImpressum\nDatenschutz"));
+        Map<String, StatementlessText.Kind> expected = new LinkedHashMap<String, StatementlessText.Kind>();
+        expected.put("cap-9#p4@seg-v2-fp", StatementlessText.Kind.MENU);
+        assertEquals(expected, BookRun.statementlessKinds(reads));
     }
 
     @Test

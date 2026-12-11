@@ -984,10 +984,12 @@ public final class BookRun {
     /**
      * The passages of one source that say nothing, with their kind (package D). Stored passages were cut before the
      * rules existed, so a question and its answer, or a long sentence cut to the embedding budget, may be separate
-     * passages. Three things keep such a passage: every piece of a cut sentence stays (cutting judged the sentence
+     * passages. Four things keep such a passage: every piece of a cut sentence stays (cutting judged the sentence
      * as a whole); a passage with a single question stays when the passage after it in the source can answer it
-     * ({@link StatementlessText#canAnswer}: anything but a further question, navigation or the page frame), and that
-     * answer stays too, however short it is (a label, a date alone).
+     * and is a short answer ({@link StatementlessText#pairsWithQuestion}: anything but a further question, navigation,
+     * the page frame or a statement longer than one line), and that answer stays too (a label, a date alone); a
+     * question before a longer statement is its heading and is set aside, the statement stays on its own; and the passage after a statement ending in a
+     * colon stays unless it is navigation or the frame ({@link StatementlessText#announces}: it is the announced list).
      */
     static Map<String, StatementlessText.Kind> statementlessKinds(List<BasketReader.Passage> reads) {
         int n = reads.size();
@@ -1030,12 +1032,19 @@ public final class BookRun {
         boolean[] answer = new boolean[n];
         for (int k = 0; k < n; k++) {
             int i = order.get(k);
+            // a statement ending in a colon keeps the list it announces ("Prüfen Sie in dieser Reihenfolge:")
+            if (kind[i] == StatementlessText.Kind.STATEMENT && k + 1 < n
+                    && StatementlessText.canFollowAnnouncement(kind[order.get(k + 1)])
+                    && StatementlessText.announces(reads.get(i).getText())) {
+                answer[order.get(k + 1)] = true;
+            }
             if (answer[i]) {
                 kind[i] = StatementlessText.Kind.STATEMENT;
                 continue;
             }
             if (kind[i] == StatementlessText.Kind.QUESTIONS && k + 1 < n
-                    && StatementlessText.canAnswer(kind[order.get(k + 1)])
+                    && StatementlessText.pairsWithQuestion(kind[order.get(k + 1)],
+                            reads.get(order.get(k + 1)).getText())
                     && StatementlessText.questions(reads.get(i).getText()) == 1) {
                 kind[i] = StatementlessText.Kind.STATEMENT;
                 answer[order.get(k + 1)] = true;
