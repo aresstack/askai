@@ -18,8 +18,9 @@ import java.util.Set;
  * runs for it in this cycle, and it stays uncovered until a later cycle covers it. Any other node is <em>open</em>.
  * <p>
  * These states steer the dispatch within a cycle. Whether a node counts as covered for the plan's outcome, the gate,
- * the next cycle's planner and the plan's end is one rule, {@link #covered}: its sources and no finding in the last
- * cycle check.
+ * the next cycle's planner and the plan's end is one rule, {@link #covered}: the last cycle check finds its evidence
+ * enough, whatever search found the sources of that evidence, or, without a finding of that check, its own searches
+ * brought its sources.
  */
 public final class SearchPlanCoverage {
 
@@ -187,6 +188,9 @@ public final class SearchPlanCoverage {
         private final Set<String> domains;
         private final int queriesRun;
         private final boolean hasItsSources;
+        private final boolean waiting;
+        /** The sources a node needs ({@link Caps#getSourcesPerNode()}); {@code MAX_VALUE} when unknown. */
+        private final int sourcesNeeded;
 
         NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun) {
             this(nodeId, state, sources, domains, queriesRun, state == State.COVERED);
@@ -194,6 +198,20 @@ public final class SearchPlanCoverage {
 
         NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun,
                      boolean hasItsSources) {
+            // a node with its sources that is not COVERED still waits for a search; otherwise only OPEN tells
+            this(nodeId, state, sources, domains, queriesRun, hasItsSources,
+                    hasItsSources ? state != State.COVERED : state == State.OPEN);
+        }
+
+        NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun,
+                     boolean hasItsSources, boolean waiting) {
+            this(nodeId, state, sources, domains, queriesRun, hasItsSources, waiting, Integer.MAX_VALUE);
+        }
+
+        NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun,
+                     boolean hasItsSources, boolean waiting, int sourcesNeeded) {
+            this.sourcesNeeded = sourcesNeeded;
+            this.waiting = waiting;
             this.nodeId = nodeId;
             this.state = state;
             this.sources = Collections.unmodifiableSet(sources);
@@ -209,6 +227,11 @@ public final class SearchPlanCoverage {
          */
         public boolean hasItsSources() {
             return hasItsSources;
+        }
+
+        /** Whether a search of the node is still pending or running. */
+        public boolean hasSearchesWaiting() {
+            return waiting;
         }
 
         public String getNodeId() {
@@ -236,25 +259,61 @@ public final class SearchPlanCoverage {
     }
 
     /**
-     * The one rule for "covered": a node is covered when it has its sources ({@link NodeCoverage#hasItsSources}) and
-     * the last cycle check (the gap review's verdict) has no finding for it. The plan's outcome, the gate, the
-     * planner of the next cycle and the plan's end all ask this.
+     * The one rule for "covered": a node is covered when the last cycle check (the gap review's verdict) finds its
+     * evidence enough ({@link #coveredByCheck}), whatever search found the sources the analysis assigns to it, or when
+     * it has its sources ({@link NodeCoverage#hasItsSources}) and that check has no finding for it. The plan's
+     * outcome, the gate, the planner of the next cycle and the plan's end all ask this. Searches without a node (the
+     * follow-up research of a book run, a gate comment) cover a node only through the check: the live run of 11 Dec
+     * (session f588c09c) cited 18 to 35 sources per chapter while the gate called four themes without sources.
      *
      * @param verdict the gaps of the last cycle boundary; {@code null} = no check yet
      */
     public static boolean covered(NodeCoverage nc, EvidenceGaps.Gaps verdict) {
-        return nc != null && nc.hasItsSources()
-                && (verdict == null || !verdict.getEvidenceByNode().containsKey(nc.getNodeId()));
+        return nc != null && (coveredByCheck(nc, verdict) || nc.hasItsSources()
+                && (verdict == null || !verdict.getEvidenceByNode().containsKey(nc.getNodeId())));
     }
 
     /**
-     * {@link #covered} at a cycle boundary, where a node with a search still pending is not done yet. The cycle's
-     * own entries have all run by then, so this differs only for a search of the node added while the gap review
-     * waited (the user's own, e.g. through the Sources assistant) or one whose record write was lost: such a node is
-     * planned again, as {@link State#COVERED} always had it.
+     * Whether the last cycle check found the node's evidence enough (the analysis calls it OK and it meets the plan's
+     * own bar): the analysis assigns passages to a node by what they say, not by the search that found their source.
+     */
+    public static boolean coveredByCheck(NodeCoverage nc, EvidenceGaps.Gaps verdict) {
+        return nc != null && verdict != null && verdict.getCoveredNodes().contains(nc.getNodeId());
+    }
+
+    /**
+     * Whether the node has its sources: its own searches brought them ({@link NodeCoverage#hasItsSources}), or the last
+     * cycle check found its evidence enough ({@link #coveredByCheck}), or that check assigns passages of enough sources
+     * from {@link #MIN_DOMAINS} domains to it, whatever search found them.
+     */
+    public static boolean hasItsSources(NodeCoverage nc, EvidenceGaps.Gaps verdict) {
+        if (nc == null) {
+            return false;
+        }
+        if (nc.hasItsSources() || coveredByCheck(nc, verdict)) {
+            return true;
+        }
+        return verdict != null && verdict.getSources(nc.getNodeId()) >= nc.sourcesNeeded
+                && verdict.getDomains(nc.getNodeId()) >= MIN_DOMAINS;
+    }
+
+    /**
+     * Whether a cycle check of the evidence stands behind the verdict: an analysis of the material, not the source
+     * counts alone ({@link EvidenceGaps#SOURCE_COUNTS}) and not {@link EvidenceGaps.Gaps#NONE}.
+     */
+    public static boolean checked(EvidenceGaps.Gaps verdict) {
+        return verdict != null && !verdict.getAnalysisId().isEmpty()
+                && !EvidenceGaps.SOURCE_COUNTS.equals(verdict.getAnalysisId());
+    }
+
+    /**
+     * {@link #covered} at a cycle boundary, where a node with a search still pending or running is not done yet. The
+     * cycle's own entries have all run by then, so this differs only for a search of the node added while the gap
+     * review waited (the user's own, e.g. through the Sources assistant) or one whose record write was lost: such a
+     * node is planned again, as {@link State#COVERED} always had it.
      */
     static boolean coveredAtBoundary(NodeCoverage nc, EvidenceGaps.Gaps verdict) {
-        return covered(nc, verdict) && nc.getState() == State.COVERED;
+        return covered(nc, verdict) && !nc.hasSearchesWaiting();
     }
 
     /** The coverage of every active node of the record, in concept order. */
@@ -300,7 +359,8 @@ public final class SearchPlanCoverage {
             } else {
                 state = State.OPEN;
             }
-            out.put(node.getId(), new NodeCoverage(node.getId(), state, sources, hosts, run, enough));
+            out.put(node.getId(), new NodeCoverage(node.getId(), state, sources, hosts, run, enough, pending,
+                    caps.getSourcesPerNode()));
         }
         return out;
     }

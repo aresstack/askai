@@ -322,6 +322,15 @@ public final class SearchPlanQueue {
     }
 
     /** Why the plan ended. */
+    /** Which searches without a node of their own brought sources the last cycle check has not seen. */
+    public enum CheckBefore {
+        NONE,
+        /** The follow-up research of a book run (/research-book-gaps). */
+        FOLLOW_UP,
+        /** Another search without a node: a gate comment's, a writer's gap search, a user's free one. */
+        LATER_SEARCHES
+    }
+
     public enum Reason {
         /** Every active node is covered. */
         COVERED,
@@ -373,8 +382,16 @@ public final class SearchPlanQueue {
         private final List<String> weak;
         /** The searches the page workers suggested that waited for a further research cycle and never ran. */
         private final List<String> unsearched;
-        /** Per uncovered node that has its sources: what the last cycle check found thin, by label. */
+        /** Per uncovered node with a finding in the last cycle check: what it found thin, by label. */
         private final Map<String, String> thin;
+        /** {@link #thin} in German. */
+        private final Map<String, String> thinGerman;
+        /** The uncovered nodes without their sources and without a cycle check of the evidence, by label. */
+        private final List<String> unchecked;
+        /** Whether the follow-up research of a book run ran after the plan's own searches. */
+        private final boolean afterFollowUp;
+        /** Which searches without a node brought sources after the last cycle check: that check has not seen them. */
+        private final CheckBefore checkBefore;
         /** The further research cycles since every node first had its sources, {@code -1} when unset. */
         private final int deepeningCycles;
 
@@ -392,13 +409,21 @@ public final class SearchPlanQueue {
         Outcome(Reason reason, int nodes, List<String> uncovered, int cycles, int queriesRun, int sources,
                 int domains, List<String> nodeLines, String detail, List<String> weak) {
             this(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail, weak,
-                    Collections.<String>emptyList(), Collections.<String, String>emptyMap(), -1);
+                    Collections.<String>emptyList(), Collections.<String, String>emptyMap(),
+                    Collections.<String, String>emptyMap(), Collections.<String>emptyList(), false, CheckBefore.NONE,
+                    -1);
         }
 
         private Outcome(Reason reason, int nodes, List<String> uncovered, int cycles, int queriesRun, int sources,
                         int domains, List<String> nodeLines, String detail, List<String> weak,
-                        List<String> unsearched, Map<String, String> thin, int deepeningCycles) {
+                        List<String> unsearched, Map<String, String> thin, Map<String, String> thinGerman,
+                        List<String> unchecked, boolean afterFollowUp, CheckBefore checkBefore,
+                        int deepeningCycles) {
+            this.checkBefore = checkBefore == null ? CheckBefore.NONE : checkBefore;
             this.thin = Collections.unmodifiableMap(new LinkedHashMap<String, String>(thin));
+            this.thinGerman = Collections.unmodifiableMap(new LinkedHashMap<String, String>(thinGerman));
+            this.unchecked = Collections.unmodifiableList(new ArrayList<String>(unchecked));
+            this.afterFollowUp = afterFollowUp;
             this.deepeningCycles = deepeningCycles;
             this.unsearched = Collections.unmodifiableList(new ArrayList<String>(unsearched));
             this.weak = Collections.unmodifiableList(new ArrayList<String>(weak == null
@@ -421,25 +446,80 @@ public final class SearchPlanQueue {
         /** The same outcome naming the page workers' searches that waited for a further cycle and never ran. */
         Outcome withUnsearched(List<String> queries) {
             return queries.equals(unsearched) ? this : new Outcome(reason, nodes, uncovered, cycles, queriesRun,
-                    sources, domains, nodeLines, detail, weak, queries, thin, deepeningCycles);
+                    sources, domains, nodeLines, detail, weak, queries, thin, thinGerman, unchecked, afterFollowUp,
+                    checkBefore, deepeningCycles);
         }
 
         /**
-         * The same outcome with what the last cycle check found thin per uncovered node that has its sources (by
-         * label) and the further research cycles since every node first had its sources ({@code -1} = unset).
+         * The same outcome with what the last cycle check found thin per uncovered node with a finding (by label, in
+         * English and in German) and the further research cycles since every node first had its sources ({@code -1}
+         * = unset).
          */
-        Outcome withThin(Map<String, String> thinByNode, int deepening) {
+        Outcome withThin(Map<String, String> thinByNode, Map<String, String> thinGermanByNode, int deepening) {
             return new Outcome(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail,
-                    weak, unsearched, thinByNode, deepening);
+                    weak, unsearched, thinByNode, thinGermanByNode, unchecked, afterFollowUp, checkBefore,
+                    deepening);
         }
 
         /**
-         * The uncovered nodes that have their sources but whose evidence the last cycle check found thin, by label in
-         * concept order, each with what it found: "15 distinct passages, threshold 16" where the plan's passage bar
-         * alone holds the node back, otherwise the finding; a subset of {@link #getUncovered()}.
+         * The same outcome naming the uncovered nodes no cycle check looked at, whether the follow-up research came
+         * after the plan's own searches and which searches without a node brought sources the last cycle check has
+         * not seen.
+         */
+        Outcome withUnchecked(List<String> uncheckedNodes, boolean followUpLast, CheckBefore before) {
+            return new Outcome(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail,
+                    weak, unsearched, thin, thinGerman, uncheckedNodes, followUpLast, before, deepeningCycles);
+        }
+
+        /**
+         * The uncovered nodes whose evidence the last cycle check found thin, by label in concept order, each with
+         * what it found: "15 distinct passages, threshold 16" where the plan's passage bar alone holds the node back,
+         * otherwise the finding; a subset of {@link #getUncovered()}. A node is here whatever search found the
+         * sources of its passages.
          */
         public Map<String, String> getThin() {
             return thin;
+        }
+
+        /** {@link #getThin()} in the session's language: German, or English. */
+        public Map<String, String> getThin(boolean german) {
+            return german ? thinGerman : thin;
+        }
+
+        /**
+         * The uncovered nodes whose own searches did not bring their sources and that no cycle check of the evidence
+         * looked at (none ran, or only the source counts): whether sources from other searches cover them is not known
+         * yet; a subset of {@link #getUncovered()}, never in {@link #getThin()}.
+         */
+        public List<String> getUnchecked() {
+            return unchecked;
+        }
+
+        /**
+         * Whether the follow-up research of a book run (/research-book-gaps) came after the plan's own searches: it was
+         * started after the last of them ended. The plan's searches still pending then belong to the plan run before
+         * it.
+         */
+        public boolean isAfterFollowUp() {
+            return afterFollowUp;
+        }
+
+        /**
+         * Whether the follow-up research brought sources after the last cycle check: what that check found
+         * ({@link #getThin()}, the nodes without material) is from before them. Its searches have no node, so only a
+         * check counts their sources for a node.
+         */
+        public boolean isCheckBeforeFollowUp() {
+            return checkBefore == CheckBefore.FOLLOW_UP;
+        }
+
+        /**
+         * Which searches without a node of their own brought sources after the last cycle check: the follow-up
+         * research ({@link #isCheckBeforeFollowUp()}), another one (a gate comment's search, a writer's gap search),
+         * or none. What that check found is then from before them.
+         */
+        public CheckBefore getCheckBefore() {
+            return checkBefore;
         }
 
         /**
@@ -678,8 +758,13 @@ public final class SearchPlanQueue {
     private volatile Executor reviewer;
     /** The gaps the running re-plan was asked for (the decision of this cycle boundary). */
     private EvidenceGaps.Gaps replanGaps = EvidenceGaps.Gaps.NONE;
-    /** The gaps of the latest cycle boundary: a gap node is not covered, whatever its source count says. */
-    private volatile EvidenceGaps.Gaps lastGaps = EvidenceGaps.Gaps.NONE;
+    /**
+     * The last cycle check: a gap node is not covered, whatever its source count says, and a node the check finds
+     * enough is covered, whatever search found its sources. A boundary without a settled analysis keeps the last real
+     * check (sources only grow, it is the best word there is). Kept in {@link SearchPlanStore#lastCheckFile()} so that
+     * a reopened session reads the same check; one immutable holder, so a reader never mixes two checks.
+     */
+    private volatile KeptCheck check = KeptCheck.NONE;
     /**
      * Whether the plan last ended at a cycle boundary because a node stayed thin after the bounded further cycles
      * ({@link Reason#STAYED_THIN}); every boundary sets it anew. The gate's outcome says so while the plan does not run
@@ -748,6 +833,117 @@ public final class SearchPlanQueue {
         this.replanner = replanner;
         // a plan that ended before said its end line: a reopened plan does not tell the coverage again
         this.allCoveredTold = store.outcomeFile().isFile();
+        loadCheck();
+    }
+
+    /**
+     * The last cycle check, when it was taken ({@link Clock#now()}, 0 when unknown) and the base query of every node
+     * active then: a node renewed since (new, activated again or given a new base query by a concept change) is a
+     * theme the check never looked at ({@link #gapsFor}).
+     */
+    static final class KeptCheck {
+        static final KeptCheck NONE = new KeptCheck(EvidenceGaps.Gaps.NONE, 0L,
+                Collections.<String, String>emptyMap());
+
+        final EvidenceGaps.Gaps gaps;
+        final long at;
+        /** Per node active at the check: its base query; empty for a check kept before this was stored. */
+        final Map<String, String> baseQueries;
+
+        KeptCheck(EvidenceGaps.Gaps gaps, long at, Map<String, String> baseQueries) {
+            this.gaps = gaps == null ? EvidenceGaps.Gaps.NONE : gaps;
+            this.at = at;
+            this.baseQueries = Collections.unmodifiableMap(new LinkedHashMap<String, String>(baseQueries));
+        }
+
+        static KeptCheck of(EvidenceGaps.Gaps gaps, long at, SearchPlanRecord record) {
+            Map<String, String> queries = new LinkedHashMap<String, String>();
+            if (record != null) {
+                for (SearchPlanRecord.Node node : record.getNodes()) {
+                    if (node.isActive()) {
+                        queries.put(node.getId(), node.getBaseQuery());
+                    }
+                }
+            }
+            return new KeptCheck(gaps, at, queries);
+        }
+
+        /** The check as it holds for {@code record}: the nodes renewed since lose what it said of them. */
+        EvidenceGaps.Gaps gapsFor(SearchPlanRecord record) {
+            return gaps.without(renewed(record));
+        }
+
+        /**
+         * The active nodes of {@code record} renewed since the check: not active then, or with another base query
+         * now (empty for a check kept before the base queries were stored, or without a verdict).
+         */
+        List<String> renewed(SearchPlanRecord record) {
+            List<String> renewed = new ArrayList<String>();
+            if (record == null || baseQueries.isEmpty() || gaps == EvidenceGaps.Gaps.NONE) {
+                return renewed;
+            }
+            for (SearchPlanRecord.Node node : record.getNodes()) {
+                String then = baseQueries.get(node.getId());
+                if (node.isActive() && (then == null || !then.equals(node.getBaseQuery()))) {
+                    renewed.add(node.getId());
+                }
+            }
+            return renewed;
+        }
+
+        String toJson() {
+            com.google.gson.JsonObject root = new com.google.gson.JsonObject();
+            root.addProperty("at", at);
+            root.add("gaps", com.google.gson.JsonParser.parseString(gaps.toJson()));
+            com.google.gson.JsonObject queries = new com.google.gson.JsonObject();
+            for (Map.Entry<String, String> node : baseQueries.entrySet()) {
+                queries.addProperty(node.getKey(), node.getValue());
+            }
+            root.add("baseQueries", queries);
+            return new com.google.gson.GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root)
+                    + "\n";
+        }
+
+        static KeptCheck fromJson(String json) {
+            com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            Map<String, String> queries = new LinkedHashMap<String, String>();
+            if (root.has("baseQueries") && root.get("baseQueries").isJsonObject()) {
+                for (Map.Entry<String, com.google.gson.JsonElement> node
+                        : root.getAsJsonObject("baseQueries").entrySet()) {
+                    queries.put(node.getKey(), node.getValue().getAsString());
+                }
+            }
+            return new KeptCheck(root.has("gaps") ? EvidenceGaps.Gaps.fromJson(root.getAsJsonObject("gaps"))
+                    : EvidenceGaps.Gaps.NONE, root.has("at") ? root.get("at").getAsLong() : 0L, queries);
+        }
+    }
+
+    /** Reads the last cycle check a former session of this plan kept; an unreadable one counts as none. */
+    private void loadCheck() {
+        try {
+            String json = store.loadLastCheck();
+            if (json == null || json.trim().isEmpty()) {
+                return;
+            }
+            check = KeptCheck.fromJson(json);
+        } catch (IOException | RuntimeException unreadable) {
+            System.err.println("[search-plan] last cycle check not read: " + unreadable.getMessage());
+            check = KeptCheck.NONE;
+        }
+    }
+
+    /**
+     * Takes the verdict of a cycle boundary as the last cycle check and keeps it for a reopened session; called under
+     * the lock by the boundary that acts on it (a review that ends after a stop changes nothing).
+     */
+    private void keepCheck(EvidenceGaps.Gaps gaps, SearchPlanRecord record) {
+        KeptCheck kept = KeptCheck.of(gaps, clock.now(), record);
+        check = kept;
+        try {
+            store.saveLastCheck(kept.toJson());
+        } catch (IOException | RuntimeException failed) {
+            System.err.println("[search-plan] last cycle check not stored: " + failed.getMessage());
+        }
     }
 
     public void setCaps(SearchPlanCoverage.Caps caps) {
@@ -1278,13 +1474,17 @@ public final class SearchPlanQueue {
             }
             replan = replanning;
         }
+        Set<String> only;
+        synchronized (this) {
+            only = running && bounded != null ? new java.util.LinkedHashSet<String>(bounded) : null;
+        }
         SearchPlanRecord record;
         try {
             record = store.loadRecord();
         } catch (CorruptProjectFileException unreadable) {
             record = null;
         }
-        return SearchPlanProgress.of(record, store.loadEntries(), caps, open, replan, activity);
+        return SearchPlanProgress.of(record, store.loadEntries(), caps, open, replan, activity, only);
     }
 
     /** Whether the queue waits for the planner of the next research cycle. */
@@ -1358,6 +1558,26 @@ public final class SearchPlanQueue {
     /** Whether the queue runs a fixed set of entries ({@link #runOnly}) and no research cycle. */
     public synchronized boolean isBoundedRun() {
         return running && bounded != null;
+    }
+
+    /**
+     * The entries of the running bounded run ({@link #runOnly}) that are still pending or running, {@code -1} when no
+     * bounded run runs: the plan's other pending entries never run in it.
+     */
+    public synchronized int leftInBoundedRun() {
+        if (!running || bounded == null) {
+            return -1;
+        }
+        Map<String, SearchPlanEntry> entries = store.loadEntries();
+        int left = 0;
+        for (String id : bounded) {
+            SearchPlanEntry entry = entries.get(id);
+            if (entry != null && (entry.getStatus() == SearchPlanEntry.Status.PENDING
+                    || entry.getStatus() == SearchPlanEntry.Status.RUNNING)) {
+                left++;
+            }
+        }
+        return left;
     }
 
     /** "Stop search plan" (and any phase change): cancel the running queries, leave them pending, stop the queue. */
@@ -1780,7 +2000,7 @@ public final class SearchPlanQueue {
         if (coverage.isEmpty()) {
             return null;
         }
-        Map<String, List<String>> gaps = lastGaps.getEvidenceByNode();
+        Map<String, List<String>> gaps = check.gapsFor(record).getEvidenceByNode();
         boolean gap = false;
         for (SearchPlanCoverage.NodeCoverage node : coverage.values()) {
             if (!node.hasItsSources()) {
@@ -1891,13 +2111,18 @@ public final class SearchPlanQueue {
         return true;
     }
 
-    /** Whether the coverage lists active nodes and every one of them has its sources. */
-    private static boolean everyNodeHasItsSources(Map<String, SearchPlanCoverage.NodeCoverage> coverage) {
+    /**
+     * Whether the coverage lists active nodes and every one of them has its sources: from its own searches, or the
+     * cycle check found its evidence enough ({@link SearchPlanCoverage#hasItsSources(SearchPlanCoverage.NodeCoverage,
+     * EvidenceGaps.Gaps)}).
+     */
+    private static boolean everyNodeHasItsSources(Map<String, SearchPlanCoverage.NodeCoverage> coverage,
+                                                  EvidenceGaps.Gaps verdict) {
         if (coverage.isEmpty()) {
             return false;
         }
         for (SearchPlanCoverage.NodeCoverage nc : coverage.values()) {
-            if (!nc.hasItsSources()) {
+            if (!SearchPlanCoverage.hasItsSources(nc, verdict)) {
                 return false;
             }
         }
@@ -1912,8 +2137,9 @@ public final class SearchPlanQueue {
      * cycle.
      */
     private SearchPlanRecord trackSourced(SearchPlanRecord record,
-                                          Map<String, SearchPlanCoverage.NodeCoverage> coverage) {
-        boolean every = everyNodeHasItsSources(coverage);
+                                          Map<String, SearchPlanCoverage.NodeCoverage> coverage,
+                                          EvidenceGaps.Gaps verdict) {
+        boolean every = everyNodeHasItsSources(coverage, verdict);
         int since = record.getSourcedSinceCycle();
         SearchPlanRecord tracked = every && since == 0 ? record.withSourcedSinceCycle(record.getCycle())
                 : !every && since != 0 ? record.withSourcedSinceCycle(0) : record;
@@ -1940,7 +2166,7 @@ public final class SearchPlanQueue {
     private static boolean stayedThin(SearchPlanRecord record, Map<String, SearchPlanCoverage.NodeCoverage> coverage,
                                       SearchPlanCoverage.Caps c, EvidenceGaps.Gaps verdict) {
         int limit = c.getDeepeningCycles();
-        if (limit < 0 || deepeningDone(record) < limit || !everyNodeHasItsSources(coverage)) {
+        if (limit < 0 || deepeningDone(record) < limit || !everyNodeHasItsSources(coverage, verdict)) {
             return false;
         }
         for (SearchPlanCoverage.NodeCoverage nc : coverage.values()) {
@@ -1968,6 +2194,42 @@ public final class SearchPlanQueue {
         return finding;
     }
 
+    /**
+     * {@link #thinDetail} in German, from the check's status and counts: "15 verschiedene Passagen, Schwelle 16",
+     * "noch keine Passagen", "zu wenig aus den bevorzugten Quellen" and so on.
+     */
+    static String thinDetailGerman(EvidenceGaps.Gaps verdict, String nodeId, CoverageQuality quality) {
+        List<String> findings = verdict.getEvidenceByNode().get(nodeId);
+        String finding = findings == null || findings.isEmpty() ? "" : findings.get(0);
+        int distinct = verdict.getDistinctPassages(nodeId);
+        int bar = quality.getMinimumDistinctPassages();
+        String passages = distinct < 0 ? "" : distinct + (distinct == 1 ? " verschiedene Passage"
+                : " verschiedene Passagen");
+        if (finding.startsWith("MISSING")) {
+            return "noch keine Passagen";
+        }
+        if (finding.startsWith("WEAK")) {
+            List<String> parts = new ArrayList<String>();
+            if (distinct >= 0 && bar > 0 && distinct < bar) {
+                parts.add(passages + ", Schwelle " + bar);
+            }
+            if (finding.contains("from the preferred sources")) {
+                parts.add("zu wenig aus den bevorzugten Quellen");
+            }
+            return parts.isEmpty() ? passages : String.join("; ", parts);
+        }
+        if (finding.startsWith("REDUNDANT")) {
+            return passages.isEmpty() ? "viel Wiederholung" : passages + ", viel Wiederholung";
+        }
+        if (finding.startsWith("UNCONFIRMED")) {
+            return passages.isEmpty() ? "aus zu wenigen Quellen" : passages + ", aber aus zu wenigen Quellen";
+        }
+        if (finding.startsWith("ONE_SIDED")) {
+            return "nur ein Teil des Themas belegt";
+        }
+        return passages;
+    }
+
     /** The check of this cycle boundary for the line that says why the plan goes on. */
     static CycleCheck cycleCheck(SearchPlanRecord record, Map<String, SearchPlanCoverage.NodeCoverage> coverage,
                                  EvidenceGaps.Gaps verdict, SearchPlanCoverage.Caps c) {
@@ -1981,8 +2243,9 @@ public final class SearchPlanQueue {
             if (SearchPlanCoverage.covered(nc, verdict)) {
                 covered++;
             } else {
-                open.put(node.getLabel(), nc.hasItsSources() ? CycleCheck.Kind.THIN_EVIDENCE
-                        : CycleCheck.Kind.FEW_SOURCES);
+                // thin: its sources, from its own searches or as the check assigns passages to it
+                open.put(node.getLabel(), SearchPlanCoverage.hasItsSources(nc, verdict)
+                        ? CycleCheck.Kind.THIN_EVIDENCE : CycleCheck.Kind.FEW_SOURCES);
             }
         }
         return new CycleCheck(record.getCycle(), coverage.size(), covered, open, deepeningDone(record),
@@ -2032,11 +2295,14 @@ public final class SearchPlanQueue {
                 Map<String, SearchPlanCoverage.NodeCoverage> coverage =
                         SearchPlanCoverage.of(record, all.values(), c, sources);
                 if (gaps == null || gaps.getAnalysisId().isEmpty()) {
-                    // no settled analysis: the source counts decide, the mission's preferred sources still count
-                    gaps = sourceGaps(record, coverage);
+                    // no settled analysis: the source counts decide, the mission's preferred sources still count; a
+                    // node an earlier check found enough stays covered (sources only grow), but no finding of that
+                    // check decides here, it never saw this cycle's sources (no deepening, no "stayed thin" on it)
+                    gaps = sourceGaps(record, coverage).carryingCovered(check.gapsFor(record));
                 }
+                keepCheck(gaps, record);
                 String stall = stall(all.values(), c);
-                record = trackSourced(record, coverage);
+                record = trackSourced(record, coverage, gaps);
                 boolean stayedThin = stayedThin(record, coverage, c, gaps);
                 boolean cycleCap = !c.allowsCycle(record.getCycle() + 1);
                 nextCycle = capReached || replanner == null || cycleCap || stall != null || stayedThin ? null
@@ -2095,7 +2361,6 @@ public final class SearchPlanQueue {
             }
             System.err.println(line);
         }
-        lastGaps = gaps;
         return gaps;
     }
 
@@ -2150,9 +2415,8 @@ public final class SearchPlanQueue {
             return EvidenceGaps.Gaps.NONE;
         }
         if (gaps == null || gaps.getAnalysisId().isEmpty()) {
-            lastGaps = EvidenceGaps.Gaps.NONE;
             System.err.println("[search-plan] gap review cycle " + record.getCycle()
-                    + ": no settled analysis, the next cycle plans from the source counts");
+                    + ": no settled analysis, the last check or the source counts decide");
             return EvidenceGaps.Gaps.NONE;
         }
         StringBuilder line = new StringBuilder("[search-plan] gap review cycle ").append(record.getCycle())
@@ -2173,7 +2437,6 @@ public final class SearchPlanQueue {
             line.append(" [").append(dropped).append(']');
         }
         System.err.println(line);
-        lastGaps = gaps;
         return gaps;
     }
 
@@ -2324,7 +2587,7 @@ public final class SearchPlanQueue {
         Map<String, SearchPlanCoverage.NodeCoverage> coverage = SearchPlanCoverage.of(record, entries.values(), c,
                 sources);
         // the plan ended at the bound of deepening: its reason holds while nothing ran since
-        boolean thin = endedThin && !isRunning() && stayedThin(record, coverage, c, lastGaps);
+        boolean thin = endedThin && !isRunning() && stayedThin(record, coverage, c, check.gapsFor(record));
         return outcome(record, entries, c, coverage, capReached ? Reason.PHASE_CAP : thin ? Reason.STAYED_THIN : null)
                 .withUnsearched(SearchPlanProgress.unsearched(record, entries.values()));
     }
@@ -2381,27 +2644,42 @@ public final class SearchPlanQueue {
         List<String> uncovered = new ArrayList<String>();
         List<String> weak = new ArrayList<String>();
         Map<String, String> thin = new LinkedHashMap<String, String>();
+        Map<String, String> thinGerman = new LinkedHashMap<String, String>();
+        List<String> unchecked = new ArrayList<String>();
         List<String> lines = new ArrayList<String>();
         java.util.Set<String> allSources = new java.util.LinkedHashSet<String>();
         java.util.Set<String> allDomains = new java.util.HashSet<String>();
+        // one read of the kept check: the whole outcome speaks of the same check
+        KeptCheck kept = check;
+        EvidenceGaps.Gaps verdict = kept.gapsFor(record);
+        List<String> renewed = kept.renewed(record);
+        boolean checked = SearchPlanCoverage.checked(verdict);
         for (SearchPlanRecord.Node node : record.getNodes()) {
             SearchPlanCoverage.NodeCoverage nc = coverage.get(node.getId());
             if (nc == null) {
                 continue;
             }
-            List<String> gap = lastGaps.getEvidenceByNode().get(node.getId());
+            List<String> gap = verdict.getEvidenceByNode().get(node.getId());
             // the one rule: a node with its sources is covered even when searches of it still wait (a stopped plan,
             // the phase cap; the live run of 11 Dec reported its root uncovered with 54 sources behind 77 waiting
-            // searches), unless the last cycle check has a finding for it
-            boolean covered = SearchPlanCoverage.covered(nc, lastGaps);
+            // searches), unless the last cycle check has a finding for it; a node the check finds enough is covered
+            // whatever search found its sources
+            boolean covered = SearchPlanCoverage.covered(nc, verdict);
             if (!covered) {
                 uncovered.add(node.getLabel());
-                if (lastGaps.getWeakNodes().contains(node.getId())) {
+                if (verdict.getWeakNodes().contains(node.getId())) {
                     weak.add(node.getLabel());
                 }
-                if (nc.hasItsSources()) {
-                    thin.put(node.getLabel(), thinDetail(lastGaps, node.getId(), coverageQuality));
-                }
+                if (gap == null && (!checked || renewed.contains(node.getId()))) {
+                    // its own searches did not bring its sources, and no check looked at what other searches
+                    // brought for it (none ran, only the source counts, or the node was renewed since). A node a
+                    // real check passes over (the book's frame is no theme of the analysis) is without sources.
+                    unchecked.add(node.getLabel());
+                } else if (gap != null && SearchPlanCoverage.hasItsSources(nc, verdict)) {
+                    thin.put(node.getLabel(), thinDetail(verdict, node.getId(), coverageQuality));
+                    thinGerman.put(node.getLabel(), thinDetailGerman(verdict, node.getId(), coverageQuality));
+                } // a node with a finding and without its sources (as the cycle line's "too few sources"): the gate
+                  // names it without covering sources and advises searching for it
             }
             allSources.addAll(nc.getSources());
             allDomains.addAll(nc.getDomains());
@@ -2412,7 +2690,7 @@ public final class SearchPlanQueue {
                     + (nc.getQueriesRun() == 1 ? " query" : " queries") + " run"
                     + (nc.getDomains().isEmpty() ? "" : ": " + String.join(", ", nc.getDomains())) + ")"
                     + (gap == null || gap.isEmpty() ? ""
-                    : "; analysis " + lastGaps.getAnalysisId() + ": " + gap.get(0)));
+                    : "; analysis " + verdict.getAnalysisId() + ": " + gap.get(0)));
         }
         int run = 0;
         for (SearchPlanEntry entry : entries.values()) {
@@ -2422,7 +2700,60 @@ public final class SearchPlanQueue {
         }
         Reason reason = forced != null ? forced : uncovered.isEmpty() ? Reason.COVERED : Reason.BUDGET;
         return new Outcome(reason, coverage.size(), uncovered, record.getCycle(), run, allSources.size(),
-                allDomains.size(), lines, detail, weak).withThin(thin, deepeningDone(record));
+                allDomains.size(), lines, detail, weak).withThin(thin, thinGerman, deepeningDone(record))
+                .withUnchecked(unchecked, followUpAfterPlan(entries.values()),
+                        checked ? checkBefore(entries.values(), kept.at) : CheckBefore.NONE);
+    }
+
+    /**
+     * Which searches without a node of their own brought sources after the last cycle check ({@code checkedAt}): the
+     * follow-up research of a book run, else another one (a gate comment's search, a writer's gap search, a user's
+     * free search). Only a check counts such sources for a node, so what the last one found is from before them.
+     */
+    static CheckBefore checkBefore(Collection<SearchPlanEntry> entries, long checkedAt) {
+        if (followUpSourcesAfter(entries, checkedAt)) {
+            return CheckBefore.FOLLOW_UP;
+        }
+        for (SearchPlanEntry entry : entries) {
+            if (entry.getNodeId().isEmpty() && !entry.getId().startsWith(BOOK_GAP_PREFIX)
+                    && !entry.getAcceptedSourceIds().isEmpty() && entry.getLastSourceAtMillis() > checkedAt) {
+                return CheckBefore.LATER_SEARCHES;
+            }
+        }
+        return CheckBefore.NONE;
+    }
+
+    /**
+     * Whether the follow-up research of a book run ({@link #BOOK_GAP_PREFIX}) was started after the last search of the
+     * plan's own ended: then the plan's searches still pending belong to the plan run before it. A follow-up whose
+     * searches were stopped before any ended counts too; a plan search that ends after it (the plan was run again)
+     * makes the plan the last word again.
+     */
+    static boolean followUpAfterPlan(Collection<SearchPlanEntry> entries) {
+        long followUp = 0L;
+        long plan = 0L;
+        for (SearchPlanEntry entry : entries) {
+            if (entry.getId().startsWith(BOOK_GAP_PREFIX)) {
+                if (entry.getStatus() != SearchPlanEntry.Status.SKIPPED) {
+                    // a follow-up dropped before it searched (cancelled while planned, dropped by the user) is none
+                    followUp = Math.max(followUp, entry.getCreatedAtMillis());
+                }
+            } else {
+                plan = Math.max(plan, entry.getEndedAtMillis());
+            }
+        }
+        return followUp > 0L && followUp >= plan;
+    }
+
+    /** Whether a search of the follow-up research accepted a source after {@code checkedAt}. */
+    static boolean followUpSourcesAfter(Collection<SearchPlanEntry> entries, long checkedAt) {
+        for (SearchPlanEntry entry : entries) {
+            if (entry.getId().startsWith(BOOK_GAP_PREFIX) && !entry.getAcceptedSourceIds().isEmpty()
+                    && entry.getLastSourceAtMillis() > checkedAt) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---- the user's edits (checklist) --------------------------------------------------------------------
@@ -2525,11 +2856,16 @@ public final class SearchPlanQueue {
         Map<String, SearchPlanCoverage.NodeCoverage> coverage =
                 SearchPlanCoverage.of(record, all.values(), caps, sources);
         StringBuilder sb = new StringBuilder("Search plan coverage per concept node:\n");
+        // the one rule of the gate: a node the last cycle check finds enough is covered whatever search found it
+        EvidenceGaps.Gaps verdict = check.gapsFor(record);
         for (SearchPlanRecord.Node node : record.getNodes()) {
             SearchPlanCoverage.NodeCoverage nc = coverage.get(node.getId());
             if (nc != null) {
-                sb.append("- ").append(node.getLabel()).append(": ")
-                        .append(nc.getState().name().toLowerCase(java.util.Locale.ROOT)).append('\n');
+                String state = SearchPlanCoverage.covered(nc, verdict) ? "covered"
+                        : verdict.getEvidenceByNode().containsKey(node.getId())
+                        && SearchPlanCoverage.hasItsSources(nc, verdict) ? "thin evidence (last cycle check)"
+                        : nc.getState().name().toLowerCase(java.util.Locale.ROOT);
+                sb.append("- ").append(node.getLabel()).append(": ").append(state).append('\n');
             }
         }
         List<SearchPlanEntry> entries = entriesInOrder();

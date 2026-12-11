@@ -19,7 +19,41 @@ public final class ResearchAgentSessionGateAccess {
         return ResearchAgentSession.gateCoverageText(uncovered, thin, stayedThinAfter, pendingQueries, unsearched);
     }
 
-    /** The gate message the session shows from the plan's outcome. */
+    /** The gate message in German or English, with every reading of the plan and the follow-up research. */
+    public static String gate(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                              java.util.List<String> unchecked, int stayedThinAfter, int pendingQueries,
+                              int pendingFollowUp, java.util.List<String> unsearched, boolean afterFollowUp,
+                              boolean german) {
+        return gate(uncovered, thin, unchecked, stayedThinAfter, pendingQueries, pendingFollowUp, unsearched,
+                afterFollowUp, false, german);
+    }
+
+    /** The gate message, also naming what the last cycle check found as from before the follow-up research. */
+    public static String gate(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                              java.util.List<String> unchecked, int stayedThinAfter, int pendingQueries,
+                              int pendingFollowUp, java.util.List<String> unsearched, boolean afterFollowUp,
+                              boolean checkBefore, boolean german) {
+        return ResearchAgentSession.gateCoverageText(uncovered, thin, unchecked, stayedThinAfter, pendingQueries,
+                pendingFollowUp, unsearched, afterFollowUp, checkBefore, german);
+    }
+
+    /** The gate message with every input, the phase's source limit among them. */
+    public static String gate(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                              java.util.List<String> unchecked, int stayedThinAfter, int pendingQueries,
+                              int pendingFollowUp, java.util.List<String> unsearched, boolean afterFollowUp,
+                              com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore before,
+                              boolean capReached, boolean german) {
+        return ResearchAgentSession.gateCoverageText(uncovered, thin, unchecked, stayedThinAfter, pendingQueries,
+                pendingFollowUp, unsearched, afterFollowUp, before, capReached, german);
+    }
+
+    /** The gate message the session shows from the plan's outcome in the session's language. */
+    public static String gate(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
+                              int pendingPlan, int pendingFollowUp, boolean german) {
+        return ResearchAgentSession.gateCoverageText(outcome, pendingPlan, pendingFollowUp, german);
+    }
+
+    /** The gate message the session shows from the plan's outcome (English). */
     public static String gate(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
                               int pendingQueries) {
         return ResearchAgentSession.gateCoverageText(outcome, pendingQueries);

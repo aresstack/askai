@@ -163,6 +163,26 @@ public final class ResearchChatCommands {
     }
 
     /**
+     * The chat's acknowledgement of a processed command in a German session (the command's own result, e.g. the
+     * gate message, follows in the session's language); an unknown one stays as it is.
+     */
+    static String germanAcknowledgement(String command, String said) {
+        if (("dispatched " + command).equals(said)) {
+            return "/" + command + " ausgeführt.";
+        }
+        if (said.startsWith("approved")) {
+            return "Freigegeben.";
+        }
+        if ("changes requested".equals(said)) {
+            return "Änderungen verlangt.";
+        }
+        if ("scope approved, research started".equals(said)) {
+            return "Auftrag freigegeben, die Recherche startet.";
+        }
+        return said;
+    }
+
+    /**
      * A slash twin of a red action tag: {@code /<name>} runs the SAME processor command (semantic
      * state command or derived-action service command) through
      * {@link ResearchAgentSession#executeCommand} that a tag click runs — one processor, no side
@@ -198,7 +218,9 @@ public final class ResearchChatCommands {
                 return CommandExecutionResult.rejected("The command produced no result.");
             }
             if (outcome.startsWith("handled")) {
-                return CommandExecutionResult.handled(stripPrefix(outcome, "handled:"));
+                String said = stripPrefix(outcome, "handled:");
+                return CommandExecutionResult.handled(session.speaksGerman() ? germanAcknowledgement(name, said)
+                        : said);
             }
             return CommandExecutionResult.rejected(stripPrefix(outcome, "rejected:"));
         }
@@ -258,22 +280,27 @@ public final class ResearchChatCommands {
             // gone by now has either started its run, which counts as running below, or ended
             boolean starting = session.bookGapPlanning(); // the follow-up research still plans its searches
             boolean running = session.searchPlanRunning();
+            boolean german = session.speaksGerman();
+            String notRunning = german ? "Der Suchplan läuft nicht." : "The search plan is not running.";
             if (!running && !starting) {
-                return CommandExecutionResult.rejected("The search plan is not running.");
+                return CommandExecutionResult.rejected(notRunning);
             }
             ResearchAgentSession.StopOutcome outcome = session.stopSearchPlanOutcome();
             if (outcome == ResearchAgentSession.StopOutcome.UNDER_WAY) {
-                return CommandExecutionResult.handled("The stop is under way: the app is busy and ends the search "
-                        + "plan as soon as it is free.");
+                return CommandExecutionResult.handled(german ? "Der Suchplan wird angehalten: Die App ist beschäftigt "
+                        + "und hält ihn an, sobald sie frei ist." : "The stop is under way: the app is busy and ends "
+                        + "the search plan as soon as it is free.");
             }
             if (!running && outcome == ResearchAgentSession.StopOutcome.CANCELLED_START) {
                 return CommandExecutionResult.handled(); // the chat says it already, once
             }
             if (!running && outcome == ResearchAgentSession.StopOutcome.NOTHING) {
-                return CommandExecutionResult.rejected("The search plan is not running."); // the start ended meanwhile
+                return CommandExecutionResult.rejected(notRunning); // the start ended meanwhile
             }
-            return CommandExecutionResult.handled("Search plan stopped: the running query is cancelled and "
-                    + "stays pending with the other planned queries. /finish-sources works once it has ended.");
+            return CommandExecutionResult.handled(german ? "Suchplan angehalten: Die laufende Suche wird abgebrochen "
+                    + "und wartet mit den anderen geplanten Suchen. /finish-sources geht, sobald sie beendet ist."
+                    : "Search plan stopped: the running query is cancelled and stays pending with the other planned "
+                    + "queries. /finish-sources works once it has ended.");
         }
     }
 

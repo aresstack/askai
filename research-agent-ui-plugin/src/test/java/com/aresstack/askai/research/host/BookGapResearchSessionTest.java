@@ -627,7 +627,8 @@ public class BookGapResearchSessionTest {
         assertFalse(FollowUpSearches.recordFile(projectDir(fx)).exists());
         assertFalse(anyInfoStarting(fx, "Nachrecherche: 2 Suchen"));
         assertEquals("the Sources stay open, as /reopen-sources leaves them", "research/running", phase(fx));
-        assertEquals("rejected: The search plan is not running.", slash(fx, "/stop-search-plan"));
+        assertEquals("the reply speaks the session's German", "rejected: Der Suchplan läuft nicht.",
+                slash(fx, "/stop-search-plan"));
 
         // the command works again
         fx.session.setBookGapPlannerChat(null);

@@ -24,8 +24,11 @@ import static org.junit.Assert.assertTrue;
  * <li>The Hanse plan: after cycle 1 every theme had its sources and the user was told "Alle 5 Themen sind
  * abgedeckt", although the cycle check then found two themes WEAK; the plan researched them for two more cycles, and
  * when the user stopped it in cycle 3 the gate said "no covering sources" of a theme with 26 sources.</li>
- * <li>The bkw1 plan: its first cycle never ended; 24 searches ran, all on the root, 82 planned searches still waited
- * when the user stopped it by hand.</li>
+ * <li>The bkw1 plan (session f588c09c): its first cycle never ended; 24 searches ran, all on the root, 82 planned
+ * searches still waited when the user stopped it by hand. On 11 Dec the follow-up research of a book run
+ * (/research-book-gaps) ran on it, 5 searches with 14 sources, and the gate after /finish-sources still said in English
+ * that the four themes had no covering sources and advised running the 82 searches, although the book cited 18 to 35
+ * sources per chapter of them.</li>
  * </ul>
  */
 public class ObservedPlanEndReplayTest {
@@ -226,11 +229,11 @@ public class ObservedPlanEndReplayTest {
         assertEquals(Collections.singletonList(ORIGIN), outcome.getUncovered());
         assertEquals(101, outcome.getUnsearched());
         String gate = ResearchAgentSessionGateAccess.gate(outcome, h.pending());
-        assertEquals("1 node has its sources, but its evidence is thin at the last cycle check: Entstehung und"
+        assertEquals("The last cycle check found thin evidence for 1 node: Entstehung und"
                 + " Organisation (15 distinct passages, threshold 16). 1 planned query has not run (the search plan was"
                 + " stopped). 101 further searches the page workers suggested are kept for another research cycle and"
                 + " were not run: \"" + held.get(0) + "\", \"" + held.get(1) + "\", \"" + held.get(2) + "\" and 98"
-                + " more. Request changes to search for them, or approve the sources as they are.", gate);
+                + " more. Request changes with a search as the comment (/request-changes …) to resume the search plan, or approve the sources as they are.", gate);
         assertFalse(gate, gate.contains("no covering sources"));
         assertFalse(gate, gate.contains("waited"));
         assertTrue(h.outcomes.isEmpty());
@@ -238,21 +241,26 @@ public class ObservedPlanEndReplayTest {
 
     // ---- the bkw1 plan -------------------------------------------------------------------------------
 
-    @Test
-    public void theBkw1PlanStoppedInItsFirstCyclePostsNoLineAndTheGateNamesTheFourThemesWithoutSources()
-            throws Exception {
-        String[][] themes = {
-                {"b0", "Balkonkraftwerke", "Balkonkraftwerk"},
-                {"b1", "Technik und Komponenten", "Balkonkraftwerk Technik Komponenten"},
-                {"b2", "Rechtliche Regeln und Anmeldung", "Balkonkraftwerk Anmeldung Recht"},
-                {"b3", "Wirtschaftlichkeit und Förderung", "Balkonkraftwerk Förderung Wirtschaftlichkeit"},
-                {"b4", "Montage, Sicherheit und Fehler", "Balkonkraftwerk Montage Sicherheit"}};
-        // 30 searches planned for the root and 19 for each other theme: 106, of which 24 of the root ran (the run
-        // reached them through the page workers' suggestions of an older build; here they are planned variants)
+    private static final String[][] BKW1_THEMES = {
+            {"b0", "Balkonkraftwerke", "Balkonkraftwerk"},
+            {"b1", "Technik und Komponenten", "Balkonkraftwerk Technik Komponenten"},
+            {"b2", "Rechtliche Regeln und Anmeldung", "Balkonkraftwerk Anmeldung Recht"},
+            {"b3", "Wirtschaftlichkeit und Förderung", "Balkonkraftwerk Förderung Wirtschaftlichkeit"},
+            {"b4", "Montage, Sicherheit und Fehler", "Balkonkraftwerk Montage Sicherheit"}};
+
+    private static final String BKW1_UNCHECKED = "Technik und Komponenten, Rechtliche Regeln und Anmeldung,"
+            + " Wirtschaftlichkeit und Förderung, Montage, Sicherheit und Fehler";
+
+    /**
+     * The bkw1 plan up to the user's stop: 30 searches planned for the root and 19 for each other theme, 106, of which
+     * 24 of the root ran and accepted 54 sources from 44 domains (the run reached them through the page workers'
+     * suggestions of an older build; here they are planned variants); stopped by hand while the 25th ran.
+     */
+    private SearchPlanQueue bkw1UpToTheStop() throws Exception {
         Map<String, List<String>> queries = new LinkedHashMap<String, List<String>>();
         List<com.aresstack.askai.research.domain.plan.ConceptQueryPlan.Node> nodes =
                 new ArrayList<com.aresstack.askai.research.domain.plan.ConceptQueryPlan.Node>();
-        for (String[] theme : themes) {
+        for (String[] theme : BKW1_THEMES) {
             List<String> planned = new ArrayList<String>();
             planned.add(theme[2]);
             int variants = "b0".equals(theme[0]) ? 29 : 18;
@@ -263,7 +271,6 @@ public class ObservedPlanEndReplayTest {
             nodes.add(PlanQueueHarness.node(theme[0], theme[1], theme[2]));
         }
         h.build(nodes, queries);
-        // the root's 24 searches accepted 54 sources from 44 domains
         int source = 0;
         for (int search = 0; search < 24; search++) {
             int count = search < 6 ? 3 : 2;
@@ -282,7 +289,13 @@ public class ObservedPlanEndReplayTest {
             h.complete();
         }
         h.stopDuringSearch(); // stopped by hand while the 25th search of the root ran
+        return queue;
+    }
 
+    @Test
+    public void theBkw1PlanStoppedInItsFirstCycleCallsTheFourThemesNotCheckedYetNotWithoutSources()
+            throws Exception {
+        SearchPlanQueue queue = bkw1UpToTheStop();
         int done = 0;
         for (SearchPlanEntry entry : h.store.loadEntries().values()) {
             if (entry.getStatus() == SearchPlanEntry.Status.DONE) {
@@ -299,10 +312,127 @@ public class ObservedPlanEndReplayTest {
         assertTrue(h.plannerRequests.isEmpty());
         assertTrue(h.outcomes.isEmpty());
         assertEquals(82, h.pending());
-        assertEquals("4 nodes have no covering sources yet: Technik und Komponenten, Rechtliche Regeln und Anmeldung,"
-                + " Wirtschaftlichkeit und Förderung, Montage, Sicherheit und Fehler. 82 planned queries have not run"
-                + " (the search plan was stopped). Request changes to search for them, or approve the sources as they"
-                + " are.", ResearchAgentSessionGateAccess.gate(queue.outcome(), h.pending()));
+
+        // no cycle check ran: what the root's sources say about the four themes is not known, so they are not checked
+        // yet, never "without covering sources"; without a follow-up research the stopped plan's searches are the way
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertEquals(4, outcome.getUncovered().size());
+        assertEquals(outcome.getUncovered(), outcome.getUnchecked());
+        assertTrue(outcome.getThin().isEmpty());
+        assertFalse(outcome.isAfterFollowUp());
+        assertEquals("4 nodes are not checked yet: " + BKW1_UNCHECKED + ". Their own planned searches have not"
+                + " brought enough sources, and there is no cycle check of their evidence; sources from other"
+                + " searches may cover them. 82 planned queries have not run (the search plan was stopped). Request"
+                + " changes with a search as the comment (/request-changes …) to search for them, or approve the sources as they are.",
+                ResearchAgentSessionGateAccess.gate(outcome, h.pending()));
+        assertEquals("Noch nicht geprüft sind 4 Themen: " + BKW1_UNCHECKED + ". Ihre eigenen geplanten Suchen"
+                + " brachten noch nicht genug Quellen, und es liegt keine Zyklusprüfung ihrer Belege vor; Quellen aus"
+                + " anderen Suchen können sie decken. 82 geplante Suchen liefen nicht (der Suchplan wurde angehalten)."
+                + " Verlange Änderungen mit einer Suche als Kommentar (/request-changes …), um nach ihnen zu suchen, oder gib die Quellen so frei (/approve).",
+                ResearchAgentSessionGateAccess.gate(outcome, h.pending(), 0, true));
+    }
+
+    /**
+     * What happened on 11 Dec: after the stop, /research-book-gaps put 5 searches without a node into the plan and ran
+     * only them (14 sources), then the user finished the Sources. The gate speaks German, calls the four themes not
+     * checked yet and leads to the approval; the stopped plan's 82 searches are named, never advised.
+     */
+    @Test
+    public void afterTheFollowUpResearchTheBkw1GateSpeaksGermanAndAdvisesNoneOfTheStoppedPlansSearches()
+            throws Exception {
+        SearchPlanQueue queue = bkw1UpToTheStop();
+        List<String> ids = new ArrayList<String>();
+        int source = 0;
+        for (int k = 1; k <= 5; k++) {
+            String query = "Balkonkraftwerk Nachrecherche Frage F0" + k;
+            List<String> found = new ArrayList<String>();
+            for (int i = 0; i < (k <= 4 ? 3 : 2); i++) {
+                found.add("nach" + (++source));
+            }
+            h.found(query, found);
+            ids.add(queue.addPriority(SearchPlanQueue.BOOK_GAP_PREFIX + "r1-" + k, "nachrecherche", query,
+                    "Nachrecherche F0" + k));
+        }
+        assertEquals(14, source);
+        assertTrue(queue.runOnly(ids));
+        h.completeAll(5);
+        assertFalse(queue.isRunning());
+        assertEquals("the bounded run's end", 1, h.outcomes.size());
+        assertEquals(SearchPlanQueue.Reason.ENTRIES_DONE, h.outcomes.get(0).getReason());
+        int followUpPending = 0;
+        int planPending = 0;
+        for (SearchPlanEntry entry : h.store.loadEntries().values()) {
+            if (entry.getStatus() == SearchPlanEntry.Status.PENDING) {
+                if (entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                    followUpPending++;
+                } else {
+                    planPending++;
+                }
+            }
+            if (entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                assertEquals("a follow-up search has no node", "", entry.getNodeId());
+            }
+        }
+        assertEquals(0, followUpPending);
+        assertEquals(82, planPending);
+
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertTrue(outcome.isAfterFollowUp());
+        assertEquals(outcome.getUncovered(), outcome.getUnchecked());
+        String gate = ResearchAgentSessionGateAccess.gate(outcome, planPending, followUpPending, true);
+        assertEquals("Noch nicht geprüft sind 4 Themen: " + BKW1_UNCHECKED + ". Ihre eigenen geplanten Suchen"
+                + " brachten noch nicht genug Quellen, und es liegt keine Zyklusprüfung ihrer Belege vor; Quellen aus"
+                + " anderen Suchen können sie decken. 82 geplante Suchen des angehaltenen Suchplans liefen nicht; sie gehören nicht zur Nachrecherche (/research-book-gaps). Gib die Quellen frei (/approve);"
+                + " /start-book-run schreibt das Buch dann mit ihnen neu und nennt die Fragen, die offen bleiben."
+                + " Verlangst du Änderungen mit einer Suche als Kommentar (/request-changes …), läuft sie und danach"
+                + " auch der angehaltene Suchplan weiter (82 Suchen).", gate);
+        for (String english : Arrays.asList("node", "covering", "sources yet", "planned queries", "Request changes",
+                "approve the sources")) {
+            assertFalse(english + ": " + gate, gate.contains(english));
+        }
+        assertFalse(gate, gate.contains("keine deckenden Quellen"));
+        assertFalse(gate, gate.contains("Verlange Änderungen"));
+        String english = ResearchAgentSessionGateAccess.gate(outcome, planPending, followUpPending, false);
+        assertTrue(english, english.contains(" 82 planned queries of the stopped search plan did not run; they are not part of the follow-up research (/research-book-gaps). Approve the sources (/approve); /start-book-run"
+                + " then writes the book again with them and lists the questions that stay open. Requesting changes"
+                + " with a search as the comment (/request-changes …) runs it and then resumes the stopped search plan"
+                + " too (82 queries)."));
+        assertFalse(english, english.contains("Request changes with a search as the comment"));
+        assertFalse(english, english.contains("no covering sources"));
+    }
+
+    /**
+     * Had a cycle check run on the root's material and found the four themes' evidence enough, the themes would count
+     * as covered, whatever search found the sources of their passages: the gate then names only the stopped searches.
+     */
+    @Test
+    public void aCycleCheckThatFindsTheFourThemesEnoughCoversThemThoughTheirOwnSearchesNeverRan() throws Exception {
+        bkw1UpToTheStop();
+        SearchPlanCoverage.NodeCoverage technik = coverage().get("b1");
+        assertFalse(technik.hasItsSources());
+        assertTrue(technik.getSources().isEmpty());
+        EvidenceGaps.Gaps check = EvidenceGaps.of(PlanQueueHarness.analysis("analysis-bkw1",
+                PlanQueueHarness.ok("b0", 40), PlanQueueHarness.ok("b1", 22), PlanQueueHarness.ok("b2", 18),
+                PlanQueueHarness.ok("b3", 17), PlanQueueHarness.ok("b4", 25)),
+                Arrays.asList("b0", "b1", "b2", "b3", "b4"), h.store.loadEntries().values(),
+                Collections.<String>emptyList(), 3, 3, HANSE_BAR);
+        assertTrue(SearchPlanCoverage.checked(check));
+        for (String node : Arrays.asList("b1", "b2", "b3", "b4")) {
+            SearchPlanCoverage.NodeCoverage nc = coverage().get(node);
+            assertTrue(node, SearchPlanCoverage.covered(nc, check));
+            assertTrue(node, SearchPlanCoverage.hasItsSources(nc, check));
+            assertFalse(node + " without the check", SearchPlanCoverage.covered(nc, EvidenceGaps.Gaps.NONE));
+        }
+        // one theme below the bar stays thin, with what the check found, in either language
+        EvidenceGaps.Gaps thin = EvidenceGaps.of(PlanQueueHarness.analysis("analysis-bkw1b",
+                PlanQueueHarness.ok("b0", 40), PlanQueueHarness.ok("b1", 22), PlanQueueHarness.ok("b2", 9),
+                PlanQueueHarness.ok("b3", 17), PlanQueueHarness.ok("b4", 25)),
+                Arrays.asList("b0", "b1", "b2", "b3", "b4"), h.store.loadEntries().values(),
+                Collections.<String>emptyList(), 3, 3, HANSE_BAR);
+        assertFalse(SearchPlanCoverage.covered(coverage().get("b2"), thin));
+        assertEquals("9 distinct passages, threshold 16", SearchPlanQueue.thinDetail(thin, "b2", HANSE_BAR));
+        assertEquals("9 verschiedene Passagen, Schwelle 16",
+                SearchPlanQueue.thinDetailGerman(thin, "b2", HANSE_BAR));
     }
 
     // ---- helpers -------------------------------------------------------------------------------------
