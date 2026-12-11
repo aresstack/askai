@@ -1243,6 +1243,7 @@ public final class BookRunJob {
                     : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
         }
         report.append(readingReport(result));
+        report.append(statementlessReport(result.getOpening().getStatementless()));
         report.append(staleReport(result.getStalePassages(), basket));
         report.append(duplicatesReport(result.getDuplicates()));
         report.append(unprintedReport(result.getSections()));
@@ -1367,6 +1368,34 @@ public final class BookRunJob {
 
     /** The most announcements of one source the report quotes. */
     private static final int STALE_PHRASES = 3;
+
+    /** The passages set aside as saying nothing, counted by kind in the order of the first of each kind. */
+    static Map<String, Integer> statementlessKinds(Map<String, String> statementless) {
+        Map<String, Integer> kinds = new LinkedHashMap<String, Integer>();
+        for (String kind : statementless.values()) {
+            Integer count = kinds.get(kind);
+            kinds.put(kind, count == null ? 1 : count + 1);
+        }
+        return kinds;
+    }
+
+    /**
+     * The passages set aside before the run because they say nothing (navigation, a heading or a question alone, a
+     * table of contents, the page frame), by kind; {@code ""} when none was.
+     */
+    static String statementlessReport(Map<String, String> statementless) {
+        if (statementless.isEmpty()) {
+            return "";
+        }
+        List<String> parts = new ArrayList<String>();
+        for (Map.Entry<String, Integer> kind : statementlessKinds(statementless).entrySet()) {
+            parts.add(kind.getValue() + " " + kind.getKey());
+        }
+        boolean one = statementless.size() == 1;
+        return "\nPassagen ohne Aussage\n- " + statementless.size() + (one ? " Passage sagt" : " Passagen sagen")
+                + " nichts, was ein Buch belegen kann, und " + (one ? "wurde" : "wurden")
+                + " vor dem Lauf beiseitegelegt: " + String.join(", ", parts) + ".\n";
+    }
 
     /**
      * The passages left out as out of date, for the report; {@code ""} when none was. Per source its title (else
@@ -1688,6 +1717,7 @@ public final class BookRunJob {
         run.addProperty("quellenrang", settings.isSourceTiers());
         run.addProperty("doppelteEntfernen", settings.isDuplicatesDropped());
         run.addProperty("veralteteAuslassen", settings.isStaleDropped());
+        run.addProperty("ohneAussageAuslassen", settings.isStatementlessDropped());
         run.addProperty("kapazitaet", models.capacity);
         run.addProperty("kontextTokens", models.contextTokens);
         run.addProperty("gliederungAusLetztemLauf", result.getOpening().isKept());
@@ -1701,6 +1731,12 @@ public final class BookRunJob {
         stock.addProperty("passagen", basket.getPassageCount());
         stock.addProperty("passagenAusserhalbWeidezaun", result.getOpening().getSetAside().size());
         stock.addProperty("passagenVeraltet", result.getStalePassages().size());
+        stock.addProperty("passagenOhneAussage", result.getOpening().getStatementless().size());
+        JsonObject statementlessKinds = new JsonObject();
+        for (Map.Entry<String, Integer> kind : statementlessKinds(result.getOpening().getStatementless()).entrySet()) {
+            statementlessKinds.addProperty(kind.getKey(), kind.getValue());
+        }
+        stock.add("passagenOhneAussageNachArt", statementlessKinds);
         JsonArray without = new JsonArray();
         for (SourceBasket.SourceRef source : basket.getSourcesWithoutPassages()) {
             without.add(source.getSourceId());

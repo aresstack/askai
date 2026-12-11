@@ -1,0 +1,12 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Akkordeon</title></head><body>
+<main>
+<h1>Fragen und Antworten</h1>
+<div class="accordion">
+ <h3><button type="button" aria-expanded="false" aria-controls="antwort-1" id="frage-1">Wer betreibt das Register?</button></h3>
+ <div id="antwort-1" role="region" aria-labelledby="frage-1" hidden><p>Das Register wird von der zuständigen Behörde geführt.</p></div>
+ <h3><button type="button" aria-expanded="false" aria-controls="antwort-2" id="frage-2">Welche Frist gilt für die Meldung?</button></h3>
+ <div id="antwort-2" role="region" aria-labelledby="frage-2" style="display:none"><p>Die Meldung muss innerhalb eines Monats nach der Inbetriebnahme erfolgen.</p><ul><li>Online über das Portal</li><li>Ohne Gebühren</li></ul></div>
+</div>
+</main>
+<script type="application/json" id="expect">{"contains":["Wer betreibt das Register?\nDas Register wird von der zuständigen Behörde geführt.","Welche Frist gilt für die Meldung?\nDie Meldung muss innerhalb eines Monats nach der Inbetriebnahme erfolgen.\nOnline über das Portal\nOhne Gebühren"],"folds":2,"drops":0}</script>
+</body></html>
