@@ -7,6 +7,8 @@ import com.aresstack.askai.research.missionreport.SentenceLookup;
 import com.aresstack.askai.research.runtime.inference.ResearchModelSlots;
 import com.aresstack.askai.research.runtime.role.ResearchRole;
 import com.aresstack.askai.research.runtime.role.RoleOutput;
+import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
+import com.aresstack.askai.research.runtime.sourcerating.SourceTier;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
@@ -204,11 +206,12 @@ public final class PlanSectionWriter {
         private final boolean attributionTail;
         private final boolean checkBundled;
         private final PartContextCriteria partContext;
+        private final boolean readingOrder;
 
         private Options(String language, String legalSpace, int wordsPerCall, int answerTokens, int passagesPerCall,
                         int passageChars, int parallel, int checkParallel, boolean rewrite, int rewriteTokens,
                         double underTarget, boolean topUp, boolean attributionTail, boolean checkBundled,
-                        PartContextCriteria partContext) {
+                        PartContextCriteria partContext, boolean readingOrder) {
             String code = language == null ? "" : language.trim().toLowerCase(Locale.ROOT);
             String space = legalSpace == null ? "" : legalSpace.trim().toUpperCase(Locale.ROOT);
             if (code.isEmpty() || !Arrays.asList("DE", "AT", "CH").contains(space)
@@ -234,6 +237,7 @@ public final class PlanSectionWriter {
             this.attributionTail = attributionTail;
             this.checkBundled = checkBundled;
             this.partContext = partContext == null ? PartContextCriteria.off() : partContext;
+            this.readingOrder = readingOrder;
         }
 
         /**
@@ -244,87 +248,87 @@ public final class PlanSectionWriter {
          */
         public static Options defaults() {
             return new Options("de", "DE", 450, 1400, 10, 1500, 1, 2, true, 300, 0.6, true, true, false,
-                    new PartContextCriteria(true, PART_CONTEXT_CHARS));
+                    new PartContextCriteria(true, PART_CONTEXT_CHARS), true);
         }
 
         /** The book's language as the plan's mission names it ({@code de}, {@code en}, ...). */
         public Options withLanguage(String value) {
             return new Options(value, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         /** The legal space the book is written for: DE, AT or CH. */
         public Options withLegalSpace(String value) {
             return new Options(language, value, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         public Options withWordsPerCall(int value) {
             return new Options(language, legalSpace, value, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         public Options withAnswerTokens(int value) {
             return new Options(language, legalSpace, wordsPerCall, value, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         /** Passages one call gets at most; 0 = all of its key points. */
         public Options withPassagesPerCall(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, value, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         public Options withPassageChars(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, value,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         /** Sections written at a time. */
         public Options withParallel(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     value, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         /** Pairs of sentence and passage one section checks at a time. */
         public Options withCheckParallel(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, value, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         /** Whether a sentence the check does not let pass goes back to the writer once. */
         public Options withRewrite(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, value, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         public Options withRewriteTokens(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, value, underTarget, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         /** The share of the planned words below which the section reports a gap {@code UNTER_ZIEL}. */
         public Options withUnderTarget(double value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, value, topUp, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         /** Whether a call that stays short continues from the passages it has not cited ({@link TopUpCriteria}). */
         public Options withTopUp(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, value, attributionTail, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         /**
@@ -334,14 +338,14 @@ public final class PlanSectionWriter {
         public Options withAttributionTail(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, value, checkBundled,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         /** Sentences that cite the same passage are checked in one call ({@link SentenceCheck.Options#withBundles}). */
         public Options withCheckBundled(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, value,
-                    partContext);
+                    partContext, readingOrder);
         }
 
         public boolean isCheckBundled() {
@@ -359,11 +363,26 @@ public final class PlanSectionWriter {
         public Options withPartContext(PartContextCriteria value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    value);
+                    value, readingOrder);
         }
 
         public PartContextCriteria getPartContext() {
             return partContext;
+        }
+
+        /**
+         * Whether the passages of a key point stand in the order the evidence check reads before the writer's cut is
+         * taken ({@link #inReadingOrder}); on unless switched off. A book run switches it off where its evidence check
+         * reads by nearness alone, so the writer's order is the check's.
+         */
+        public Options withReadingOrder(boolean value) {
+            return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext, value);
+        }
+
+        public boolean isReadingOrder() {
+            return readingOrder;
         }
 
         public String getLanguage() {
@@ -687,6 +706,62 @@ public final class PlanSectionWriter {
             }
             return n;
         }
+
+        /**
+         * What the section held and what its writer was given in all its parts ({@link SectionWriter#boundNumbers}),
+         * by the name of the count: texts of direct evidence ({@code belegt} holds them all), of them from sources of
+         * the first tier ({@link SourceTier}), and the questions with direct evidence; empty without an assignment.
+         */
+        Map<String, Integer> handed() {
+            Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+            if (assignment == null) {
+                return counts;
+            }
+            Set<Integer> given = new HashSet<Integer>();
+            for (List<Integer> part : SectionWriter.boundNumbers(assignment)) {
+                given.addAll(part);
+            }
+            if (!assignment.isBound()) {
+                for (Entry entry : entries) {
+                    given.add(entry.number);
+                }
+            }
+            Set<String> asked = new LinkedHashSet<String>();
+            for (KeyPoint point : keyPoints) {
+                if (!point.questionId.isEmpty()) {
+                    asked.add(point.questionId);
+                }
+            }
+            int direct = 0;
+            int first = 0;
+            int firstGiven = 0;
+            Set<String> answered = new HashSet<String>();
+            Set<String> answeredGiven = new HashSet<String>();
+            for (Entry entry : entries) {
+                if (!entry.direct) {
+                    continue;
+                }
+                boolean seen = given.contains(entry.number);
+                direct += seen ? 1 : 0;
+                boolean firstTier = tierOf(entry.passage) == 1;
+                first += firstTier ? 1 : 0;
+                firstGiven += firstTier && seen ? 1 : 0;
+                for (String id : entry.evidence.getQuestionIds()) {
+                    if (asked.contains(id)) {
+                        answered.add(id);
+                        if (seen) {
+                            answeredGiven.add(id);
+                        }
+                    }
+                }
+            }
+            counts.put("belegeAnSchreiber", direct);
+            counts.put("ersteStufe", first);
+            counts.put("ersteStufeAnSchreiber", firstGiven);
+            counts.put("fragenMitBeleg", answered.size());
+            counts.put("fragenMitBelegAnSchreiber", answeredGiven.size());
+            return counts;
+        }
     }
 
     /**
@@ -911,8 +986,196 @@ public final class PlanSectionWriter {
                 .sourceNames(names)
                 .partContext(options.partContext)
                 .build();
+        if (options.readingOrder) {
+            // the writer is given a cut of each key point's passages; before it is cut they stand in the order the
+            // evidence check reads a question's candidates. A passage of two questions can move the cut when the
+            // order changes, so the reach is measured again on the new order (at most 3 times, the last one holds).
+            SectionAssignment planned = assignment;
+            List<KeyPoint> planOrder = points;
+            int[] reach = SectionWriter.boundReach(planned);
+            for (int pass = 0; pass < 3; pass++) {
+                List<KeyPoint> ordered = inReadingOrder(planOrder, entries, reach);
+                List<List<Integer>> reordered = new ArrayList<List<Integer>>();
+                for (KeyPoint point : ordered) {
+                    reordered.add(point.passages);
+                }
+                points = ordered;
+                assignment = reordered.equals(binding) ? planned
+                        : planned.toBuilder().keyPointPassages(reordered).build();
+                int[] now = SectionWriter.boundReach(assignment);
+                if (Arrays.equals(now, reach)) {
+                    break;
+                }
+                reach = now;
+            }
+            // a passage of two questions the other question gave for free can make the new cut cost that question
+            // its turn; a cut that seats fewer hosts of the better tiers than the plan's order keeps the plan's order
+            if (assignment != planned && worse(hostsGiven(assignment, entries), hostsGiven(planned, entries))) {
+                points = planOrder;
+                assignment = planned;
+            }
+        }
         return new Prepared(section, chapterTitle, entries, points, assignment, gaps, withoutText, contradictions,
                 withoutPassage, leadsLeftOut);
+    }
+
+    /**
+     * The key points with their direct evidence in the order in which the evidence check reads the candidates of a
+     * question ({@link SourceTier#rank}), so the cut the writer is given ({@code reach}, {@link
+     * SectionWriter#boundReach}) is made as the check's reading is: of the direct evidence of a key point the writer
+     * sees, the stronger half stays in the plan's order (the order of the verdicts, which follows the check's
+     * reading), behind it the strongest passage of every further host by tier, then the rest. Contradiction passages
+     * stay first and leads behind the direct evidence. The order is made per question: each question of the section
+     * keeps its own key points and as many passages in each as before, so it keeps evidence in the pack (ordered over
+     * the whole section, its first question would hold the stronger half); the halves of a long section's question
+     * are ordered as one and the ranked passages dealt back to them in turn.
+     *
+     * <p>In the book of 11.12.2026 at a context of 131,072 tokens the sections held 13 to 201 texts of direct evidence
+     * and the writer saw the first 10 or 20 of them in the plan's order; the 16 of authorities and norm bodies stood
+     * at places 15 to 178, and none reached the writer.</p>
+     *
+     * @param reach for each key point, how many of its passages the writer is given, measured on the plan's order
+     */
+    static List<KeyPoint> inReadingOrder(List<KeyPoint> points, List<Entry> entries, int[] reach) {
+        Map<Integer, Entry> byNumber = new LinkedHashMap<Integer, Entry>();
+        for (Entry entry : entries) {
+            byNumber.put(entry.number, entry);
+        }
+        // the key points of one question: the halves of a long section's question (spread) share its id
+        Map<String, List<Integer>> questions = new LinkedHashMap<String, List<Integer>>();
+        for (int k = 0; k < points.size(); k++) {
+            questions.computeIfAbsent(points.get(k).questionId, id -> new ArrayList<Integer>()).add(k);
+        }
+        List<KeyPoint> out = new ArrayList<KeyPoint>(points);
+        for (List<Integer> group : questions.values()) {
+            int size = group.size();
+            List<List<Integer>> contradiction = new ArrayList<List<Integer>>();
+            List<List<Integer>> leads = new ArrayList<List<Integer>>();
+            int[] count = new int[size];
+            int[] read = new int[size];
+            Map<Integer, Entry> direct = new TreeMap<Integer, Entry>();
+            int bound = 0;
+            int readAll = 0;
+            for (int j = 0; j < size; j++) {
+                int k = group.get(j);
+                contradiction.add(new ArrayList<Integer>());
+                leads.add(new ArrayList<Integer>());
+                for (Integer n : points.get(k).passages) {
+                    Entry entry = byNumber.get(n);
+                    if (entry == null || entry.contradiction) {
+                        contradiction.get(j).add(n);
+                    } else if (entry.direct) {
+                        direct.put(n, entry);
+                        count[j]++;
+                        bound++;
+                    } else {
+                        leads.get(j).add(n);
+                    }
+                }
+                read[j] = Math.max(0, Math.min(count[j], (k < reach.length ? reach[k] : 0)
+                        - contradiction.get(j).size()));
+                readAll += read[j];
+            }
+            if (readAll <= 0 || readAll >= direct.size() || bound != direct.size()) {
+                continue;
+            }
+            List<Entry> ranked = SourceTier.rank(new ArrayList<Entry>(direct.values()), e -> tierOf(e.passage),
+                    e -> seatOf(e.passage), SourceTier.keptOf(readAll));
+            // the ranked passages go back to the question's key points: first what the writer reads of each, one key
+            // point in turn, then the rest the same way; every key point keeps as many as it had
+            List<List<Integer>> dealt = new ArrayList<List<Integer>>();
+            for (int j = 0; j < size; j++) {
+                dealt.add(new ArrayList<Integer>(contradiction.get(j)));
+            }
+            int next = deal(ranked, 0, dealt, read, contradiction);
+            deal(ranked, next, dealt, count, contradiction);
+            for (int j = 0; j < size; j++) {
+                int k = group.get(j);
+                dealt.get(j).addAll(leads.get(j));
+                out.set(k, new KeyPoint(points.get(k).questionId, points.get(k).text, dealt.get(j)));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Gives the ranked passages from {@code next} on to the key points, one in turn, each up to {@code upTo} direct
+     * passages behind its contradiction passages; returns the next passage not given.
+     */
+    private static int deal(List<Entry> ranked, int next, List<List<Integer>> dealt, int[] upTo,
+                            List<List<Integer>> contradiction) {
+        boolean more = true;
+        while (more && next < ranked.size()) {
+            more = false;
+            for (int j = 0; j < dealt.size() && next < ranked.size(); j++) {
+                if (dealt.get(j).size() - contradiction.get(j).size() < upTo[j]) {
+                    dealt.get(j).add(ranked.get(next++).number);
+                    more = true;
+                }
+            }
+        }
+        return next;
+    }
+
+    /**
+     * The hosts whose direct evidence the writer is given in all parts of a bound assignment: of the first tier, of
+     * the first two, and all ({@link #seatOf}, {@link #tierOf}).
+     */
+    static int[] hostsGiven(SectionAssignment assignment, List<Entry> entries) {
+        Set<Integer> given = new HashSet<Integer>();
+        for (List<Integer> part : SectionWriter.boundNumbers(assignment)) {
+            given.addAll(part);
+        }
+        Set<String> first = new HashSet<String>();
+        Set<String> better = new HashSet<String>();
+        Set<String> all = new HashSet<String>();
+        for (Entry entry : entries) {
+            if (!entry.direct || !given.contains(entry.number)) {
+                continue;
+            }
+            String seat = seatOf(entry.passage);
+            int tier = tierOf(entry.passage);
+            all.add(seat);
+            if (tier <= 2) {
+                better.add(seat);
+            }
+            if (tier == 1) {
+                first.add(seat);
+            }
+        }
+        return new int[]{first.size(), better.size(), all.size()};
+    }
+
+    /** Whether the hosts given ({@link #hostsGiven}) are fewer than the others', the first tier counting first. */
+    static boolean worse(int[] hosts, int[] than) {
+        for (int i = 0; i < hosts.length; i++) {
+            if (hosts[i] != than[i]) {
+                return hosts[i] < than[i];
+            }
+        }
+        return false;
+    }
+
+    /** The tier of a passage's source by the kind its rating gave it ({@link SourceTier#of}); 2 without one. */
+    static int tierOf(PassageLookup.Passage passage) {
+        String kind = passage == null || passage.getSourceKind() == null ? "" : passage.getSourceKind().trim();
+        for (SourceRating.Kind each : SourceRating.Kind.values()) {
+            if (each.name().equalsIgnoreCase(kind)) {
+                return SourceTier.of(each);
+            }
+        }
+        return SourceTier.of(null);
+    }
+
+    /**
+     * The seat of a passage's source among the hosts, as the evidence check counts them: the host of a web address,
+     * else the source itself.
+     */
+    static String seatOf(PassageLookup.Passage passage) {
+        String url = passage.getSourceUrl() == null ? "" : passage.getSourceUrl().trim().toLowerCase(Locale.ROOT);
+        String host = VisibleAttribution.hostOf(url);
+        boolean web = url.startsWith("http://") || url.startsWith("https://");
+        return web && !host.isEmpty() ? host : "quelle:" + passage.getSourceId();
     }
 
     /** The passages of one side of a contradiction: its source, within the question or topic when asked to. */
@@ -1291,6 +1554,7 @@ public final class PlanSectionWriter {
         counts.put("kernpunkte", prepared.keyPoints.size());
         counts.put("widersprueche", prepared.contradictions);
         counts.put("widerspruchOhneStelle", prepared.contradictionsWithoutPassage);
+        counts.putAll(prepared.handed());
         if (memoryLines >= 0) {
             counts.put("gedaechtnisZeilen", memoryLines);
         }

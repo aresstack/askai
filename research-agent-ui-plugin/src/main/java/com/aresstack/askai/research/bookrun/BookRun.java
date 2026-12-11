@@ -1431,7 +1431,10 @@ public final class BookRun {
         }
         PlanSectionWriter writer = new PlanSectionWriter(new Metered(writerChat, writeStep, switches),
                 checkChat == null ? null : new Metered(checkChat, writeStep, switches), PassageLookup.of(lookup),
-                new SentenceVerdicts(), new WrittenSections(), settings.writer, clock, log);
+                new SentenceVerdicts(), new WrittenSections(),
+                // the writer's cut in the order of the evidence check, where the check reads by kind of source
+                settings.writer.withReadingOrder(settings.writer.isReadingOrder() && settings.missionLed
+                        && settings.sourceTiers), clock, log);
         // the stop is asked before every section; a stopped run gives no book
         writer.gate((section, number, total) -> {
             if (stopped()) {
