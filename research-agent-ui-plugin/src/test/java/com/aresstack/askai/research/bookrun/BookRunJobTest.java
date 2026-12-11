@@ -554,7 +554,8 @@ public class BookRunJobTest {
         };
         Heard heard = new Heard();
 
-        assertNull(job.start(project, "de", ScriptedBookRun.models(silent), heard));
+        // asked to draft anew: with mission and fence unchanged the run would take the outline of the first one
+        assertNull(job.start(project, "de", ScriptedBookRun.models(silent), heard, true));
         BookRunJob.Outcome outcome = heard.await();
 
         assertEquals("a run without an outline is no finished book", BookRunJob.Outcome.Kind.FEHLGESCHLAGEN,
@@ -569,6 +570,331 @@ public class BookRunJobTest {
                 "Schritt 4 von 7: Prüfung der Fragen am Weidezaun …"));
         assertEquals("the book and the reports of the earlier run are untouched", before, files(out));
         assertEquals("nothing else was put into the folder", 5, out.list().length);
+    }
+
+    /** The system prompt of the outline call, of the check against the fence and of the evidence check. */
+    private static final String OUTLINE_ROLE = "Du planst ein Sachbuch: Aus dem Buchauftrag entwirfst du die Gliederung";
+    private static final String CHECK_ROLE = "Du prüfst Fragen eines Sachbuchs";
+    private static final String EVIDENCE_ROLE = "Du prüfst für ein Sachbuch, welche Passagen";
+
+    /** The scripted model, counting its structured calls by the role their system prompt names. */
+    private static final class Counting implements MainModelChat {
+        private final MainModelChat script = ScriptedBookRun.model();
+        private final Map<String, AtomicInteger> calls = new java.util.concurrent.ConcurrentHashMap<String,
+                AtomicInteger>();
+        private final String name;
+
+        Counting() {
+            this(null);
+        }
+
+        /** @param name the model's name; {@code null} keeps the script's */
+        Counting(String name) {
+            this.name = name;
+        }
+
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return script.complete(messages, temperature, maxOutputTokens);
+        }
+
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            String system = messages.get(0).getContent();
+            for (String role : Arrays.asList(OUTLINE_ROLE, CHECK_ROLE, EVIDENCE_ROLE)) {
+                if (system.startsWith(role)) {
+                    calls.computeIfAbsent(role, key -> new AtomicInteger()).incrementAndGet();
+                }
+            }
+            return script.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+        }
+
+        int count(String role) {
+            AtomicInteger n = calls.get(role);
+            return n == null ? 0 : n.get();
+        }
+
+        public String modelName() {
+            return name != null ? name : script.modelName();
+        }
+    }
+
+    /** One finished run of the scripted model on a workspace; {@code fresh} drafts the outline anew. */
+    private static Heard finishedRun(ResearchProjectContext project, Counting model, boolean fresh) throws Exception {
+        return finishedRun(project, ScriptedBookRun.models(model), fresh);
+    }
+
+    private static Heard finishedRun(ResearchProjectContext project, BookRunJob.Models models, boolean fresh)
+            throws Exception {
+        Heard heard = new Heard();
+        assertNull(new BookRunJob(null, null).start(project, "de", models, heard, fresh));
+        BookRunJob.Outcome outcome = heard.await();
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
+        return heard;
+    }
+
+    private static JsonObject result(ResearchProjectContext project) throws Exception {
+        return JsonParser.parseString(read(new File(project.getProjectDirectory(), BookRunJob.FOLDER
+                + "/ergebnis.json"))).getAsJsonObject();
+    }
+
+    /** The question lines of a result: id and wording in order. */
+    private static List<String> questions(JsonObject result) {
+        List<String> out = new ArrayList<String>();
+        for (com.google.gson.JsonElement line : result.getAsJsonArray("fragen")) {
+            out.add(line.getAsJsonObject().get("id").getAsString() + " " + line.getAsJsonObject().get("frage")
+                    .getAsString());
+        }
+        return out;
+    }
+
+    private static JsonObject line(JsonObject result, String question) {
+        for (com.google.gson.JsonElement line : result.getAsJsonArray("fragen")) {
+            if (line.getAsJsonObject().get("frage").getAsString().equals(question)) {
+                return line.getAsJsonObject();
+            }
+        }
+        throw new AssertionError("no question " + question + " in " + result.getAsJsonArray("fragen"));
+    }
+
+    private static boolean saidLine(Heard heard, String start) {
+        for (String line : new ArrayList<String>(heard.lines)) {
+            if (line.startsWith(start)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The source a follow-up research found for the question no source of the basket answers. */
+    static void addFundingSource(ResearchProjectContext project) throws Exception {
+        ScriptedBookRun.addSource(project, "foerderung", "https://foerderratgeber.example/regenwasser",
+                "Förderung von Regenwasseranlagen", "Für Regenwasseranlagen gibt es Förderprogramme: Viele Kommunen "
+                        + "zahlen einen " + BookRunTest.Script.FUNDING_ANSWER + ".");
+    }
+
+    /**
+     * The live run of 11.12.2026: the second book run drafted 40 other questions than the first, so the question the
+     * follow-up research found sources for was not in the second book. A run of unchanged mission and fence takes
+     * the first run's outline and questions with their ids and verdicts, makes no outline call and checks every
+     * question for evidence again on the basket as it is now: the question the new source answers is answered.
+     */
+    @Test
+    public void aSecondRunOfTheSameMissionTakesTheOutlineAndQuestionsOfTheFirstAndChecksTheEvidenceAgain()
+            throws Exception {
+        ResearchProjectContext project = workspace();
+        Counting first = new Counting();
+        finishedRun(project, first, false);
+        assertEquals(1, first.count(OUTLINE_ROLE));
+        assertTrue(first.count(CHECK_ROLE) > 0);
+        JsonObject before = result(project);
+        assertFalse(before.getAsJsonObject("lauf").get("gliederungAusLetztemLauf").getAsBoolean());
+        JsonObject outline = before.getAsJsonObject(KeptOutline.KEY);
+        assertNotNull("the result keeps the outline for the next run", outline);
+        assertEquals(WorkspaceBasket.read(project, "de").getFence().basis(), outline.get("basis").getAsString());
+        JsonObject open = line(before, ScriptedBookRun.UNANSWERED);
+        assertEquals("NACHRECHERCHE", open.get("stand").getAsString());
+        addFundingSource(project);
+
+        Counting second = new Counting();
+        Heard heard = finishedRun(project, second, false);
+
+        assertEquals("no outline call", 0, second.count(OUTLINE_ROLE));
+        assertEquals("the verdicts against the fence stand", 0, second.count(CHECK_ROLE));
+        assertTrue("every question is checked for evidence again", second.count(EVIDENCE_ROLE)
+                >= first.count(EVIDENCE_ROLE));
+        assertTrue(heard.lines.toString(), heard.lines.contains("Auftrag und Weidezaun sind seit dem letzten "
+                + "Buchlauf unverändert: Gliederung und Fragen kommen aus diesem Lauf (7 Fragen in 7 Abschnitten, "
+                + "dieselben Nummern), die Belegprüfung liest jede Frage im heutigen Korb neu. „/start-book-run neu“ "
+                + "entwirft sie neu."));
+        assertTrue(heard.lines.toString(), heard.lines.contains("Schritt 3 von 7: Gliederung und Fragen aus dem "
+                + "letzten Lauf …"));
+        assertTrue(heard.lines.toString(), saidLine(heard, "Schritt 3 von 7 fertig: Gliederung und Fragen aus dem "
+                + "letzten Lauf (ohne Modellaufruf, "));
+        assertTrue(heard.lines.toString(), saidLine(heard, "Schritt 4 von 7 fertig: Urteile am Weidezaun aus dem "
+                + "letzten Lauf, ungeprüfte Fragen neu geprüft (ohne Modellaufruf, "));
+        JsonObject after = result(project);
+        assertTrue(after.getAsJsonObject("lauf").get("gliederungAusLetztemLauf").getAsBoolean());
+        assertEquals("the same outline, ids and verdicts", outline, after.getAsJsonObject(KeptOutline.KEY));
+        assertEquals("the same questions under the same ids", questions(before), questions(after));
+        JsonObject answered = line(after, ScriptedBookRun.UNANSWERED);
+        assertEquals(open.get("id"), answered.get("id"));
+        assertEquals("the new source answers it", "BEANTWORTET", answered.get("stand").getAsString());
+        assertEquals(1, answered.get("belegtQuellen").getAsInt());
+        assertEquals(7, after.getAsJsonObject("fragenAbdeckung").get("BEANTWORTET").getAsInt());
+        String report = read(new File(project.getProjectDirectory(), BookRunJob.FOLDER + "/bericht.txt"));
+        assertTrue(report, report.contains("Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun, "
+                + "übernommen aus dem letzten Lauf mit unverändertem Auftrag und Weidezaun)."));
+        String summary = heard.await().getText();
+        assertTrue("the summary says so too: " + summary, summary.contains("\n" + BookRunJob.KEPT_SUMMARY
+                + "\nModellaufrufe: "));
+
+        // the third run of the same mission takes the outline the second took: still the first one's
+        Counting third = new Counting();
+        finishedRun(project, third, false);
+        assertEquals(0, third.count(OUTLINE_ROLE));
+        assertEquals(questions(before), questions(result(project)));
+    }
+
+    /** Only a question the earlier run could not check against the fence is checked again; the others keep theirs. */
+    @Test
+    public void aQuestionTheEarlierRunCouldNotCheckIsCheckedAgainTheOthersKeepTheirVerdict() throws Exception {
+        ResearchProjectContext project = workspace();
+        finishedRun(project, new Counting(), false);
+        File file = new File(project.getProjectDirectory(), BookRunJob.FOLDER + "/ergebnis.json");
+        JsonObject stored = result(project);
+        JsonObject question = stored.getAsJsonObject(KeptOutline.KEY).getAsJsonArray("kapitel").get(1)
+                .getAsJsonObject().getAsJsonArray("abschnitte").get(0).getAsJsonObject().getAsJsonArray("fragen")
+                .get(0).getAsJsonObject();
+        assertEquals("INNEN", question.get("weidezaun").getAsString());
+        question.addProperty("weidezaun", "UNGEPRUEFT");
+        question.addProperty("grund", "Das Modell fiel aus.");
+        Files.write(file.toPath(), stored.toString().getBytes(StandardCharsets.UTF_8));
+
+        Counting second = new Counting();
+        finishedRun(project, second, false);
+
+        assertEquals(0, second.count(OUTLINE_ROLE));
+        assertEquals("one call for the one question", 1, second.count(CHECK_ROLE));
+        JsonObject checked = result(project).getAsJsonObject(KeptOutline.KEY).getAsJsonArray("kapitel").get(1)
+                .getAsJsonObject().getAsJsonArray("abschnitte").get(0).getAsJsonObject().getAsJsonArray("fragen")
+                .get(0).getAsJsonObject();
+        assertEquals(question.get("id"), checked.get("id"));
+        assertEquals("INNEN", checked.get("weidezaun").getAsString());
+        assertEquals("BEANTWORTET", line(result(project), checked.get("frage").getAsString()).get("stand")
+                .getAsString());
+    }
+
+    /**
+     * A changed mission, length or model drafts outline and questions anew and says why; so does the user's wish
+     * ({@code /start-book-run neu}); the run after that takes the new outline again.
+     */
+    @Test
+    public void aChangedMissionLengthOrModelOrTheWishOfTheUserDraftsTheOutlineAnew() throws Exception {
+        ResearchProjectContext project = workspace();
+        finishedRun(project, new Counting(), false);
+
+        ResearchScopeDraft scope = project.getScopeDraftStore().load().draftOrEmpty();
+        project.getScopeDraftStore().save(scope.toBuilder().mission(scope.getMission()
+                + " Ein Kapitel nennt die Förderprogramme.").build());
+        Counting changed = new Counting();
+        Heard heard = finishedRun(project, changed, false);
+        assertEquals(1, changed.count(OUTLINE_ROLE));
+        assertTrue(heard.lines.toString(), heard.lines.contains("Auftrag oder Weidezaun haben sich seit dem letzten "
+                + "Buchlauf geändert. Gliederung und Fragen werden neu aus dem Auftrag entworfen."));
+        assertTrue(heard.lines.toString(), heard.lines.contains("Schritt 3 von 7: Gliederung und Fragen aus dem "
+                + "Auftrag …"));
+        assertFalse(result(project).getAsJsonObject("lauf").get("gliederungAusLetztemLauf").getAsBoolean());
+
+        Counting wish = new Counting();
+        Heard fresh = finishedRun(project, wish, true);
+        assertEquals(1, wish.count(OUTLINE_ROLE));
+        assertTrue(fresh.lines.toString(), fresh.lines.contains("Gliederung und Fragen werden auf Wunsch neu aus dem "
+                + "Auftrag entworfen."));
+        assertFalse(fresh.lines.toString(), saidLine(fresh, "Auftrag und Weidezaun sind seit dem letzten Buchlauf"));
+
+        Counting same = new Counting();
+        finishedRun(project, same, false);
+        assertEquals("the run after the wish takes the outline the wish drafted", 0, same.count(OUTLINE_ROLE));
+
+        scope = project.getScopeDraftStore().load().draftOrEmpty();
+        project.getScopeDraftStore().save(scope.toBuilder().deliverable(new ResearchDeliverable(12, 16,
+                ResearchDeliverable.LengthUnit.PAGES, SynthesisPolicy.defaults())).build());
+        Counting longer = new Counting();
+        Heard length = finishedRun(project, longer, false);
+        assertEquals(1, longer.count(OUTLINE_ROLE));
+        assertTrue(length.lines.toString(), length.lines.contains("Der Umfang des Buchs hat sich seit dem letzten "
+                + "Buchlauf geändert. Gliederung und Fragen werden neu aus dem Auftrag entworfen."));
+
+        // another model for outline and questions: its own outline, not the old model's
+        Counting other = new Counting("anderes-modell");
+        Heard model = finishedRun(project, other, false);
+        assertEquals(1, other.count(OUTLINE_ROLE));
+        assertTrue(model.lines.toString(), model.lines.contains("Das Modell für Gliederung und Fragen hat sich seit "
+                + "dem letzten Buchlauf geändert. Gliederung und Fragen werden neu aus dem Auftrag entworfen."));
+        assertEquals("anderes-modell", result(project).getAsJsonObject(KeptOutline.KEY).get("modell")
+                .getAsString());
+        Counting again = new Counting("anderes-modell");
+        finishedRun(project, again, false);
+        assertEquals(0, again.count(OUTLINE_ROLE));
+    }
+
+    /**
+     * In the app the research chat is named after its slot ({@code "slot …"}), the same in every run: another model
+     * bound to the slot shows only in the identity of the binding, and drafts anew. The outline of a version that
+     * stored no identity is still taken by the next run (a live round may change builds between its runs).
+     */
+    @Test
+    public void anotherModelBoundToTheSlotDraftsAnewAndAnOutlineWithoutTheIdentityIsKept() throws Exception {
+        ResearchProjectContext project = workspace();
+        Counting first = new Counting("slot research.evidence");
+        finishedRun(project, bound(first, "m-0a1b2c"), false);
+        assertEquals(1, first.count(OUTLINE_ROLE));
+        assertEquals("m-0a1b2c", result(project).getAsJsonObject(KeptOutline.KEY).get("modellKennung")
+                .getAsString());
+
+        Counting same = new Counting("slot research.evidence");
+        finishedRun(project, bound(same, "m-0a1b2c"), false);
+        assertEquals("the same model in the slot keeps the outline", 0, same.count(OUTLINE_ROLE));
+
+        Counting other = new Counting("slot research.evidence");
+        Heard heard = finishedRun(project, bound(other, "m-9f8e7d"), false);
+        assertEquals("another model in the slot under the same name drafts anew", 1, other.count(OUTLINE_ROLE));
+        assertTrue(heard.lines.toString(), heard.lines.contains("Das Modell für Gliederung und Fragen hat sich seit "
+                + "dem letzten Buchlauf geändert. Gliederung und Fragen werden neu aus dem Auftrag entworfen."));
+        assertEquals("m-9f8e7d", result(project).getAsJsonObject(KeptOutline.KEY).get("modellKennung")
+                .getAsString());
+
+        // the result of the version before the identity: its outline is taken, the next result stores the identity
+        File file = new File(project.getProjectDirectory(), BookRunJob.FOLDER + "/ergebnis.json");
+        JsonObject stored = result(project);
+        stored.getAsJsonObject(KeptOutline.KEY).remove("modellKennung");
+        Files.write(file.toPath(), stored.toString().getBytes(StandardCharsets.UTF_8));
+        Counting older = new Counting("slot research.evidence");
+        Heard kept = finishedRun(project, bound(older, "m-0a1b2c"), false);
+        assertEquals(0, older.count(OUTLINE_ROLE));
+        assertTrue(kept.lines.toString(), saidLine(kept, "Auftrag und Weidezaun sind seit dem letzten Buchlauf "
+                + "unverändert"));
+        assertEquals("m-0a1b2c", result(project).getAsJsonObject(KeptOutline.KEY).get("modellKennung")
+                .getAsString());
+    }
+
+    /** The models of a run on a counting model whose slot the platform binds to the given model. */
+    private static BookRunJob.Models bound(Counting model, String identity) {
+        return new BookRunJob.Models(model, model, model, ScriptedBookRun.vectors(), 1, 0, identity);
+    }
+
+    /**
+     * A result whose kept outline cannot be read drafts anew and says so; so does a result without one (an older
+     * version of the program); a project without a result drafts as every first run, without a word.
+     */
+    @Test
+    public void anUnreadableOrMissingKeptOutlineDraftsAnew() throws Exception {
+        ResearchProjectContext project = workspace();
+        finishedRun(project, new Counting(), false);
+        File file = new File(project.getProjectDirectory(), BookRunJob.FOLDER + "/ergebnis.json");
+        Files.write(file.toPath(), "{ kaputt".getBytes(StandardCharsets.UTF_8));
+        Counting broken = new Counting();
+        Heard heard = finishedRun(project, broken, false);
+        assertEquals(1, broken.count(OUTLINE_ROLE));
+        assertTrue(heard.lines.toString(), heard.lines.contains("Die Gliederung des letzten Buchlaufs ist nicht "
+                + "lesbar: Gliederung und Fragen werden neu aus dem Auftrag entworfen."));
+
+        // a result of a run before outlines were kept: drafted anew, and the chat says why
+        JsonObject stored = result(project);
+        stored.remove(KeptOutline.KEY);
+        Files.write(file.toPath(), stored.toString().getBytes(StandardCharsets.UTF_8));
+        Counting older = new Counting();
+        Heard anew = finishedRun(project, older, false);
+        assertEquals(1, older.count(OUTLINE_ROLE));
+        assertTrue(anew.lines.toString(), anew.lines.contains(BookRunJob.NOTHING_KEPT));
+        assertFalse(anew.lines.toString(), saidLine(anew, "Auftrag und Weidezaun sind"));
+
+        // no result at all: the first run of a project drafts, nothing to say
+        Counting first = new Counting();
+        Heard firstRun = finishedRun(folderWorkspace("ohne-ergebnis"), first, false);
+        assertEquals(1, first.count(OUTLINE_ROLE));
+        assertFalse(firstRun.lines.toString(), saidLine(firstRun, "Gliederung und Fragen werden"));
+        assertFalse(firstRun.lines.toString(), saidLine(firstRun, BookRunJob.NOTHING_KEPT));
     }
 
     /** The scripted model whose answers a test may replace: {@code null} of the fault lets the script answer. */
@@ -2061,7 +2387,7 @@ public class BookRunJobTest {
     }
 
     @Test
-    public void capacityAndContextComeFromTheSlotThePlatformResolvesTheResearchRoleTo() {
+    public void capacityContextAndModelComeFromTheSlotThePlatformResolvesTheResearchRoleTo() {
         // the port's view lists the slots the user sees: phase.research, not the evidence judge's sub-slot
         ModelHandle local = ModelHandle.of("gemma4:12b");
         ModelHandle small = ModelHandle.of("gemma4:e2b");
@@ -2075,6 +2401,8 @@ public class BookRunJobTest {
         BookRunJob.Models models = BookRunJob.Models.onPort(port(view), ScriptedBookRun.vectors());
         assertEquals(2, models.getCapacity());
         assertEquals(16384, models.getContextTokens());
+        assertEquals("the identity of the bound model, not the slot's name", local.getToken(),
+                models.getBoundResearchModel());
 
         // only default is bound: the chain ends there
         ResourceSnapshot onlyDefault = new ResourceSnapshot(Instant.EPOCH, null, Arrays.asList(
@@ -2083,15 +2411,18 @@ public class BookRunJobTest {
         models = BookRunJob.Models.onPort(port(onlyDefault), ScriptedBookRun.vectors());
         assertEquals(1, models.getCapacity());
         assertEquals(4096, models.getContextTokens());
+        assertEquals(small.getToken(), models.getBoundResearchModel());
 
         // nothing bound, or a port that cannot tell: one call at a time, the components' own context
         models = BookRunJob.Models.onPort(port(new ResourceSnapshot(Instant.EPOCH, null, null, null, null, false)),
                 ScriptedBookRun.vectors());
         assertEquals(1, models.getCapacity());
         assertEquals(0, models.getContextTokens());
+        assertEquals("", models.getBoundResearchModel());
         models = BookRunJob.Models.onPort(port(null), ScriptedBookRun.vectors());
         assertEquals(1, models.getCapacity());
         assertEquals(0, models.getContextTokens());
+        assertEquals("", models.getBoundResearchModel());
         assertNull("no port, no models", BookRunJob.Models.onPort(null, ScriptedBookRun.vectors()));
         assertNull("no embedding model, no models", BookRunJob.Models.onPort(port(view), null));
     }

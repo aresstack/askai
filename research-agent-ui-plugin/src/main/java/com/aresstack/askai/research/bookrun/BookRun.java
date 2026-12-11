@@ -151,6 +151,7 @@ public final class BookRun {
         private boolean staleDropped = true;
         private int requestedMinWords;
         private int requestedMaxWords;
+        private KeptOutline kept;
 
         /**
          * @param targetWords   the length the book is planned for; also the length asked for, unless
@@ -249,9 +250,23 @@ public final class BookRun {
             return copy;
         }
 
+        /**
+         * The outline and the questions of the last finished run of the same mission, fence, language and length
+         * ({@link KeptOutline#whyNot}), taken instead of drafting them: the chapters, sections and questions with
+         * their ids and their verdicts against the fence. Only a question that run could not check is checked again;
+         * the evidence check reads every question on the basket as it is now. It has no effect on a run that is not
+         * led by the mission. {@code null} drafts them.
+         */
+        public Settings withKeptOutline(KeptOutline value) {
+            Settings copy = copy();
+            copy.kept = value;
+            return copy;
+        }
+
         private Settings copy() {
             Settings copy = new Settings(language, targetWords, groupDistance, capacity, rater, questions, judge,
                     writer);
+            copy.kept = kept;
             copy.missionLed = missionLed;
             copy.evidenceCalls = evidenceCalls;
             copy.sourceTiers = sourceTiers;
@@ -264,6 +279,16 @@ public final class BookRun {
 
         public boolean isMissionLed() {
             return missionLed;
+        }
+
+        /** The outline of an earlier run this run takes ({@link #withKeptOutline}); {@code null} when it drafts one. */
+        public KeptOutline getKeptOutline() {
+            return kept;
+        }
+
+        /** The language of the book ({@code de} unless another is given). */
+        public String getLanguage() {
+            return language;
         }
 
         public boolean isSourceTiers() {
@@ -501,6 +526,8 @@ public final class BookRun {
         private final List<Step> steps;
         private final Switches switches;
         String title = "";
+        /** Whether the outline and questions are an earlier run's ({@link Settings#withKeptOutline}). */
+        boolean kept;
         private Map<String, String> sourceNames;
 
         Opening(ResearchFence fence, List<BasketPassage> passages, Map<String, String> setAside,
@@ -515,6 +542,11 @@ public final class BookRun {
             this.questions = Collections.unmodifiableList(new ArrayList<Question>(questions));
             this.steps = new ArrayList<Step>(steps);
             this.switches = switches;
+        }
+
+        /** Whether the outline and its questions are those of an earlier run, not drafted by this one. */
+        public boolean isKept() {
+            return kept;
         }
 
         /** The title of the book as the mission's outline gave it; {@code ""} when the run drafted none. */
@@ -1085,63 +1117,119 @@ public final class BookRun {
 
         Step outlineStep = begin(steps, "gliederung");
         began = clock.millis();
-        int wanted = settings.targetWords > 0 ? Math.max(1, settings.targetWords / SectionPlanner.SECTION_WORDS)
-                : DEFAULT_OUTLINE_SECTIONS;
-        StockQuestions.Outline outline = new StockQuestions(new Metered(researchChat, outlineStep, switches), idea,
-                settings.language, settings.questions, log).draftOutline(wanted);
+        int wanted = outlineSections(settings.targetWords);
+        KeptOutline kept = settings.kept;
         List<Group> groups = new ArrayList<Group>();
         List<String> drafted = new ArrayList<String>();
         List<String> draftedGroup = new ArrayList<String>();
-        int c = 0;
-        for (StockQuestions.OutlineChapter chapter : outline.getChapters()) {
-            String chapterId = "teil-" + (++c);
-            int n = 0;
-            for (StockQuestions.OutlineSection section : chapter.getSections()) {
-                String groupId = "thema-" + c + "-" + (++n);
-                groups.add(new Group(groupId, section.getTitle(), Collections.<String>emptyList(), "", chapterId,
-                        chapter.getTitle()));
-                for (String question : section.getQuestions()) {
-                    drafted.add(question);
-                    draftedGroup.add(groupId);
+        // an earlier run's ids and verdicts, in the order of its questions; empty when this run drafts its own
+        List<String> keptIds = new ArrayList<String>();
+        List<StockQuestions.Verdict> keptVerdicts = new ArrayList<StockQuestions.Verdict>();
+        String title;
+        int chapters;
+        if (kept != null) {
+            // the outline of the last finished run of this mission and fence: no call, the same ids and sections
+            Set<String> chapterIds = new LinkedHashSet<String>();
+            for (KeptOutline.KeptSection section : kept.getOutline()) {
+                chapterIds.add(section.getChapterId());
+                groups.add(new Group(section.getId(), section.getTitle(), Collections.<String>emptyList(), "",
+                        section.getChapterId(), section.getChapterTitle()));
+                for (KeptOutline.KeptQuestion question : section.getQuestions()) {
+                    drafted.add(question.getText());
+                    draftedGroup.add(section.getId());
+                    keptIds.add(question.getId());
+                    keptVerdicts.add(new StockQuestions.Verdict(question.getRelation(), question.getReason()));
                 }
             }
+            title = kept.getTitle();
+            chapters = chapterIds.size();
+        } else {
+            StockQuestions.Outline outline = new StockQuestions(new Metered(researchChat, outlineStep, switches),
+                    idea, settings.language, settings.questions, log).draftOutline(wanted);
+            int c = 0;
+            for (StockQuestions.OutlineChapter chapter : outline.getChapters()) {
+                String chapterId = "teil-" + (++c);
+                int n = 0;
+                for (StockQuestions.OutlineSection section : chapter.getSections()) {
+                    String groupId = "thema-" + c + "-" + (++n);
+                    groups.add(new Group(groupId, section.getTitle(), Collections.<String>emptyList(), "", chapterId,
+                            chapter.getTitle()));
+                    for (String question : section.getQuestions()) {
+                        drafted.add(question);
+                        draftedGroup.add(groupId);
+                    }
+                }
+            }
+            outlineStep.tasks.set(1);
+            outlineStep.failedTasks.set(outline.getProblem().isEmpty() ? 0 : 1);
+            if (!outline.getProblem().isEmpty()) {
+                finish(outlineStep, began);
+                // without an outline there is no question, no evidence and no section: nothing can follow, and a run
+                // that went on would end as a finished book without a line
+                log.accept("book run: no outline of the mission: " + outline.getProblem());
+                throw new StepFailure(outlineStep.getName(), outlineStep.getCalls(), "Schritt „"
+                        + outlineStep.getName() + "“: Das Modell hat aus dem Auftrag keine Gliederung geliefert ("
+                        + outline.getProblem() + "). Ohne Gliederung gibt es keine Fragen und kein Buch.", null);
+            }
+            title = outline.getTitle();
+            chapters = outline.getChapters().size();
         }
-        outlineStep.tasks.set(1);
-        outlineStep.failedTasks.set(outline.getProblem().isEmpty() ? 0 : 1);
         List<EmbeddingPort.EmbeddingVector> questionVectors = drafted.isEmpty() || inside.isEmpty()
                 ? Collections.<EmbeddingPort.EmbeddingVector>emptyList() : embedded(outlineStep, "Fragen", drafted);
         finish(outlineStep, began);
-        if (!outline.getProblem().isEmpty()) {
-            // without an outline there is no question, no evidence and no section: nothing can follow, and a run
-            // that went on would end as a finished book without a line
-            log.accept("book run: no outline of the mission: " + outline.getProblem());
-            throw new StepFailure(outlineStep.getName(), outlineStep.getCalls(), "Schritt „" + outlineStep.getName()
-                    + "“: Das Modell hat aus dem Auftrag keine Gliederung geliefert (" + outline.getProblem()
-                    + "). Ohne Gliederung gibt es keine Fragen und kein Buch.", null);
-        }
 
         Step checkStep = begin(steps, "fragenpruefung");
         began = clock.millis();
-        List<StockQuestions.Verdict> verdicts = drafted.isEmpty()
-                ? Collections.<StockQuestions.Verdict>emptyList()
-                : new StockQuestions(new Metered(researchChat, checkStep, switches), idea, settings.language,
-                settings.questions, log).check(drafted);
+        List<StockQuestions.Verdict> verdicts;
+        if (kept != null) {
+            // the verdicts of that run; only a question it could not check is asked again
+            verdicts = new ArrayList<StockQuestions.Verdict>(keptVerdicts);
+            List<Integer> again = new ArrayList<Integer>();
+            List<String> againTexts = new ArrayList<String>();
+            for (int i = 0; i < keptVerdicts.size(); i++) {
+                if (keptVerdicts.get(i).getRelation() == StockQuestions.Relation.UNGEPRUEFT) {
+                    again.add(i);
+                    againTexts.add(drafted.get(i));
+                }
+            }
+            if (!again.isEmpty()) {
+                List<StockQuestions.Verdict> checked = new StockQuestions(new Metered(researchChat, checkStep,
+                        switches), idea, settings.language, settings.questions, log).check(againTexts);
+                for (int j = 0; j < again.size(); j++) {
+                    verdicts.set(again.get(j), checked.get(j));
+                }
+            }
+        } else {
+            verdicts = drafted.isEmpty() ? Collections.<StockQuestions.Verdict>emptyList()
+                    : new StockQuestions(new Metered(researchChat, checkStep, switches), idea, settings.language,
+                    settings.questions, log).check(drafted);
+        }
         List<Question> list = new ArrayList<Question>();
         int pursued = 0;
         for (int i = 0; i < drafted.size(); i++) {
-            Question question = new Question(String.format("F%03d", i + 1), drafted.get(i), Question.Origin.PFLICHT,
-                    draftedGroup.get(i), verdicts.get(i));
+            Question question = new Question(kept != null ? keptIds.get(i) : String.format("F%03d", i + 1),
+                    drafted.get(i), Question.Origin.PFLICHT, draftedGroup.get(i), verdicts.get(i));
             question.vector = i < questionVectors.size() ? questionVectors.get(i) : null;
             list.add(question);
             pursued += question.isPursued() ? 1 : 0;
         }
         countUnchecked(checkStep, list);
         finish(checkStep, began);
-        log.accept("book run: " + list.size() + " questions in " + groups.size() + " sections of "
-                + outline.getChapters().size() + " chapters, " + pursued + " pursued" + failedNote(checkStep));
+        log.accept("book run: " + list.size() + " questions in " + groups.size() + " sections of " + chapters
+                + " chapters" + (kept != null ? " kept from the last run" : "") + ", " + pursued + " pursued"
+                + failedNote(checkStep));
         Opening opening = new Opening(idea, inside, setAside, vectors, profiles, groups, list, steps, switches);
-        opening.title = outline.getTitle();
+        opening.title = title;
+        opening.kept = kept != null;
         return opening;
+    }
+
+    /**
+     * The number of sections the outline of a book of this length is asked for: one per {@link
+     * SectionPlanner#SECTION_WORDS} words, at least 1; {@link #DEFAULT_OUTLINE_SECTIONS} without a length.
+     */
+    static int outlineSections(int targetWords) {
+        return targetWords > 0 ? Math.max(1, targetWords / SectionPlanner.SECTION_WORDS) : DEFAULT_OUTLINE_SECTIONS;
     }
 
     /** The sections the mission's outline is asked for when the book has no length. */

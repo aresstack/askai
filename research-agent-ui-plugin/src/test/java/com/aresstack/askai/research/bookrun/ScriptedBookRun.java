@@ -152,39 +152,60 @@ public final class ScriptedBookRun {
             }
             project.getScopeDraftStore().save(scope.build());
         }
-        File root = project.getProjectDirectory();
         int written = 0;
         for (SourceBasket.SourceRef source : stock.basket.getSources()) {
-            List<BasketReader.Passage> read = stock.passages(source);
-            StringBuilder full = new StringBuilder();
-            for (BasketReader.Passage passage : read) {
-                full.append(passage.getText()).append("\n\n");
-            }
-            project.getFileSourceRepository().put(ResearchSourceRecord.builder(source.getSourceId())
-                    .title(source.getTitle()).url(source.getUrl()).status(SourceStatus.ACCEPTED)
-                    .fullText(full.toString()).checksum("sum-" + source.getSourceId()).capturedAt(1L).build());
-            String captureId = "cap-" + source.getSourceId();
-            List<SourceCapture.StructuralBlock> blocks = new ArrayList<SourceCapture.StructuralBlock>();
-            List<Sentence> sentences = new ArrayList<Sentence>();
-            List<Passage> passages = new ArrayList<Passage>();
-            Map<String, EmbeddingPort.EmbeddingVector> vectors =
-                    new LinkedHashMap<String, EmbeddingPort.EmbeddingVector>();
-            for (int i = 0; i < read.size(); i++) {
-                BasketReader.Passage passage = read.get(i);
-                blocks.add(new SourceCapture.StructuralBlock("b" + i, SourceCapture.BlockKind.PARAGRAPH,
-                        passage.getHeading(), passage.getText()));
-                sentences.add(new Sentence(captureId + "#s" + i, captureId, "b" + i, 0, passage.getText()));
-                passages.add(new Passage(passage.getPassageId(), captureId, Arrays.asList(captureId + "#s" + i),
-                        passage.getHeading(), passage.getText(), "fp-test", "seg-v1", "de"));
-                vectors.put(passage.getPassageId(), new EmbeddingPort.EmbeddingVector("test", "fp-test",
-                        new float[]{0.1f, i}));
-                written++;
-            }
-            SourceCapture capture = new SourceCapture(captureId, source.getSourceId(), source.getUrl(), 1L,
-                    "sum-" + captureId, source.getTitle(), "", blocks);
-            new ResearchProjectPassageStore(new FileResearchProjectRepository(root), project.getProjectId(),
-                    new FilePassageVectorStore(root)).store(capture, sentences, passages, vectors);
+            written += put(project, source, stock.passages(source));
         }
+        return written;
+    }
+
+    /**
+     * Writes one more source into a workspace as the app stores it, read and accepted, its passages as one processed
+     * capture: what a follow-up research brings into the basket.
+     *
+     * @param texts the passages of the source, each with the heading "Abschnitt N"
+     */
+    public static void addSource(ResearchProjectContext project, String sourceId, String url, String title,
+                                 String... texts) throws IOException {
+        List<BasketReader.Passage> read = new ArrayList<BasketReader.Passage>();
+        for (int i = 0; i < texts.length; i++) {
+            read.add(new BasketReader.Passage(sourceId + "-p" + (i + 1), "Abschnitt " + (i + 1), texts[i]));
+        }
+        put(project, new SourceBasket.SourceRef(sourceId, url, title, ""), read);
+    }
+
+    private static int put(ResearchProjectContext project, SourceBasket.SourceRef source,
+                           List<BasketReader.Passage> read) throws IOException {
+        File root = project.getProjectDirectory();
+        int written = 0;
+        StringBuilder full = new StringBuilder();
+        for (BasketReader.Passage passage : read) {
+            full.append(passage.getText()).append("\n\n");
+        }
+        project.getFileSourceRepository().put(ResearchSourceRecord.builder(source.getSourceId())
+                .title(source.getTitle()).url(source.getUrl()).status(SourceStatus.ACCEPTED)
+                .fullText(full.toString()).checksum("sum-" + source.getSourceId()).capturedAt(1L).build());
+        String captureId = "cap-" + source.getSourceId();
+        List<SourceCapture.StructuralBlock> blocks = new ArrayList<SourceCapture.StructuralBlock>();
+        List<Sentence> sentences = new ArrayList<Sentence>();
+        List<Passage> passages = new ArrayList<Passage>();
+        Map<String, EmbeddingPort.EmbeddingVector> vectors =
+                new LinkedHashMap<String, EmbeddingPort.EmbeddingVector>();
+        for (int i = 0; i < read.size(); i++) {
+            BasketReader.Passage passage = read.get(i);
+            blocks.add(new SourceCapture.StructuralBlock("b" + i, SourceCapture.BlockKind.PARAGRAPH,
+                    passage.getHeading(), passage.getText()));
+            sentences.add(new Sentence(captureId + "#s" + i, captureId, "b" + i, 0, passage.getText()));
+            passages.add(new Passage(passage.getPassageId(), captureId, Arrays.asList(captureId + "#s" + i),
+                    passage.getHeading(), passage.getText(), "fp-test", "seg-v1", "de"));
+            vectors.put(passage.getPassageId(), new EmbeddingPort.EmbeddingVector("test", "fp-test",
+                    new float[]{0.1f, i}));
+            written++;
+        }
+        SourceCapture capture = new SourceCapture(captureId, source.getSourceId(), source.getUrl(), 1L,
+                "sum-" + captureId, source.getTitle(), "", blocks);
+        new ResearchProjectPassageStore(new FileResearchProjectRepository(root), project.getProjectId(),
+                new FilePassageVectorStore(root)).store(capture, sentences, passages, vectors);
         return written;
     }
 }

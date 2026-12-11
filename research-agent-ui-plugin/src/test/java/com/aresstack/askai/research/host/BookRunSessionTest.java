@@ -7,6 +7,7 @@ import com.aresstack.askai.research.bookrun.BookRunJob;
 import com.aresstack.askai.research.bookrun.ScriptedBookRun;
 import com.aresstack.askai.research.state.CommandSurface;
 
+import com.google.gson.JsonParser;
 import org.junit.Test;
 
 import java.io.File;
@@ -343,6 +344,52 @@ public class BookRunSessionTest {
         assertTrue("the call in flight was aborted", model.wasAborted());
         assertEquals(stopped, fx.session.bookRunStatus());
         assertFalse(bookFolder(fx).exists());
+    }
+
+    private static String report(Fx fx) throws Exception {
+        return new String(Files.readAllBytes(new File(bookFolder(fx), "bericht.txt").toPath()), StandardCharsets.UTF_8);
+    }
+
+    private static boolean keptByTheLastRun(Fx fx) throws Exception {
+        return JsonParser.parseString(new String(Files.readAllBytes(new File(bookFolder(fx), "ergebnis.json")
+                .toPath()), StandardCharsets.UTF_8)).getAsJsonObject().getAsJsonObject("lauf")
+                .get("gliederungAusLetztemLauf").getAsBoolean();
+    }
+
+    @Test
+    public void aSecondRunOfTheUnchangedMissionKeepsTheOutlineSaysSoInTheSummaryAndNeuDraftsItAnew() throws Exception {
+        Fx fx = sessionWithApprovedSources();
+        fx.session.setBookRunModels(ScriptedBookRun.models(ScriptedBookRun.model()));
+        String started = "handled: Buchlauf gestartet. Fortschritt und Ergebnis erscheinen im Chat; /stop-book-run "
+                + "beendet ihn.";
+        assertEquals(started, slash(fx, "/start-book-run"));
+        awaitEnd(fx);
+        assertFalse("the first run drafts", keptByTheLastRun(fx));
+
+        assertEquals("an argument the command does not know starts nothing", "rejected: Unbekannte Angabe „bitte "
+                + "schnell“. /start-book-run nimmt bei unverändertem Auftrag und Weidezaun Gliederung und Fragen des "
+                + "letzten Buchlaufs; „/start-book-run neu“ entwirft sie neu aus dem Auftrag.",
+                slash(fx, "/start-book-run bitte schnell"));
+        assertFalse(fx.session.bookRunRunning());
+
+        String kept = "Gliederung und Fragen aus dem letzten Lauf übernommen (Auftrag und Weidezaun unverändert, "
+                + "dieselben Nummern); „/start-book-run neu“ entwirft sie neu.";
+        assertFalse(lastInfo(fx), lastInfo(fx).contains(kept));
+
+        assertEquals(started, slash(fx, "/start-book-run"));
+        awaitEnd(fx);
+        assertTrue("the summary in the chat says the run kept outline and questions: " + lastInfo(fx),
+                lastInfo(fx).contains(".\n" + kept + "\nModellaufrufe: "));
+        assertTrue(keptByTheLastRun(fx));
+        assertTrue(report(fx), report(fx).contains("Gliederung und Fragen aus Auftrag und Weidezaun, übernommen aus "
+                + "dem letzten Lauf mit unverändertem Auftrag und Weidezaun)"));
+
+        assertEquals(started, slash(fx, "/start-book-run Neu"));
+        awaitEnd(fx);
+        assertFalse("the user asked for a new outline: " + lastInfo(fx), lastInfo(fx).contains(kept));
+        assertFalse(keptByTheLastRun(fx));
+        assertFalse(report(fx), report(fx).contains("übernommen aus dem letzten Lauf"));
+        assertEquals("no run dispatched a phase command", "outline/running", phase(fx));
     }
 
     @Test

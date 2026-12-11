@@ -492,6 +492,21 @@ public final class StockQuestions {
             "Every matter belongs to exactly one section; two sections never ask about the same thing.";
 
     String outlinePrompt(int sections) {
+        return outlinePrompt(fence, german, sections);
+    }
+
+    /**
+     * The whole request of the outline but the model: system text, prompt and schema. A kept outline
+     * ({@link KeptOutline}) remembers its fingerprint, so a run whose request differs (another fence, language or
+     * length, or rules of the outline changed by a new version of the program) drafts anew.
+     */
+    static String outlineRequest(ResearchFence fence, String language, int sections) {
+        boolean german = !"en".equalsIgnoreCase(language == null ? "" : language.trim());
+        return (german ? OUTLINE_SYSTEM_DE : OUTLINE_SYSTEM_EN) + "\n" + outlinePrompt(fence == null
+                ? ResearchFence.of("") : fence, german, Math.max(1, sections)) + "\n" + outlineSchema();
+    }
+
+    private static String outlinePrompt(ResearchFence fence, boolean german, int sections) {
         StringBuilder text = new StringBuilder(fence.describe(german, MISSION_CHARS));
         if (german) {
             text.append("Entwirf die Gliederung dieses Buchs aus seinem Auftrag.\n"
