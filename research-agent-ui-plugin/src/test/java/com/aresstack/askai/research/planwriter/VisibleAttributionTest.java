@@ -242,6 +242,8 @@ public class VisibleAttributionTest {
         assertTrue("the tag at the end carries the clause", named(atEnd, 1, MAKER, "Sturzwacht"));
         assertTrue("markers after the tag", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre, so der "
                 + "Hersteller [2].", 1, MAKER, "Sturzwacht"));
+        assertTrue("another tag at the end", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], wie der "
+                + "Hersteller angibt.", 1, MAKER, "Sturzwacht"));
         assertTrue("an association at the end", named("Die Zahl der Anlagen steigt [1] und verdoppelt sich bis 2030 "
                 + "[2], so der Verband.", 1, ASSOCIATION));
         assertTrue("two names at the end", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so "
@@ -260,6 +262,33 @@ public class VisibleAttributionTest {
                 + "der Verband.", 1, MAKER, "Sturzwacht"));
         assertFalse("text after the tag", named("Das Modul liefert 800 Watt [1], so der Hersteller, und hält 25 Jahre "
                 + "[2].", 2, MAKER, "Sturzwacht"));
+
+        // the second check of 11.12.2026: what keeps a speaker at the end or after the verb in its own clause
+        for (String own : new String[]{
+                "Die Stadt misst weniger Lärm [1] und die Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
+                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre, so der Hersteller [2]).",
+                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre [2], so Sturzwacht).",
+                "Die Anlage kostet rund 600 Euro [1] – der Speicher hält 15 Jahre, so Sturzwacht [2].",
+                "Das Modul liefert 800 Watt [1]: Der Speicher hält 15 Jahre, so Sturzwacht [2].",
+                "Die Kamera erkennt Stürze in drei Sekunden [1], der Notruf geht automatisch an die Angehörigen, so "
+                        + "Sturzwacht [2]."}) {
+            assertFalse(own, named(own, 1, MAKER, "Sturzwacht"));
+        }
+        assertFalse("a frame inside a noun phrase", named("Viele Pflegeheime setzen inzwischen das laut Sturzwacht "
+                + "wartungsfreie System [1] ein und senken so die Zahl der Stürze um ein Drittel [2].", 2, MAKER,
+                "Sturzwacht"));
+        assertFalse("a frame inside a noun phrase", named("Die Stadt Köln testet seit März eine laut Hersteller 99 "
+                + "Prozent genaue Kamera [1] und senkt damit die Zahl der Unfälle um ein Fünftel [2].", 2, MAKER,
+                "Sturzwacht"));
+        assertFalse("a second statement after a comma", named("Ein Balkonkraftwerk mit zwei Modulen erzeugt laut "
+                + "Sturzwacht 800 Kilowattstunden [1], die Stadt Köln fördert jede Anlage mit 200 Euro [2].", 2, MAKER,
+                "Sturzwacht"));
+        assertTrue("a decimal comma is no mark of a clause", named("Ein Speicher mit 2,5 Kilowattstunden versorgt laut "
+                + "Sturzwacht einen Haushalt bis zum Abend [1] und hält 6000 Ladezyklen [2].", 2, MAKER, "Sturzwacht"));
+        assertTrue("a decimal comma is no mark of a clause", named("Der Speicher fasst 2,5 Kilowattstunden [1] und "
+                + "hält 6000 Ladezyklen [2], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
+        assertTrue("\"laut\" as \"loud\" is no speaker", named("Die Wärmepumpe ist nachts kaum laut [1] und senkt die "
+                + "Heizkosten um 30 Prozent [2], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
     }
 
     @Test

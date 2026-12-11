@@ -593,6 +593,9 @@ public class BookDuplicatesTest {
         BookDuplicates.Seen soThat = new BookDuplicates.Seen(section, CitationValidator.sentencesOf(
                 "Die Sensoren melden jeden Sturz, so dass Helfer schnell kommen [3].").get(0), false, false);
         assertTrue(soThat.content.toString(), soThat.content.contains("helfer"));
+        // "so" before a list names no speaker: its first item is content (the second check of 11.12.2026)
+        assertKept("Viele Kommunen fördern Balkonkraftwerke mit Zuschüssen, so Freiburg, Stuttgart und Heidelberg [2].",
+                "Viele Kommunen fördern Balkonkraftwerke mit Zuschüssen, so Hannover, Bremen und Rostock [2].");
         // two sentences of one source that both end with its name say different things: both stay
         assertKept("Die Modulleistung bestimmt, wie viel Solarstrom ein Balkonkraftwerk erzeugen kann, so "
                 + "Regional-Photovoltaik [2].", "Eine größere Modulfläche sorgt dafür, dass auch bei Bewölkung mehr "

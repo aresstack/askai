@@ -173,12 +173,21 @@ public class SpeakerNamesTest {
                 "Der Wechselrichter begrenzt die Einspeisung, so dass das Netz geschützt ist [7].",
                 // two speakers: no one of them is read
                 "Ein Mikrowechselrichter ist wetterfest, so Ecoflow und Stern [17].",
+                // "so" before a list, a noun with its article, a tag in the middle of the sentence
+                "Den Ertrag bestimmen mehrere Faktoren, so Standort, Ausrichtung und Verschattung [29].",
+                "Ohne Speicher rechnet sich ein Balkonkraftwerk nach drei bis fünf Jahren, so die Faustregel [34].",
+                "Ein Balkonkraftwerk sollte nach Süden ausgerichtet sein, so die Empfehlung [17].",
+                "Der Wechselrichter begrenzt die Menge an Solarstrom, die ins Netz geht [1], so ein Anbieter, und ein "
+                        + "Mikrowechselrichter sitzt direkt am Modul [17].",
+                "Ein Mikrowechselrichter sitzt direkt am Modul [17], so der Hersteller, und der Wechselrichter wandelt "
+                        + "Gleichstrom in Wechselstrom um [1].",
                 // a norm with its number
                 "Der Anschluss muss gemäß DIN VDE 0100-551 erfolgen [5]."}) {
             assertEquals(same, style.paragraph(same));
         }
         assertEquals(2, style.quotesCredited());
         assertEquals(3, style.speakersNamed());
+        assertEquals("none of these is a speaker left as it was", 0, style.speakersLeft());
         // somebody the passage does not give the word stays, and is counted
         int left = style.speakersLeft();
         String unknown = "Der Wechselrichter wandelt Gleichstrom in Wechselstrom um, so Fraunhofer [1].";

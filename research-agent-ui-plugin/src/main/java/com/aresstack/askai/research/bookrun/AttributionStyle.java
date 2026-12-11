@@ -254,13 +254,22 @@ final class AttributionStyle {
             + "(?:\\p{Ll}[\\p{L}-]*(?:e|en|er|es|em)\\s+)?(?!" + SAID + "(?![\\p{L}]))(" + NAME_PHRASE + ")"
             + "((?:\\s+(?:eines|einer|des|der)\\s+(?:\\p{Ll}[\\p{L}-]*\\s+)?\\p{Lu}[\\p{L}\\d-]*)?)");
     /**
-     * A speaker that ends its sentence, group 1 the name or role word: ", so die HTW Berlin [29].", "…[29], so ein
-     * Anbieter." (the books of 11.12.2026: the writer is shown the speaker there). A dot belongs to the name only
-     * inside it ("so ntv.de"), never the full stop behind it.
+     * A speaker that ends its sentence, group 1 or 2 the name or role word: ", so die HTW Berlin [29].", "…[29], so ein
+     * Anbieter.", ", so Fraunhofer [1]." (the books of 11.12.2026: the writer is shown the speaker there). Only at the
+     * end of the sentence, so "so" before a list ("so Standort, Ausrichtung und Verschattung") is none; with an article
+     * only a role word or a name in capitals ("so die HTW Berlin"), so a noun ("so die Faustregel") is none. A dot
+     * belongs to the name only inside it ("so ntv.de"), never the full stop behind it.
      */
-    private static final Pattern TAGGED = Pattern.compile(",\\s*so\\s+(?:(?:der|die|das|ein|eine|einem)\\s+)?("
-            + "\\p{Lu}[\\p{L}\\d&'’-]*(?:\\.[\\p{L}\\d-]+)*(?:\\s+\\p{Lu}[\\p{L}\\d&'’-]*(?:\\.[\\p{L}\\d-]+)*){0,2})"
-            + "(?=\\s*(?:\\[|[,.;:!?)]|$))");
+    private static final Pattern TAGGED;
+
+    static {
+        String word = "\\p{Lu}[\\p{L}\\d&'’-]*(?:\\.[\\p{L}\\d-]+)*";
+        String name = word + "(?:\\s+" + word + "){0,2}";
+        TAGGED = Pattern.compile(",\\s*so\\s+(?:(?:der|die|das|ein|eine|einem)\\s+((?:Hersteller|Anbieter|Händler"
+                + "|Verkäufer|Vertreiber|Verband)(?![\\p{L}\\d])|(?=\\p{Lu}{2})" + name + ")|(" + name + "))"
+                + "(?=\\s*(?:\\[[^\\]]*\\]\\s*)?[.!?…]?[\"“”»]*\\s*$)");
+    }
+
     /** A speaker as the subject of a verb of saying that opens what it says: "Die Verbraucherzentrale gibt an, dass". */
     private static final Pattern SUBJECT = Pattern.compile("^(?:(?:Die|Der|Das)\\s+)?(" + NAME_PHRASE + ")"
             + OPENS_WHAT_IT_SAYS + ")");
@@ -764,7 +773,7 @@ final class AttributionStyle {
         }
         Matcher tagged = TAGGED.matcher(sentence);
         while (tagged.find()) {
-            String said = tagged.group(1);
+            String said = tagged.group(1) != null ? tagged.group(1) : tagged.group(2);
             out.add(new Speaker(tagged.start(), tagged.end(), said, ", so",
                     ROLE_WORD.matcher(said.split("\\s+")[0]).matches(), false, true));
         }

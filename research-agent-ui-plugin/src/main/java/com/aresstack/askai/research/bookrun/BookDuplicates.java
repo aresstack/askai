@@ -106,18 +106,22 @@ public final class BookDuplicates {
         String role = "(?:" + AttributionStyle.ROLE_GENITIVE + "|" + AttributionStyle.ROLE + ")(?![\\p{L}\\p{N}])";
         String name = "(?:\\s+\\p{Lu}[\\p{L}\\p{N}&'’]*(?:-[\\p{L}\\p{N}]+)*)";
         String article = "(?:\\s+(?:von|vom|des|der|dem|den|eines|einer|einem))?";
-        // a speaker at the end: up to three words in capitals or a site ("so die HTW Berlin", "so balkonkraftwerk.blog")
-        String tagged = "(?:\\s+(?:\\p{Lu}[\\p{L}\\p{N}&'’]*(?:-[\\p{L}\\p{N}]+)*|[\\p{Ll}\\p{N}][\\p{L}\\p{N}-]*"
-                + "(?:\\.[\\p{L}\\p{N}-]+)+)){1,3}";
-        String tagEnd = "(?=\\s*(?:\\[|[,.;:!?)]|$))";
+        // a speaker at the end of the sentence, its markers taken out: up to three words in capitals or a site ("so
+        // Regional-Photovoltaik", "so balkonkraftwerk.blog"); with an article only a role word or a name in capitals
+        // ("so der Verband", "so die HTW Berlin"); never "so" before a list ("so Freiburg, Stuttgart und Heidelberg")
+        String word = "(?:\\p{Lu}[\\p{L}\\p{N}&'’]*(?:-[\\p{L}\\p{N}]+)*|[\\p{Ll}\\p{N}][\\p{L}\\p{N}-]*"
+                + "(?:\\.[\\p{L}\\p{N}-]+)+)";
+        String names = word + "(?:\\s+" + word + "){0,2}";
+        String tagEnd = "(?=\\s*[.!?…]?[\"“”»]*\\s*$)";
         SPEAKER = Pattern.compile("(?<![\\p{L}\\p{N}-])(?:"
                 + "(?:[Nn]ach|[Ll]aut)\\s+" + AttributionStyle.SAID + "(?![\\p{L}\\p{N}])" + article + "(?:\\s+" + role
                 + ")?" + name + "?"
                 + "|[Ll]aut(?![\\p{L}\\p{N}])" + article + "(?:\\s+" + role + ")?" + name + "?"
                 + "|" + role + name
                 + "|[Aa]ccording\\s+to(?:\\s+the)?(?:\\s+(?:manufacturer|vendor|association))?" + name + "?)"
-                + "|,\\s*so(?:\\s+(?:der|die|das|ein|eine))?(?:\\s+" + role + ")?" + tagged + "?" + tagEnd
-                + "|,\\s*says(?:\\s+the)?(?:\\s+(?:manufacturer|vendor|association))?" + tagged + "?" + tagEnd);
+                + "|,\\s*so\\s+(?:(?:der|die|das|ein|eine)\\s+(?:" + role + "(?:\\s+" + names + ")?|(?=\\p{Lu}{2})"
+                + names + ")|" + names + ")" + tagEnd
+                + "|,\\s*says(?:\\s+the)?(?:\\s+(?:manufacturer|vendor|association))?(?:\\s+" + names + ")?" + tagEnd);
     }
 
     /** Words that carry no content of their own (articles, pronouns, prepositions, conjunctions, auxiliaries). */
