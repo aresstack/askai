@@ -530,6 +530,13 @@ public final class SearchPlanQueue {
      * node lacks its sources (a concept change), so a re-run after the end does not repeat it.
      */
     private boolean allCoveredTold;
+    /**
+     * A priority entry (a follow-up research of the book run, a gate comment) was added while the plan stood at a
+     * cycle boundary: the dispatch had found nothing to start before it came, so a boundary that ends the plan goes
+     * back to the dispatch first (they run, then the boundary comes again). Without this the entries stayed pending
+     * although the plan said they run in it.
+     */
+    private boolean priorityAtBoundary;
     /** The plan's own bar for "covered" at a cycle boundary (evidence quality, the mission's preferred sources). */
     private volatile CoverageQuality coverageQuality = CoverageQuality.OFF;
     private volatile Executor reviewer;
@@ -1508,6 +1515,7 @@ public final class SearchPlanQueue {
                     // the cycle boundary: the gap review may wait for the shared analysis, so it runs outside the
                     // lock; the queue stays running without an entry meanwhile
                     replanning = true;
+                    priorityAtBoundary = false;
                     boundary = Boolean.valueOf(capReached);
                     boundaryGeneration = replanGeneration;
                 } else {
@@ -1699,6 +1707,7 @@ public final class SearchPlanQueue {
         Map<String, SearchPlanEntry> all;
         ConceptQueryPlan.Request nextCycle = null;
         Outcome outcome = null;
+        boolean dispatchAgain = false;
         synchronized (this) {
             if (generation != replanGeneration || !replanning || !running) {
                 return; // stopped while the review waited
@@ -1718,7 +1727,12 @@ public final class SearchPlanQueue {
                 nextCycle = capReached || replanner == null || cycleCap || stall != null ? null
                         : SearchPlanCycles.nextCycleRequest(record, all.values(), coverage, c, gaps);
                 replanGaps = gaps;
-                if (nextCycle == null) {
+                if (nextCycle == null && priorityAtBoundary) {
+                    // a priority entry came while the boundary waited: it runs first, then the boundary comes again
+                    priorityAtBoundary = false;
+                    replanning = false;
+                    dispatchAgain = true;
+                } else if (nextCycle == null) {
                     replanning = false;
                     running = false;
                     Reason forced = capReached ? Reason.PHASE_CAP : null;
@@ -1741,6 +1755,9 @@ public final class SearchPlanQueue {
         }
         if (outcome != null) {
             finish(outcome);
+        }
+        if (dispatchAgain) {
+            scheduleNext();
         }
     }
 
@@ -1779,7 +1796,10 @@ public final class SearchPlanQueue {
 
     private void finish(Outcome ended) {
         synchronized (this) {
-            allCoveredTold = true; // the end line speaks for the coverage now
+            // the end line speaks for the coverage now; a bounded run's (the follow-up research) says nothing of it
+            if (ended.getReason() != Reason.ENTRIES_DONE) {
+                allCoveredTold = true;
+            }
         }
         Outcome outcome = ended;
         try {
@@ -1903,7 +1923,15 @@ public final class SearchPlanQueue {
                     rejected.put(turnedAway.getQuery(), turnedAway.getNote().startsWith(GATE_REJECTED)
                             ? turnedAway.getNote().substring(GATE_REJECTED.length()) : turnedAway.getNote());
                 }
-                if (admitted.isEmpty()) {
+                if (admitted.isEmpty() && priorityAtBoundary) {
+                    // nothing new from the planner, but a priority entry came while it planned: that runs first,
+                    // then the boundary comes again
+                    priorityAtBoundary = false;
+                    if (!kept.isEmpty()) {
+                        store.saveAll(kept);
+                        store.saveRecord(cycle.getRecord());
+                    }
+                } else if (admitted.isEmpty()) {
                     running = false;
                     if (!kept.isEmpty()) {
                         store.saveAll(kept);
@@ -1914,6 +1942,7 @@ public final class SearchPlanQueue {
                     outcome = outcome(record, all, c, SearchPlanCoverage.of(record, all.values(), c, sources),
                             result == null ? Reason.PLANNER_UNAVAILABLE : Reason.NO_NEW_QUERIES);
                 } else {
+                    priorityAtBoundary = false; // the priority entries run before the new cycle's anyway
                     store.saveAll(noteGaps(kept));
                     store.saveRecord(cycle.getRecord());
                 }
@@ -2240,6 +2269,7 @@ public final class SearchPlanQueue {
         List<String> priority = new ArrayList<String>(record.getPriority());
         priority.add(added.getId());
         store.saveRecord(record.withOrder(record.getOrder(), priority));
+        priorityAtBoundary |= running && replanning;
         listener.changed();
         return added.getId();
     }

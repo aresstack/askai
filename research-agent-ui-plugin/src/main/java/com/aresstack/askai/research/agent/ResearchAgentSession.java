@@ -4396,7 +4396,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * The searches of a follow-up research, each with the plan entries that stand for it: its recorded entry and the
      * ones the plan put in its place once its retries were spent
      * ({@link com.aresstack.askai.research.plan.SearchPlanQueue#repeatedId}; Codex, PR #297), oldest first. In the
-     * recorded order; a search none of whose entries is left in the plan is left out.
+     * recorded order; a search none of whose entries is left in the plan is left out. Entries of one creation time (a
+     * replacement keeps the replaced entry's) keep the order of {@code entries}, the plan's run order.
      */
     private static java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>>
             bookGapChains(com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
@@ -4522,11 +4523,23 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
     }
 
+    /**
+     * The plan's entries in run order (the priority entries, the plan's order, then the rest). A replacement stands
+     * right after the entry it replaces and keeps its creation time, so {@link #bookGapChains} keeps this order among
+     * the entries of one follow-up search.
+     */
     private static java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> planEntries(
             com.aresstack.askai.research.plan.SearchPlanQueue queue) {
         try {
-            return queue.store().loadEntries();
-        } catch (RuntimeException unreadable) {
+            java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> all = queue.store().loadEntries();
+            java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> inOrder =
+                    new java.util.LinkedHashMap<String, com.aresstack.askai.research.plan.SearchPlanEntry>();
+            for (com.aresstack.askai.research.plan.SearchPlanEntry entry : queue.entriesInOrder()) {
+                inOrder.put(entry.getId(), entry);
+            }
+            inOrder.putAll(all);
+            return inOrder;
+        } catch (com.aresstack.askai.research.transition.CorruptProjectFileException | RuntimeException unreadable) {
             return java.util.Collections.emptyMap();
         }
     }
