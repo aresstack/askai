@@ -427,6 +427,19 @@ public class BookGapResearchSessionTest {
         assertTrue(done, done.contains("Der Korb ist unverändert. Schließe die Quellenphase wieder ab "
                 + "(/finish-sources, /approve); danach geht /start-book-run wie zuvor."));
         assertEquals("the Sources were open again, and stay so", "research/running", phase(fx));
+        // every request that ran for a search, the failed ones before the pause too: a page of one of them that
+        // becomes a source later is still that search's
+        int most = 0;
+        StringBuilder seen = new StringBuilder();
+        for (FollowUpSearches.RecordedSearch search : FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(
+                projectDir(fx))).getSearches()) {
+            assertNotNull(search.getRequestIds());
+            assertFalse(search.getRequestIds().isEmpty());
+            most = Math.max(most, search.getRequestIds().size());
+            seen.append(search.getEntry()).append('=').append(search.getRequestIds()).append(' ');
+        }
+        assertTrue("the search that failed before the pause names its failed runs and the resumed one: " + seen,
+                most >= 2);
     }
 
     /**
