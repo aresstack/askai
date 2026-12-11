@@ -1818,10 +1818,14 @@ public final class ResearchAgentSession {
                         .manualSearchFailed(requestId, reason.name());
             } else {
                 System.err.println("[manual-search] execute completed requestId=" + requestId + " sources="
-                        + progress.getAcceptedSources() + " reason=" + reason);
+                        + progress.getAcceptedSources() + " reason=" + reason + " challengePagesGivenUpForTime="
+                        + progress.getChallengePagesGivenUpForTime());
+                // The pages behind a security check that the time budget ended the wait on travel with the
+                // end of the search, so its chat line can say why they were not read.
                 terminal = com.aresstack.askai.research.runtime.loop.ResearchRunWire
                         .manualSearchCompleted(requestId, progress.getAcceptedSources(), reason.name(),
-                                plannedRanking != null && plannedRanking.fellBackToKeywords());
+                                plannedRanking != null && plannedRanking.fellBackToKeywords(),
+                                progress.getChallengePagesGivenUpForTime());
                 // Issue #29: the derived AI review no longer runs implicitly here. The host offers an
                 // explicit "Neue Quellen auswerten" action that arrives as a review_sources service
                 // command (see handleReviewSources) — the search turn ends with 'completed'.

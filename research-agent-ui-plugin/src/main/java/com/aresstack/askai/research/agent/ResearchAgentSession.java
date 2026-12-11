@@ -4745,6 +4745,27 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
     }
 
+    /**
+     * How many pages with a security check a "completed" manual-search event says were given up because the
+     * search's time ran out (0 when absent). The mapper already puts it into the event's text; the line for a
+     * search without sources is written here, so it needs the number itself.
+     */
+    static int challengePagesGivenUpForTime(ResearchBackendEvent event) {
+        String text = event.getPublicMessage() == null ? "" : event.getPublicMessage().trim();
+        String prefix = com.aresstack.askai.research.agentwire.ResearchAgentEventMapper.CHALLENGE_PAGES_GIVEN_UP
+                + "=";
+        for (String token : text.split(" ")) {
+            if (token.startsWith(prefix)) {
+                try {
+                    return Math.max(0, Integer.parseInt(token.substring(prefix.length())));
+                } catch (NumberFormatException noCount) {
+                    return 0;
+                }
+            }
+        }
+        return 0;
+    }
+
     private void applyManualSearch(ResearchBackendEvent event) {
         try {
             applyManualSearchEvent(event);
@@ -4825,7 +4846,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         } else if ("completed".equals(subKind) && acceptedCount(event) == 0) {
             // An honest search that accepted NO source is not a success: no green check, the query stays
             // offered, and the line's retry arrow repeats it (like a failure, but worded as "no hits").
-            String noHits = "Websuche ohne Ergebnisse: keine passende Quelle gefunden.";
+            // When the search's time ran out on pages behind a security check, the line says so — that is
+            // often the very reason nothing was found.
+            String givenUp = com.aresstack.askai.research.agentwire.ResearchAgentEventMapper
+                    .challengePagesGivenUpNote(challengePagesGivenUpForTime(event));
+            String noHits = "Websuche ohne Ergebnisse: keine passende Quelle gefunden."
+                    + (givenUp.isEmpty() ? "" : " " + givenUp + ".");
             sink.failToolActivity(activityId, noHits);
             sink.showProblem(publish("manual-search-empty-" + requestId), noHits);
             stopManualSearchBrowser();

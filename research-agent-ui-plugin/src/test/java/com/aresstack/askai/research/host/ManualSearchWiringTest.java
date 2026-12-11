@@ -509,6 +509,37 @@ public class ManualSearchWiringTest {
         assertFalse("the query stays offered", fx.session.wasManuallySearched("wearables"));
     }
 
+    /**
+     * Waiting on a page's security check counts against the search's time budget: when the time ran out on
+     * checked pages, the chat line of the search says how many were given up — with sources on the completed
+     * line, without sources on the "no results" line the session writes itself.
+     */
+    @Test
+    public void theSearchLineSaysWhenCheckedPagesWereGivenUpForTime() {
+        Fx fx = new Fx();
+        fx.session.dispatch(ResearchCommandType.START, null);
+        completeTurn(fx, 1L);
+        fx.session.setManualWebSearchPort(new FixedRequestIdPort("R1"));
+        fx.session.requestManualWebSearch("wearables");
+        ResearchBackendEvent empty = com.aresstack.askai.research.agentwire.ResearchAgentEventMapper.mapMessage(
+                "p1", "#RSX1# manual_search_completed request_id=R1 results=0 status=TIME_BUDGET_EXHAUSTED"
+                        + " challenge_pages_given_up=3").build();
+        manualSearchEvent(fx, 2L, "R1", "completed", empty.getText(), empty.getPublicMessage());
+        assertEquals(Collections.singletonList("manual-search-R1|Websuche ohne Ergebnisse: keine passende Quelle"
+                        + " gefunden. 3 Seiten mit Sicherheitsprüfung aus Zeitgründen aufgegeben."),
+                manualEntries(fx.sink.failed));
+
+        fx.session.setManualWebSearchPort(new FixedRequestIdPort("R2"));
+        fx.session.requestManualWebSearch("wearables audio");
+        ResearchBackendEvent found = com.aresstack.askai.research.agentwire.ResearchAgentEventMapper.mapMessage(
+                "p1", "#RSX1# manual_search_completed request_id=R2 results=2 status=TIME_BUDGET_EXHAUSTED"
+                        + " challenge_pages_given_up=1").build();
+        manualSearchEvent(fx, 3L, "R2", "completed", found.getText(), found.getPublicMessage());
+        assertEquals(Collections.singletonList(
+                        "manual-search-R2|2 Treffer · 1 Seite mit Sicherheitsprüfung aus Zeitgründen aufgegeben"),
+                manualEntries(fx.sink.completed));
+    }
+
     private static List<String> manualEntries(List<String> entries) {
         List<String> out = new ArrayList<String>();
         for (String entry : entries) {
