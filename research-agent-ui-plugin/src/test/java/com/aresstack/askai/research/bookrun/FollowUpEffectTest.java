@@ -181,8 +181,9 @@ public class FollowUpEffectTest {
                 + "neue Quellen).\n"
                 + "- F002 „" + COSTS + "“: vorher aus einer Quelle, jetzt aus 2 Quellen (1 Suche, 1 neue Quelle).\n"
                 + "- F003 „" + PERMIT + "“: unverändert aus einer Quelle (1 Suche, 0 neue Quellen).\n"
-                + "Übrige Fragen: 1 von 1 hat Stand oder Zahl der Quellen geändert (neue Quellen, neue Bewertung "
-                + "der Quellen und das neue Schreiben wirken auf alle Fragen).\n"
+                + "Übrige Fragen: 0 von 1 haben ihren Stand geändert, 1 nur die Zahl ihrer Quellen (die "
+                + "Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu wirken neue Quellen, die "
+                + "neue Bewertung der Quellen und das neue Schreiben auf alle Fragen).\n"
                 + "Quellen der Nachrecherche: 1 im Korb dieses Laufs, 1 noch ohne Passagen (fehlt in diesem Lauf; sie "
                 + "wird im Hintergrund zerlegt), 1 nicht im Korb (ausgeschlossen oder nicht freigegeben).",
                 effect.text(FollowUpEffect.CHAT_LINES));
@@ -227,8 +228,7 @@ public class FollowUpEffectTest {
                 + "Gliederung wurde neu entworfen: verglichen wird, was mit gleichem Wortlaut wieder gefragt ist.\n"
                 + "- (vorher F001) „" + NORMS + "“: vorher ohne direkten Beleg, in diesem Buch nicht mehr gefragt.\n"
                 + "- F001 (vorher F002) „" + COSTS + "“: unverändert aus einer Quelle (1 Suche, 2 neue Quellen).\n"
-                + "Übrige Fragen: 0 von 1 haben Stand oder Zahl der Quellen geändert (neue Quellen, neue Bewertung "
-                + "der Quellen und das neue Schreiben wirken auf alle Fragen).",
+                + "Übrige Fragen: 0 von 1 haben ihren Stand geändert, keine die Zahl ihrer Quellen.",
                 effect.text(FollowUpEffect.CHAT_LINES));
         assertNull("no source ids, no sources block", effect.toJson().get("quellen"));
         assertEquals("a question this run does not ask has no id in it", "", effect.getEntries().get(0).getId());
@@ -387,9 +387,10 @@ public class FollowUpEffectTest {
                 + "Passagen).\n"
                 + "- F002 „" + COSTS + "“: vorher aus einer Quelle, jetzt aus 3 Quellen (1 Suche, 1 neue Quelle; "
                 + "kein neuer direkter Beleg aus der Nachrecherche; gelesen vorher 117, jetzt 352 Passagen).\n"
-                + "Übrige Fragen: 1 von 2 hat Stand oder Zahl der Quellen geändert (neue Quellen, neue Bewertung der "
-                + "Quellen, das neue Schreiben und das andere Lesen wirken auf alle Fragen); Quellen der Nachrecherche "
-                + "bringen bei 1 davon einen neuen direkten Beleg.\n"
+                + "Übrige Fragen: 0 von 2 haben ihren Stand geändert, 1 nur die Zahl ihrer Quellen (die Belegprüfung "
+                + "schwankt schon zwischen zwei Läufen auf demselben Korb; dazu wirken neue Quellen, die neue "
+                + "Bewertung der Quellen, das neue Schreiben und das andere Lesen auf alle Fragen); Quellen der "
+                + "Nachrecherche bringen bei 1 der geänderten einen neuen direkten Beleg.\n"
                 + "Quellen der Nachrecherche: 2 im Korb dieses Laufs.", effect.text(FollowUpEffect.CHAT_LINES));
 
         JsonObject json = effect.toJson();
@@ -504,10 +505,14 @@ public class FollowUpEffectTest {
                                         "Read timed out", "m", 1, 1L)), readings(), null,
                                 Collections.<String, java.util.Set<String>>emptyMap()));
         String othersText = others.text(FollowUpEffect.CHAT_LINES);
-        assertTrue(othersText, othersText.contains("\nÜbrige Fragen: 2 von 3 haben Stand oder Zahl der Quellen "
-                + "geändert (neue Quellen, neue Bewertung der Quellen und das neue Schreiben wirken auf alle Fragen); "
-                + "Quellen der Nachrecherche bringen bei 1 davon einen neuen direkten Beleg, 1 ist nicht vollständig "
-                + "geprüft."));
+        assertTrue(othersText, othersText.contains("\nÜbrige Fragen: 1 von 3 hat ihren Stand geändert, 1 nur die "
+                + "Zahl ihrer Quellen (die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu "
+                + "wirken neue Quellen, die neue Bewertung der Quellen und das neue Schreiben auf alle Fragen); "
+                + "Quellen der Nachrecherche bringen bei 1 der geänderten einen neuen direkten Beleg, 1 ist nicht "
+                + "vollständig geprüft."));
+        assertEquals(1, others.getStateChanged());
+        assertEquals(2, others.getChanged());
+        assertEquals(1, others.toJson().get("uebrigeStandGeaendert").getAsInt());
         assertEquals(1, others.toJson().get("uebrigeGeaendertNichtVollstaendigGeprueft").getAsInt());
     }
 

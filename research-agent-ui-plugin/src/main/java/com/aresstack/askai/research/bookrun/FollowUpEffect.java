@@ -41,9 +41,10 @@ import java.util.Set;
  * <p>Questions are matched by id and wording while the outline was kept, by wording alone when it was drafted anew
  * (the ids of a new outline name other questions, so a line then names both: this run's id and the last run's).
  * Next to the searched questions it counts how many of the other
- * questions changed their state or their number of sources: new sources reach every question's nearest passages,
- * the sources are rated again and the book is written again, so a change of a searched question is read against
- * that figure. And it says which of the sources the searches found reached this run's basket: a source the user
+ * questions changed their state, and how many only their number of sources: the evidence check varies from run to
+ * run on the same basket (two runs of the Hanse book on one basket: no state changed, 31 of 38 questions had another
+ * number of sources), new sources reach every question's nearest passages, the sources are rated again and the
+ * book is written again, so a change of a searched question is read against those figures. And it says which of the sources the searches found reached this run's basket: a source the user
  * left out, or one not yet split into passages, cannot change a question.</p>
  *
  * <p>A change need not come from the follow-up research: a run that reads deeper (more rounds of the evidence
@@ -390,6 +391,7 @@ public final class FollowUpEffect {
             }
             int compared = 0;
             int changed = 0;
+            int stateChanged = 0;
             int changedByFound = 0;
             int changedUnjudged = 0;
             for (Line line : earlier) {
@@ -403,8 +405,10 @@ public final class FollowUpEffect {
                 compared++;
                 int sourcesNow = now.getDirect() == 0 ? 0 : now.getDirectSources();
                 int sourcesBefore = line.direct == 0 ? 0 : line.directSources;
-                if (!now.getState().name().equalsIgnoreCase(line.state) || sourcesNow != sourcesBefore) {
+                boolean otherState = !now.getState().name().equalsIgnoreCase(line.state);
+                if (otherState || sourcesNow != sourcesBefore) {
                     changed++;
+                    stateChanged += otherState ? 1 : 0;
                     if (judged(now, evidence, attributed)) {
                         changedByFound += attributed.getOrDefault(now.getQuestion().getId(), 0) > 0 ? 1 : 0;
                     } else {
@@ -434,7 +438,7 @@ public final class FollowUpEffect {
                     }
                 }
             }
-            return new FollowUpEffect(time, finished, kept, entries, compared, changed,
+            return new FollowUpEffect(time, finished, kept, entries, compared, changed, stateChanged,
                     attributable ? changedByFound : -1, attributable ? changedUnjudged : 0, readsOtherwise,
                     sources != null, inBasket, withoutPassages, outside);
         }
@@ -745,6 +749,8 @@ public final class FollowUpEffect {
     private final List<Entry> entries;
     private final int compared;
     private final int changed;
+    /** Of the changed other questions, those whose state changed (the rest changed only their number of sources). */
+    private final int stateChanged;
     private final int changedByFound;
     /** Of the changed other questions, how many this run did not fully judge (no attribution either way). */
     private final int changedUnjudged;
@@ -755,7 +761,7 @@ public final class FollowUpEffect {
     private final int outside;
 
     FollowUpEffect(String time, boolean finished, boolean kept, List<Entry> entries, int compared, int changed,
-                   int changedByFound, int changedUnjudged, List<String> readsOtherwise, boolean sourcesKnown,
+                   int stateChanged, int changedByFound, int changedUnjudged, List<String> readsOtherwise, boolean sourcesKnown,
                    int inBasket, int withoutPassages, int outside) {
         this.time = time;
         this.finished = finished;
@@ -763,6 +769,7 @@ public final class FollowUpEffect {
         this.entries = Collections.unmodifiableList(new ArrayList<Entry>(entries));
         this.compared = compared;
         this.changed = changed;
+        this.stateChanged = stateChanged;
         this.changedByFound = changedByFound;
         this.changedUnjudged = changedUnjudged;
         this.readsOtherwise = Collections.unmodifiableList(new ArrayList<String>(readsOtherwise));
@@ -796,6 +803,11 @@ public final class FollowUpEffect {
     /** Of those, the ones whose state or number of sources changed. */
     public int getChanged() {
         return changed;
+    }
+
+    /** Of those, the ones whose state changed. */
+    public int getStateChanged() {
+        return stateChanged;
     }
 
     /** How this run reads otherwise than the last one, in German; empty when alike or not known. */
@@ -871,15 +883,22 @@ public final class FollowUpEffect {
             shown++;
         }
         if (compared > 0) {
-            text.append("\nÜbrige Fragen: ").append(changed).append(" von ").append(compared)
-                    .append(changed == 1 ? " hat" : " haben").append(" Stand oder Zahl der Quellen geändert")
-                    .append(" (neue Quellen, neue Bewertung der Quellen")
-                    .append(readsOtherwise.isEmpty() ? " und das neue Schreiben" : ", das neue Schreiben und das "
-                            + "andere Lesen")
-                    .append(" wirken auf alle Fragen)");
+            int onlySources = changed - stateChanged;
+            text.append("\nÜbrige Fragen: ").append(stateChanged).append(" von ").append(compared)
+                    .append(stateChanged == 1 ? " hat" : " haben").append(" ihren Stand geändert, ")
+                    .append(onlySources > 0 ? onlySources + " nur" : stateChanged > 0 ? "keine weitere" : "keine")
+                    .append(" die Zahl ihrer Quellen");
+            if (changed > 0) {
+                text.append(" (die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu wirken "
+                        + "neue Quellen, die neue Bewertung der Quellen")
+                        .append(readsOtherwise.isEmpty() ? " und das neue Schreiben" : ", das neue Schreiben und "
+                                + "das andere Lesen")
+                        .append(" auf alle Fragen)");
+            }
             if (changedByFound >= 0 && changed > changedUnjudged) {
                 text.append("; Quellen der Nachrecherche bringen bei ").append(changedByFound == 0 ? "keiner"
-                        : changedByFound).append(" davon einen neuen direkten Beleg");
+                        : changedByFound).append(" der geänderten")
+                        .append(" einen neuen direkten Beleg");
                 if (changedUnjudged > 0) {
                     text.append(", ").append(changedUnjudged).append(changedUnjudged == 1 ? " ist" : " sind")
                             .append(" nicht vollständig geprüft");
@@ -921,6 +940,7 @@ public final class FollowUpEffect {
         json.add("aenderungen", counts);
         json.addProperty("uebrigeVerglichen", compared);
         json.addProperty("uebrigeGeaendert", changed);
+        json.addProperty("uebrigeStandGeaendert", stateChanged);
         if (changedByFound >= 0) {
             json.addProperty("uebrigeGeaendertMitQuellenDerNachrecherche", changedByFound);
             if (changedUnjudged > 0) {

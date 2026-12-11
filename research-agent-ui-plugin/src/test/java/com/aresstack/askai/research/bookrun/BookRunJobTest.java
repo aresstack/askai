@@ -910,7 +910,8 @@ public class BookRunJobTest {
                 + "Nachrecherche"));
         assertTrue(summary, summary.contains("\n- " + same.getId() + " „" + same.getText() + "“: unverändert aus "
                 + "einer Quelle (1 Suche, 2 neue Quellen; kein neuer direkter Beleg aus der Nachrecherche"));
-        assertTrue(summary, summary.contains("\nÜbrige Fragen: 0 von 4 haben Stand oder Zahl der Quellen geändert"));
+        assertTrue(summary, summary.contains("\nÜbrige Fragen: 0 von 4 haben ihren Stand geändert, keine die Zahl "
+                + "ihrer Quellen.\n"));
         assertTrue(summary, summary.contains("\nQuellen der Nachrecherche: 2 im Korb dieses Laufs, 1 noch ohne "
                 + "Passagen (fehlt in diesem Lauf; sie wird im Hintergrund zerlegt), 1 nicht im Korb (ausgeschlossen "
                 + "oder nicht freigegeben).\n"));
@@ -994,7 +995,8 @@ public class BookRunJobTest {
         assertTrue(summary, summary.contains("\n- " + funding.getId() + " „" + funding.getText() + "“: vorher ohne "
                 + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle; neuer direkter Beleg aus 1 "
                 + "Quelle der Nachrecherche; gelesen vorher 5, jetzt "));
-        assertTrue(summary, summary.contains(", das neue Schreiben und das andere Lesen wirken auf alle Fragen)."));
+        assertTrue("nothing else changed, so no causes are listed: " + summary, summary.contains(
+                "\nÜbrige Fragen: 0 von 6 haben ihren Stand geändert, keine die Zahl ihrer Quellen.\n"));
         JsonObject effect = result(project).getAsJsonObject(FollowUpEffect.KEY);
         assertEquals("bis zu 6 Aufrufe je Frage statt 2 ohne weitere Runden",
                 effect.getAsJsonArray("liestAnders").get(0).getAsString());
