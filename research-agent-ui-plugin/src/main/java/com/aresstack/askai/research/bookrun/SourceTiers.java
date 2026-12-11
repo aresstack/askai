@@ -47,20 +47,8 @@ public final class SourceTiers {
 
     /** The tier of a kind of source, 1 (first) to {@link #TIERS}; 2 for {@code null} and for a kind without a rank. */
     public static int tierOf(SourceRating.Kind kind) {
-        if (kind == null) {
-            return 2;
-        }
-        switch (kind) {
-            case GESETZ_NORM:
-            case BEHOERDE_UNFALLVERSICHERUNG:
-            case WISSENSCHAFT:
-                return 1;
-            case HERSTELLER_HANDEL:
-            case NACHSCHLAGEWERK:
-                return 3;
-            default:
-                return 2;
-        }
+        // One mapping for the book run and for the reading order of a search (SourceKindOrder).
+        return com.aresstack.askai.research.runtime.sourcerating.SourceTier.of(kind);
     }
 
     /**

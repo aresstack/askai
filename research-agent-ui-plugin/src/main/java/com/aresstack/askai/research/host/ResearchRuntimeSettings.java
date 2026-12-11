@@ -1265,6 +1265,13 @@ public final class ResearchRuntimeSettings {
      */
     public static final String KEY_USE_AI_RERANKER = "research.runtime.useAiReranker";
 
+    /**
+     * The reading order by source kind (default ON): of the hits a search reads, the first half keeps the order of
+     * relevance and the rest is read by the kind of source its address shows (public bodies, law and science first,
+     * shops and company blogs last). OFF = the order of relevance alone. Applies to NEW sessions.
+     */
+    public static final String KEY_SEARCH_KIND_ORDER = "research.search.kindOrder";
+
     // ---- ADR 0001 lane F: the orchestrated research run (limits are settings, never constants) ----------
 
     /** "Orchestrated research" (default OFF = the single autonomous research loop). */
@@ -1379,6 +1386,16 @@ public final class ResearchRuntimeSettings {
     public static void saveUseAiReranker(WorkspaceStateStore store, boolean enabled) {
         if (store != null) {
             store.putBoolean(KEY_USE_AI_RERANKER, enabled);
+        }
+    }
+
+    public static boolean loadSearchKindOrder(WorkspaceStateStore store) {
+        return store == null || store.getBoolean(KEY_SEARCH_KIND_ORDER, true);
+    }
+
+    public static void saveSearchKindOrder(WorkspaceStateStore store, boolean enabled) {
+        if (store != null) {
+            store.putBoolean(KEY_SEARCH_KIND_ORDER, enabled);
         }
     }
 

@@ -1183,9 +1183,16 @@ public class SearchPlanQueueTest {
         queue.onTeamQuery("req-1", "Classloader Metaspace Leck", "");
         queue.onTeamQuery("req-1", "Kaffeemaschine kaufen", "the page was not useful");
         queue.onTeamQuery("req-1", "leck classloader", ""); // the planned "Classloader Leck" in other words
+        List<String> order = new ArrayList<String>();
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            if (entry.getStatus() == SearchPlanEntry.Status.PENDING) {
+                order.add(entry.getQuery());
+            }
+        }
+        // after the base query of the other node, before the planned variant behind it
+        assertTrue(order.toString(), order.indexOf("Classloader Metaspace Leck") > order.indexOf("JPMS Java"));
+        assertTrue(order.toString(), order.indexOf("Classloader Metaspace Leck") < order.indexOf("JPMS Layer"));
         port.completeRequest("req-1");
-        assertEquals("the worker's query runs next, before the planned ones", "Classloader Metaspace Leck",
-                port.searched.get(1));
         SearchPlanEntry first = null;
         SearchPlanEntry worker = null;
         Map<String, String> dropped = new LinkedHashMap<String, String>();
@@ -1232,6 +1239,213 @@ public class SearchPlanQueueTest {
         }
         assertTrue(first.getTeamNotes().toString(),
                 first.getTeamNotes().get(0).startsWith("search \"Classloader Metaspace\" added"));
+    }
+
+    // ---- the live plan of 11 Dec: every theme's base query first, no repeats in other words, spread out ----------
+
+    /** One entry of the live plan as it was submitted: origin, node index (0 = root), query. */
+    private static final class LiveEntry {
+        final String origin;
+        final int node;
+        final String query;
+
+        LiveEntry(String origin, int node, String query) {
+            this.origin = origin;
+            this.node = node;
+            this.query = query;
+        }
+    }
+
+    private static List<LiveEntry> livePlan() throws Exception {
+        java.io.InputStream in = SearchPlanQueueTest.class.getResourceAsStream("live-plan-2026-12-11.tsv");
+        assertNotNull(in);
+        List<LiveEntry> out = new ArrayList<LiveEntry>();
+        java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+        try {
+            for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                String[] cells = line.split("\t");
+                out.add(new LiveEntry(cells[1], Integer.parseInt(cells[2]), cells[3]));
+            }
+        } finally {
+            reader.close();
+        }
+        return out;
+    }
+
+    private static final String[] LIVE_LABELS = {"Balkonkraftwerke", "Technik und Komponenten",
+            "Rechtliche Regeln und Anmeldung", "Wirtschaftlichkeit und Förderung", "Montage, Sicherheit und Fehler"};
+
+    /** The five nodes of the live plan with their base queries; returns the base queries by node index. */
+    private String[] buildLivePlan(List<LiveEntry> live) throws Exception {
+        String[] bases = new String[LIVE_LABELS.length];
+        for (LiveEntry entry : live) {
+            if (entry.origin.equals("base")) {
+                bases[entry.node] = entry.query;
+            }
+        }
+        List<ConceptQueryPlan.Node> nodes = new ArrayList<ConceptQueryPlan.Node>();
+        for (int i = 0; i < bases.length; i++) {
+            nodes.add(node("n" + i, LIVE_LABELS[i], bases[i]));
+        }
+        build(nodes, Collections.<String, List<String>>emptyMap());
+        return bases;
+    }
+
+    @Test
+    public void inTheLivePlanEveryThemesBaseQueryRunsBeforeTheWorkersSearchesAndRepeatsInOtherWordsAreDropped()
+            throws Exception {
+        List<LiveEntry> live = livePlan();
+        assertEquals(70, live.size());
+        String[] bases = buildLivePlan(live);
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        assertEquals(bases[0], port.searched.get(0));
+        // the worst case: the workers reading the root's first hits suggest all 65 searches of the live run at once
+        for (LiveEntry entry : live) {
+            if (entry.origin.equals("worker")) {
+                queue.onTeamQuery("req-1", entry.query, "");
+            }
+        }
+        Map<String, String> dropped = new LinkedHashMap<String, String>();
+        List<String> admitted = new ArrayList<String>();
+        int sameWords = 0;
+        int otherWords = 0;
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            if (entry.getOrigin() == SearchPlanEntry.Origin.WORKER) {
+                if (entry.getStatus() == SearchPlanEntry.Status.SKIPPED) {
+                    dropped.put(entry.getQuery(), entry.getNote());
+                    sameWords += entry.getNote().startsWith("Rejected: repeats the search") ? 1 : 0;
+                    otherWords += entry.getNote().startsWith("Rejected: asks the same as the search") ? 1 : 0;
+                } else {
+                    admitted.add(entry.getQuery());
+                }
+            }
+        }
+        // the live run dropped 19 (the same words) and ran 46; a dropped search is no earlier search, so a later
+        // repeat of one in the same words counts as asking the same in other words
+        assertEquals(dropped.toString(), LIVE_DROPPED, queue.workerRepeatsDropped());
+        assertEquals(6, sameWords);
+        assertEquals(31, otherWords);
+        assertEquals(admitted.toString(), 65 - LIVE_DROPPED, admitted.size());
+        assertEquals("Rejected: asks the same as the search \"VDE-AR-N 4105:2024-07 Erläuterung\"",
+                dropped.get("VDE-AR-N 4105:2026-03"));
+        assertEquals("Rejected: asks the same as the search \"Solarpaket 1 Umsetzung Details\"",
+                dropped.get("Solarpaket I Details"));
+        assertFalse(dropped.containsKey("VDE-AR-N 4105 800 VA Grenze"));
+        // the four themes' base queries run next, before any search a worker added
+        for (int i = 1; i <= 4; i++) {
+            port.completeRequest("req-" + i);
+            assertEquals(bases[i], port.searched.get(i));
+        }
+        port.completeRequest("req-5");
+        assertEquals(SearchPlanEntry.Origin.WORKER, entryOf(port.searched.get(5)).getOrigin());
+    }
+
+    /** How many of the 65 suggestions of the live run ask what an earlier search asks (same or other words). */
+    private static final int LIVE_DROPPED = 37;
+
+    private SearchPlanEntry entryOf(String query) throws Exception {
+        for (SearchPlanEntry entry : store.loadEntries().values()) {
+            if (entry.getQuery().equals(query) && entry.getStatus() != SearchPlanEntry.Status.SKIPPED) {
+                return entry;
+            }
+        }
+        throw new AssertionError("no entry for " + query);
+    }
+
+    @Test
+    public void inTheLivePlanTheWorkersSearchesAreSharedOutAmongTheThemes() throws Exception {
+        List<LiveEntry> live = livePlan();
+        String[] bases = buildLivePlan(live);
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        for (LiveEntry entry : live) {
+            if (entry.origin.equals("worker")) {
+                queue.onTeamQuery("req-1", entry.query, "");
+            }
+        }
+        // while each theme's base query runs, a worker reading its hits suggests one search for that theme
+        String[] themeSearches = {"", "Wechselrichter Wirkungsgrad Schwachlicht", "Mietrecht Zustimmung Vermieter",
+                "Amortisationszeit Eigenverbrauch Rechnung", "Brandschutz Dachboden Kabelquerschnitt"};
+        for (int i = 1; i <= 4; i++) {
+            port.completeRequest("req-" + i);
+            assertEquals(bases[i], port.searched.get(i));
+            queue.onTeamQuery("req-" + (i + 1), themeSearches[i], "");
+        }
+        port.completeRequest("req-5");
+        // the next five searches: one for every node, none for the root's queue of worker searches alone
+        for (int k = 6; k <= 9; k++) {
+            port.completeRequest("req-" + k);
+        }
+        List<String> next = port.searched.subList(5, 10);
+        Map<String, Integer> perNode = new HashMap<String, Integer>();
+        for (String query : next) {
+            String node = entryOf(query).getNodeId();
+            perNode.put(node, perNode.containsKey(node) ? perNode.get(node) + 1 : 1);
+        }
+        assertEquals(next.toString(), 5, perNode.size());
+        for (int i = 1; i <= 4; i++) {
+            assertTrue(next.toString(), next.contains(themeSearches[i]));
+        }
+    }
+
+    @Test
+    public void aNodeThatHadManySearchesWaitsForANodeThatHadNoneSinceItsBaseQuery() throws Exception {
+        SearchPlanEntry rootBase = SearchPlanEntry.submit("b0", "research", "n0", "Root", "Root Thema",
+                SearchPlanEntry.Origin.BASE, 1L).started("r0", 2L).done(3L);
+        SearchPlanEntry themeBase = SearchPlanEntry.submit("b1", "research", "n1", "Theme", "Theme Thema",
+                SearchPlanEntry.Origin.BASE, 1L).started("r1", 4L).done(5L);
+        Map<String, SearchPlanEntry> entries = new LinkedHashMap<String, SearchPlanEntry>();
+        entries.put("b0", rootBase);
+        entries.put("b1", themeBase);
+        List<String> order = new ArrayList<String>(Arrays.asList("b0", "b1"));
+        for (int i = 0; i < 3; i++) { // the root has had three worker searches since its base query
+            SearchPlanEntry ran = SearchPlanEntry.submit("ran" + i, "research", "n0", "Root", "Root ran " + i,
+                    SearchPlanEntry.Origin.WORKER, 6L + i).started("rr" + i, 10L + i).done(20L + i);
+            entries.put(ran.getId(), ran);
+            order.add(ran.getId());
+        }
+        for (int i = 0; i < 3; i++) { // and three more waiting
+            SearchPlanEntry waiting = SearchPlanEntry.submit("wait" + i, "research", "n0", "Root",
+                    "Root waits " + i, SearchPlanEntry.Origin.WORKER, 30L + i);
+            entries.put(waiting.getId(), waiting);
+            order.add(waiting.getId());
+        }
+        SearchPlanEntry variant = SearchPlanEntry.submit("v1", "research", "n1", "Theme", "Theme planned",
+                SearchPlanEntry.Origin.VARIANT, 1L);
+        entries.put("v1", variant);
+        order.add("v1");
+        SearchPlanEntry user = SearchPlanEntry.submit("u1", "research", "n0", "Root", "Mine",
+                SearchPlanEntry.Origin.USER, 40L);
+        entries.put("u1", user);
+        order.add(4, "u1");
+        SearchPlanEntry found = SearchPlanEntry.submit("t1", "research", "n1", "Theme", "Theme found",
+                SearchPlanEntry.Origin.WORKER, 50L);
+        List<String> out = SearchPlanQueue.withWorkerEntry(order, entries, found);
+        // the theme's worker search, then its planned one, both before the root's fourth; the user's stays put
+        assertEquals(Arrays.asList("b0", "b1", "ran0", "ran1", "u1", "ran2", "t1", "v1", "wait0", "wait1", "wait2"),
+                out);
+    }
+
+    @Test
+    public void aWorkersSearchWaitsBehindEveryPendingBaseQuery() throws Exception {
+        Map<String, SearchPlanEntry> entries = new LinkedHashMap<String, SearchPlanEntry>();
+        entries.put("b0", SearchPlanEntry.submit("b0", "research", "n0", "Root", "Root Thema",
+                SearchPlanEntry.Origin.BASE, 1L).started("r0", 2L));
+        entries.put("b1", SearchPlanEntry.submit("b1", "research", "n1", "A", "A Thema", SearchPlanEntry.Origin.BASE,
+                1L));
+        entries.put("b2", SearchPlanEntry.submit("b2", "research", "n2", "B", "B Thema", SearchPlanEntry.Origin.BASE,
+                1L));
+        SearchPlanEntry found = SearchPlanEntry.submit("w0", "research", "n0", "Root", "Root found",
+                SearchPlanEntry.Origin.WORKER, 5L);
+        assertEquals(Arrays.asList("b0", "b1", "b2", "w0"),
+                SearchPlanQueue.withWorkerEntry(Arrays.asList("b0", "b1", "b2"), entries, found));
     }
 
     // ---- the plan ends by itself: coverage, exhaustion, a stall; every query passes the fence ------------
@@ -1726,6 +1940,114 @@ public class SearchPlanQueueTest {
         assertTrue(queue.drop(GAP_2));
         assertEquals("Dropped by the user", store.loadEntries().get(GAP_2).getNote());
         assertFalse("only a pending entry", queue.drop(GAP_2, "again"));
+    }
+
+    // ---- the follow-up research beside PR #296's placing of the workers' searches and the other-words rule --------
+
+    private void threeNodes() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query"), node("c", "C", "Gamma Query")),
+                Collections.<String, List<String>>emptyMap());
+    }
+
+    private void addTheTwoFollowUps(SearchPlanQueue queue) throws Exception {
+        assertEquals(GAP_1, queue.addPriority(GAP_1, "nachrecherche", "Funkortung Helm Baustelle Studie",
+                "Nachrecherche F003: Wie genau ist die Ortung?"));
+        assertEquals(GAP_2, queue.addPriority(GAP_2, "nachrecherche", "Exoskelett Rücken Belastung Messung",
+                "Nachrecherche F007: Was misst ein Exoskelett?"));
+    }
+
+    /**
+     * Follow-up searches asked for while the whole plan runs are PRIORITY entries of no node. The placing of a
+     * worker's search (behind every pending base query, shared out by round) moves only the plan's own order, so the
+     * follow-up searches keep their order and run next, each with the planned ranking every plan entry gets (the one
+     * the runtime puts the source-kind order on). A worker's search that asks a pending follow-up search's question
+     * in other words is dropped: that search runs anyway.
+     */
+    @Test
+    public void followUpSearchesAskedWhileTheWholePlanRunsKeepTheirOrderAndRunBeforeTheWorkersSearches()
+            throws Exception {
+        threeNodes();
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.setTeam(team(1));
+        queue.run();
+        assertEquals(Collections.singletonList("Alpha Query"), port.searched);
+        addTheTwoFollowUps(queue);
+        assertFalse("the whole plan runs: they run in it by their place",
+                queue.runOnly(Arrays.asList(GAP_1, GAP_2)));
+        // a page worker reading the first base query's hits suggests a new search and one in other words
+        queue.onTeamQuery("req-1", "Alpha Kosten Vergleich", "");
+        queue.onTeamQuery("req-1", "Funkortung Baustelle Helm", "");
+        assertEquals(Arrays.asList(GAP_1, GAP_2), store.loadRecord().getPriority());
+        List<String> order = new ArrayList<String>();
+        String repeatNote = null;
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            if (entry.getStatus() == SearchPlanEntry.Status.SKIPPED) {
+                repeatNote = entry.getQuery() + ": " + entry.getNote();
+            } else {
+                order.add(entry.getQuery());
+            }
+        }
+        assertEquals("Funkortung Baustelle Helm: Rejected: asks the same as the search "
+                + "\"Funkortung Helm Baustelle Studie\"", repeatNote);
+        List<String> expected = Arrays.asList("Funkortung Helm Baustelle Studie", "Exoskelett Rücken Belastung Messung",
+                "Alpha Query", "Beta Query", "Gamma Query", "Alpha Kosten Vergleich");
+        assertEquals(expected, order);
+        for (int i = 1; i <= 5; i++) {
+            port.completeRequest("req-" + i);
+        }
+        assertEquals(Arrays.asList("Alpha Query", "Funkortung Helm Baustelle Studie",
+                "Exoskelett Rücken Belastung Messung", "Beta Query", "Gamma Query", "Alpha Kosten Vergleich"),
+                port.searched);
+        for (String ranking : port.rankings) {
+            assertEquals(SearchPlanQueue.PLANNED_RANKING, ranking);
+        }
+        assertEquals(SearchPlanEntry.Status.DONE, store.loadEntries().get(GAP_1).getStatus());
+        assertEquals(SearchPlanEntry.Status.DONE, store.loadEntries().get(GAP_2).getStatus());
+    }
+
+    /**
+     * The other-words rule judges only a page worker's suggestion. A follow-up search was planned for an open
+     * question of the book run against the searches already made (the same-words hygiene of FollowUpSearches, and
+     * again at dispatch), and the user started it: it runs even when it asks a base query's question in other words.
+     */
+    @Test
+    public void aFollowUpSearchIsNotJudgedByTheOtherWordsRule() throws Exception {
+        threeNodes();
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        port.complete(false);
+        assertEquals(Arrays.asList("Alpha Query", "Beta Query"), port.searched);
+        String gap = SearchPlanQueue.BOOK_GAP_PREFIX + "r1-1";
+        assertEquals(gap, queue.addPriority(gap, "nachrecherche", "Alpha Query Details", "Nachrecherche F001"));
+        assertEquals("a worker's search in these words would be dropped", "Alpha Query",
+                SameQuestion.earlierAsking("Alpha Query Details", store.loadEntries().values()));
+        port.complete(false);
+        assertEquals(Arrays.asList("Alpha Query", "Beta Query", "Alpha Query Details"), port.searched);
+        assertEquals(SearchPlanEntry.Status.RUNNING, store.loadEntries().get(gap).getStatus());
+    }
+
+    /** A bounded run drops every worker's search before the other-words rule could judge it. */
+    @Test
+    public void inABoundedRunAWorkersSearchInOtherWordsIsDroppedAsPartOfTheRunNotAsARepeat() throws Exception {
+        threeNodes();
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.setTeam(team(1));
+        addTheTwoFollowUps(queue);
+        assertTrue(queue.runOnly(Arrays.asList(GAP_1, GAP_2)));
+        queue.onTeamQuery("req-1", "Exoskelett Rücken Belastung", "");
+        String note = null;
+        for (SearchPlanEntry entry : store.loadEntries().values()) {
+            if (entry.getOrigin() == SearchPlanEntry.Origin.WORKER) {
+                note = entry.getNote();
+            }
+        }
+        assertEquals(SearchPlanQueue.GATE_REJECTED + SearchPlanQueue.BOUNDED_RUN, note);
+        assertEquals("not counted as a repeat", 0, queue.workerRepeatsDropped());
+        port.completeRequest("req-1");
+        port.completeRequest("req-2");
+        assertEquals(Arrays.asList("Funkortung Helm Baustelle Studie", "Exoskelett Rücken Belastung Messung"),
+                port.searched);
+        assertEquals(Arrays.asList(SearchPlanQueue.PLANNED_RANKING, SearchPlanQueue.PLANNED_RANKING), port.rankings);
     }
 
     // ---- fakes ---------------------------------------------------------------------------------------
