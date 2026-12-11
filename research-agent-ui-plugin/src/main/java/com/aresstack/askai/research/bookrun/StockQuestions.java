@@ -482,14 +482,21 @@ public final class StockQuestions {
      * What keeps the outline to what the mission orders and every matter in one place (the review of the second real
      * book, 10.12.2026): the outline spent its second largest section of a chapter on an outlook no one had asked
      * for, and it planned sections that asked about the same matter, which then drew the same passages and told them
-     * twice.
+     * twice. The second sentence of the one-place rule (job B4, 11.12.2026): the Hanse book asked about the decisions
+     * of the Hanseatic diets in a section on the league's order, beside the section whose title named the diets, so
+     * both told the same; a question goes to the section whose title names its matter. Changing it changes the
+     * fingerprint of the request, so every kept outline is drafted anew once.
      */
     static final String OUTLINE_NO_OUTLOOK_DE = "kein Ausblick (außer der Auftrag verlangt einen)";
     static final String OUTLINE_NO_OUTLOOK_EN = "no outlook unless the mission asks for one";
     static final String OUTLINE_ONE_PLACE_DE =
-            "Jede Sache gehört in genau einen Abschnitt; zwei Abschnitte fragen nie nach demselben.";
+            "Jede Sache gehört in genau einen Abschnitt; zwei Abschnitte fragen nie nach demselben. Eine Frage "
+                    + "steht in dem Abschnitt, dessen Titel ihre Sache nennt; nennt der Titel eines Abschnitts eine "
+                    + "Sache, fragt kein anderer Abschnitt nach ihr.";
     static final String OUTLINE_ONE_PLACE_EN =
-            "Every matter belongs to exactly one section; two sections never ask about the same thing.";
+            "Every matter belongs to exactly one section; two sections never ask about the same thing. A question "
+                    + "stands in the section whose title names its matter; when a section's title names a matter, no "
+                    + "other section asks about it.";
 
     String outlinePrompt(int sections) {
         return outlinePrompt(fence, german, sections);
