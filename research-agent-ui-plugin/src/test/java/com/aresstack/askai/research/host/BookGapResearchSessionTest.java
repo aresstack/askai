@@ -475,12 +475,12 @@ public class BookGapResearchSessionTest {
         String basis = result.lastModified() + ":" + result.length();
         assertNotNull(com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(record, basis,
                 queue.entriesInOrder(), queue.outcome(), pending));
+        assertNull("a newer book run", com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(
+                record, basis + "0", queue.entriesInOrder(), queue.outcome(), pending));
         queue.addPriority("priority-later", com.aresstack.askai.research.state.oo.ResearchStateIds.RESEARCH,
                 "Zisterne Genehmigung Gemeinde Satzung", "Changes requested: Satzung");
         assertNull(com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(record, basis,
                 queue.entriesInOrder(), queue.outcome(), pending + 1));
-        assertNull("a newer book run", com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(
-                record, basis + "0", queue.entriesInOrder(), queue.outcome(), pending));
     }
 
     /**
