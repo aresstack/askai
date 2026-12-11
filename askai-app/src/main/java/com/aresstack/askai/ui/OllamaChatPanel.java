@@ -2680,16 +2680,34 @@ public final class OllamaChatPanel extends JPanel implements ChatSessionComponen
      * opening a research tab loads no composer model (plan 5.1) and the tab frees what it held.
      */
     private void warmComposerModel(String name) {
-        if (isResearchTab()) {
-            modelWarmup.release();
-            return;
-        }
-        modelWarmup.activate(name);
+        warmComposerModel(modelWarmup, chatSubmissionRouter, applicationState, sessionId, name);
     }
 
-    /** True while an agent session (the research assistant) owns this tab's composer. */
-    private boolean isResearchTab() {
-        return chatSubmissionRouter != null && chatSubmissionRouter.isActive();
+    /** Warms {@code name} for {@code tab} unless an agent owns that tab's composer; then frees what it held. */
+    static void warmComposerModel(ChatModelWarmup warmup,
+                                  com.aresstack.askai.plugin.host.ChatSubmissionRouter router,
+                                  ApplicationStateService state, ChatSessionId tab, String name) {
+        if (agentOwnsComposer(router, state, tab)) {
+            warmup.release();
+            return;
+        }
+        warmup.activate(name);
+    }
+
+    /**
+     * True while an agent session (the research assistant) owns {@code tab}'s composer. Decided from the tab's
+     * persisted interaction mode: a restored research tab learns its models before the plugin catalog has made
+     * the shared agent session active, and the shared router describes only the visible tab. Without a persisted
+     * state the shared router decides, as before.
+     */
+    static boolean agentOwnsComposer(com.aresstack.askai.plugin.host.ChatSubmissionRouter router,
+                                     ApplicationStateService state, ChatSessionId tab) {
+        if (state == null || tab == null) {
+            return router != null && router.isActive();
+        }
+        String mode = com.aresstack.askai.plugin.host.ChatWorkspaceHostPanel.persistedInteractionMode(
+                new com.aresstack.askai.plugin.host.ApplicationStateWorkspaceStateStore(state, ""), tab.toString());
+        return com.aresstack.askai.plugin.host.WorkspaceModeEntry.QUESTING_ID.equals(mode);
     }
 
     /**
