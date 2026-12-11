@@ -244,6 +244,52 @@ public class SourceRaterTest {
                 SourceRater.parse("{\"anbieter\":\"\",\"grund\":\"x\"," + valid + "}").problem);
     }
 
+    /**
+     * The Hanse book of 11.12.2026 listed a museum's calendar page as "19.11.1367" and a page on customs books as
+     * "1371": the model gave the date of the event the page is about. A date before 1900 or after the day of the
+     * rating is none; the address may still show one.
+     */
+    @Test
+    public void aDateOfWhatThePageIsAboutIsNoDateOfTheSource() {
+        Script chat = new Script()
+                .answer("kalenderblatt", rating("Museum", "SONSTIGE", "OHNE", "NEIN", "1367-11-19"))
+                .answer("pfundzoll", rating("Museum", "SONSTIGE", "OHNE", "NEIN", "1371"))
+                .answer("zukunft", rating("Blog", "SONSTIGE", "OHNE", "NEIN", "2027-01"))
+                .answer("adresse", rating("Zeitung", "FACHPRESSE", "DE", "NEIN", "1356"));
+        SourceRater rater = rater(chat, KnownDomains.none(), 1);
+
+        assertEquals("", rater.rate(sample("s15", "https://museum.example/kalenderblatt", "1367", "Text")).getDate());
+        assertEquals("", rater.rate(sample("s49", "https://museum.example/pfundzoll", "Zollbücher", "Text"))
+                .getDate());
+        assertEquals("after the day of the rating", "",
+                rater.rate(sample("s7", "https://blog.example/zukunft", "Ausblick", "Text")).getDate());
+        assertEquals("the address shows the date", "2023-05",
+                rater.rate(sample("s8", "https://zeitung.example/2023/05/adresse", "Artikel", "Text")).getDate());
+        String prompt = chat.requests.get(0).get(1).getContent();
+        assertTrue(prompt, prompt.contains("sonst leer. Nicht das Datum eines Ereignisses oder Zeitraums, von dem der "
+                + "Text handelt.\n"));
+        String english = SourceRater.prompt(sample("s1", "https://a.example/x", "T", "Text"), null, 200, false);
+        assertTrue(english, english.contains("else empty. Not the date of an event or period the text is about.\n"));
+    }
+
+    @Test
+    public void aDateIsKeptBetween1900AndTheDayOfTheRating() {
+        String at = "2026-11-21T22:00:00Z";
+        for (String kept : new String[]{"1900", "1999-12", "2024-02-29", "2026-11", "2026-11-21",
+                "2026-11-22"}) {
+            assertEquals(kept, kept, SourceRater.plausible(kept, at));
+        }
+        for (String none : new String[]{"1899", "1367-11-19", "2026-11-23", "2026-12", "2027", "2024-13",
+                "2023-02-29", "2024-00", "", "17.05.2023", "2024-3"}) {
+            assertEquals(none, "", SourceRater.plausible(none, at));
+        }
+        assertEquals("an address with a date after the rating", "",
+                SourceRater.sourceDate("", "https://x.de/2099/01/artikel", at));
+        assertEquals("2023-05", SourceRater.sourceDate("1371", "https://x.de/2023/05/artikel", at));
+        assertEquals("2024", SourceRater.sourceDate("2024", "https://x.de/2023/05/artikel", at));
+        assertEquals("no time of the rating: today is the end", "1990", SourceRater.plausible("1990", ""));
+    }
+
     @Test
     public void datesFromAddresses() {
         assertEquals("2021-11-03", SourceRater.dateOf("https://x.de/news-2021-11-03.html"));

@@ -34,7 +34,8 @@ public final class ResearchChatCommands {
         // phase pill offers as a click. Besides them two button twins: /map ("Quellen visualisieren") and
         // /stop-search-plan ("Stop search plan" on the Sources checklist), which the refusal of
         // /finish-sources under a running plan names, so a client without the checklist can act on it.
-        // And the pair of the book run (Phase 4, from the basket to the book): /start-book-run and /stop-book-run.
+        // And the pair of the book run (Phase 4, from the basket to the book): /start-book-run and /stop-book-run,
+        // with its follow-up research /research-book-gaps, which reopens the Sources for the run's open questions.
         // The book run has no tag, no tool and no phase effect: this slash command is its only start. Like every
         // slash line it counts as the person's control also when an MCP client sends it
         // (ResearchAgentSession.executeBotCommand); a structured bot command of that name is refused.
@@ -49,6 +50,7 @@ public final class ResearchChatCommands {
         commands.add(new StopSearchPlanCommand());
         commands.add(new StartBookRunCommand());
         commands.add(new StopBookRunCommand());
+        commands.add(new ResearchBookGapsCommand());
         // D1: every phase's exit and gate decision, with the labels of the red tags.
         commands.add(new ProcessorCommand("submit-scope",
                 "Approve concept & start search"));
@@ -252,10 +254,24 @@ public final class ResearchChatCommands {
             if (session == null) {
                 return CommandExecutionResult.unknown();
             }
-            if (!session.searchPlanRunning()) {
+            // the start first: it hands over to its run (the run begins, then the start ends), so a start that is
+            // gone by now has either started its run, which counts as running below, or ended
+            boolean starting = session.bookGapPlanning(); // the follow-up research still plans its searches
+            boolean running = session.searchPlanRunning();
+            if (!running && !starting) {
                 return CommandExecutionResult.rejected("The search plan is not running.");
             }
-            session.stopSearchPlan();
+            ResearchAgentSession.StopOutcome outcome = session.stopSearchPlanOutcome();
+            if (outcome == ResearchAgentSession.StopOutcome.UNDER_WAY) {
+                return CommandExecutionResult.handled("The stop is under way: the app is busy and ends the search "
+                        + "plan as soon as it is free.");
+            }
+            if (!running && outcome == ResearchAgentSession.StopOutcome.CANCELLED_START) {
+                return CommandExecutionResult.handled(); // the chat says it already, once
+            }
+            if (!running && outcome == ResearchAgentSession.StopOutcome.NOTHING) {
+                return CommandExecutionResult.rejected("The search plan is not running."); // the start ended meanwhile
+            }
             return CommandExecutionResult.handled("Search plan stopped: the running query is cancelled and "
                     + "stays pending with the other planned queries. /finish-sources works once it has ended.");
         }
@@ -318,6 +334,32 @@ public final class ResearchChatCommands {
             }
             return CommandExecutionResult.handled("Der Buchlauf wird gestoppt: Er endet vor seinem nächsten Schritt "
                     + "oder Abschnitt, es wird kein Buch geschrieben. Die Meldung dazu erscheint im Chat.");
+        }
+    }
+
+    /**
+     * {@code /research-book-gaps} — the follow-up research of the last book run:
+     * {@link ResearchAgentSession#startBookGapResearch()}. The questions the run left without direct evidence or
+     * answered from one source become searches of the search plan; the Sources phase opens again for them, so what
+     * they find goes through the person's approval of the sources (/finish-sources, /approve) before the next
+     * /start-book-run takes it. Like the book run it starts only by this command, never by a phase effect, a tag or a
+     * tool.
+     */
+    private static final class ResearchBookGapsCommand extends Base {
+        public ChatCommandDescriptor getDescriptor() {
+            return ChatCommandDescriptor.of("research-book-gaps",
+                    "Nachrecherche: sucht Quellen für die Fragen, die der letzte Buchlauf offen ließ oder aus nur "
+                            + "einer Quelle beantwortete (öffnet die Quellenphase wieder, du gibst die Funde frei)");
+        }
+
+        public CommandExecutionResult execute(CommandInvocation invocation, AgentSessionContext context) {
+            ResearchAgentSession session = research(context);
+            if (session == null) {
+                return CommandExecutionResult.unknown();
+            }
+            String refusal = session.startBookGapResearch();
+            return refusal == null ? CommandExecutionResult.handled(ResearchAgentSession.BOOK_GAPS_STARTED)
+                    : CommandExecutionResult.rejected(refusal);
         }
     }
 

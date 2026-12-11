@@ -14,7 +14,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -184,11 +188,11 @@ public final class SourceRater {
             answers.add(text);
             Parsed parsed = parse(text, withFence);
             if (parsed.problem.isEmpty()) {
-                String date = parsed.date.isEmpty() ? dateOf(sample.getAddress()) : parsed.date;
+                String time = now();
                 return new SourceRating(sample.getSourceId(), sample.getAddress(), sample.getHost(), sample.getTitle(),
-                        parsed.kind, parsed.jurisdiction, date, parsed.selfInterest, parsed.publisher,
-                        parsed.reason, suggestion, chat.modelName(), now(), SourceRating.Status.OK, "",
-                        sample.getSourceId(), answers, parsed.fit);
+                        parsed.kind, parsed.jurisdiction, sourceDate(parsed.date, sample.getAddress(), time),
+                        parsed.selfInterest, parsed.publisher, parsed.reason, suggestion, chat.modelName(), time,
+                        SourceRating.Status.OK, "", sample.getSourceId(), answers, parsed.fit);
             }
             problem = "invalid answer: " + parsed.problem;
             messages.add(ChatMessage.assistant(text));
@@ -272,7 +276,7 @@ public final class SourceRater {
             String group = groupOf(source);
             SourceRating rating = byGroup.get(group);
             SourceRating own = rating.getSourceId().equals(source.getSourceId()) ? rating
-                    : rating.forSource(source, dateOf(source.getAddress()));
+                    : rating.forSource(source, sourceDate("", source.getAddress(), rating.getTime()));
             out.add(own);
             if (!own.isOk()) {
                 failed++;
@@ -373,7 +377,8 @@ public final class SourceRater {
                     + "geht; NEIN bei Behörden, Unfallversicherungen, Hochschulen, Nachschlagewerken und unabhängiger "
                     + "Presse; UNKLAR, wenn es sich nicht erkennen lässt.\n"
                     + "Datum: das Erscheinungs- oder Stand-Datum, wenn es in Text, Titel oder Adresse steht, als JJJJ, "
-                    + "JJJJ-MM oder JJJJ-MM-TT; sonst leer.\n\n"
+                    + "JJJJ-MM oder JJJJ-MM-TT; sonst leer. Nicht das Datum eines Ereignisses oder Zeitraums, von dem "
+                    + "der Text handelt.\n\n"
                     + "Schreibe zuerst den Herausgeber und in einem Satz den Grund, dann die Einordnung. Antworte als "
                     + "JSON mit den Feldern \"anbieter\", \"grund\", \"quellenart\", \"rechtsraum\", "
                     + "\"eigeninteresse\" und \"datum\"");
@@ -424,7 +429,8 @@ public final class SourceRater {
                 + "about; NEIN for authorities, accident insurers, universities, reference works and independent "
                 + "press; UNKLAR when it cannot be seen.\n"
                 + "Date (datum): the date of publication or of the state of the text when text, title or address "
-                + "show it, as YYYY, YYYY-MM or YYYY-MM-DD; else empty.\n\n"
+                + "show it, as YYYY, YYYY-MM or YYYY-MM-DD; else empty. Not the date of an event or period the text "
+                + "is about.\n\n"
                 + "First write the publisher and the reason in one sentence, then the classification. Answer as JSON "
                 + "with the fields \"anbieter\", \"grund\", \"quellenart\", \"rechtsraum\", \"eigeninteresse\" and "
                 + "\"datum\"");
@@ -612,6 +618,57 @@ public final class SourceRater {
             }
         }
         return null;
+    }
+
+    /**
+     * The first year a date of a source may have: before it a date names what the text is about, not when it was
+     * written (the Hanse book of 11.12.2026 listed a calendar page as "19.11.1367" and a page on customs books as
+     * "1371"). A print date before it is lost and the list says "o. J.": no false statement.
+     */
+    static final int FIRST_YEAR = 1900;
+
+    /**
+     * The date a rating gives its source: the model's date where it is {@link #plausible}, else the date the address
+     * shows where that is, else {@code ""}.
+     *
+     * @param said    the model's date, {@code ""} when it gave none
+     * @param address the address of the source
+     * @param ratedAt the time of the rating ({@link SourceRating#getTime}); today where it is none
+     */
+    static String sourceDate(String said, String address, String ratedAt) {
+        String own = plausible(said, ratedAt);
+        return !own.isEmpty() ? own : plausible(dateOf(address), ratedAt);
+    }
+
+    /**
+     * The date if it can be the date of a source: a real {@code JJJJ}, {@code JJJJ-MM} or {@code JJJJ-MM-TT} not
+     * before {@link #FIRST_YEAR} and not after the day of the rating (one day later still is: the page may count in a
+     * time zone ahead); else {@code ""}.
+     */
+    static String plausible(String date, String ratedAt) {
+        if (date == null || !date.matches("\\d{4}(-\\d{2}(-\\d{2})?)?")
+                || Integer.parseInt(date.substring(0, 4)) < FIRST_YEAR) {
+            return "";
+        }
+        try {
+            if (date.length() == 10) {
+                LocalDate.parse(date);
+            } else if (date.length() == 7) {
+                YearMonth.parse(date);
+            }
+        } catch (DateTimeException notADay) {
+            return "";
+        }
+        String last = dayOf(ratedAt).plusDays(1).toString();
+        return date.compareTo(last.substring(0, date.length())) > 0 ? "" : date;
+    }
+
+    private static LocalDate dayOf(String time) {
+        try {
+            return Instant.parse(time).atOffset(ZoneOffset.UTC).toLocalDate();
+        } catch (RuntimeException none) {
+            return LocalDate.now(ZoneOffset.UTC);
+        }
     }
 
     private static final Pattern DAY_IN_ADDRESS = Pattern.compile(

@@ -578,6 +578,56 @@ public class BookDuplicatesTest {
                 "According to the vendor Compdocs false alarms lead to alarm fatigue [4].").get(0), false, false);
         assertEquals(Arrays.asList("false", "alarms", "lead", "alarm", "fatigue"),
                 new ArrayList<String>(english.content));
+        // at the end of a sentence, as the writer is shown it since the books of 11.12.2026: the tag is read apart,
+        // the content stays as it was
+        String[][] tags = {{"False alarms lead to alarm fatigue, so Regional-Photovoltaik [4].", "photovoltaik"},
+                {"False alarms lead to alarm fatigue [4], so die HTW Berlin.", "berlin"},
+                {"False alarms lead to alarm fatigue, so balkonkraftwerk.blog [4].", "balkonkraftwerk"},
+                {"False alarms lead to alarm fatigue, so der Verband [4].", "verband"},
+                {"False alarms lead to alarm fatigue, says the vendor Compdocs [4].", "compdocs"}};
+        for (String[] tagged : tags) {
+            BookDuplicates.Seen end = new BookDuplicates.Seen(section, CitationValidator.sentencesOf(tagged[0]).get(0),
+                    false, false);
+            assertTrue(tagged[0] + " " + end.tag, end.tag.contains(tagged[1]));
+            assertTrue(tagged[0] + " " + end.content, end.content.containsAll(Arrays.asList("false", "alarms", "lead",
+                    "alarm", "fatigue")));
+        }
+        assertTrue(new BookDuplicates.Seen(section, CitationValidator.sentencesOf(
+                "Die Sensoren melden jeden Sturz, so dass Helfer schnell kommen [3].").get(0), false, false).tag
+                .isEmpty());
+        // "so" that names nobody is no speaker: "so dass", "so viel"
+        BookDuplicates.Seen soThat = new BookDuplicates.Seen(section, CitationValidator.sentencesOf(
+                "Die Sensoren melden jeden Sturz, so dass Helfer schnell kommen [3].").get(0), false, false);
+        assertTrue(soThat.content.toString(), soThat.content.contains("helfer"));
+        // "so" before a list names no speaker: its first item is content (the second check of 11.12.2026)
+        assertKept("Viele Kommunen fördern Balkonkraftwerke mit Zuschüssen, so Freiburg, Stuttgart und Heidelberg [2].",
+                "Viele Kommunen fördern Balkonkraftwerke mit Zuschüssen, so Hannover, Bremen und Rostock [2].");
+        // one example after "so" is content where the other sentence ends with another one (the fourth check)
+        assertKept("Mehrere Städte zahlen einen Zuschuss für Balkonkraftwerke, so Freiburg [2].",
+                "Mehrere Städte erlassen die Anmeldegebühr für Balkonkraftwerke, so Hannover [2].");
+        // two sentences of one source that both end with its name say different things: both stay
+        assertKept("Die Modulleistung bestimmt, wie viel Solarstrom ein Balkonkraftwerk erzeugen kann, so "
+                + "Regional-Photovoltaik [2].", "Eine größere Modulfläche sorgt dafür, dass auch bei Bewölkung mehr "
+                + "Strom erzeugt wird, so Regional-Photovoltaik [2].");
+        // the fifth check: the tag never drops what stayed before it was read
+        assertKept("Die Wärmepumpe senkt die Heizkosten im Winter deutlich, so der Hersteller Compdocs [1].",
+                "Die Wärmepumpe senkt im Winter die Stromrechnung spürbar, so Compdocs [1].");
+        assertKept("Die Anlage spart Strom, so der Hersteller Acme [1].",
+                "Im Sommer spart die Anlage Strom und Wasser beim Betrieb, so der Hersteller Beta [1].");
+        assertKept("The heat pump lowers heating bills in cold winters [1].",
+                "Heating bills fall in cold winters, says Acme [1].");
+        assertKept("Die Beratung zu Pflegegrad und Widerspruch ist kostenlos, so die Unabhängige Patientenberatung [1].",
+                "Kostenlos ist die Beratung zu Pflegegrad und Widerspruch, abhängig vom Wohnort, so die Unabhängige "
+                        + "Patientenberatung [1].");
+        assertDropped("Die Anlage spart Stromkosten, so der Verband [1].",
+                "Die Anlage spart Stromkosten, so der Verband [1].");
+        // a long dotted token is no tag and breaks nothing
+        StringBuilder dotted = new StringBuilder("Die Seite nennt Adressen, so a");
+        for (int i = 0; i < 3000; i++) {
+            dotted.append(".b");
+        }
+        assertTrue(new BookDuplicates.Seen(section, CitationValidator.sentencesOf(dotted + " [1].").get(0), false,
+                false).tag.isEmpty());
     }
 
     /**

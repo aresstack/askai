@@ -174,6 +174,16 @@ public final class ScriptedBookRun {
         put(project, new SourceBasket.SourceRef(sourceId, url, title, ""), read);
     }
 
+    /**
+     * Writes one more source into a workspace, read and accepted but not yet split into passages: a source a
+     * follow-up research found that the background has not processed when the next run starts.
+     */
+    public static void addSourceWithoutPassages(ResearchProjectContext project, String sourceId, String url,
+                                                String title, String text) throws IOException {
+        project.getFileSourceRepository().put(ResearchSourceRecord.builder(sourceId).title(title).url(url)
+                .status(SourceStatus.ACCEPTED).fullText(text).checksum("sum-" + sourceId).capturedAt(1L).build());
+    }
+
     private static int put(ResearchProjectContext project, SourceBasket.SourceRef source,
                            List<BasketReader.Passage> read) throws IOException {
         File root = project.getProjectDirectory();

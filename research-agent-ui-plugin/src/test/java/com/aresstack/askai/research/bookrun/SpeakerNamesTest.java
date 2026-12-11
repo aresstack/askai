@@ -141,6 +141,41 @@ public class SpeakerNamesTest {
     }
 
     /**
+     * The books of 11.12.2026 show the writer the speaker at the end of the sentence (", so …"). The style leaves such a
+     * speaker as written: "so" opens an example as often ("so Standort", "so Berlin", "so Verbände"), and four checks
+     * found no rule without a model that tells the two apart well enough to put a name or a bracket in. The site's own
+     * word after ", so" becomes the name the book gives it only at the end of the sentence, not before a list or a
+     * noun phrase.
+     */
+    @Test
+    public void aSpeakerAtTheEndOfTheSentenceStaysAsWritten() {
+        AttributionStyle style = balcony(true);
+        for (String same : new String[]{
+                "Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung, so die HTW Berlin [29].",
+                "Ein Balkonkraftwerk ist wetterfest, so ein Anbieter [7].",
+                "Ein Mikrowechselrichter sitzt direkt am Modul [17], so der Hersteller.",
+                "Mehrere Faktoren bestimmen den Ertrag, so Standort [29].",
+                "Die neue Norm betrifft mehrere Akteure, so Verbände [5].",
+                "Mehrere Anlagen sind möglich, so Solaranlage, Balkonkraftwerk und Windrad [33].",
+                "Kleine Anlagen lohnen sich schneller, so das Balkonkraftwerk mit 800 Watt [7]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(0, style.quotesCredited());
+        assertEquals(0, style.speakersNamed());
+        assertEquals(0, style.sitesNamed());
+        assertEquals("In Berlin amortisiert sich eine Anlage meist in drei bis fünf Jahren, so solaranlage.blog [33].",
+                style.paragraph("In Berlin amortisiert sich eine Anlage meist in drei bis fünf Jahren, so Solaranlage "
+                        + "[33]."));
+        assertEquals(1, style.sitesNamed());
+        // also "so X weiter" and a marker after the full stop (the fifth check)
+        assertEquals("Eine Anlage spart Geld, so solaranlage.blog weiter [33].",
+                style.paragraph("Eine Anlage spart Geld, so Solaranlage weiter [33]."));
+        assertEquals("In Berlin amortisiert sich eine Anlage in fünf Jahren, so solaranlage.blog. [33]",
+                style.paragraph("In Berlin amortisiert sich eine Anlage in fünf Jahren, so Solaranlage. [33]"));
+        assertEquals(3, style.sitesNamed());
+    }
+
+    /**
      * The review of 11.12.2026: a speaker is one the passage gives the word to, not any word it holds; the subject
      * stands before the verb; a statute or a norm is no speaker.
      */
@@ -347,6 +382,173 @@ public class SpeakerNamesTest {
                 // the article the passages give the word: the organisation, not the site
                 "Die Verbraucherzentrale rät, auf Geräte mit 800 Watt zu setzen [40]."}) {
             assertEquals(same, style.paragraph(same));
+        }
+    }
+
+    /**
+     * The Hanse book of 11.12.2026 (package A, run 1) left nine speakers that are no source. The book names here are
+     * those {@link SourceNames} gives now: hanse.org by its host, as "Hanse" is the word the book is about;
+     * geschichtsbuch.hamburg.de by its host, as "Hamburg" is the city; unserevorfahren.de by its own name.
+     */
+    private static AttributionStyle hanse() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(2, new AttributionStyle.Source("https://www.unserevorfahren.de/hanse-geschichte", "", false, 3,
+                "Unserevorfahren"));
+        sources.put(11, new AttributionStyle.Source("https://www.sofatutor.com/geschichte/hanse", "", false, 3,
+                "Sofatutor"));
+        sources.put(12, new AttributionStyle.Source("https://www.geschichte-lernen.example/hanse", "", false, 3,
+                "Geschichte-Lernen"));
+        sources.put(24, new AttributionStyle.Source("https://www.hanse.org/geschichte", "", false, 3, "hanse.org"));
+        sources.put(30, new AttributionStyle.Source("https://geschichtsbuch.hamburg.de/epochen/hanse",
+                "Geschichtsbuch Hamburg", false, 2, "geschichtsbuch.hamburg.de"));
+        // a heading in capitals, and a reported sentence with "Die" in it: without the rule on articles "DIE" would
+        // be a speaker this passage quotes
+        sources.get(2).cites("DIE HANSE: Die Anfänge. Kaufleute aus Lübeck schlossen sich zu einer Gemeinschaft "
+                + "zusammen. „Die Anfänge liegen im Dunkeln“, sagt die Autorin.");
+        // "gab … an den Küsten": a preposition, no "gibt … an"
+        sources.get(11).cites("Die Hanse gab ihren Mitgliedern Schutz an den Küsten der Ostsee. Nur Mitglieder "
+                + "durften in den Kontoren handeln.");
+        sources.get(12).cites("Die Hanse teilte den Städten mit, dass der Handel mit Flandern ruht.");
+        sources.get(24).cites("Der Bund gab seinen Mitgliedern Schutz.");
+        sources.get(30).cites("Hamburg trat der Hanse im 13. Jahrhundert bei.");
+        return new AttributionStyle(sources, true).subject("Die Geschichte der Hanse");
+    }
+
+    /**
+     * A site's word that is the subject of the book or a city takes the site's host; another source's name after
+     * "laut" for a claim of a source that does not name it takes the cited source's name; the subject of the book as
+     * a speaker stays as it is and is counted: no pattern tells it from a law or a court of a law book's title.
+     */
+    @Test
+    public void aSiteWordIsTheHostAnotherSourcesNameIsTheSourceThatSaysItAndTheSubjectIsCounted() {
+        AttributionStyle style = hanse();
+        for (String same : new String[]{
+                "Laut der Hanse durften nur Mitglieder in den Kontoren handeln [11].",
+                "Nur Mitglieder durften, laut der Hanse, in den Kontoren handeln [11]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(2, style.speakersLeft());
+        // each site word by the groups behind it up to the next speaker: the subject before [11] stays, the site's
+        // word before hanse.org [24] becomes its host
+        assertEquals("Laut der Hanse schlossen sich die Kaufleute zusammen [11], wobei laut hanse.org der Bund "
+                        + "Schutz gab [24].",
+                style.paragraph("Laut der Hanse schlossen sich die Kaufleute zusammen [11], wobei laut Hanse der Bund "
+                        + "Schutz gab [24]."));
+        assertEquals(1, style.sitesNamed());
+        assertEquals("the subject before [11] is read against [11], although hanse.org follows", 3,
+                style.speakersLeft());
+        assertEquals("Laut geschichtsbuch.hamburg.de trat die Stadt im 13. Jahrhundert bei [30].",
+                style.paragraph("Laut Hamburg trat die Stadt im 13. Jahrhundert bei [30]."));
+        assertEquals(2, style.sitesNamed());
+        // another source of the book after "laut" or "nach Angaben"
+        assertEquals("Laut Unserevorfahren schlossen sich Kaufleute aus Lübeck zusammen [2].",
+                style.paragraph("Laut Sofatutor schlossen sich Kaufleute aus Lübeck zusammen [2]."));
+        assertEquals("Nach Angaben von Unserevorfahren schlossen sich Kaufleute zusammen [2].",
+                style.paragraph("Nach Angaben vom Sofatutor schlossen sich Kaufleute zusammen [2]."));
+        assertEquals(2, style.speakersNamed());
+        // never as the subject of a verb of saying: that would make the cited source say what it reports
+        String subject = "Sofatutor erklärt, dass sich Kaufleute aus Lübeck zusammenschlossen [2].";
+        assertEquals(subject, style.paragraph(subject));
+        assertEquals(2, style.speakersNamed());
+        assertEquals(0, style.quotesCredited());
+    }
+
+    /**
+     * The Hanse books of 11.12.2026: the writer put the word for what it was given in place of the source, "laut der
+     * Passage … [10]" (the third run), "laut den Beschreibungen" and "laut der Beschreibung der Handelsgemeinschaft"
+     * (run 2). One source behind it: its name. A word with its owner behind it, or a group of several sources, stays.
+     */
+    @Test
+    public void aWordForWhatTheWriterWasGivenIsTheCitedSource() {
+        AttributionStyle style = hanse();
+        assertEquals("Die Kaufleute bemühten sich laut Sofatutor um Privilegien beim Handel [11].",
+                style.paragraph("Die Kaufleute bemühten sich laut der Passage um Privilegien beim Handel [11]."));
+        assertEquals("Laut Sofatutor versorgte die Hanse den Osten mit Salz [11].",
+                style.paragraph("Laut den Beschreibungen versorgte die Hanse den Osten mit Salz [11]."));
+        assertEquals("Laut Unserevorfahren schlossen sich Kaufleute aus Lübeck zusammen [2].",
+                style.paragraph("Laut dem zitierten Text schlossen sich Kaufleute aus Lübeck zusammen [2]."));
+        assertEquals(3, style.speakersNamed());
+        for (String same : new String[]{
+                "Laut der Beschreibung der Handelsgemeinschaft versorgte die Hanse den Osten mit Salz [11].",
+                "Laut der Beschreibung von Planet Wissen ruhte der Handel mit Flandern [11].",
+                "Laut einer Quelle aus Lübeck ruhte der Handel mit Flandern [11].",
+                "Laut der Passage schlossen sich Kaufleute zusammen [11, 2]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(3, style.speakersNamed());
+    }
+
+    /** What the style cannot tell stays, counted; a subject the source gives the word is quoted. */
+    @Test
+    public void aSubjectTheSourceGivesTheWordIsQuotedAndAHeadingStays() {
+        AttributionStyle style = hanse();
+        assertEquals("Laut der Hanse ruhte der Handel mit Flandern (zitiert nach Geschichte-Lernen) [12].",
+                style.paragraph("Laut der Hanse ruhte der Handel mit Flandern [12]."));
+        assertEquals(1, style.quotesCredited());
+        for (String same : new String[]{
+                // a heading of the source in capitals, behind a colon
+                "Laut DIE HANSE: Die Anfänge schlossen sich Kaufleute zusammen [2].",
+                // two sources: whose claim is it
+                "Laut der Hanse schlossen sich die Kaufleute zusammen [11, 2].",
+                // a historical group, no source
+                "Laut norddeutscher Kaufleute war der Handel frei [11, 2]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(3, style.speakersLeft());
+        assertEquals(0, style.speakersNamed());
+        // the source's own name stays
+        String own = "Laut Unserevorfahren schlossen sich Kaufleute zusammen [2].";
+        assertEquals(own, style.paragraph(own));
+        assertEquals(1, style.quotesCredited());
+    }
+
+    /**
+     * The review of B3: in a book on a law or on a body, the word of the title after "laut" or "gemäß" is a statute
+     * or a speaker the source quotes; nothing puts the citing site in its place.
+     */
+    @Test
+    public void aLawOrABodyOfTheTitleIsNoSourceToPutIn() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(3, new AttributionStyle.Source("https://www.haufe.de/personal/arbeitsrecht/gesundheitsdaten",
+                "Haufe", false, 2, "Haufe"));
+        sources.put(12, new AttributionStyle.Source("https://www.tagesschau.de/inland/kameras", "", false, 2,
+                "Tagesschau"));
+        sources.put(29, new AttributionStyle.Source("https://www.umweltbundesamt.de/balkonkraftwerk",
+                "Umweltbundesamt", false, 1, "Umweltbundesamt"));
+        sources.get(3).cites("Gesundheitsdaten gehören nach Art. 9 DSGVO zu den besonderen Kategorien. Die DSGVO "
+                + "verlangt dafür eine ausdrückliche Einwilligung.");
+        sources.get(12).cites("Wie der Betriebsrat mitteilte, sind die Kameras in den Pausenräumen unzulässig. Das UBA "
+                + "empfiehlt, beim Kauf auf das Prüfzeichen zu achten.");
+        AttributionStyle law = new AttributionStyle(sources, true).subject("Die DSGVO im Betrieb");
+        String statute = "Gemäß der DSGVO dürfen Gesundheitsdaten nur mit Einwilligung verarbeitet werden [3].";
+        assertEquals(statute, law.paragraph(statute));
+        AttributionStyle body = new AttributionStyle(sources, true).subject("Der Betriebsrat in der Arbeitswelt");
+        assertEquals("Laut Betriebsrat sind die Kameras in den Pausenräumen unzulässig (zitiert nach Tagesschau) [12].",
+                body.paragraph("Laut Betriebsrat sind die Kameras in den Pausenräumen unzulässig [12]."));
+        // a source of the book as the subject of a verb of saying, quoted by another: stays
+        String quoted = "Das Umweltbundesamt empfiehlt, beim Kauf auf das Prüfzeichen zu achten [12].";
+        assertEquals(quoted, body.paragraph(quoted));
+        assertEquals(0, law.speakersNamed() + body.speakersNamed());
+    }
+
+    /**
+     * The review of B3: a seller's site that passes on the maker's word with "schätzt", "hält … für", "Wie … mitteilt"
+     * or "gibt … an" far behind the verb quotes the maker; the claim does not become the seller's.
+     */
+    @Test
+    public void aSellerQuotesTheMakerWithAnyVerbOfSaying() {
+        for (String passage : new String[]{
+                "Der Hersteller schätzt die Lebensdauer des Speichers auf 6000 Ladezyklen.",
+                "Der Hersteller hält 6000 Ladezyklen für realistisch.",
+                "Wie der Hersteller mitteilt, hält der Speicher 6000 Ladezyklen.",
+                "Der Hersteller gibt für den Speicher bei sachgemäßer Nutzung und Temperaturen zwischen 0 und 40 Grad "
+                        + "eine Lebensdauer von 6000 Ladezyklen an."}) {
+            Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+            sources.put(8, new AttributionStyle.Source("https://www.priwatt.de/speicher", "", true, 3, "Priwatt"));
+            sources.get(8).cites(passage);
+            assertEquals(passage, "Laut Hersteller hält der Speicher 6000 Ladezyklen (zitiert nach Priwatt) [8].",
+                    new AttributionStyle(sources, true).paragraph("Laut Hersteller hält der Speicher 6000 Ladezyklen "
+                            + "[8]."));
         }
     }
 }

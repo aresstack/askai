@@ -13,6 +13,7 @@ import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.inference.ResearchModelSlots;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRater;
+import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
@@ -672,6 +673,8 @@ public final class BookRunJob {
             }
             settings = settings.withKeptOutline(kept);
             run.kept = kept != null;
+            // what the last run and its follow-up research left: read before this run writes over the result
+            FollowUpEffect.Before followUp = followUp(folder);
             BookRun bookRun = new BookRun(run.research, run.writer, run.check, models.embeddings, settings, clock,
                     log, pause).watch(new BookRun.Listener() {
                 public void stepStarted(String step) {
@@ -691,8 +694,8 @@ public final class BookRunJob {
             BookRun.Result result = bookRun.run(basket.getFence(), basket.getBasket(), basket.getReader());
             // a stop that came after the last section still holds: a stopped run writes nothing
             outcome = run.stopped ? stopped(run)
-                    : store(report(result, basket, settings, models, run.repeated.get(), run.calmed.get()),
-                    folder);
+                    : store(report(result, basket, settings, models, run.repeated.get(), run.calmed.get(),
+                    followUp), folder);
         } catch (WorkspaceBasket.NotReadyException notReady) {
             outcome = new Outcome(Outcome.Kind.FEHLGESCHLAGEN, "Buchlauf abgebrochen, bevor er begann: "
                     + notReady.getMessage(), null);
@@ -835,6 +838,20 @@ public final class BookRunJob {
         }
         say(run, listener, keptLine(earlier));
         return earlier;
+    }
+
+    /**
+     * The state the last run and its follow-up research left ({@link FollowUpEffect#read}); {@code null} when there
+     * is nothing to compare or it cannot be read (that costs the run nothing, only the comparison).
+     */
+    private FollowUpEffect.Before followUp(File folder) {
+        try {
+            return FollowUpEffect.read(folder);
+        } catch (IOException | RuntimeException unreadable) {
+            log.accept("book run: the follow-up research of the last run cannot be compared: "
+                    + unreadable.getMessage());
+            return null;
+        }
     }
 
     /** The line that says a run takes the outline of the last one, and how to have it drafted anew. */
@@ -1314,6 +1331,10 @@ public final class BookRunJob {
         int written;
         /** The lines of the summary on length, questions and calls. */
         String figures = "";
+        /** The line that offers the follow-up research for the questions left open; empty when none is. */
+        String gaps = "";
+        /** What the follow-up research of the last run changed per question ({@link FollowUpEffect}); or empty. */
+        String effect = "";
     }
 
     /** A folder that could not be written, with the files of the run that were already moved into place. */
@@ -1340,6 +1361,7 @@ public final class BookRunJob {
      * cannot be written does not cost the run: it goes to a folder of its own beside it.
      */
     private Outcome store(Report report, File folder) {
+        String effect = report.effect.isEmpty() ? "" : "\n" + report.effect;
         if (report.written == 0) {
             File aside = new File(folder, WITHOUT_BOOK);
             Map<String, String> reports = new LinkedHashMap<String, String>(report.files);
@@ -1356,14 +1378,17 @@ public final class BookRunJob {
                     + "geschrieben: Es gibt kein Buch."
                     + (new File(folder, BOOK).isFile() ? " Das Buch eines früheren Laufs in "
                     + folder.getAbsolutePath() + " bleibt unverändert." : "")
-                    + "\n" + report.figures + "\n" + where, null);
+                    + "\n" + report.figures + effect + "\n" + where, null);
         }
         String head = "Buchlauf abgeschlossen: „" + report.title + "“\n";
-        String tail = "\n" + report.figures + "\nDaneben im selben Ordner: " + REPORTS;
+        // what the follow-up research changed describes this run, wherever its files land
+        String tail = "\n" + report.figures + "\nDaneben im selben Ordner: " + REPORTS + effect;
         try {
             put(folder, report.files);
             File book = new File(folder, BOOK);
-            return new Outcome(Outcome.Kind.FERTIG, head + "Buch: " + book.getAbsolutePath() + tail, book);
+            // the follow-up research reads this folder only: its offer only when the run's files landed here
+            return new Outcome(Outcome.Kind.FERTIG, head + "Buch: " + book.getAbsolutePath() + tail
+                    + (report.gaps.isEmpty() ? "" : "\n" + report.gaps), book);
         } catch (StoreFailure first) {
             log.accept("book run: " + folder + " could not be written: " + first.getCause());
             String why = "Der Ordner " + folder.getAbsolutePath() + " konnte nicht "
@@ -1383,7 +1408,7 @@ public final class BookRunJob {
                 log.accept("book run: " + fallback + " could not be written either: " + second.getCause());
                 return new Outcome(Outcome.Kind.FEHLGESCHLAGEN, "Buchlauf durchgelaufen, aber das Ergebnis konnte "
                         + "nicht gespeichert werden. " + why + " Auch der Ersatzordner " + fallback.getAbsolutePath()
-                        + " ließ sich nicht schreiben (" + second.reason() + ").\n" + report.figures,
+                        + " ließ sich nicht schreiben (" + second.reason() + ").\n" + report.figures + effect,
                         first.replaced.contains(BOOK) ? new File(folder, BOOK) : null);
             }
         }
@@ -1433,8 +1458,13 @@ public final class BookRunJob {
      *                 ({@link Run})
      */
     private static Report report(BookRun.Result result, WorkspaceBasket basket, BookRun.Settings settings,
-                                 Models models, int repeated, int calmed) {
+                                 Models models, int repeated, int calmed, FollowUpEffect.Before followUp) {
         Report out = new Report();
+        // what the follow-up research of the last run changed for the questions it searched for
+        // with the evidence and the reading of this run: a change may come from reading deeper, not from the search
+        // (settings() keeps the check's default passage length, by which it keys a text)
+        FollowUpEffect effect = followUp == null ? null : followUp.after(result, basket, settings,
+                EvidenceBundleJudge.Options.defaults().getPassageChars());
         String title = basket.getTitle().isEmpty() ? result.getOpening().getTitle() : basket.getTitle();
         if (title.isEmpty()) {
             title = "Buch";
@@ -1544,6 +1574,9 @@ public final class BookRunJob {
                     .append(line.getSection().isEmpty() ? "" : " → " + book.headingOf(line))
                     .append(line.getReason().isEmpty() ? "" : " (" + line.getReason() + ")").append('\n');
         }
+        if (effect != null) {
+            report.append('\n').append(effect.text(Integer.MAX_VALUE)).append('\n');
+        }
         // the settings of the run and what it did to the evidence and to the written text
         report.append(closingReport(result, basket.getBasket(), settings, book));
         out.files.put(REPORT, report.toString());
@@ -1616,6 +1649,26 @@ public final class BookRunJob {
             tiers.addProperty("rang" + tier + "Prozent", result.getEvidenceTiers().percent(tier));
         }
         figures.add("belegeNachQuellenrang", tiers);
+        // every cited source as the run rated it: the run keeps its ratings only in memory, and without them the
+        // sentences of the book cannot be told apart by the kind of source they cite
+        JsonArray sources = new JsonArray();
+        Map<String, SourceRating> profiles = result.getOpening().getProfiles();
+        for (String id : cited) {
+            SourceRating profile = profiles.get(id);
+            boolean rated = profile != null && profile.isOk() && profile.getKind() != null;
+            JsonObject source = new JsonObject();
+            source.addProperty("quelleId", id);
+            source.addProperty("adresse", profile == null ? "" : profile.getAddress());
+            source.addProperty("quellenart", rated ? profile.getKind().name() : "");
+            // the rater's own answer (JA, NEIN, UNKLAR) under the name the rating log gives it, and whether the
+            // writer is told to name the source as the speaker (a maker, seller or association)
+            source.addProperty("eigeninteresse", rated && profile.getSelfInterest() != null
+                    ? profile.getSelfInterest().name() : "");
+            source.addProperty("zuschreibungVerlangt", rated && profile.needsAttribution());
+            source.addProperty("rang", SourceTiers.tierOf(profile));
+            sources.add(source);
+        }
+        figures.add("quellen", sources);
         json.add("buch", figures);
         JsonObject covered = new JsonObject();
         for (Map.Entry<BookRun.QuestionLine.State, Integer> state : states.entrySet()) {
@@ -1647,6 +1700,9 @@ public final class BookRunJob {
                 models.boundResearchModel) : null;
         if (keep != null) {
             json.add(KeptOutline.KEY, keep.toJson());
+        }
+        if (effect != null) {
+            json.add(FollowUpEffect.KEY, effect.toJson());
         }
         json.add("schritte", steps);
         json.addProperty("aufrufe", calls);
@@ -1699,7 +1755,42 @@ public final class BookRunJob {
         out.title = title;
         out.written = written;
         out.figures = text.toString();
+        out.gaps = gapsLine(result.getQuestionLines());
+        out.effect = effect == null ? "" : effect.text(FollowUpEffect.CHAT_LINES);
         return out;
+    }
+
+    /**
+     * The offer of the follow-up research ({@code /research-book-gaps}) for the questions this run left without
+     * direct evidence or answered from one source ({@link OpenQuestions#kindOf}); empty when there are none.
+     */
+    static String gapsLine(List<BookRun.QuestionLine> lines) {
+        int without = 0;
+        int single = 0;
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        for (BookRun.QuestionLine line : lines) {
+            // the rule of the command itself: a question of the same wording counts once, one without none
+            OpenQuestions.Kind kind = OpenQuestions.counted(line.getQuestion().getText(), line.getState().name(),
+                    line.getDirect(), line.getDirectSources(), seen);
+            if (kind == OpenQuestions.Kind.OHNE_BELEG) {
+                without++;
+            } else if (kind == OpenQuestions.Kind.EINE_QUELLE) {
+                single++;
+            }
+        }
+        if (without + single == 0) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder("Nachrecherche: ");
+        if (without > 0) {
+            text.append(count(without, "Frage", "Fragen")).append(" ohne direkten Beleg");
+        }
+        if (single > 0) {
+            text.append(without > 0 ? ", " : "").append(count(single, "Frage", "Fragen"))
+                    .append(" aus nur einer Quelle");
+        }
+        return text.append(". /research-book-gaps sucht Quellen dafür; du gibst die Funde frei, dann schreibt "
+                + "/start-book-run das Buch mit denselben Fragen erneut.").toString();
     }
 
     /** "5 beantwortet, 1 nur mit Hinweisen, 0 offen, 1 mit Nachrecherchebedarf", then what else occurs. */

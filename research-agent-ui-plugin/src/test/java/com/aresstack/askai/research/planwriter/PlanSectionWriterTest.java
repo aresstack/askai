@@ -188,7 +188,8 @@ public class PlanSectionWriterTest {
                 pack.get(2).getNote());
         assertEquals("a source without a site has no name: its kind, and no maker where none is known",
                 "direct evidence; a maker or seller speaks: name it as the speaker in every sentence that takes "
-                + "a claim from here, e.g. „nach Angaben des Anbieters“", pack.get(3).getNote());
+                + "a claim from here, after the verb („nach Angaben des Anbieters“) or at the end („…, so der "
+                + "Anbieter“)", pack.get(3).getNote());
         assertEquals(P3, pack.get(3).getText());
 
         List<WrittenSection.Gap> gaps = prepared.gaps;
@@ -206,7 +207,9 @@ public class PlanSectionWriterTest {
                 + "write about each from its passages. Say each statement once: when several passages say the same, "
                 + "write it in one sentence and cite them together, like [1, 3], instead of repeating it for each "
                 + "source. The first sentence of the section must stand on its own: name what it is about instead of "
-                + "pointing back (\"Dies\", \"dieser\").", prepared.assignment.getBrief());
+                + "pointing back (\"Dies\", \"dieser\"). Write about the subject, not about the text (no \"Dieser "
+                + "Abschnitt behandelt …\", no \"Es stellt sich die Frage, ob …\"). Put a speaker's name inside the "
+                + "sentence or at its end, never as its first words.", prepared.assignment.getBrief());
         assertEquals("German", prepared.assignment.getBookLanguage());
         assertEquals(400, prepared.assignment.getSectionWords());
         assertEquals(450, prepared.assignment.getWordsPerCall());
@@ -593,39 +596,44 @@ public class PlanSectionWriterTest {
 
         List<EvidencePassage> pack = prepared.assignment.getPassages();
         assertEquals("direct evidence; a maker or seller speaks: name it as the speaker in every sentence that takes "
-                + "a claim from here, e.g. „laut Android“", pack.get(0).getNote());
+                + "a claim from here, after the verb („laut Android“) or at the end („…, so Android“)",
+                pack.get(0).getNote());
         assertEquals("the name as the source's own text writes it", "direct evidence; a maker or seller speaks: name "
-                + "it as the speaker in every sentence that takes a claim from here, e.g. „laut MOKOSmart“",
+                + "it as the speaker in every sentence that takes a claim from here, after the verb („laut MOKOSmart“) "
+                + "or at the end („…, so MOKOSmart“)",
                 pack.get(1).getNote());
         assertEquals("direct evidence; an association speaks: name it as the speaker in every sentence that takes a "
-                + "claim from here, e.g. „laut GPA“; Austrian law: say where a rule holds, e.g. „in Österreich“",
+                + "claim from here, after the verb („laut GPA“) or at the end („…, so GPA“); Austrian law: say where "
+                + "a rule holds, e.g. „in Österreich“",
                 pack.get(2).getNote());
         assertEquals("an authority has no interest of its own: no note", PlanSectionWriter.NOTE_DIRECT,
                 pack.get(3).getNote());
         String prompt = SectionWriterPrompt.first(prepared.assignment).get(1).getContent();
         assertTrue("the name in the example is the name the pack shows", prompt.contains("(source Android; direct "
                 + "evidence; a maker or seller speaks: name it as the speaker in every sentence that takes a claim "
-                + "from here, e.g. „laut Android“)"));
+                + "from here, after the verb („laut Android“) or at the end („…, so Android“))"));
         assertFalse("no role word is offered to copy", prompt.contains("Hersteller"));
         assertFalse(prompt.contains("Anbieter"));
         assertFalse(prompt.contains("Verbands"));
 
-        assertEquals("„laut Android“", PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "Android", true));
-        assertEquals("\"according to Android\"", PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", " Android ",
-                false));
-        assertEquals("a source without a site has only its kind", "„nach Angaben des Anbieters“",
-                PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "", true));
-        assertEquals("„nach Angaben des Verbands“", PlanSectionWriter.speakerExample("VERBAND", null, true));
+        assertEquals("after the verb („laut Android“) or at the end („…, so Android“)",
+                PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "Android", true));
+        assertEquals("in the middle (\"…, according to Android, …\") or at the end (\"…, says Android\")",
+                PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", " Android ", false));
+        assertEquals("a source without a site has only its kind", "after the verb („nach Angaben des Anbieters“) or "
+                + "at the end („…, so der Anbieter“)", PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "", true));
+        assertEquals("after the verb („nach Angaben des Verbands“) or at the end („…, so der Verband“)",
+                PlanSectionWriter.speakerExample("VERBAND", null, true));
         assertEquals("its source is a maker or seller (Android), and the sentence states its claim as a fact: name "
-                + "the maker or seller as the speaker in this sentence, e.g. „laut Android“",
-                PlanSectionWriter.speakerFinding("HERSTELLER_HANDEL", "Android", true));
+                + "the maker or seller as the speaker in this sentence, after the verb („laut Android“) or at the "
+                + "end („…, so Android“)", PlanSectionWriter.speakerFinding("HERSTELLER_HANDEL", "Android", true));
         String rewrite = PlanSectionWriter.rewritePrompt("German", "Positions- und Bewegungserfassung",
                 "Ein Beschleunigungsmesser liefert Daten entlang der drei Sensorachsen [1].", "", "",
-                Collections.singletonList("[1] x"), Collections.singletonList(pack.get(0)), "„laut Android“")
-                .get(1).getContent();
+                Collections.singletonList("[1] x"), Collections.singletonList(pack.get(0)),
+                PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "Android", true)).get(1).getContent();
         assertTrue(rewrite, rewrite.contains("When a maker, a seller or an association claims something, name it as "
-                + "the speaker in this sentence, e.g. „laut Android“; say where a rule of another legal space "
-                + "holds."));
+                + "the speaker in this sentence, after the verb („laut Android“) or at the end („…, so Android“); "
+                + "say where a rule of another legal space holds."));
         assertFalse(rewrite, rewrite.contains("Hersteller"));
         String plain = PlanSectionWriter.rewritePrompt("German", "Tempo 30", "Der Satz [1].",
                 Collections.singletonList("[1] x"), Collections.singletonList(pack.get(3))).get(1).getContent();
@@ -1064,10 +1072,11 @@ public class PlanSectionWriterTest {
         assertTrue(prompt, prompt.contains("SENTENCE: \"\"\"Die Blitzer erkennen jedes Fahrzeug zuverlässig "
                 + "[2].\"\"\""));
         assertTrue(prompt, prompt.contains("- [2] its source is a maker or seller, and the sentence states its claim "
-                + "as a fact: name the maker or seller as the speaker in this sentence, e.g. „nach Angaben des "
-                + "Anbieters“\n"));
-        assertTrue(prompt, prompt.contains("name it as the speaker in this sentence, e.g. „nach Angaben des "
-                + "Anbieters“; say where a rule of another legal space holds."));
+                + "as a fact: name the maker or seller as the speaker in this sentence, after the verb („nach Angaben "
+                + "des Anbieters“) or at the end („…, so der Anbieter“)\n"));
+        assertTrue(prompt, prompt.contains("name it as the speaker in this sentence, after the verb („nach Angaben "
+                + "des Anbieters“) or at the end („…, so der Anbieter“); say where a rule of another legal space "
+                + "holds."));
         assertFalse("no maker is offered: the kind also holds software firms and blogs", prompt.contains(
                 "Hersteller"));
         assertTrue("the sentence around it", prompt.contains("THE SENTENCE BEFORE IT: \"\"\"Tempo 30 senkt den Lärm in "
@@ -1370,10 +1379,10 @@ public class PlanSectionWriterTest {
         assertEquals("only the maker's sentence goes back", 1, writer.rewrites().size());
         String rewrite = writer.rewrites().get(0).get(1).getContent();
         assertTrue(rewrite, rewrite.contains("- [2] its source is a maker or seller (Blitzer), and the sentence "
-                + "states its claim as a fact: name the maker or seller as the speaker in this sentence, e.g. „laut "
-                + "Blitzer“\n"));
-        assertTrue(rewrite, rewrite.contains("name it as the speaker in this sentence, e.g. „laut Blitzer“; say "
-                + "where a rule of another legal space holds."));
+                + "states its claim as a fact: name the maker or seller as the speaker in this sentence, after the "
+                + "verb („laut Blitzer“) or at the end („…, so Blitzer“)\n"));
+        assertTrue(rewrite, rewrite.contains("name it as the speaker in this sentence, after the verb („laut "
+                + "Blitzer“) or at the end („…, so Blitzer“); say where a rule of another legal space holds."));
     }
 
     /** One speaker phrase for one marker group: an association's claim must not go to "a vendor". */
@@ -1750,10 +1759,12 @@ public class PlanSectionWriterTest {
                 SentenceVerdict.Kind.TEXT, "Blitzer erkennen jedes Fahrzeug", "Die Passage sagt das.",
                 SentenceVerdict.Attribution.ALS_TATSACHE, SentenceVerdict.Jurisdiction.NICHT_GEFRAGT, "m", 2, 1L, 1L);
         assertEquals("[3] its source is an association (verband.example), and the sentence states its claim as a "
-                + "fact: name the association as the speaker in this sentence, e.g. „laut verband.example“",
+                + "fact: name the association as the speaker in this sentence, after the verb („laut "
+                + "verband.example“) or at the end („…, so verband.example“)",
                 PlanSectionWriter.finding(3, asFact, "VERBAND", "verband.example", false, true));
         assertEquals("[3] its source is a maker or seller, and the sentence states its claim as a fact: name the "
-                + "maker or seller as the speaker in this sentence, e.g. \"according to the vendor\"",
+                + "maker or seller as the speaker in this sentence, in the middle (\"…, according to the vendor, "
+                + "…\") or at the end (\"…, says the vendor\")",
                 PlanSectionWriter.finding(3, asFact, "HERSTELLER_HANDEL", "", false, false));
         assertEquals("its part names the speaker already", "", PlanSectionWriter.finding(3, asFact,
                 "HERSTELLER_HANDEL", "", true, true));
@@ -1778,7 +1789,8 @@ public class PlanSectionWriterTest {
                 PlanSectionWriter.legalNote("ANDERE", "DE", true));
         assertEquals("", PlanSectionWriter.interestNote("BEHOERDE", true));
         assertEquals("an association speaks: name it as the speaker in every sentence that takes a claim from here, "
-                + "e.g. \"according to the association\"", PlanSectionWriter.interestNote("VERBAND", false));
+                + "in the middle (\"…, according to the association, …\") or at the end (\"…, says the "
+                + "association\")", PlanSectionWriter.interestNote("VERBAND", false));
         assertEquals(", wie ein Anbieter angibt", PlanSectionWriter.speakerPhrase("HERSTELLER_HANDEL", "de"));
         assertEquals(", as an association states", PlanSectionWriter.speakerPhrase("VERBAND", "en"));
         assertEquals("", PlanSectionWriter.speakerPhrase("BEHOERDE", "de"));
@@ -2274,7 +2286,48 @@ public class PlanSectionWriterTest {
         PassageLookup.Passage plain = new PassageLookup.Passage("p7", "s7", "https://balkonkraftwerk.blog/wechselrichter",
                 "Der Wechselrichter macht aus Gleichstrom Wechselstrom.", "HERSTELLER_HANDEL", "");
         assertEquals("Balkonkraftwerk", PlanSectionWriter.sourceName(plain));
-        assertEquals("„laut balkonkraftwerk.blog“", PlanSectionWriter.speakerExample("HERSTELLER_HANDEL",
-                PlanSectionWriter.sourceName(blog), true));
+        assertEquals("after the verb („laut balkonkraftwerk.blog“) or at the end („…, so balkonkraftwerk.blog“)",
+                PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", PlanSectionWriter.sourceName(blog), true));
+    }
+
+    /**
+     * The books of 11.12.2026 opened 41 to 61 % of their sentences with „Laut …“, the place the former example („laut
+     * Sturzwacht“) left open. The example now shows the speaker after the verb or at the end of the sentence; every
+     * form it shows must be one the code takes as the speaker for the marker, wherever the writer puts the marker,
+     * or the sentence check would count the claim as a fact and send the sentence back.
+     */
+    @Test
+    public void everyPlaceTheExampleShowsNamesTheSpeakerForTheMarker() {
+        java.util.regex.Pattern quoted = java.util.regex.Pattern.compile("[„\"]([^“\"]+)[“\"]");
+        for (String kind : Arrays.asList("HERSTELLER_HANDEL", "VERBAND")) {
+            for (String name : Arrays.asList("Sturzwacht", "")) {
+                for (boolean german : new boolean[] {true, false}) {
+                    String example = PlanSectionWriter.speakerExample(kind, name, german);
+                    assertTrue(example, example.startsWith(german ? "after the verb (" : "in the middle ("));
+                    java.util.regex.Matcher forms = quoted.matcher(example);
+                    assertTrue(example, forms.find());
+                    String inside = forms.group(1).replace("…, ", "").replace(", …", "");
+                    assertTrue(example, forms.find());
+                    String end = forms.group(1);
+                    assertTrue("the end form follows the claim: " + example, end.startsWith("…, "));
+                    end = end.substring(3);
+                    assertFalse(example, forms.find());
+                    List<String> names = name.isEmpty() ? Collections.<String>emptyList()
+                            : Collections.singletonList(name);
+                    List<String> sentences = german
+                            ? Arrays.asList("Die Anlage erzeugt " + inside + " im Jahr 600 Kilowattstunden [1].",
+                            "Die Anlage erzeugt im Jahr 600 Kilowattstunden, " + end + " [1].",
+                            "Die Anlage erzeugt im Jahr 600 Kilowattstunden [1], " + end + ".")
+                            : Arrays.asList("The plant, " + inside + ", yields 600 kilowatt hours a year [1].",
+                            "The plant yields 600 kilowatt hours a year, " + end + " [1].",
+                            "The plant yields 600 kilowatt hours a year [1], " + end + ".");
+                    for (String sentence : sentences) {
+                        assertTrue(kind + ": " + sentence, VisibleAttribution.attributes(sentence, 1, names, kind));
+                    }
+                }
+            }
+        }
+        assertFalse("the vendor's form is no association's", VisibleAttribution.attributes("Die Anlage erzeugt im "
+                + "Jahr 600 Kilowattstunden, so der Anbieter [1].", 1, Collections.<String>emptyList(), "VERBAND"));
     }
 }

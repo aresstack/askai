@@ -33,7 +33,7 @@ public class WritingWithoutConceptArchitectureTest {
     private static final Pattern FORBIDDEN = Pattern.compile("import\\s+com\\.aresstack\\.askai\\.research\\.concept\\."
             + "|\\b(ConceptCoverage|ConceptAnchor|ConceptOutlineNode|ConceptFrame|ConceptFreezeHook|ConceptPin"
             + "|ConceptStaleMarker|FrozenConcept|ConceptProjection|ConceptIdentity|ConceptBranchService"
-            + "|MissionQuestionDrafter)\\b");
+            + "|MissionQuestionDrafter|ConceptPlanNodes|ConceptQueryPlan|FileConceptStore)\\b");
 
     @Test
     public void phaseFourKnowsNoConcept() throws IOException {
