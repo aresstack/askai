@@ -1018,6 +1018,10 @@ public class BookGapResearchSessionTest {
         assertEquals("DONE", search.getStatus());
         assertEquals(again, search.getRanAs());
         assertEquals(java.util.Collections.singletonList("src-late-1"), search.getSourceIds());
+        com.google.gson.JsonObject stored = com.google.gson.JsonParser.parseString(new String(Files.readAllBytes(
+                FollowUpSearches.recordFile(projectDir(fx)).toPath()), StandardCharsets.UTF_8)).getAsJsonObject()
+                .getAsJsonArray("suchen").get(0).getAsJsonObject();
+        assertFalse("the drop's note went with the outcome it explained: " + stored, stored.has("hinweis"));
         assertTrue(rerun.getNewSources().contains("src-late-1"));
         assertEquals(ended(fx).getTime(), rerun.getTime());
 
