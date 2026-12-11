@@ -9,6 +9,7 @@ import com.aresstack.askai.agent.model.port.resource.SlotBinding;
 import com.aresstack.askai.research.domain.basket.SourceBasket;
 import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
 import com.aresstack.askai.research.knowledge.EmbeddingPort;
+import com.aresstack.askai.research.memory.EvidenceVerdict;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.inference.ResearchModelSlots;
@@ -36,6 +37,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -672,6 +674,9 @@ public final class BookRunJob {
                 say(run, listener, "Gliederung und Fragen werden auf Wunsch neu aus dem Auftrag entworfen.");
             }
             settings = settings.withKeptOutline(kept);
+            if (kept != null) {
+                settings = settings.withKeptVerdicts(keptVerdicts(folder, kept, settings, models, run, listener));
+            }
             run.kept = kept != null;
             BookRun bookRun = new BookRun(run.research, run.writer, run.check, models.embeddings, settings, clock,
                     log, pause).watch(new BookRun.Listener() {
@@ -842,9 +847,55 @@ public final class BookRunJob {
     static String keptLine(KeptOutline kept) {
         return "Auftrag und Weidezaun sind seit dem letzten Buchlauf unverändert: Gliederung und Fragen kommen aus "
                 + "diesem Lauf (" + count(kept.questionCount(), "Frage", "Fragen") + " in "
-                + count(kept.getOutline().size(), "Abschnitt", "Abschnitten") + ", dieselben Nummern), die "
-                + "Belegprüfung liest jede Frage im heutigen Korb neu. „/start-book-run neu“ entwirft sie neu.";
+                + count(kept.getOutline().size(), "Abschnitt", "Abschnitten") + ", dieselben Nummern). "
+                + "„/start-book-run neu“ entwirft sie neu.";
     }
+
+    /**
+     * The evidence check's verdicts of the last run when this run takes its outline and the check is the same: the
+     * same model bound to its slot, the same rules ({@link KeptVerdicts#whyNot}). Says in the chat which it is.
+     *
+     * @return the verdicts of the outline's questions; empty when the check asks every text anew
+     */
+    private List<EvidenceVerdict> keptVerdicts(File folder, KeptOutline kept, BookRun.Settings settings,
+                                               Models models, Run run, Listener listener) {
+        KeptVerdicts earlier;
+        try {
+            earlier = KeptVerdicts.read(folder, KeptVerdicts.checksumOf(folder));
+        } catch (IOException unreadable) {
+            log.accept("book run: the verdicts of the last run cannot be read: " + unreadable.getMessage());
+            say(run, listener, VERDICTS_UNREADABLE + VERDICTS_ANEW);
+            return Collections.emptyList();
+        }
+        if (earlier == null) {
+            // a run of an older version, or a folder only partly written: no verdicts that belong to the result
+            say(run, listener, NO_VERDICTS + VERDICTS_ANEW);
+            return Collections.emptyList();
+        }
+        String why = earlier.whyNot(models.boundResearchModel, settings.getLanguage(),
+                settings.getEvidencePassageChars());
+        if (!why.isEmpty()) {
+            say(run, listener, why + VERDICTS_ANEW);
+            return Collections.emptyList();
+        }
+        List<EvidenceVerdict> verdicts = earlier.of(kept);
+        say(run, listener, keptVerdictsLine(verdicts.size()));
+        return verdicts;
+    }
+
+    /** The line that says the check takes the verdicts of the last run. */
+    static String keptVerdictsLine(int verdicts) {
+        return "Die Belegprüfung übernimmt " + count(verdicts, "Urteil", "Urteile") + " des letzten Laufs (dasselbe "
+                + "Modell, dieselben Vorgaben) für Texte, die noch unter den Passagen ihrer Frage stehen, und fragt "
+                + "das Modell nur nach Texten ohne Urteil.";
+    }
+
+    /** The end of a line that says why the check takes no verdicts of the last run. */
+    static final String VERDICTS_ANEW = " Die Belegprüfung fragt das Modell nach jedem Text im heutigen Korb neu.";
+    /** No verdicts belong to the last result: an older version of the program, or a folder only partly written. */
+    static final String NO_VERDICTS = "Zum letzten Ergebnis liegen keine Urteile der Belegprüfung vor.";
+    /** The stored verdicts cannot be read. */
+    static final String VERDICTS_UNREADABLE = "Die Urteile der Belegprüfung des letzten Laufs sind nicht lesbar.";
 
     /** The name of a step as the user reads it: {@link #position(String)}, for a run that keeps an earlier outline. */
     static String position(String step, boolean kept) {
@@ -1070,8 +1121,13 @@ public final class BookRunJob {
         if (readings.isEmpty()) {
             return "";
         }
-        StringBuilder out = new StringBuilder("\nLesung der Belegprüfung\n- ")
-                .append(EvidenceRounds.totals(readings.values()).describe()).append(".\n");
+        EvidenceRounds.Totals totals = EvidenceRounds.totals(readings.values());
+        StringBuilder out = new StringBuilder("\nLesung der Belegprüfung\n- ").append(totals.describe()).append(".\n");
+        if (totals.getKept() > 0) {
+            out.append("- Urteile aus dem letzten Lauf übernommen (Texte, die noch unter den Passagen ihrer Frage "
+                    + "stehen; das Modell wurde nach ihnen nicht gefragt): ").append(totals.getKept())
+                    .append("; neu gelesene Texte: ").append(totals.getFresh()).append(".\n");
+        }
         for (Map.Entry<String, EvidenceRounds.Reading> reading : readings.entrySet()) {
             out.append("- ").append(reading.getKey()).append(": ").append(reading.getValue().describe())
                     .append('\n');
@@ -1101,6 +1157,8 @@ public final class BookRunJob {
         out.addProperty("regelErfuellt", totals.getMet());
         out.addProperty("deckel", totals.getCapped());
         out.addProperty("korbErschoepft", totals.getExhausted());
+        out.addProperty("urteileAusLetztemLauf", totals.getKept());
+        out.addProperty("neuGeleseneTexte", totals.getFresh());
         return out;
     }
 
@@ -1116,6 +1174,14 @@ public final class BookRunJob {
         line.addProperty("gelesenePassagen", reading.getPassages());
         line.addProperty("modellAufrufe", reading.getModelCalls());
         line.addProperty("lesungEnde", reading.getEnd().name());
+        line.addProperty("urteileAusLetztemLauf", reading.getKept());
+        line.addProperty("neuGeleseneTexte", reading.getFresh());
+    }
+
+    /** {@code "Belegprüfung: 412 Urteile aus dem letzten Lauf übernommen, 96 Texte neu gelesen."} */
+    static String keptVerdictsSummary(EvidenceRounds.Totals reading) {
+        return "Belegprüfung: " + count(reading.getKept(), "Urteil", "Urteile") + " aus dem letzten Lauf übernommen, "
+                + count(reading.getFresh(), "Text", "Texte") + " neu gelesen.";
     }
 
     /**
@@ -1569,6 +1635,7 @@ public final class BookRunJob {
         run.addProperty("kapazitaet", models.capacity);
         run.addProperty("kontextTokens", models.contextTokens);
         run.addProperty("gliederungAusLetztemLauf", result.getOpening().isKept());
+        run.addProperty("urteileAusLetztemLauf", EvidenceRounds.totals(result.getReadings().values()).getKept());
         run.addProperty("modell", models.research.modelName());
         run.addProperty("schreibModell", models.writer.modelName());
         run.addProperty("pruefModell", models.check.modelName());
@@ -1668,6 +1735,16 @@ public final class BookRunJob {
                 models.boundResearchModel) : null;
         if (keep != null) {
             json.add(KeptOutline.KEY, keep.toJson());
+            // the verdicts of the check beside it, for the next run that takes this outline; the result names them
+            Map<String, String> wording = new LinkedHashMap<String, String>();
+            for (BookRun.Question question : result.getOpening().getQuestions()) {
+                wording.put(question.getId(), question.getText());
+            }
+            String verdicts = KeptVerdicts.of(wording, result.getVerdicts(), settings.getKeptVerdicts(),
+                    models.boundResearchModel, settings.getLanguage(), settings.getEvidencePassageChars())
+                    .toJsonText();
+            out.files.put(KeptVerdicts.FILE, verdicts);
+            run.addProperty(KeptVerdicts.CHECKSUM_KEY, KeptVerdicts.sha256(verdicts));
         }
         json.add("schritte", steps);
         json.addProperty("aufrufe", calls);
@@ -1694,6 +1771,10 @@ public final class BookRunJob {
         text.append("Fragen: ").append(coverage(states)).append(".\n");
         if (result.getOpening().isKept()) {
             text.append(KEPT_SUMMARY).append('\n');
+        }
+        EvidenceRounds.Totals reading = EvidenceRounds.totals(result.getReadings().values());
+        if (reading.getKept() > 0) {
+            text.append(keptVerdictsSummary(reading)).append('\n');
         }
         text.append("Modellaufrufe: ").append(calls).append(", davon ").append(failedCalls)
                 .append(" fehlgeschlagen.");

@@ -645,7 +645,8 @@ public class BookRunJobTest {
         assertFalse("no step after the outline: " + heard.lines, heard.lines.contains(
                 "Schritt 4 von 7: Prüfung der Fragen am Weidezaun …"));
         assertEquals("the book and the reports of the earlier run are untouched", before, files(out));
-        assertEquals("nothing else was put into the folder", 5, out.list().length);
+        assertEquals("nothing else was put into the folder (book, four reports, the verdicts of the check)", 6,
+                out.list().length);
     }
 
     /** The system prompt of the outline call, of the check against the fence and of the evidence check. */
@@ -780,8 +781,10 @@ public class BookRunJobTest {
                 >= first.count(EVIDENCE_ROLE));
         assertTrue(heard.lines.toString(), heard.lines.contains("Auftrag und Weidezaun sind seit dem letzten "
                 + "Buchlauf unverändert: Gliederung und Fragen kommen aus diesem Lauf (7 Fragen in 7 Abschnitten, "
-                + "dieselben Nummern), die Belegprüfung liest jede Frage im heutigen Korb neu. „/start-book-run neu“ "
-                + "entwirft sie neu."));
+                + "dieselben Nummern). „/start-book-run neu“ entwirft sie neu."));
+        assertTrue("a model the host cannot name keeps no verdicts: " + heard.lines, heard.lines.contains(
+                "Das Modell der Belegprüfung ist nicht sicher dasselbe wie im letzten Lauf. Die Belegprüfung fragt "
+                        + "das Modell nach jedem Text im heutigen Korb neu."));
         assertTrue(heard.lines.toString(), heard.lines.contains("Schritt 3 von 7: Gliederung und Fragen aus dem "
                 + "letzten Lauf …"));
         assertTrue(heard.lines.toString(), saidLine(heard, "Schritt 3 von 7 fertig: Gliederung und Fragen aus dem "
@@ -932,6 +935,89 @@ public class BookRunJobTest {
                 + "unverändert"));
         assertEquals("m-0a1b2c", result(project).getAsJsonObject(KeptOutline.KEY).get("modellKennung")
                 .getAsString());
+    }
+
+    /**
+     * Round 4 of 11.12.2026: the second book kept the outline, but its check judged every text again, and a question
+     * answered from 3 sources lost its answer and its section. A run that takes the outline takes the check's
+     * verdicts of the same model too: the model is asked only for texts without one, so a run on the same basket asks
+     * nothing and loses nothing, and after a follow-up research only the new source's texts are asked.
+     */
+    @Test
+    public void aRunThatTakesTheOutlineTakesTheVerdictsOfTheSameModelAndAsksOnlyNewTexts() throws Exception {
+        ResearchProjectContext project = workspace();
+        Counting first = new Counting("slot research.evidence");
+        finishedRun(project, bound(first, "m-0a1b2c"), false);
+        assertTrue(first.count(EVIDENCE_ROLE) > 0);
+        File folder = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        File file = new File(folder, KeptVerdicts.FILE);
+        assertTrue("the verdicts are kept beside the result", file.isFile());
+        JsonObject before = result(project);
+        assertEquals("the result names the file it belongs to", KeptVerdicts.sha256(read(file)),
+                before.getAsJsonObject("lauf").get(KeptVerdicts.CHECKSUM_KEY).getAsString());
+        JsonObject stored = JsonParser.parseString(read(file)).getAsJsonObject();
+        assertEquals("m-0a1b2c", stored.get("modellKennung").getAsString());
+        assertEquals(7, stored.getAsJsonArray("fragen").size());
+        assertEquals(0, before.getAsJsonObject("lauf").get("urteileAusLetztemLauf").getAsInt());
+
+        // the same basket, the same model: nothing is asked, nothing is lost
+        Counting same = new Counting("slot research.evidence");
+        Heard heard = finishedRun(project, bound(same, "m-0a1b2c"), false);
+        assertEquals("no text without a verdict: no evidence call", 0, same.count(EVIDENCE_ROLE));
+        JsonObject after = result(project);
+        int kept = after.getAsJsonObject("lauf").get("urteileAusLetztemLauf").getAsInt();
+        assertTrue(kept > 0);
+        assertTrue(heard.lines.toString(), heard.lines.contains(BookRunJob.keptVerdictsLine(kept)));
+        assertEquals(kept, after.getAsJsonObject("lesung").get("urteileAusLetztemLauf").getAsInt());
+        assertEquals(0, after.getAsJsonObject("lesung").get("neuGeleseneTexte").getAsInt());
+        assertEquals("every question keeps its state", states(before), states(after));
+        String summary = heard.await().getText();
+        assertTrue(summary, summary.contains("\nBelegprüfung: " + kept + " Urteile aus dem letzten Lauf übernommen, "
+                + "0 Texte neu gelesen.\n"));
+        String report = read(new File(folder, "bericht.txt"));
+        assertTrue(report, report.contains("- Urteile aus dem letzten Lauf übernommen (Texte, die noch unter den "
+                + "Passagen ihrer Frage stehen; das Modell wurde nach ihnen nicht gefragt): " + kept
+                + "; neu gelesene Texte: 0.\n"));
+        assertEquals("the record goes on with the verdicts", stored.getAsJsonArray("fragen"),
+                JsonParser.parseString(read(file)).getAsJsonObject().getAsJsonArray("fragen"));
+
+        // a follow-up research found a source: only its texts are asked, and the open question is answered
+        addFundingSource(project);
+        Counting after2 = new Counting("slot research.evidence");
+        finishedRun(project, bound(after2, "m-0a1b2c"), false);
+        assertTrue("the new texts are asked", after2.count(EVIDENCE_ROLE) > 0);
+        JsonObject third = result(project);
+        assertEquals("BEANTWORTET", line(third, ScriptedBookRun.UNANSWERED).get("stand").getAsString());
+        assertEquals("the verdicts of the old texts stand", kept, third.getAsJsonObject("lesung")
+                .get("urteileAusLetztemLauf").getAsInt());
+        int fresh = third.getAsJsonObject("lesung").get("neuGeleseneTexte").getAsInt();
+        assertTrue("only the new source's one passage is read, at most once per question: " + fresh,
+                fresh >= 1 && fresh <= 7);
+
+        // verdicts that do not belong to the result are never taken
+        Files.write(file.toPath(), read(file).replace("BELEGT", "KEIN").getBytes(StandardCharsets.UTF_8));
+        Counting tampered = new Counting("slot research.evidence");
+        Heard told = finishedRun(project, bound(tampered, "m-0a1b2c"), false);
+        assertTrue(told.lines.toString(), told.lines.contains(BookRunJob.NO_VERDICTS + BookRunJob.VERDICTS_ANEW));
+        assertTrue("every text asked again", tampered.count(EVIDENCE_ROLE) >= first.count(EVIDENCE_ROLE));
+        assertEquals(0, result(project).getAsJsonObject("lauf").get("urteileAusLetztemLauf").getAsInt());
+
+        // a run drafted anew takes no verdicts and keeps its own
+        Counting drafting = new Counting("slot research.evidence");
+        Heard anew = finishedRun(project, bound(drafting, "m-0a1b2c"), true);
+        assertFalse(anew.lines.toString(), saidLine(anew, "Die Belegprüfung übernimmt"));
+        assertEquals(0, result(project).getAsJsonObject("lauf").get("urteileAusLetztemLauf").getAsInt());
+        assertTrue(drafting.count(EVIDENCE_ROLE) > 0);
+    }
+
+    /** The state of every question of a result, by id. */
+    private static Map<String, String> states(JsonObject result) {
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        for (com.google.gson.JsonElement line : result.getAsJsonArray("fragen")) {
+            out.put(line.getAsJsonObject().get("id").getAsString(), line.getAsJsonObject().get("stand")
+                    .getAsString());
+        }
+        return out;
     }
 
     /** The models of a run on a counting model whose slot the platform binds to the given model. */
