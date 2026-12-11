@@ -1010,7 +1010,7 @@ public class BookRunJobTest {
         // a run drafted anew takes no verdicts and keeps its own
         Counting drafting = new Counting("slot research.evidence");
         Heard anew = finishedRun(project, bound(drafting, "m-0a1b2c"), true);
-        assertFalse(anew.lines.toString(), saidLine(anew, "Die Belegprüfung übernimmt"));
+        assertFalse(anew.lines.toString(), saidLine(anew, "Zum letzten Lauf liegen"));
         assertEquals(0, result(project).getAsJsonObject("lauf").get("urteileAusLetztemLauf").getAsInt());
         assertTrue(drafting.count(EVIDENCE_ROLE) > 0);
     }
@@ -2575,6 +2575,11 @@ public class BookRunJobTest {
         assertEquals("Kontext des Forschungsmodells: unbekannt; Fragen und Belegprüfung bemessen ihre Aufrufe nach "
                 + "der Voreinstellung von 8.192 Tokens. " + rule,
                 BookRunJob.startLine(BookRunJob.settings(basket, silent), silent));
+        // a binding below the minimum is named, not hidden as unknown
+        BookRunJob.Models tiny = new BookRunJob.Models(model, model, null, ScriptedBookRun.vectors(), 1, 512);
+        assertEquals("Kontext des Forschungsmodells: 512 Tokens laut seiner Bindung, zu klein zum Bemessen; Fragen und "
+                + "Belegprüfung bemessen ihre Aufrufe nach der Voreinstellung von 8.192 Tokens. " + rule,
+                BookRunJob.startLine(BookRunJob.settings(basket, tiny), tiny));
 
         // a whole run says it before the outline
         Heard heard = finishedRun(folderWorkspace("workspace-start"), new Counting(), false);

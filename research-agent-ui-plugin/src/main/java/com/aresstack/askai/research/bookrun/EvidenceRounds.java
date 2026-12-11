@@ -512,7 +512,63 @@ public final class EvidenceRounds {
             readings.put(question.getId(), new Reading(s[0], s[1], s[2], ended.get(question.getId()), s[3],
                     fresh.size()));
         }
+        inReadingOrder(verdicts, byQuestion, ordered, taken);
         return new Outcome(verdicts, readings, failedQuestions, withoutVerdict[0], rounds);
+    }
+
+    /**
+     * Puts each question's verdicts back in the order of its candidates where verdicts of the last run were taken.
+     * They are recorded before the first reading, so they would stand ahead of every verdict of this run; but the
+     * order of the verdicts is the order the writer's pack is cut in (the stronger half in front, one seat per
+     * further host: {@code SourceTier.rank}), and it must follow the reading: new direct evidence on the nearest
+     * candidate comes first, as in a run without them. Each question keeps the places its verdicts hold in the list;
+     * the order of a question without a taken verdict is left as it is.
+     */
+    static void inReadingOrder(List<EvidenceVerdict> verdicts, Map<String, List<EvidenceVerdict>> byQuestion,
+                               Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> ordered,
+                               Set<EvidenceVerdict> taken) {
+        if (taken.isEmpty()) {
+            return;
+        }
+        Map<EvidenceVerdict, String> questionOf = new IdentityHashMap<EvidenceVerdict, String>();
+        for (Map.Entry<String, List<EvidenceVerdict>> question : byQuestion.entrySet()) {
+            for (EvidenceVerdict verdict : question.getValue()) {
+                questionOf.put(verdict, question.getKey());
+            }
+        }
+        for (Map.Entry<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> entry : ordered.entrySet()) {
+            String id = entry.getKey().getId();
+            List<EvidenceVerdict> own = byQuestion.getOrDefault(id, Collections.<EvidenceVerdict>emptyList());
+            boolean anyTaken = false;
+            for (EvidenceVerdict verdict : own) {
+                anyTaken |= taken.contains(verdict);
+            }
+            if (!anyTaken) {
+                continue;
+            }
+            final Map<String, Integer> position = new java.util.HashMap<String, Integer>();
+            for (EvidenceBundleJudge.Candidate candidate : entry.getValue()) {
+                position.putIfAbsent(candidate.getPassage().getPassageId(), position.size());
+            }
+            List<Integer> slots = new ArrayList<Integer>();
+            List<EvidenceVerdict> mine = new ArrayList<EvidenceVerdict>();
+            for (int i = 0; i < verdicts.size(); i++) {
+                if (id.equals(questionOf.get(verdicts.get(i)))) {
+                    slots.add(i);
+                    mine.add(verdicts.get(i));
+                }
+            }
+            // stable: two verdicts on one passage (a text read twice) keep their order
+            Collections.sort(mine, new java.util.Comparator<EvidenceVerdict>() {
+                public int compare(EvidenceVerdict a, EvidenceVerdict b) {
+                    return Integer.compare(position.getOrDefault(a.getPassageId(), Integer.MAX_VALUE),
+                            position.getOrDefault(b.getPassageId(), Integer.MAX_VALUE));
+                }
+            });
+            for (int i = 0; i < slots.size(); i++) {
+                verdicts.set(slots.get(i), mine.get(i));
+            }
+        }
     }
 
     /**
