@@ -50,6 +50,8 @@ public final class SearchPlanQueue {
     static final String NODE_BUDGET = "The query budget of the node is spent";
     /** The prefix of the skip reason of a query the search hygiene rejected. */
     static final String GATE_REJECTED = "Rejected: ";
+    /** The reason a worker's search was dropped for asking what the plan already searches in other words. */
+    static final String ASKS_THE_SAME = "asks the same as the search ";
     /**
      * The id prefix of a writer's gap search ({@code GapResearch}); a re-run keeps the gap's id in front
      * ({@link #againId}).
@@ -686,7 +688,8 @@ public final class SearchPlanQueue {
 
     /**
      * Plan T4: a page worker read a hit and suggested a new search. One the search hygiene lets through becomes a
-     * WORKER entry of the same node that runs before every planned entry. No query budget limits it: a query the
+     * WORKER entry of the same node that runs after every node's base query and before the other planned entries,
+     * shared out by round among the nodes ({@link #withWorkerEntry}). No query budget limits it: a query the
      * reading produced is exactly what the research is for. A dropped one ({@code rejected}: the runtime's reason,
      * e.g. a page the worker judged not useful; or the hygiene's: a repeat of a query searched or planned, the
      * blacklist, its form) stays on record as a skipped WORKER entry with its reason. Every outcome is also noted
@@ -729,26 +732,117 @@ public final class SearchPlanQueue {
         Map<String, SearchPlanEntry> entries = store.loadEntries();
         // the nearness is logged when the entry is dispatched; here only the hygiene decides
         String why = hygieneRejection(query, searchedOrPlanned(entries.values()));
+        if (why == null) {
+            // the same key terms in other words or another order: no new question for the plan
+            String same = SameQuestion.earlierAsking(query, entries.values());
+            why = same == null ? null : ASKS_THE_SAME + "\"" + same + "\"";
+        }
         if (why != null) {
             return dropWorkerEntry(from, query, why);
         }
         SearchPlanEntry added = SearchPlanEntry.submit(newId(), from.getPhase(), from.getNodeId(), from.getNodeLabel(),
                 query, SearchPlanEntry.Origin.WORKER, clock.now());
         store.save(added);
-        // WORKER entries run before every planned entry, in the order the workers found them
-        List<String> order = new ArrayList<String>(record.getOrder());
-        int at = order.size();
-        for (int i = 0; i < order.size(); i++) {
-            SearchPlanEntry entry = entries.get(order.get(i));
-            if (entry != null && entry.getStatus() == SearchPlanEntry.Status.PENDING
-                    && entry.getOrigin() != SearchPlanEntry.Origin.WORKER) {
-                at = i;
-                break;
-            }
-        }
-        order.add(at, added.getId());
+        List<String> order = withWorkerEntry(record.getOrder(), entries, added);
         store.saveRecord(record.withOrder(order, record.getPriority()));
         return "search \"" + query + "\" added for \"" + from.getNodeLabel() + "\"";
+    }
+
+    /**
+     * The plan's order with a new WORKER entry in it.
+     * <ol>
+     * <li>Every pending BASE entry stays ahead: each node's base query runs before any search a worker added. A live
+     * run showed why: the workers reading the hits of the first node's base query added one search after another to
+     * that node, each placed before every planned entry, and after 26 minutes three of the four themes had not been
+     * searched once.</li>
+     * <li>Behind the last pending base query, the node searches still to run (the workers', the planned variants,
+     * the queries of later cycles) are shared out by round: every node's next search before any node's search after
+     * that. A node's searches since its base query count, so a node that has had many waits while another has had
+     * none. Within a node and a round the worker's search comes before the planned one (what the reading found is
+     * searched before more of what was planned), and otherwise the order stays as it was.</li>
+     * </ol>
+     * The user's entries keep their place.
+     */
+    static List<String> withWorkerEntry(List<String> order, Map<String, SearchPlanEntry> entries,
+                                        SearchPlanEntry added) {
+        Map<String, SearchPlanEntry> all = new HashMap<String, SearchPlanEntry>(entries);
+        all.put(added.getId(), added);
+        List<String> out = new ArrayList<String>(order);
+        out.add(added.getId());
+        int lastBase = -1;
+        for (int i = 0; i < out.size(); i++) {
+            SearchPlanEntry entry = all.get(out.get(i));
+            if (entry != null && entry.getStatus() == SearchPlanEntry.Status.PENDING
+                    && entry.getOrigin() == SearchPlanEntry.Origin.BASE) {
+                lastBase = i;
+            }
+        }
+        final List<Integer> slots = new ArrayList<Integer>();
+        final List<SearchPlanEntry> region = new ArrayList<SearchPlanEntry>();
+        for (int i = lastBase + 1; i < out.size(); i++) {
+            SearchPlanEntry entry = all.get(out.get(i));
+            if (entry != null && entry.getStatus() == SearchPlanEntry.Status.PENDING && sharedOut(entry)) {
+                slots.add(i);
+                region.add(entry);
+            }
+        }
+        Map<String, Integer> since = new HashMap<String, Integer>();
+        for (SearchPlanEntry entry : all.values()) {
+            SearchPlanEntry.Status status = entry.getStatus();
+            if (sharedOut(entry) && (status == SearchPlanEntry.Status.RUNNING
+                    || status == SearchPlanEntry.Status.DONE || status == SearchPlanEntry.Status.FAILED)) {
+                increment(since, entry.getNodeId());
+            }
+        }
+        final int[] round = new int[region.size()];
+        Map<String, Integer> next = new HashMap<String, Integer>();
+        for (boolean workers : new boolean[]{true, false}) {
+            for (int k = 0; k < region.size(); k++) {
+                SearchPlanEntry entry = region.get(k);
+                if ((entry.getOrigin() == SearchPlanEntry.Origin.WORKER) == workers) {
+                    round[k] = count(since, entry.getNodeId()) + count(next, entry.getNodeId());
+                    increment(next, entry.getNodeId());
+                }
+            }
+        }
+        List<Integer> sorted = new ArrayList<Integer>();
+        for (int k = 0; k < region.size(); k++) {
+            sorted.add(k);
+        }
+        Collections.sort(sorted, new java.util.Comparator<Integer>() {
+            public int compare(Integer a, Integer b) {
+                int byRound = Integer.compare(round[a], round[b]);
+                if (byRound != 0) {
+                    return byRound;
+                }
+                boolean aWorker = region.get(a).getOrigin() == SearchPlanEntry.Origin.WORKER;
+                boolean bWorker = region.get(b).getOrigin() == SearchPlanEntry.Origin.WORKER;
+                if (aWorker != bWorker) {
+                    return aWorker ? -1 : 1;
+                }
+                return Integer.compare(a, b);
+            }
+        });
+        for (int k = 0; k < sorted.size(); k++) {
+            out.set(slots.get(k), region.get(sorted.get(k)).getId());
+        }
+        return out;
+    }
+
+    /** The searches of a node after its base query: a worker's, a planned variant, a later cycle's. */
+    private static boolean sharedOut(SearchPlanEntry entry) {
+        SearchPlanEntry.Origin origin = entry.getOrigin();
+        return origin == SearchPlanEntry.Origin.WORKER || origin == SearchPlanEntry.Origin.VARIANT
+                || origin == SearchPlanEntry.Origin.CYCLE;
+    }
+
+    private static void increment(Map<String, Integer> counts, String key) {
+        counts.put(key, count(counts, key) + 1);
+    }
+
+    private static int count(Map<String, Integer> counts, String key) {
+        Integer n = counts.get(key);
+        return n == null ? 0 : n.intValue();
     }
 
     /** A dropped worker query as a skipped WORKER entry with its reason, at the end of the plan. */
@@ -1810,6 +1904,23 @@ public final class SearchPlanQueue {
         store.saveRecord(result.getRecord());
         listener.changed();
         return result.getAdded();
+    }
+
+    /**
+     * How many searches the page workers suggested that the plan dropped as a repeat: the same words as a search
+     * searched or planned, or the same key terms in other words ({@link SameQuestion}).
+     */
+    public int workerRepeatsDropped() {
+        int dropped = 0;
+        for (SearchPlanEntry entry : store.loadEntries().values()) {
+            if (entry.getOrigin() == SearchPlanEntry.Origin.WORKER
+                    && entry.getStatus() == SearchPlanEntry.Status.SKIPPED
+                    && (entry.getNote().startsWith(GATE_REJECTED + ASKS_THE_SAME)
+                    || entry.getNote().startsWith(GATE_REJECTED + "repeats the search"))) {
+                dropped++;
+            }
+        }
+        return dropped;
     }
 
     /** The entries in run order (priority first), for the checklist. */
