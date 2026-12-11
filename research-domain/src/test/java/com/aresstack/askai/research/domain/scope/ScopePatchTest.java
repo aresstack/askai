@@ -142,4 +142,38 @@ public class ScopePatchTest {
                         "deliverable = 20-30 PAGES"),
                 patch.describeOperations());
     }
+
+    /** Package C: a deliverable without a length changes the policy, never wipes a length already stated. */
+    @Test
+    public void aDeliverableWithoutALengthKeepsTheStatedLength() {
+        ResearchScopeDraft sized = ResearchScopeDraft.builder().mission("Ein Buch")
+                .deliverable(new ResearchDeliverable(20, 30, ResearchDeliverable.LengthUnit.PAGES,
+                        SynthesisPolicy.defaults()))
+                .build();
+        SynthesisPolicy entityFirst = new SynthesisPolicy(false, false,
+                SynthesisPolicy.defaults().getRepetitiveEntityPolicy(), SynthesisPolicy.defaults().getExamplePolicy());
+        ResearchScopeDraft after = new ScopePatch(Arrays.asList(ScopePatchOperations.setDeliverable(
+                new ResearchDeliverable(ResearchDeliverable.NO_LENGTH, ResearchDeliverable.NO_LENGTH,
+                        ResearchDeliverable.LengthUnit.UNSPECIFIED, entityFirst))))
+                .applyTo(sized);
+        assertTrue(after.getDeliverable().hasTargetLength());
+        assertEquals(20, after.getDeliverable().getTargetLengthMin());
+        assertEquals(30, after.getDeliverable().getTargetLengthMax());
+        assertEquals(ResearchDeliverable.LengthUnit.PAGES, after.getDeliverable().getLengthUnit());
+        assertFalse(after.getDeliverable().getSynthesisPolicy().isCategoryFirst());
+    }
+
+    @Test
+    public void aDeliverableWithALengthReplacesTheStatedOne() {
+        ResearchScopeDraft sized = ResearchScopeDraft.builder().mission("Ein Buch")
+                .deliverable(new ResearchDeliverable(20, 30, ResearchDeliverable.LengthUnit.PAGES,
+                        SynthesisPolicy.defaults()))
+                .build();
+        ResearchScopeDraft after = new ScopePatch(Arrays.asList(ScopePatchOperations.setDeliverable(
+                new ResearchDeliverable(5000, 6000, ResearchDeliverable.LengthUnit.WORDS,
+                        SynthesisPolicy.defaults()))))
+                .applyTo(sized);
+        assertEquals(5000, after.getDeliverable().getTargetLengthMin());
+        assertEquals(ResearchDeliverable.LengthUnit.WORDS, after.getDeliverable().getLengthUnit());
+    }
 }
