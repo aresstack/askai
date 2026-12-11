@@ -79,7 +79,9 @@ import static org.junit.Assert.assertTrue;
  * environment and never logged), {@code url} (Ollama for the embeddings, http://127.0.0.1:11434), {@code einbettung}
  * (bge-m3), {@code kapazitaet} (8), {@code numCtx} (the run's {@code lauf.kontextTokens}), {@code timeoutSekunden}
  * (900), {@code arme} (comma list of arms that write a book: {@code jetzt}, {@code a5}; empty: none),
- * {@code a5ErsteStufe} (true). Nothing of a stock goes into the repository.
+ * {@code a5ErsteStufe} (true), {@code jeQuelle} (0: for every question, the nearest n passages of every source that the
+ * current check does not read are judged as well, to {@code urteile-ungelesen-je-quelle.tsv}). Nothing of a stock goes
+ * into the repository.
  */
 public class SourceStagesStockTest {
 
@@ -170,6 +172,7 @@ public class SourceStagesStockTest {
         String url = System.getProperty(P + "url", "http://127.0.0.1:11434");
         int timeout = Integer.getInteger(P + "timeoutSekunden", 900) * 1000;
         boolean a5FirstTier = Boolean.parseBoolean(System.getProperty(P + "a5ErsteStufe", "true"));
+        int perSource = Math.max(0, Integer.getInteger(P + "jeQuelle", 0));
         List<String> arms = new ArrayList<String>();
         for (String arm : System.getProperty(P + "arme", "").split(",")) {
             if (!arm.trim().isEmpty()) {
@@ -256,6 +259,10 @@ public class SourceStagesStockTest {
         Map<String, List<EvidenceBundleJudge.Candidate>> readA5 = new LinkedHashMap<String,
                 List<EvidenceBundleJudge.Candidate>>();
         Map<String, EvidenceJudge.Question> asked = new LinkedHashMap<String, EvidenceJudge.Question>();
+        // per question: every source's nearest passages that the current check does not read, with rank and cosine
+        Map<String, List<EvidenceBundleJudge.Candidate>> unreadNearestOfSource = new LinkedHashMap<String,
+                List<EvidenceBundleJudge.Candidate>>();
+        Map<String, String> rankAndCosine = new LinkedHashMap<String, String>();
         Map<String, Map<String, Integer>> sourcePool = new LinkedHashMap<String, Map<String, Integer>>();
         Map<String, Map<String, Integer>> sourceNow = new LinkedHashMap<String, Map<String, Integer>>();
         Map<String, Map<String, Integer>> sourceA5 = new LinkedHashMap<String, Map<String, Integer>>();
@@ -303,6 +310,27 @@ public class SourceStagesStockTest {
                 Map<String, Integer> rankOf = new LinkedHashMap<String, Integer>();
                 for (int rank = 0; rank < candidates.size(); rank++) {
                     rankOf.put(candidates.get(rank).getPassage().getPassageId(), rank);
+                }
+                if (perSource > 0) {
+                    Map<String, Integer> taken = new LinkedHashMap<String, Integer>();
+                    List<EvidenceBundleJudge.Candidate> extra = new ArrayList<EvidenceBundleJudge.Candidate>();
+                    Set<String> readIds = ids(now);
+                    for (int rank = 0; rank < candidates.size(); rank++) {
+                        EvidenceBundleJudge.Candidate candidate = candidates.get(rank);
+                        String sourceId = candidate.getPassage().getSourceId();
+                        int before = taken.getOrDefault(sourceId, 0);
+                        if (before >= perSource) {
+                            continue;
+                        }
+                        taken.put(sourceId, before + 1);
+                        if (!readIds.contains(candidate.getPassage().getPassageId())) {
+                            extra.add(candidate);
+                            rankAndCosine.put(question.getId() + "\t" + candidate.getPassage().getPassageId(), rank
+                                    + "\t" + before + "\t" + String.format(Locale.ROOT, "%.4f",
+                                    cosine.get(candidate.getPassage().getPassageId())));
+                        }
+                    }
+                    unreadNearestOfSource.put(question.getId(), extra);
                 }
                 Set<String> textsBefore = new LinkedHashSet<String>();
                 for (int position = 0; position < now.size(); position++) {
@@ -418,6 +446,33 @@ public class SourceStagesStockTest {
             // the candidates the unbounded check read, judged with the current bound: the verdict on the passage,
             // without the cut-off answers the unbounded bundles gave
             writeVerdicts(new File(out, "urteile-a5gelesen-erste-stufe.tsv"), verdicts, raterTier, addressTier);
+        }
+
+        // stage 3 against 4: what each source's nearest passages would be judged, where the current check does not
+        // read them (jeQuelle = how many per source and question; 0 = not asked)
+        if (perSource > 0) {
+            Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> work = new LinkedHashMap<EvidenceJudge
+                    .Question, List<EvidenceBundleJudge.Candidate>>();
+            for (Map.Entry<String, List<EvidenceBundleJudge.Candidate>> entry : unreadNearestOfSource.entrySet()) {
+                if (!entry.getValue().isEmpty()) {
+                    work.put(asked.get(entry.getKey()), entry.getValue());
+                }
+            }
+            try (PrintWriter outside = writer(new File(out, "urteile-ungelesen-je-quelle.tsv"))) {
+                outside.println("frage\tpassage\tquelle\tstufeBewertung\tstufeAdresse\turteil\tvorPruefung"
+                        + "\theruntergestuft\trang\tplatzInDerQuelle\tcosinus");
+                for (EvidenceBundleJudge.Result result : nowJudge.judgeAll(work,
+                        Collections.<EvidenceVerdict>emptyList(), 1)) {
+                    for (EvidenceVerdict verdict : result.getVerdicts()) {
+                        String where = rankAndCosine.get(verdict.getQuestionId() + "\t" + verdict.getPassageId());
+                        outside.println(verdict.getQuestionId() + "\t" + verdict.getPassageId() + "\t"
+                                + verdict.getSourceId() + "\t" + raterTier.get(verdict.getSourceId()) + "\t"
+                                + addressTier.get(verdict.getSourceId()) + "\t" + verdict.getKind() + "\t"
+                                + verdict.getJudgedKind() + "\t" + verdict.isDowngraded() + "\t"
+                                + (where == null ? "\t\t" : where));
+                    }
+                }
+            }
         }
 
         // stage 4 and 5: the written arms
