@@ -52,6 +52,14 @@ public final class SearchPlanQueue {
     static final String GATE_REJECTED = "Rejected: ";
     /** The reason a worker's search was dropped for asking what the plan already searches in other words. */
     static final String ASKS_THE_SAME = "asks the same as the search ";
+    /** The same for a search that asks what a search held for the next research cycle asks. */
+    static final String ASKS_THE_SAME_HELD = "asks the same as the held search ";
+    /**
+     * The prefix of the reason a worker's search did not run in this research cycle: its node's query budget of the
+     * cycle is spent (or planned), or the node is covered. It stays on record, and the planner of the next cycle
+     * reads it among the page workers' reports of the node ({@link SearchPlanCycles#teamNotes}).
+     */
+    static final String WORKER_HELD = "Held for research cycle ";
     /**
      * The id prefix of a writer's gap search ({@code GapResearch}); a re-run keeps the gap's id in front
      * ({@link #againId}).
@@ -175,6 +183,13 @@ public final class SearchPlanQueue {
         /** The search hygiene rejected these queries ({@code query -> reason}), in the order they were met. */
         default void queriesRejected(Map<String, String> rejected) {
         }
+
+        /**
+         * Every active node has its sources ({@link SearchPlanCoverage.NodeCoverage#hasItsSources}) while the plan
+         * goes on: the user may finish the Sources phase now ({@link SearchPlanQueue#allCoveredLine}). Once per run.
+         */
+        default void allNodesCovered(int nodes, int sources) {
+        }
     }
 
     /**
@@ -262,6 +277,8 @@ public final class SearchPlanQueue {
         private final List<String> nodeLines;
         private final String detail;
         private final List<String> weak;
+        /** The searches the page workers suggested that waited for a further research cycle and never ran. */
+        private final int unsearched;
 
         Outcome(Reason reason, int nodes, List<String> uncovered, int cycles, int queriesRun, int sources,
                 int domains, List<String> nodeLines) {
@@ -276,6 +293,12 @@ public final class SearchPlanQueue {
 
         Outcome(Reason reason, int nodes, List<String> uncovered, int cycles, int queriesRun, int sources,
                 int domains, List<String> nodeLines, String detail, List<String> weak) {
+            this(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail, weak, 0);
+        }
+
+        private Outcome(Reason reason, int nodes, List<String> uncovered, int cycles, int queriesRun, int sources,
+                        int domains, List<String> nodeLines, String detail, List<String> weak, int unsearched) {
+            this.unsearched = Math.max(0, unsearched);
             this.weak = Collections.unmodifiableList(new ArrayList<String>(weak == null
                     ? Collections.<String>emptyList() : weak));
             this.detail = detail == null ? "" : detail;
@@ -291,6 +314,23 @@ public final class SearchPlanQueue {
 
         public Reason getReason() {
             return reason;
+        }
+
+        /** The same outcome naming the page workers' searches that waited for a further cycle and never ran. */
+        Outcome withUnsearched(int count) {
+            return count == unsearched ? this : new Outcome(reason, nodes, uncovered, cycles, queriesRun, sources,
+                    domains, nodeLines, detail, weak, count);
+        }
+
+        /** The searches the page workers suggested that waited for a further research cycle and never ran. */
+        public int getUnsearched() {
+            return unsearched;
+        }
+
+        private String unsearchedSentence() {
+            return unsearched == 0 ? "" : " " + unsearched + (unsearched == 1
+                    ? " search the page workers suggested waited for a further research cycle and was not run."
+                    : " searches the page workers suggested waited for a further research cycle and were not run.");
         }
 
         public int getNodes() {
@@ -344,7 +384,8 @@ public final class SearchPlanQueue {
             switch (reason) {
                 case COVERED:
                     sb.append("Search plan finished: all ").append(nodes).append(nodes == 1 ? " node is" : " nodes are")
-                            .append(" covered (").append(cost).append("). Finish Sources when you are ready.");
+                            .append(" covered (").append(cost).append(").").append(unsearchedSentence())
+                            .append(" Finish Sources when you are ready.");
                     return sb.toString();
                 case PHASE_CAP:
                     sb.append("Search plan stopped: the source limit of the Sources phase is reached (")
@@ -382,6 +423,7 @@ public final class SearchPlanQueue {
                             .append(").");
                     break;
             }
+            sb.append(unsearchedSentence());
             if (!uncovered.isEmpty()) {
                 sb.append(" Still uncovered: ");
                 for (int i = 0; i < uncovered.size(); i++) {
@@ -451,6 +493,11 @@ public final class SearchPlanQueue {
     /** The plan's accepted sources at the last cycle boundary ({@code -1} = none yet) and the idle cycles since. */
     private int sourcesAtLastBoundary = -1;
     private int idleCycles;
+    /**
+     * Whether the user was told that every node has its sources (or the plan's end line said so). Armed again once a
+     * node lacks its sources (a concept change), so a re-run after the end does not repeat it.
+     */
+    private boolean allCoveredTold;
     /** The plan's own bar for "covered" at a cycle boundary (evidence quality, the mission's preferred sources). */
     private volatile CoverageQuality coverageQuality = CoverageQuality.OFF;
     private volatile Executor reviewer;
@@ -689,8 +736,11 @@ public final class SearchPlanQueue {
     /**
      * Plan T4: a page worker read a hit and suggested a new search. One the search hygiene lets through becomes a
      * WORKER entry of the same node that runs after every node's base query and before the other planned entries,
-     * shared out by round among the nodes ({@link #withWorkerEntry}). No query budget limits it: a query the
-     * reading produced is exactly what the research is for. A dropped one ({@code rejected}: the runtime's reason,
+     * shared out by round among the nodes ({@link #withWorkerEntry}). It counts against its node's query budget of
+     * the research cycle like a planned query: one over the budget ({@link #heldReason}) is held for the next cycle
+     * ({@link #WORKER_HELD}) and handed to that cycle's planner, so a cycle ends and its boundary (the gap review, the
+     * stall rule, the cycle cap) can act. A live run showed why: 65 suggestions in 40 minutes against one search every three minutes, and the
+     * first cycle never ended. A dropped one ({@code rejected}: the runtime's reason,
      * e.g. a page the worker judged not useful; or the hygiene's: a repeat of a query searched or planned, the
      * blacklist, its form) stays on record as a skipped WORKER entry with its reason. Every outcome is also noted
      * on the entry that found it.
@@ -739,6 +789,15 @@ public final class SearchPlanQueue {
         }
         if (why != null) {
             return dropWorkerEntry(from, query, why);
+        }
+        String held = heldReason(record, entries, from.getNodeId());
+        if (held != null) {
+            // one held search per question: the next cycle's planner reads each once
+            String same = SameQuestion.earlierHeld(query, entries.values(), from.getNodeId(), record.getCycle());
+            if (same != null) {
+                return dropWorkerEntry(from, query, ASKS_THE_SAME_HELD + "\"" + same + "\"");
+            }
+            return holdWorkerEntry(from, query, held);
         }
         SearchPlanEntry added = SearchPlanEntry.submit(newId(), from.getPhase(), from.getNodeId(), from.getNodeLabel(),
                 query, SearchPlanEntry.Origin.WORKER, clock.now());
@@ -860,6 +919,89 @@ public final class SearchPlanQueue {
         order.add(dropped.getId());
         store.saveRecord(record.withOrder(order, record.getPriority()));
         return "search \"" + query + "\" dropped: " + why;
+    }
+
+    /**
+     * Why a new worker search of {@code nodeId} waits for the next research cycle, or {@code null} when it may run in
+     * this one: the node's searches that ran and those still pending reach its query budget for workers up to this
+     * cycle ({@link SearchPlanCoverage.Caps#workerQueriesUpTo}), or its searches of this cycle reach "Queries per
+     * node" ({@link #searchesThisCycle}: a node that searched little before takes no more than that in one cycle).
+     * No rule for a covered node is needed here: a suggestion comes from a running search of its node, and a node
+     * with a search running or waiting is not covered ({@link SearchPlanCoverage.State#COVERED}). Holding a node's
+     * suggestions once it merely has its sources would stop every theme after its base query.
+     */
+    private String heldReason(SearchPlanRecord record, Map<String, SearchPlanEntry> entries, String nodeId) {
+        SearchPlanCoverage.NodeCoverage node = SearchPlanCoverage.of(record, entries.values(), caps, sources)
+                .get(nodeId);
+        if (node == null) {
+            return null; // a removed node: the dispatch skips the entry with its own reason
+        }
+        int pending = 0;
+        for (SearchPlanEntry entry : entries.values()) {
+            if (nodeId.equals(entry.getNodeId()) && entry.getStatus() == SearchPlanEntry.Status.PENDING) {
+                pending++;
+            }
+        }
+        int budget = caps.workerQueriesUpTo(record.getCycle());
+        if (node.getQueriesRun() + pending >= budget) {
+            return "the node's " + budget + (budget == 1 ? " search" : " searches") + " up to research cycle "
+                    + record.getCycle() + " ran or are planned";
+        }
+        int perCycle = caps.getQueriesPerNode();
+        if (searchesThisCycle(entries.values(), nodeId, false) >= perCycle) {
+            return "the node's " + perCycle + (perCycle == 1 ? " search" : " searches") + " of research cycle "
+                    + record.getCycle() + " ran or are planned";
+        }
+        return null;
+    }
+
+    /**
+     * The node's searches of its current research cycle: its planned and worker entries created since its newest
+     * planned entry or the plan's latest cycle (a cycle's planned queries share one creation time), not skipped; with
+     * {@code startedOnly} only those that run or ran.
+     */
+    static int searchesThisCycle(Collection<SearchPlanEntry> entries, String nodeId, boolean startedOnly) {
+        // a node the planner gave no query this cycle still starts it with the plan's cycle
+        long start = SearchPlanProgress.latestCycleAt(entries);
+        for (SearchPlanEntry entry : entries) {
+            if (nodeId.equals(entry.getNodeId()) && planned(entry.getOrigin())) {
+                start = Math.max(start, entry.getCreatedAtMillis());
+            }
+        }
+        int count = 0;
+        for (SearchPlanEntry entry : entries) {
+            if (!nodeId.equals(entry.getNodeId()) || entry.getCreatedAtMillis() < start
+                    || !(planned(entry.getOrigin()) || entry.getOrigin() == SearchPlanEntry.Origin.WORKER)) {
+                continue;
+            }
+            SearchPlanEntry.Status status = entry.getStatus();
+            if (status == SearchPlanEntry.Status.RUNNING || status == SearchPlanEntry.Status.DONE
+                    || status == SearchPlanEntry.Status.FAILED
+                    || (!startedOnly && status == SearchPlanEntry.Status.PENDING)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean planned(SearchPlanEntry.Origin origin) {
+        return origin == SearchPlanEntry.Origin.BASE || origin == SearchPlanEntry.Origin.VARIANT
+                || origin == SearchPlanEntry.Origin.CYCLE;
+    }
+
+    /** A worker query held for the next research cycle, as a skipped WORKER entry with its reason. */
+    private String holdWorkerEntry(SearchPlanEntry from, String query, String why)
+            throws IOException, CorruptProjectFileException {
+        SearchPlanRecord record = store.loadRecord();
+        long now = clock.now();
+        SearchPlanEntry held = SearchPlanEntry.submit(newId(), from.getPhase(), from.getNodeId(),
+                from.getNodeLabel(), query, SearchPlanEntry.Origin.WORKER, now)
+                .skipped(heldNote(record.getCycle() + 1, why), now);
+        store.save(held);
+        List<String> order = new ArrayList<String>(record.getOrder());
+        order.add(held.getId());
+        store.saveRecord(record.withOrder(order, record.getPriority()));
+        return "search \"" + query + "\" held for the next research cycle: " + why;
     }
 
     /** Whether the planned queries run as team work (each in its own worker browser). */
@@ -1131,10 +1273,11 @@ public final class SearchPlanQueue {
             store.save(entry.requeued(why, now));
             return;
         }
-        // retries spent: a new pending task takes the stopped one's place in the order
+        // retries spent: a new pending task takes the stopped one's place in the order, and its time: a cycle's
+        // planned queries share one creation time, which marks where the cycle starts (searchesThisCycle)
         SearchPlanRecord record = store.loadRecord();
         SearchPlanEntry again = SearchPlanEntry.submit(againId(entry.getId()), entry.getPhase(), entry.getNodeId(),
-                entry.getNodeLabel(), entry.getQuery(), entry.getOrigin(), now);
+                entry.getNodeLabel(), entry.getQuery(), entry.getOrigin(), entry.getCreatedAtMillis());
         store.save(again);
         store.save(entry.skipped(why, now));
         if (record != null) {
@@ -1158,6 +1301,7 @@ public final class SearchPlanQueue {
         Boolean boundary = null;
         int boundaryGeneration = 0;
         boolean fillMore = false;
+        int[] coveredNotice = null;
         Map<String, String> reportLater = java.util.Collections.emptyMap();
         synchronized (this) {
             if (!running || replanning || busy.busy() || !deferred.isEmpty()
@@ -1214,17 +1358,25 @@ public final class SearchPlanQueue {
                                 continue;
                             }
                         }
-                        // a page worker's query came out of the reading: it runs even when the node is covered or
-                        // its planned queries of the cycle ran; only the hygiene stops it
+                        // a page worker's query counts against its node like a planned one: over the budget of the
+                        // cycle it is held for the next cycle (its admission already checked; this catches a race)
                         boolean worker = entry.getOrigin() == SearchPlanEntry.Origin.WORKER;
-                        if (node != null && !nodeFree && !worker) {
+                        if (node != null && !nodeFree) {
                             if (node.getState() == SearchPlanCoverage.State.COVERED) {
-                                skip(entries, entry, NODE_COVERED);
+                                skip(entries, entry, worker ? heldNote(record.getCycle() + 1, "the node is covered")
+                                        : NODE_COVERED);
                                 continue;
                             }
-                            // running entries are saved as RUNNING and already count in getQueriesRun()
-                            if (node.getQueriesRun() >= c.queriesUpTo(record.getCycle())) {
-                                skip(entries, entry, NODE_BUDGET); // the budget of this cycle
+                            // running entries are saved as RUNNING and already count in getQueriesRun(); a worker's
+                            // search leaves the slots of the mission's publisher queries to those
+                            if (node.getQueriesRun() >= (worker ? c.workerQueriesUpTo(record.getCycle())
+                                    : c.queriesUpTo(record.getCycle()))
+                                    || (worker && searchesThisCycle(entries.values(), entry.getNodeId(), true)
+                                    >= c.getQueriesPerNode())) {
+                                // the budget of this cycle
+                                skip(entries, entry, worker ? heldNote(record.getCycle() + 1,
+                                        "the node's query budget of research cycle " + record.getCycle() + " is spent")
+                                        : NODE_BUDGET);
                                 continue;
                             }
                         }
@@ -1258,6 +1410,12 @@ public final class SearchPlanQueue {
                     store.save(started);
                     fillMore = runningEntries.size() < slots();
                 }
+                if (next != null && next.getOrigin() != SearchPlanEntry.Origin.USER
+                        && next.getOrigin() != SearchPlanEntry.Origin.PRIORITY) {
+                    // a node's search starts: the plan goes on for the open points (a user's or a priority search
+                    // of no node, e.g. a follow-up research after the plan, is no sign of that)
+                    coveredNotice = coveredNotice(record, entries.values());
+                }
                 reportLater = rejectedNow;
             } catch (CorruptProjectFileException corrupt) {
                 running = false;
@@ -1268,6 +1426,9 @@ public final class SearchPlanQueue {
             }
         }
         reportRejected(reportLater);
+        if (coveredNotice != null) {
+            listener.allNodesCovered(coveredNotice[0], coveredNotice[1]);
+        }
         listener.changed();
         if (boundary != null) {
             cycleBoundary(boundaryGeneration, boundary.booleanValue());
@@ -1333,6 +1494,51 @@ public final class SearchPlanQueue {
             thread.setDaemon(true);
             thread.start();
         }
+    }
+
+    /**
+     * The nodes and the plan's sources when every active node has its sources for the first time in this run and the
+     * last gap review left none of them open, else {@code null}; the caller tells the user only when a node's search
+     * starts, so the plan goes on (the plan's end has its own line).
+     */
+    private int[] coveredNotice(SearchPlanRecord record, Collection<SearchPlanEntry> entries) {
+        if (record == null) {
+            return null;
+        }
+        Map<String, SearchPlanCoverage.NodeCoverage> coverage = SearchPlanCoverage.of(record, entries, caps, sources);
+        if (coverage.isEmpty()) {
+            return null;
+        }
+        Map<String, List<String>> gaps = lastGaps.getEvidenceByNode();
+        boolean gap = false;
+        for (SearchPlanCoverage.NodeCoverage node : coverage.values()) {
+            if (!node.hasItsSources()) {
+                allCoveredTold = false; // told again once every node has its sources again
+                return null;
+            }
+            gap |= gaps.get(node.getNodeId()) != null;
+        }
+        if (gap || allCoveredTold) {
+            return null;
+        }
+        allCoveredTold = true;
+        return new int[]{coverage.size(), SearchPlanCoverage.phaseSources(entries, record.getPhase())};
+    }
+
+    /**
+     * The line that tells the user every node has its sources while the plan goes on, in the session's language:
+     * from now on finishing the Sources phase leaves no node without sources. The phase is finished under a stopped
+     * plan only (a running plan refuses it), so the line names the stop first.
+     */
+    public static String allCoveredLine(boolean german, int nodes, int sources) {
+        if (german) {
+            return (nodes == 1 ? "Das Thema ist" : "Alle " + nodes + " Themen sind") + " abgedeckt, " + sources
+                    + (sources == 1 ? " Quelle" : " Quellen") + " gelesen. Der Suchplan sucht weiter zu den offenen Punkten; wer jetzt abschließen will: "
+                    + "/stop-search-plan, dann /finish-sources.";
+        }
+        return (nodes == 1 ? "The theme is" : "All " + nodes + " themes are") + " covered, " + sources
+                + (sources == 1 ? " source" : " sources") + " read. The search plan goes on for the open points; to finish now: /stop-search-plan, then "
+                + "/finish-sources.";
     }
 
     /**
@@ -1454,7 +1660,17 @@ public final class SearchPlanQueue {
         return reserved;
     }
 
-    private void finish(Outcome outcome) {
+    private void finish(Outcome ended) {
+        synchronized (this) {
+            allCoveredTold = true; // the end line speaks for the coverage now
+        }
+        Outcome outcome = ended;
+        try {
+            // the page workers' searches still held when the plan ends are named, never dropped silently
+            outcome = ended.withUnsearched(SearchPlanProgress.unsearched(store.loadEntries().values()));
+        } catch (RuntimeException unreadable) {
+            System.err.println("[search-plan] held searches not counted: " + unreadable.getMessage());
+        }
         try {
             store.saveOutcome(outcome.report());
         } catch (IOException failed) {
@@ -1642,7 +1858,8 @@ public final class SearchPlanQueue {
         boolean capReached = SearchPlanCoverage.phaseSources(entries.values(), record.getPhase())
                 >= c.phaseSourcesFor(record);
         return outcome(record, entries, c, SearchPlanCoverage.of(record, entries.values(), c, sources),
-                capReached ? Reason.PHASE_CAP : null);
+                capReached ? Reason.PHASE_CAP : null)
+                .withUnsearched(SearchPlanProgress.unsearched(entries.values()));
     }
 
     /** @param forced the reason when the caller knows it; {@code null} derives COVERED or BUDGET from coverage */
@@ -1666,7 +1883,10 @@ public final class SearchPlanQueue {
                 continue;
             }
             List<String> gap = lastGaps.getEvidenceByNode().get(node.getId());
-            boolean covered = nc.getState() == SearchPlanCoverage.State.COVERED && gap == null;
+            // a node with its sources is covered even when searches of it still wait (a stopped plan, the phase
+            // cap): the live run of 11 Dec reported its root uncovered with 54 sources behind 77 waiting searches
+            boolean covered = (nc.getState() == SearchPlanCoverage.State.COVERED || nc.hasItsSources())
+                    && gap == null;
             if (!covered) {
                 uncovered.add(node.getLabel());
                 if (lastGaps.getWeakNodes().contains(node.getId())) {
@@ -1916,11 +2136,26 @@ public final class SearchPlanQueue {
             if (entry.getOrigin() == SearchPlanEntry.Origin.WORKER
                     && entry.getStatus() == SearchPlanEntry.Status.SKIPPED
                     && (entry.getNote().startsWith(GATE_REJECTED + ASKS_THE_SAME)
+                    || entry.getNote().startsWith(GATE_REJECTED + ASKS_THE_SAME_HELD)
                     || entry.getNote().startsWith(GATE_REJECTED + "repeats the search"))) {
                 dropped++;
             }
         }
         return dropped;
+    }
+
+    /** How many searches the page workers suggested that wait for the next research cycle ({@link #WORKER_HELD}). */
+    public int workerSearchesHeld() {
+        try {
+            return SearchPlanProgress.held(store.loadRecord(), store.loadEntries().values());
+        } catch (CorruptProjectFileException unreadable) {
+            return 0;
+        }
+    }
+
+    /** The note of a page worker's search held for research cycle {@code forCycle}, with the reason. */
+    static String heldNote(int forCycle, String why) {
+        return WORKER_HELD + forCycle + ": " + why;
     }
 
     /** The entries in run order (priority first), for the checklist. */

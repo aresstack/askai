@@ -98,14 +98,16 @@ public final class SearchPlanCycles {
             if (evidence == null && nc != null && nc.getState() == SearchPlanCoverage.State.COVERED) {
                 continue; // covered by its sources and no gap in the analysis: not deepened for now
             }
-            uncovered.add(planNode(node, nc, entries, caps, evidence));
+            uncovered.add(planNode(node, nc, entries, caps, evidence, record.getCycle()));
         }
         if (uncovered.isEmpty()) {
             return null;
         }
         LinkedHashSet<String> run = new LinkedHashSet<String>();
         for (SearchPlanEntry entry : entries) {
-            if (entry.getStatus() != SearchPlanEntry.Status.PENDING && !entry.getQuery().isEmpty()) {
+            // a page worker's search held for this cycle never ran: the planner may take it up (its worker note)
+            if (entry.getStatus() != SearchPlanEntry.Status.PENDING && !entry.getQuery().isEmpty()
+                    && !SearchPlanProgress.neverRanSuggestion(entry)) {
                 run.add(entry.getQuery());
             }
         }
@@ -117,12 +119,46 @@ public final class SearchPlanCycles {
 
     private static ConceptQueryPlan.Node planNode(SearchPlanRecord.Node node, SearchPlanCoverage.NodeCoverage nc,
                                                   Collection<SearchPlanEntry> entries, SearchPlanCoverage.Caps caps,
-                                                  List<String> evidence) {
+                                                  List<String> evidence, int cycle) {
         ConceptQueryPlan.Node concept = node.node();
+        int perNode = Math.max(1, caps.getQueriesPerNode());
+        List<String> notes = teamNotes(entries, node.getId(), 2 * perNode);
+        notes.addAll(heldNotes(entries, node.getId(), 3 * perNode, cycle));
         return new ConceptQueryPlan.Node(concept.getId(), concept.getLabel(), concept.getPath(),
                 concept.getParentId(), concept.getBaseQuery(),
-                nc == null ? null : new ArrayList<String>(nc.getDomains()),
-                teamNotes(entries, node.getId(), 2 * Math.max(1, caps.getQueriesPerNode())), evidence);
+                nc == null ? null : new ArrayList<String>(nc.getDomains()), notes, evidence);
+    }
+
+    /**
+     * The searches the page workers suggested for the node that wait for this cycle ({@link SearchPlanQueue#WORKER_HELD}),
+     * oldest first, one note each, at most {@code max}; a last note counts the ones left out. Read from the held
+     * entries themselves, so none is lost to the team notes' bound or to a search held only when its turn came.
+     */
+    static List<String> heldNotes(Collection<SearchPlanEntry> entries, String nodeId, int max, int cycle) {
+        Set<String> ran = SearchPlanProgress.ranQueries(entries);
+        List<SearchPlanEntry> held = new ArrayList<SearchPlanEntry>();
+        for (SearchPlanEntry entry : entries) {
+            if (nodeId.equals(entry.getNodeId()) && SearchPlanProgress.waits(entry, cycle, ran)) {
+                held.add(entry);
+            }
+        }
+        java.util.Collections.sort(held, new java.util.Comparator<SearchPlanEntry>() {
+            public int compare(SearchPlanEntry a, SearchPlanEntry b) {
+                return Long.compare(a.getCreatedAtMillis(), b.getCreatedAtMillis());
+            }
+        });
+        List<String> notes = new ArrayList<String>();
+        for (SearchPlanEntry entry : held) {
+            if (notes.size() >= max) {
+                int left = held.size() - max;
+                notes.add(left + (left == 1 ? " more search the page workers suggested also waits"
+                        : " more searches the page workers suggested also wait") + " for this cycle");
+                break;
+            }
+            notes.add("search \"" + entry.getQuery() + "\" held for the next research cycle: "
+                    + SearchPlanProgress.heldWhy(entry));
+        }
+        return notes;
     }
 
     /**
@@ -130,6 +166,7 @@ public final class SearchPlanCycles {
      * own queries-per-node setting, so a node's planner prompt stays the same size however many cycles ran.
      */
     static List<String> teamNotes(Collection<SearchPlanEntry> entries, String nodeId, int max) {
+        // the held searches come from their own entries (heldNotes): their outcome notes would only repeat them
         List<SearchPlanEntry> ofNode = new ArrayList<SearchPlanEntry>();
         for (SearchPlanEntry entry : entries) {
             if (nodeId.equals(entry.getNodeId()) && !entry.getTeamNotes().isEmpty()) {
@@ -143,7 +180,11 @@ public final class SearchPlanCycles {
         });
         LinkedHashSet<String> notes = new LinkedHashSet<String>();
         for (SearchPlanEntry entry : ofNode) {
-            notes.addAll(entry.getTeamNotes());
+            for (String note : entry.getTeamNotes()) {
+                if (!(note.startsWith("search \"") && note.contains("\" held for the next research cycle"))) {
+                    notes.add(note);
+                }
+            }
         }
         List<String> all = new ArrayList<String>(notes);
         return all.size() <= max ? all : new ArrayList<String>(all.subList(all.size() - max, all.size()));
