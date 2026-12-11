@@ -4292,7 +4292,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         + "/research-book-gaps setzt sie fort.";
             } else {
                 // all ended; a bounded run that ended with searches pending was held back by its source limit
-                text = bookGapSummary(record, chains);
+                text = bookGapSummary(record, chains, keepsOutline(projectDir));
                 bookGapSummarized = mark;
                 java.util.Map<String, com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult> results =
                         new java.util.LinkedHashMap<String,
@@ -4317,10 +4317,31 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         return true;
     }
 
-    /** The summary of an ended follow-up research and the user's next steps. */
+    /**
+     * Whether the last book run's result holds an outline the next run can keep
+     * ({@link com.aresstack.askai.research.bookrun.KeptOutline}): one of an older version of the program holds none,
+     * and the next run drafts its questions anew.
+     */
+    private boolean keepsOutline(java.io.File projectDir) {
+        try {
+            return com.aresstack.askai.research.bookrun.KeptOutline.read(new java.io.File(projectDir,
+                    com.aresstack.askai.research.bookrun.BookRunJob.FOLDER)) != null;
+        } catch (java.io.IOException | RuntimeException unreadable) {
+            technicalLog("book gaps -> outline of the last run unreadable: " + unreadable.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * The summary of an ended follow-up research and the user's next steps.
+     *
+     * @param keepsOutline whether the last run's result holds an outline the next run keeps; only then may it
+     *                     promise the same questions
+     */
     private static String bookGapSummary(
             com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
-            java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chains) {
+            java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chains,
+            boolean keepsOutline) {
         java.util.Map<String, String[]> questions = record.getQuestions();
         java.util.Map<String, java.util.Set<String>> found = new java.util.LinkedHashMap<String,
                 java.util.Set<String>>();
@@ -4388,8 +4409,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     + "danach geht /start-book-run wie zuvor.");
         } else {
             text.append("\nNächste Schritte: Prüfe die neuen Quellen im Reiter „Sources“ und schließe aus, was nicht "
-                    + "passt. Dann /finish-sources und /approve. Danach schreibt /start-book-run das Buch mit "
-                    + "denselben Fragen erneut und nimmt die neuen Quellen mit, sobald sie im Hintergrund in Passagen zerlegt sind.");
+                    + "passt. Dann /finish-sources und /approve. Danach schreibt /start-book-run das Buch "
+                    + (keepsOutline ? "mit denselben Fragen " : "") + "erneut und nimmt die neuen Quellen mit, "
+                    + "sobald sie im Hintergrund in Passagen zerlegt sind."
+                    + (keepsOutline ? "" : " Das letzte Ergebnis enthält keine Gliederung zum Übernehmen (ältere "
+                    + "Programmversion): Der Lauf entwirft die Fragen dabei neu."));
         }
         return text.toString();
     }

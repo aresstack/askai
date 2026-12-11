@@ -1264,6 +1264,7 @@ public final class BookRunJob {
      * cannot be written does not cost the run: it goes to a folder of its own beside it.
      */
     private Outcome store(Report report, File folder) {
+        String effect = report.effect.isEmpty() ? "" : "\n" + report.effect;
         if (report.written == 0) {
             File aside = new File(folder, WITHOUT_BOOK);
             Map<String, String> reports = new LinkedHashMap<String, String>(report.files);
@@ -1280,16 +1281,16 @@ public final class BookRunJob {
                     + "geschrieben: Es gibt kein Buch."
                     + (new File(folder, BOOK).isFile() ? " Das Buch eines früheren Laufs in "
                     + folder.getAbsolutePath() + " bleibt unverändert." : "")
-                    + "\n" + report.figures + "\n" + where, null);
+                    + "\n" + report.figures + effect + "\n" + where, null);
         }
         String head = "Buchlauf abgeschlossen: „" + report.title + "“\n";
-        String tail = "\n" + report.figures + "\nDaneben im selben Ordner: " + REPORTS;
+        // what the follow-up research changed describes this run, wherever its files land
+        String tail = "\n" + report.figures + "\nDaneben im selben Ordner: " + REPORTS + effect;
         try {
             put(folder, report.files);
             File book = new File(folder, BOOK);
             // the follow-up research reads this folder only: its offer only when the run's files landed here
             return new Outcome(Outcome.Kind.FERTIG, head + "Buch: " + book.getAbsolutePath() + tail
-                    + (report.effect.isEmpty() ? "" : "\n" + report.effect)
                     + (report.gaps.isEmpty() ? "" : "\n" + report.gaps), book);
         } catch (StoreFailure first) {
             log.accept("book run: " + folder + " could not be written: " + first.getCause());
@@ -1310,7 +1311,7 @@ public final class BookRunJob {
                 log.accept("book run: " + fallback + " could not be written either: " + second.getCause());
                 return new Outcome(Outcome.Kind.FEHLGESCHLAGEN, "Buchlauf durchgelaufen, aber das Ergebnis konnte "
                         + "nicht gespeichert werden. " + why + " Auch der Ersatzordner " + fallback.getAbsolutePath()
-                        + " ließ sich nicht schreiben (" + second.reason() + ").\n" + report.figures,
+                        + " ließ sich nicht schreiben (" + second.reason() + ").\n" + report.figures + effect,
                         first.replaced.contains(BOOK) ? new File(folder, BOOK) : null);
             }
         }

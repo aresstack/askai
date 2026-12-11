@@ -30,10 +30,13 @@ import java.util.Set;
  * <p>The state before comes from the files the last run and its follow-up research left in the book run folder,
  * read before this run writes its own: the last run's {@code ergebnis.json} and the record {@code nachrecherche.json}
  * of the follow-up research planned for exactly that file ({@link FollowUpSearches.Recorded#getBasis()}). A record
- * of an earlier file, or one given up before its searches ran, says nothing about this run and is left out.</p>
+ * of an earlier file, or one given up before its searches ran, says nothing about this run and is left out. A
+ * follow-up research the user stopped before its searches ended still counts: the block says it was stopped, and
+ * names its questions as planned, not as searched.</p>
  *
  * <p>Questions are matched by id and wording while the outline was kept, by wording alone when it was drafted anew
- * (the ids of a new outline name other questions). Next to the searched questions it counts how many of the other
+ * (the ids of a new outline name other questions, so a line then names both: this run's id and the last run's).
+ * Next to the searched questions it counts how many of the other
  * questions changed their state or their number of sources: new sources reach every question's nearest passages,
  * the sources are rated again and the book is written again, so a change of a searched question is read against
  * that figure. And it says which of the sources the searches found reached this run's basket: a source the user
@@ -85,7 +88,12 @@ public final class FollowUpEffect {
     static final class Searched {
         final Line before;
         final OpenQuestions.Kind kind;
+        /** Its searches that ran (one that failed included), as the follow-up's own summary counts them. */
         int searches;
+        /** Its searches the source limit of the bounded follow-up held back ({@code PENDING} when it ended). */
+        int held;
+        /** Its searches search hygiene skipped or the plan replaced ({@code SKIPPED}). */
+        int skipped;
         private boolean ended = true;
         private int sum;
         /** The sources by id; {@code null} once a search does not name them. */
@@ -97,7 +105,14 @@ public final class FollowUpEffect {
         }
 
         void add(FollowUpSearches.RecordedSearch search) {
-            searches++;
+            String status = search.getStatus() == null ? "" : search.getStatus().trim();
+            if ("PENDING".equalsIgnoreCase(status)) {
+                held++;
+            } else if ("SKIPPED".equalsIgnoreCase(status)) {
+                skipped++;
+            } else {
+                searches++;
+            }
             if (search.getSources() < 0) {
                 ended = false;
             } else {
@@ -114,17 +129,48 @@ public final class FollowUpEffect {
         int found() {
             return !ended ? -1 : ids != null ? ids.size() : sum;
         }
+
+        /** Whether none of its searches ran (all held back or skipped) and none brought a source. */
+        boolean noneRan() {
+            return ended && searches == 0 && found() == 0;
+        }
+
+        /** " (2 Suchen, 3 neue Quellen)" and the like; {@code ""} while its searches have not all ended. */
+        String counts() {
+            int found = found();
+            if (found < 0) {
+                return "";
+            }
+            List<String> parts = new ArrayList<String>();
+            if (searches > 0) {
+                parts.add(count(searches, "Suche", "Suchen") + ", " + count(found, "neue Quelle", "neue Quellen"));
+            } else if (found > 0) {
+                parts.add(count(found, "neue Quelle", "neue Quellen"));
+            }
+            if (held > 0) {
+                parts.add(count(held, "Suche", "Suchen") + " wegen der Quellengrenze nicht gelaufen");
+            }
+            if (skipped > 0) {
+                parts.add(count(skipped, "Suche", "Suchen") + " übersprungen");
+            }
+            return parts.isEmpty() ? "" : " (" + String.join("; ", parts) + ")";
+        }
     }
 
     /** What the last run and its follow-up research left, read before this run writes its files. Immutable. */
     public static final class Before {
         private final String time;
+        private final boolean finished;
         private final List<Searched> searched;
         private final List<Line> earlier;
         private final Set<String> sources;
 
-        Before(String time, List<Searched> searched, List<Line> earlier, Set<String> sources) {
+        /**
+         * @param finished whether the follow-up research ended; {@code false} when the user stopped it before
+         */
+        Before(String time, boolean finished, List<Searched> searched, List<Line> earlier, Set<String> sources) {
             this.time = time == null ? "" : time;
+            this.finished = finished;
             this.searched = Collections.unmodifiableList(new ArrayList<Searched>(searched));
             this.earlier = Collections.unmodifiableList(new ArrayList<Line>(earlier));
             this.sources = sources == null ? null : Collections.unmodifiableSet(new LinkedHashSet<String>(sources));
@@ -203,7 +249,7 @@ public final class FollowUpEffect {
                     }
                 }
             }
-            return new FollowUpEffect(time, kept, entries, compared, changed, sources != null, inBasket,
+            return new FollowUpEffect(time, finished, kept, entries, compared, changed, sources != null, inBasket,
                     withoutPassages, outside);
         }
 
@@ -236,9 +282,27 @@ public final class FollowUpEffect {
             return change;
         }
 
-        /** The id of the question in this run, else in the last one. */
+        /** The id of the question in this run; {@code ""} when this run does not ask it. */
         public String getId() {
-            return now != null ? now.getQuestion().getId() : question.before.id;
+            return now != null ? now.getQuestion().getId() : "";
+        }
+
+        /** The id of the question in the last run. */
+        public String getEarlierId() {
+            return question.before.id;
+        }
+
+        /**
+         * How a line names the question: its id in this run, with the last run's when that differs (a new outline
+         * numbers its questions anew), "(vorher F001)" for one this run does not ask.
+         */
+        String label() {
+            String earlier = question.before.id;
+            if (now == null) {
+                return earlier.isEmpty() ? "(nicht mehr gefragt)" : "(vorher " + earlier + ")";
+            }
+            String id = now.getQuestion().getId();
+            return earlier.isEmpty() || earlier.equals(id) ? id : id + " (vorher " + earlier + ")";
         }
 
         public String getText() {
@@ -247,9 +311,7 @@ public final class FollowUpEffect {
 
         /** "vorher aus einer Quelle, jetzt aus 3 Quellen" and the like. */
         public String describe() {
-            int found = question.found();
-            String sources = found < 0 ? "" : " (" + count(question.searches, "Suche", "Suchen") + ", "
-                    + count(found, "neue Quelle", "neue Quellen") + ")";
+            String sources = question.counts();
             String before = question.kind == OpenQuestions.Kind.EINE_QUELLE ? "aus einer Quelle"
                     : "ohne direkten Beleg";
             switch (change) {
@@ -307,6 +369,8 @@ public final class FollowUpEffect {
             }
             json.addProperty("aenderung", change.name());
             json.addProperty("suchen", question.searches);
+            json.addProperty("nichtGelaufen", question.held);
+            json.addProperty("uebersprungen", question.skipped);
             if (question.found() >= 0) {
                 json.addProperty("neueQuellen", question.found());
             }
@@ -338,6 +402,7 @@ public final class FollowUpEffect {
     }
 
     private final String time;
+    private final boolean finished;
     private final boolean kept;
     private final List<Entry> entries;
     private final int compared;
@@ -347,9 +412,10 @@ public final class FollowUpEffect {
     private final int withoutPassages;
     private final int outside;
 
-    FollowUpEffect(String time, boolean kept, List<Entry> entries, int compared, int changed, boolean sourcesKnown,
-                   int inBasket, int withoutPassages, int outside) {
+    FollowUpEffect(String time, boolean finished, boolean kept, List<Entry> entries, int compared, int changed,
+                   boolean sourcesKnown, int inBasket, int withoutPassages, int outside) {
         this.time = time;
+        this.finished = finished;
         this.kept = kept;
         this.entries = Collections.unmodifiableList(new ArrayList<Entry>(entries));
         this.compared = compared;
@@ -391,8 +457,23 @@ public final class FollowUpEffect {
      * rest counted), the other questions and the sources the searches found.
      */
     public String text(int limit) {
-        StringBuilder text = new StringBuilder("Wirkung der Nachrecherche (")
-                .append(count(entries.size(), "gesuchte Frage", "gesuchte Fragen")).append("): ");
+        StringBuilder text = new StringBuilder("Wirkung der Nachrecherche (");
+        if (!finished) {
+            text.append(count(entries.size(), "geplante Frage", "geplante Fragen"))
+                    .append("; sie wurde angehalten, bevor alle Suchen liefen");
+        } else {
+            text.append(count(entries.size(), "gesuchte Frage", "gesuchte Fragen"));
+            int noneRan = 0;
+            for (Entry entry : entries) {
+                if (entry.question.noneRan()) {
+                    noneRan++;
+                }
+            }
+            if (noneRan > 0) {
+                text.append(", für ").append(noneRan).append(" davon lief keine Suche");
+            }
+        }
+        text.append("): ");
         List<String> parts = new ArrayList<String>();
         for (Change change : new Change[]{Change.BEANTWORTET, Change.MEHR_QUELLEN, Change.UNVERAENDERT,
                 Change.WENIGER, Change.ANDERS, Change.FEHLT}) {
@@ -412,7 +493,7 @@ public final class FollowUpEffect {
                 text.append("\n- … und ").append(entries.size() - shown).append(" weitere in ").append("bericht.txt.");
                 break;
             }
-            text.append("\n- ").append(entry.getId()).append(" „").append(entry.getText()).append("“: ")
+            text.append("\n- ").append(entry.label()).append(" „").append(entry.getText()).append("“: ")
                     .append(entry.describe()).append('.');
             shown++;
         }
@@ -440,6 +521,7 @@ public final class FollowUpEffect {
     public JsonObject toJson() {
         JsonObject json = new JsonObject();
         json.addProperty("nachrecherche", time);
+        json.addProperty("beendet", finished);
         json.addProperty("gliederungAusLetztemLauf", kept);
         JsonArray questions = new JsonArray();
         for (Entry entry : entries) {
@@ -480,7 +562,8 @@ public final class FollowUpEffect {
      * The state the last run and its follow-up research left in the book run folder.
      *
      * @return {@code null} when there is nothing to compare: no finished run, no record of a follow-up research,
-     * one planned for an earlier result, one given up, or one without a search
+     * one planned for an earlier result, one given up, or one without a search; a follow-up research stopped before
+     * its searches ended is read, marked as not finished
      * @throws IOException when the result or the record cannot be read
      */
     public static Before read(File folder) throws IOException {
@@ -536,8 +619,8 @@ public final class FollowUpEffect {
         if (searched.isEmpty()) {
             return null;
         }
-        return new Before(record.getTime(), new ArrayList<Searched>(searched.values()), earlier,
-                idsKnown ? sources : null);
+        return new Before(record.getTime(), record.isFinished(), new ArrayList<Searched>(searched.values()),
+                earlier, idsKnown ? sources : null);
     }
 
     private static OpenQuestions.Kind kind(String name) {

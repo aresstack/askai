@@ -918,6 +918,53 @@ public class BookRunJobTest {
         assertNull(result(project).get(FollowUpEffect.KEY));
     }
 
+    /**
+     * The effect of the follow-up research describes the run, wherever its files land: a run without a book and a
+     * run whose folder cannot be written say it too; only the offer of the next follow-up research waits for a run
+     * whose files are in the book run folder (the follow-up research reads that folder only).
+     */
+    @Test
+    public void theEffectOfTheFollowUpResearchIsSaidByARunWithoutBookAndByOneInTheFolderBeside() throws Exception {
+        ResearchProjectContext project = workspace();
+        finishedRun(project, new Counting(), false);
+        File dir = project.getProjectDirectory();
+        OpenQuestions.Question funding = open(OpenQuestions.read(dir), ScriptedBookRun.UNANSWERED);
+        Map<String, List<String>> found = new LinkedHashMap<String, List<String>>();
+        found.put(funding.getText(), Arrays.asList("foerderung"));
+        recordFollowUp(project, Collections.singletonList(funding), found);
+        addFundingSource(project);
+        BookRunJob job = new BookRunJob(null, null);
+
+        // the evidence check gives no verdict: no section, no book, the reports beside
+        BookRunTest.Faulty timeouts = new BookRunTest.Faulty((script, messages, schema) -> messages.get(0)
+                .getContent().startsWith("Du prüfst für ein Sachbuch, welche Passagen")
+                ? MainModelChatResult.failure(MainModelChatResult.Status.TIMEOUT, "Read timed out") : null);
+        Heard none = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(timeouts), none));
+        BookRunJob.Outcome outcome = none.await();
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FEHLGESCHLAGEN, outcome.getKind());
+        assertTrue(outcome.getText(), outcome.getText().contains("\nWirkung der Nachrecherche (1 gesuchte Frage): "));
+        assertTrue(outcome.getText(), outcome.getText().contains("\n- " + funding.getId() + " „"));
+        assertTrue("the block stands before where the reports are: " + outcome.getText(), outcome.getText()
+                .indexOf("Wirkung der Nachrecherche") < outcome.getText().indexOf("\nBerichte dieses Laufs in "));
+        assertFalse(outcome.getText(), outcome.getText().contains("\nNachrecherche: "));
+
+        // the book run folder cannot be written whole: the result goes beside, and says the effect once
+        File locked = new File(dir, BookRunJob.FOLDER + "/fragen.md");
+        assertTrue(locked.delete() && locked.mkdir());
+        Files.write(new File(locked, "x").toPath(), new byte[]{1});
+        Heard beside = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(ScriptedBookRun.model()), beside));
+        outcome = beside.await();
+        String text = outcome.getText();
+        assertEquals(text, BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
+        assertTrue(text, text.contains("Das vollständige Ergebnis dieses Laufs liegt deshalb in "));
+        assertTrue(text, text.contains("\nWirkung der Nachrecherche (1 gesuchte Frage): "));
+        assertEquals("said once", text.indexOf("Wirkung der Nachrecherche"),
+                text.lastIndexOf("Wirkung der Nachrecherche"));
+        assertFalse(text, text.contains("\nNachrecherche: "));
+    }
+
     /** Only a question the earlier run could not check against the fence is checked again; the others keep theirs. */
     @Test
     public void aQuestionTheEarlierRunCouldNotCheckIsCheckedAgainTheOthersKeepTheirVerdict() throws Exception {

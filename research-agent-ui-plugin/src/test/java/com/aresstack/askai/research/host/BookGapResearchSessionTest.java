@@ -254,7 +254,9 @@ public class BookGapResearchSessionTest {
                             && fx.host.infos.indexOf(planned) < fx.host.infos.indexOf(done));
         }
         assertTrue(done, done.contains("\nNächste Schritte: Prüfe die neuen Quellen im Reiter „Sources“"));
-        assertTrue(done, done.contains("Dann /finish-sources und /approve. Danach schreibt /start-book-run"));
+        assertTrue(done, done.contains("Dann /finish-sources und /approve. Danach schreibt /start-book-run das Buch "
+                + "mit denselben Fragen erneut und nimmt die neuen Quellen mit"));
+        assertFalse("the run's result keeps its outline: " + done, done.contains("keine Gliederung"));
         assertFalse("the plan's English outcome is not posted beside it",
                 anyInfoStarting(fx, "Follow-up searches finished"));
         assertFalse(queue.isRunning());
@@ -789,8 +791,13 @@ public class BookGapResearchSessionTest {
             }
             Thread.sleep(20L);
         }
-        assertTrue(awaitInfoStarting(fx, "Nachrecherche beendet: "), awaitInfoStarting(fx, "Nachrecherche beendet: ")
-                .contains("1 neue Quelle für 1 von 1 Frage."));
+        String found = awaitInfoStarting(fx, "Nachrecherche beendet: ");
+        assertTrue(found, found.contains("1 neue Quelle für 1 von 1 Frage."));
+        // a result without an outline to keep (an older version): no promise of the same questions
+        assertTrue(found, found.contains("Danach schreibt /start-book-run das Buch erneut und nimmt die neuen "
+                + "Quellen mit, sobald sie im Hintergrund in Passagen zerlegt sind. Das letzte Ergebnis enthält keine "
+                + "Gliederung zum Übernehmen (ältere Programmversion): Der Lauf entwirft die Fragen dabei neu."));
+        assertFalse(found, found.contains("denselben Fragen"));
 
         // one source is the limit now: the next follow-up research's search is held back as soon as it starts
         store.putInt(ResearchRuntimeSettings.KEY_PLAN_PHASE_SOURCES, 1);

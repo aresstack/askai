@@ -74,6 +74,10 @@ public class FollowUpEffectTest {
     }
 
     private static void writeRecord(File folder, JsonObject... searches) throws IOException {
+        writeRecord(folder, true, searches);
+    }
+
+    private static void writeRecord(File folder, boolean finished, JsonObject... searches) throws IOException {
         File result = new File(folder, OpenQuestions.FILE);
         JsonObject record = new JsonObject();
         record.addProperty("zeit", "2026-12-11T09:00:00Z");
@@ -83,7 +87,7 @@ public class FollowUpEffectTest {
             list.add(search);
         }
         record.add("suchen", list);
-        record.addProperty("beendet", true);
+        record.addProperty("beendet", finished);
         Files.write(new File(folder, FollowUpSearches.RECORD).toPath(),
                 record.toString().getBytes(StandardCharsets.UTF_8));
     }
@@ -220,12 +224,20 @@ public class FollowUpEffectTest {
 
         assertEquals("Wirkung der Nachrecherche (2 gesuchte Fragen): 1 unverändert, 1 nicht mehr gefragt. Die "
                 + "Gliederung wurde neu entworfen: verglichen wird, was mit gleichem Wortlaut wieder gefragt ist.\n"
-                + "- F001 „" + NORMS + "“: vorher ohne direkten Beleg, in diesem Buch nicht mehr gefragt.\n"
-                + "- F001 „" + COSTS + "“: unverändert aus einer Quelle (1 Suche, 2 neue Quellen).\n"
+                + "- (vorher F001) „" + NORMS + "“: vorher ohne direkten Beleg, in diesem Buch nicht mehr gefragt.\n"
+                + "- F001 (vorher F002) „" + COSTS + "“: unverändert aus einer Quelle (1 Suche, 2 neue Quellen).\n"
                 + "Übrige Fragen: 0 von 1 haben Stand oder Zahl der Quellen geändert (neue Quellen, neue Bewertung "
                 + "der Quellen und das neue Schreiben wirken auf alle Fragen).",
                 effect.text(FollowUpEffect.CHAT_LINES));
         assertNull("no source ids, no sources block", effect.toJson().get("quellen"));
+        assertEquals("a question this run does not ask has no id in it", "", effect.getEntries().get(0).getId());
+        assertEquals("F001", effect.getEntries().get(0).getEarlierId());
+        JsonObject gone = effect.toJson().getAsJsonArray("fragen").get(0).getAsJsonObject();
+        assertEquals("", gone.get("id").getAsString());
+        assertEquals("F001", gone.get("idVorher").getAsString());
+        JsonObject moved = effect.toJson().getAsJsonArray("fragen").get(1).getAsJsonObject();
+        assertEquals("F001", moved.get("id").getAsString());
+        assertEquals("F002", moved.get("idVorher").getAsString());
 
         // kept, but the id names another wording: matched by the wording, never by the id alone
         FollowUpEffect kept = FollowUpEffect.read(folder).after(lines, true, Collections.<String>emptySet(),
@@ -233,5 +245,72 @@ public class FollowUpEffectTest {
         assertEquals(FollowUpEffect.Change.FEHLT, kept.getEntries().get(0).getChange());
         assertEquals("F001", kept.getEntries().get(1).getId());
         assertEquals(FollowUpEffect.Change.UNVERAENDERT, kept.getEntries().get(1).getChange());
+    }
+
+    /**
+     * A search the source limit held back (PENDING when the bounded follow-up ended) or search hygiene skipped did
+     * not run: the line says so instead of "1 Suche, 0 neue Quellen", and the head counts the questions none of
+     * whose searches ran.
+     */
+    @Test
+    public void aSearchThatDidNotRunIsNamedSoAndNotCountedAsSearched() throws Exception {
+        JsonObject held = search("e2", "F002", COSTS, "EINE_QUELLE", 0);
+        held.addProperty("stand", "PENDING");
+        JsonObject skipped = search("e3", "F003", PERMIT, "EINE_QUELLE", 0);
+        skipped.addProperty("stand", "SKIPPED");
+        JsonObject failed = search("e4", "F001", NORMS, "OHNE_BELEG", 0);
+        failed.addProperty("stand", "FAILED");
+        JsonObject heldToo = search("e5", "F001", NORMS, "OHNE_BELEG", 0);
+        heldToo.addProperty("stand", "PENDING");
+        File folder = folder(failed, heldToo, held, skipped);
+        FollowUpEffect effect = FollowUpEffect.read(folder).after(Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.NACHRECHERCHE, 0, 0),
+                line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 2, 1),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 3, 2)), true,
+                Collections.<String>emptySet(), Collections.<String>emptySet());
+
+        String text = effect.text(FollowUpEffect.CHAT_LINES);
+        assertTrue(text, text.startsWith("Wirkung der Nachrecherche (3 gesuchte Fragen, für 2 davon lief keine "
+                + "Suche): 3 unverändert.\n"));
+        assertTrue(text, text.contains("\n- F001 „" + NORMS + "“: unverändert ohne direkten Beleg (1 Suche, 0 neue "
+                + "Quellen; 1 Suche wegen der Quellengrenze nicht gelaufen).\n"));
+        assertTrue(text, text.contains("\n- F002 „" + COSTS + "“: unverändert aus einer Quelle (1 Suche wegen der "
+                + "Quellengrenze nicht gelaufen).\n"));
+        assertTrue(text, text.contains("\n- F003 „" + PERMIT + "“: unverändert aus einer Quelle (1 Suche "
+                + "übersprungen).\n"));
+        assertFalse(text, text.contains("0 Suchen"));
+        JsonObject costs = effect.toJson().getAsJsonArray("fragen").get(1).getAsJsonObject();
+        assertEquals(0, costs.get("suchen").getAsInt());
+        assertEquals(1, costs.get("nichtGelaufen").getAsInt());
+        assertEquals(0, costs.get("uebersprungen").getAsInt());
+        assertTrue(effect.toJson().get("beendet").getAsBoolean());
+    }
+
+    /**
+     * A follow-up research the user stopped before its searches ended (its record never marked as ended, no results
+     * per search) still compares the questions, but names them as planned and says it was stopped.
+     */
+    @Test
+    public void aFollowUpResearchStoppedBeforeItEndedSaysSoAndNamesItsQuestionsAsPlanned() throws Exception {
+        File folder = folder();
+        writeRecord(folder, false, search("e1", "F001", NORMS, "OHNE_BELEG", null),
+                search("e2", "F002", COSTS, "EINE_QUELLE", null));
+        FollowUpEffect.Before before = FollowUpEffect.read(folder);
+        assertNotNull("a stopped follow-up research is compared", before);
+        FollowUpEffect effect = before.after(Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 2, 1),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 3, 2)), true,
+                Collections.<String>emptySet(), Collections.<String>emptySet());
+
+        String text = effect.text(FollowUpEffect.CHAT_LINES);
+        assertTrue(text, text.startsWith("Wirkung der Nachrecherche (2 geplante Fragen; sie wurde angehalten, bevor "
+                + "alle Suchen liefen): 1 jetzt beantwortet, 1 unverändert.\n"));
+        assertFalse(text, text.contains("gesuchte"));
+        assertTrue(text, text.contains("\n- F001 „" + NORMS + "“: vorher ohne direkten Beleg, jetzt beantwortet aus "
+                + "1 Quelle.\n"));
+        assertFalse(effect.toJson().get("beendet").getAsBoolean());
     }
 }
