@@ -18,8 +18,9 @@ import java.util.Map;
  * link-dominated page headers/footers and consent layers are left out. A page without such places reads exactly as
  * before. The rules are about page structure only (tags, ARIA roles and attributes, link share), never a site.</p>
  *
- * <p>Any failure of the script (no add-on and a script-free browser, a timeout, an unexpected answer) falls back
- * to the plain {@code innerText}, so the capture is never worse than before. {@value #SWITCH_PROPERTY}{@code =false}
+ * <p>Any failure of the script (no add-on and a script-free browser, an error, an unexpected answer) falls back
+ * to the plain {@code innerText}, so the capture is never worse than before; after a read channel that does not
+ * answer at all ({@link Unanswered}) the caller reads nothing more through it. {@value #SWITCH_PROPERTY}{@code =false}
  * switches the script off.</p>
  */
 final class PageTextCapture {
@@ -39,6 +40,14 @@ final class PageTextCapture {
         String innerText();
     }
 
+    /**
+     * A failure of the page read where the read channel did not answer at all: the next read through it would wait
+     * as long again. The capture falls back to innerText (which does not use that channel) and says so in
+     * {@link Result#channelSilent}, so the caller reads nothing more through it.
+     */
+    interface Unanswered {
+    }
+
     /** What one capture produced: the text, and what the script changed (all zero for the fallback). */
     static final class Result {
         final String text;
@@ -50,9 +59,17 @@ final class PageTextCapture {
         final String reasons;
         /** Why the script was not used ({@code ""} when it was). */
         final String fallbackReason;
+        /** The read channel did not answer at all ({@link Unanswered}): read nothing more through it now. */
+        final boolean channelSilent;
 
         Result(String text, boolean scripted, int folds, int foldChars, int drops, int dropChars, String reasons,
                String fallbackReason) {
+            this(text, scripted, folds, foldChars, drops, dropChars, reasons, fallbackReason, false);
+        }
+
+        Result(String text, boolean scripted, int folds, int foldChars, int drops, int dropChars, String reasons,
+               String fallbackReason, boolean channelSilent) {
+            this.channelSilent = channelSilent;
             this.text = text == null ? "" : text;
             this.scripted = scripted;
             this.folds = folds;
@@ -100,7 +117,8 @@ final class PageTextCapture {
         try {
             raw = page.read(SCRIPT);
         } catch (RuntimeException failed) {
-            return new Result(page.innerText(), false, 0, 0, 0, 0, "", "script failed: " + firstLine(failed));
+            return new Result(page.innerText(), false, 0, 0, 0, 0, "", "script failed: " + firstLine(failed),
+                    failed instanceof Unanswered);
         }
         if (!(raw instanceof Map)) {
             return new Result(page.innerText(), false, 0, 0, 0, 0, "",

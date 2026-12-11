@@ -167,6 +167,13 @@ public class StatementlessTextTest {
     }
 
     @Test
+    public void aListBeforeAQuestionStays() {
+        kind(Kind.STATEMENT, "Vorzüge einer Dachanlage\nmehr Fläche\nbessere Neigung\nNachteile\nhöherer Aufwand\n"
+                + "Gerüst nötig\nRechnet sich die größere Anlage?");
+        kind(Kind.QUESTIONS, "Häufige Fragen\nAllgemein\nWas kostet die Meldung?\nWer meldet an?");
+    }
+
+    @Test
     public void aShortListOfNounsIsNoMenu() {
         kind(Kind.STATEMENT, "Lieferumfang\nZwei Solarmodule\nEin Mikrowechselrichter");
         kind(Kind.STATEMENT, "Bayern\nHessen\nSachsen");
@@ -222,6 +229,125 @@ public class StatementlessTextTest {
         assertFalse(StatementlessText.isLead("Diese sehr lange Zeile ohne Punkt hat mehr Wörter als eine Überschrift "
                 + "jemals haben sollte und geht weiter"));
         assertFalse(StatementlessText.isLead("- 3 -"));
+    }
+
+    @Test
+    public void aFigureIsALeadOfItsLabel() {
+        assertTrue(StatementlessText.isLead("87 %"));
+        assertTrue(StatementlessText.isLead("1.200.000"));
+        assertTrue(StatementlessText.isLead("1.299 €"));
+        assertFalse(StatementlessText.isLead("27.02.2026"));
+    }
+
+    // ------------------------------------------------------------------------- review 2 (each a lost statement)
+
+    @Test
+    public void aFactListOrAClauseBeforeAQuestionStays() {
+        kind(Kind.STATEMENT, "Vorteile\nKein Elektriker nötig\nWie melde ich die Anlage an?");
+        kind(Kind.STATEMENT, "Kein Elektriker nötig\nKeine Genehmigung erforderlich\nWie melde ich die Anlage an?");
+        kind(Kind.STATEMENT, "Key benefits\nNo electrician needed\nHow do I register?");
+        kind(Kind.QUESTIONS, "FAQ: Häufige Fragen zur Meldung\nMuss ich die Anlage melden?");
+        kind(Kind.QUESTIONS, "Gerät kaufen: Set oder Einzelteile?");
+        kind(Kind.QUESTIONS, "Häufig gestellte Fragen\nWas kostet die Anmeldung?\nWer prüft die Daten?");
+        kind(Kind.QUESTIONS, "Frequently asked questions\nWhat does it cost?\nWho checks the data?");
+    }
+
+    @Test
+    public void aQuestionThatTellsAFactStays() {
+        kind(Kind.STATEMENT, "Wussten Sie, dass die Meldung kostenlos ist?");
+        kind(Kind.STATEMENT, "Did you know that the register is free?");
+    }
+
+    @Test
+    public void aListOfNounsIsNoMenu() {
+        kind(Kind.STATEMENT, "Häufige Beschwerden\nKopfweh\nMüdigkeit\nSchwindel\nÜbelkeit\nHusten");
+        kind(Kind.STATEMENT, "Hauptort\nNordstadt\nSprache\nDeutsch\nWährung\nEuro");
+        kind(Kind.STATEMENT, "Pro\nGünstig\nEinfach\nContra\nTeuer\nAufwendig");
+    }
+
+    @Test
+    public void oneFrameWordDoesNotMakeAMenu() {
+        kind(Kind.STATEMENT, "Im Preis enthalten\nLieferung\nMontage\nService");
+        kind(Kind.STATEMENT, "Karriere\nWir suchen Elektriker\nBewerbung per E-Mail");
+        kind(Kind.STATEMENT, "FAQ\nKein Elektriker nötig\nKeine Genehmigung nötig");
+        kind(Kind.STATEMENT, "Kontakt\nRathausplatz 1\nMontag bis Freitag");
+        kind(Kind.STATEMENT, "Kontakt\nWir suchen Elektriker\nBewerbung per E-Mail\nImpressum\nRückruf anfordern");
+        kind(Kind.MENU, "Startseite\nThemen\nKontakt\nImpressum");
+        kind(Kind.MENU, "Menü überspringen\nStartseite\nDaten\nHilfe\nSuche");
+    }
+
+    @Test
+    public void rulesByParagraphAndFiguresAreNoContents() {
+        kind(Kind.STATEMENT, "§ 3 gilt entsprechend\n§ 4 gilt nicht für kleine Anlagen\n§ 5 ist anzuwenden");
+        kind(Kind.STATEMENT, "Section 1 applies to all owners\nSection 2 does not apply to guests\nSection 3 was repealed");
+        kind(Kind.STATEMENT, "1.1 Konto anlegen\n1.2 Daten eingeben\n1.3 Antrag absenden");
+        kind(Kind.STATEMENT, "Teil 1: 49 €\nTeil 2: 59 €\nTeil 3: 69 €");
+        kind(Kind.STATEMENT, "Inhalt\n1 Modul\n1 Wechselrichter\n1 Kabel");
+        kind(Kind.STATEMENT, "Contents\n2 panels\n1 inverter\n1 cable");
+        kind(Kind.STATEMENT, "Nord ........ 1200\nMitte ........ 800\nSüd ........ 650");
+        kind(Kind.STATEMENT, "Art. 1\nDie Regel gilt für alle Betreiber\nArt. 2\nDie Meldung bleibt kostenlos\nArt. 3\n"
+                + "Die Frist beträgt einen Monat");
+    }
+
+    @Test
+    public void aTitleWithAnAdjectiveOrAGapIsStillContents() {
+        kind(Kind.CONTENTS, "§ 1 Anwendungsbereich\n§ 2 Begriffe\n§ 3 Prüfung gespeicherter Daten\n§ 4 (weggefallen)");
+        kind(Kind.CONTENTS, "Inhalt\n1 Einleitung\n2 Grundlagen\n3 Meldung");
+        kind(Kind.CONTENTS, "Einleitung ........ 3\nGrundlagen ........ 7\nMeldung ........ 12");
+    }
+
+    @Test
+    public void aLeadingQuantityIsNoNumbering() {
+        kind(Kind.STATEMENT, "10 Jahre Garantie auf alle Module");
+        kind(Kind.STATEMENT, "12 Mitarbeiter");
+        kind(Kind.STATEMENT, "100 % Ökostrom");
+        kind(Kind.HEADING, "3. Anmeldung");
+        kind(Kind.HEADING, "2.1 Fristen");
+    }
+
+    @Test
+    public void aFigureAloneSaysSomethingAPageNumberNot() {
+        kind(Kind.STATEMENT, "87 %");
+        kind(Kind.STATEMENT, "1.299 €");
+        kind(Kind.STATEMENT, "20 °C");
+        kind(Kind.STATEMENT, "1.200.000");
+        kind(Kind.NO_WORDS, "- 7 -");
+        kind(Kind.NO_WORDS, "27.02.2026");
+        kind(Kind.NO_WORDS, "1 2 3 4 5");
+    }
+
+    @Test
+    public void aTwoWordPredicateIsAClauseAButtonNot() {
+        kind(Kind.STATEMENT, "Versand kostenlos");
+        kind(Kind.STATEMENT, "Eintritt frei");
+        kind(Kind.HEADING, "Häufige Fragen");
+        kind(Kind.HEADING, "Firma eintragen");
+        kind(Kind.HEADING, "Mehr erfahren");
+        kind(Kind.HEADING, "Grundsätzlich gilt:");
+    }
+
+    @Test
+    public void aCreditUnderACaptionThatSaysSomethingStays() {
+        kind(Kind.STATEMENT, "© Agentur\nRat beschließt neue Regel");
+        kind(Kind.STATEMENT, "© Prüfstelle\nTestsieger\nNote gut");
+        kind(Kind.FRAME, "© 2026 Musterfirma GmbH\nImpressum | Datenschutz");
+        kind(Kind.FRAME, "© 2026 Musterfirma GmbH\nAlle Angaben ohne Gewähr");
+    }
+
+    @Test
+    public void aSingleQuestionCanBeAnsweredByAnythingButAQuestionNavigationOrTheFrame() {
+        assertTrue(StatementlessText.canAnswer(Kind.CONTENTS));
+        assertTrue(StatementlessText.canAnswer(Kind.NO_WORDS));
+        assertTrue(StatementlessText.canAnswer(Kind.HEADING));
+        assertFalse(StatementlessText.canAnswer(Kind.MENU));
+        assertFalse(StatementlessText.canAnswer(Kind.QUESTIONS));
+        assertFalse(StatementlessText.canAnswer(Kind.FRAME));
+        assertEquals(1, StatementlessText.questions("Häufige Fragen\nWas kostet die Meldung?"));
+        assertEquals(2, StatementlessText.questions("Was kostet die Meldung?\nWer meldet an?"));
+        assertEquals("a question with its options is one", 1,
+                StatementlessText.questions("Wer zahlt den Zähler? Der Mieter oder der Vermieter?"));
+        assertEquals("two questions on one line are two", 2,
+                StatementlessText.questions("Wer prüft die Daten? Was kostet die Meldung?"));
     }
 
     @Test

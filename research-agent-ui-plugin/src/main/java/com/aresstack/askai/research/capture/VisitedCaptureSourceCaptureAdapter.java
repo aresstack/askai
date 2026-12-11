@@ -33,11 +33,10 @@ public final class VisitedCaptureSourceCaptureAdapter {
      * text becomes a single block. Every non-blank paragraph's text is preserved verbatim (no content dropped).
      *
      * <p>Package D (11 Dec 2026): a LEAD paragraph (one short line without a full stop: a heading, a question, a
-     * lead-in ending in a colon, see {@link StatementlessText#isLead}) is put in front of the paragraph that follows,
-     * separated by a line break, so a question stays with its answer and a heading with its text instead of each
-     * becoming a passage of its own. A run of more than {@value #MAX_LEADS} leads (a list of short items, a menu)
-     * becomes one block of its own, and so do leads before a paragraph that says nothing itself (a menu, a table of
-     * contents): a short line that says something must not be judged, and set aside, together with it.</p>
+     * lead-in ending in a colon, a figure, see {@link StatementlessText#isLead}) is put in front of the paragraph that
+     * follows, separated by a line break, so a question stays with its answer and a heading with its text instead of
+     * each becoming a passage of its own. The joined text must say something; else lead and paragraph stay apart, so
+     * that neither is judged, and set aside, together with the other ({@link #withLeads}).</p>
      */
     static List<SourceCapture.StructuralBlock> paragraphBlocks(String text) {
         List<SourceCapture.StructuralBlock> blocks = new ArrayList<SourceCapture.StructuralBlock>();
@@ -66,8 +65,11 @@ public final class VisitedCaptureSourceCaptureAdapter {
     }
 
     /**
-     * Joins each run of up to {@value #MAX_LEADS} lead paragraphs with the paragraph after it (order kept), when
-     * that paragraph says something itself.
+     * Joins a run of up to {@value #MAX_LEADS} lead paragraphs with the paragraph after it (order kept), when the
+     * joined text says something: a heading with its text, a question with its list answer, a label with its figure
+     * ("Preis" and "1.299 €"). When the joined text says nothing although the paragraph alone would (a site-frame word
+     * before a short list), the parts stay apart, so the paragraph is not judged together with the lead. A longer run
+     * of leads (a list of short items, a menu, questions with short answers) stays one text of its own.
      */
     static List<String> withLeads(List<String> paragraphs) {
         List<String> joined = new ArrayList<String>();
@@ -77,13 +79,17 @@ public final class VisitedCaptureSourceCaptureAdapter {
                 run.add(paragraph);
                 continue;
             }
-            if (run.size() > MAX_LEADS || !run.isEmpty() && StatementlessText.isStatementless(paragraph)) {
-                joined.add(String.join("\n", run));
+            if (run.isEmpty()) {
                 joined.add(paragraph);
-            } else if (!run.isEmpty()) {
-                joined.add(String.join("\n", run) + "\n" + paragraph);
+                continue;
+            }
+            String lead = String.join("\n", run);
+            String together = lead + "\n" + paragraph;
+            if (run.size() > MAX_LEADS || StatementlessText.isStatementless(together)) {
+                joined.add(lead);
+                joined.add(paragraph);
             } else {
-                joined.add(paragraph);
+                joined.add(together);
             }
             run.clear();
         }

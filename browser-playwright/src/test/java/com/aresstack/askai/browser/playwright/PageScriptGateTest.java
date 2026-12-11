@@ -127,9 +127,7 @@ public class PageScriptGateTest {
      */
     @Test
     public void noResourcePageScriptInteractsOrChangesThePage() throws IOException {
-        Pattern forbidden = Pattern.compile("\\.(click|focus|submit|dispatchEvent|setAttribute|removeAttribute"
-                + "|appendChild|removeChild|insertBefore|replaceWith|remove|scrollIntoView|open)\\s*\\("
-                + "|\\.(innerHTML|outerHTML|textContent|innerText|value|checked|hidden)\\s*=[^=]"
+        Pattern forbidden = Pattern.compile(PAGE_CHANGES
                 + "|\\blocation\\b|\\bfetch\\s*\\(|XMLHttpRequest|sendBeacon");
         Path root = Paths.get("src/main/resources/page-text");
         assertTrue("run from the browser-playwright module: " + root.toAbsolutePath(), Files.isDirectory(root));
@@ -150,6 +148,20 @@ public class PageScriptGateTest {
         }
         assertTrue("resource page scripts must stay read-only: " + violations, violations.isEmpty());
     }
+
+    /**
+     * The ways a page script can act on or change a page: calls that click, insert, move, open or close, style and
+     * class changes, and assignments (also compound ones) to content, state, scroll position, cookies and data.
+     */
+    static final String PAGE_CHANGES = "\\.(click|focus|blur|submit|requestSubmit|reset|dispatchEvent|setAttribute"
+            + "|removeAttribute|toggleAttribute|appendChild|removeChild|insertBefore|replaceChild|replaceWith|remove"
+            + "|append|prepend|before|after|replaceChildren|insertAdjacentHTML|insertAdjacentElement"
+            + "|insertAdjacentText|scrollIntoView|scrollTo|scrollBy|open|close|show|showModal|showPopover|hidePopover"
+            + "|togglePopover|pushState|replaceState|setProperty)\\s*\\("
+            + "|\\.classList\\.(add|remove|toggle|replace)\\s*\\("
+            + "|\\.(innerHTML|outerHTML|textContent|innerText|nodeValue|data|value|checked|selected|hidden|open"
+            + "|className|cookie|src|href|scrollTop|scrollLeft)\\s*[-+]?=(?!=)"
+            + "|\\.style\\.[\\w$]+\\s*[-+]?=(?!=)|\\.dataset\\.[\\w$]+\\s*=(?!=)";
 
     private static List<Path> mainSources() throws IOException {
         Path root = Paths.get("src/main/java/com/aresstack/askai/browser/playwright");

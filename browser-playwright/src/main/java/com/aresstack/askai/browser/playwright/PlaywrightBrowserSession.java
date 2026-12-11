@@ -814,13 +814,25 @@ final class PlaywrightBrowserSession implements BrowserSession, EngineGroupSessi
     public BrowserPageReadiness probe(String url) throws BrowserException {
         checkPolicy(url);
         currentDocument = null; // superseded by this navigation, whatever it brings
-        return readinessFrom(checkedSnapshot(readDocument(driver.open(url))));
+        // readiness needs the length and an excerpt only: the page-text capture runs once, for the read (a page with
+        // little visible text takes it in the probe too, see PlaywrightDriver.readForProbe)
+        driver.readForProbe(true);
+        try {
+            return readinessFrom(checkedSnapshot(readDocument(driver.open(url))));
+        } finally {
+            driver.readForProbe(false);
+        }
     }
 
     @Override
     public BrowserPageReadiness probeCurrent() throws BrowserException {
         requirePage();
-        return readinessFrom(checkedSnapshot(current()));
+        driver.readForProbe(true);
+        try {
+            return readinessFrom(checkedSnapshot(current()));
+        } finally {
+            driver.readForProbe(false);
+        }
     }
 
     @Override
@@ -1024,7 +1036,18 @@ final class PlaywrightBrowserSession implements BrowserSession, EngineGroupSessi
 
     /** The most text a snapshot keeps: the page limit, or {@value #DOCUMENT_TEXT_FACTOR} times it for a document. */
     static int textCap(BrowserLimits limits, boolean document) {
-        long cap = document ? (long) limits.getMaxTextChars() * DOCUMENT_TEXT_FACTOR : limits.getMaxTextChars();
+        return textCap(limits, document, 0);
+    }
+
+    /**
+     * The most text a snapshot keeps. A page whose capture added {@code foldChars} of fold-out answers keeps the page
+     * limit for its visible text plus those answers, up to {@value #DOCUMENT_TEXT_FACTOR} times the limit in all
+     * (package D): the answers must never push visible text that plain innerText kept past the cut.
+     */
+    static int textCap(BrowserLimits limits, boolean document, int foldChars) {
+        long page = limits.getMaxTextChars();
+        long cap = document ? page * DOCUMENT_TEXT_FACTOR
+                : page + Math.min(Math.max(0, foldChars), page * (DOCUMENT_TEXT_FACTOR - 1));
         return (int) Math.min(Integer.MAX_VALUE, cap);
     }
 
@@ -1033,7 +1056,7 @@ final class PlaywrightBrowserSession implements BrowserSession, EngineGroupSessi
         requireAllowedFinalUrl(state.url);
         String text = state.text;
         boolean truncated = false;
-        int cap = textCap(limits, state.isDocument());
+        int cap = textCap(limits, state.isDocument(), state.foldChars);
         if (text.length() > cap) {
             text = text.substring(0, cap);
             truncated = true;
@@ -1076,10 +1099,13 @@ final class PlaywrightBrowserSession implements BrowserSession, EngineGroupSessi
         currentLinks = Collections.emptyList();
         hasPage = false;
         currentDocument = null;
+        driver.readForProbe(true); // the page it returns to is not read: no page-text capture
         try {
             driver.back();
         } catch (BrowserException ignored) {
             // No history to fall back to — the session simply has no current page anymore.
+        } finally {
+            driver.readForProbe(false);
         }
     }
 

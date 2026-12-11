@@ -110,6 +110,33 @@ public class VisitedCaptureSourceCaptureAdapterTest {
     }
 
     @Test
+    public void aListAnswerJoinsItsQuestion() {
+        String text = "Welche Unterlagen brauche ich?\n\nAusweis\nMeldebescheinigung\nMietvertrag";
+        List<SourceCapture.StructuralBlock> blocks = VisitedCaptureSourceCaptureAdapter.paragraphBlocks(text);
+        assertEquals(1, blocks.size());
+        assertEquals("Welche Unterlagen brauche ich?\nAusweis\nMeldebescheinigung\nMietvertrag", blocks.get(0).getText());
+    }
+
+    @Test
+    public void aFigureJoinsItsLabel() {
+        String text = "1.200.000\n\nangemeldete Anlagen\n\nDie Zahl stieg im letzten Jahr deutlich an.\n\nPreis\n\n1.299 €";
+        List<SourceCapture.StructuralBlock> blocks = VisitedCaptureSourceCaptureAdapter.paragraphBlocks(text);
+        assertEquals(2, blocks.size());
+        assertEquals("1.200.000\nangemeldete Anlagen\nDie Zahl stieg im letzten Jahr deutlich an.", blocks.get(0).getText());
+        assertEquals("Preis\n1.299 €", blocks.get(1).getText());
+    }
+
+    @Test
+    public void aLeadThatTurnsAShortListIntoNavigationStaysApartFromIt() {
+        // alone the list says something; with the frame word before it, it would read as navigation
+        String text = "Startseite\n\nKontakt\nRückruf anfordern";
+        List<SourceCapture.StructuralBlock> blocks = VisitedCaptureSourceCaptureAdapter.paragraphBlocks(text);
+        assertEquals(2, blocks.size());
+        assertEquals("Startseite", blocks.get(0).getText());
+        assertEquals("Kontakt\nRückruf anfordern", blocks.get(1).getText());
+    }
+
+    @Test
     public void blankTextYieldsNoBlocks() {
         assertTrue(VisitedCaptureSourceCaptureAdapter.paragraphBlocks("   \n\n  ").isEmpty());
     }

@@ -63,7 +63,9 @@ public final class PassageSegmentation {
      * Package D (11 Dec 2026): a paragraph block that says nothing ({@link StatementlessText}: navigation, a heading
      * or question on its own, a table of contents, the page frame) becomes no passage; its sentences are still
      * recorded. The WHOLE block is judged once, with its line breaks, before it is cut: a question keeps the answer
-     * on its next line, and every piece of one block shares its verdict. The system property
+     * on its next line, and every piece of one block shares its verdict. A block with a single question and the block
+     * after it both stay when that block can answer it ({@link StatementlessText#canAnswer}): a capture stored before
+     * package D has its question and its short answer in blocks of their own. The system property
      * {@value #KEEP_STATEMENTLESS_PROPERTY}{@code =true} turns this off. The segmentation version stays: stored
      * passages are not cut again (that would embed every workspace anew); the book run sets such stored passages
      * aside by the same rules.
@@ -141,7 +143,11 @@ public final class PassageSegmentation {
         Map<String, EmbeddingPort.EmbeddingVector> passageVectors =
                 new LinkedHashMap<String, EmbeddingPort.EmbeddingVector>();
         int ordinal = 0;
+        boolean[] statementless = dropsStatementless ? statementlessBlocks(capture.getBlocks())
+                : new boolean[capture.getBlocks().size()];
+        int blockIndex = 0;
         for (SourceCapture.StructuralBlock block : capture.getBlocks()) {
+            boolean saysNothing = statementless[blockIndex++];
             List<Sentence> blockSentences = new ArrayList<Sentence>();
             for (String text : sentencesOf(block)) {
                 int sentenceOrdinal = ordinal++;
@@ -153,8 +159,7 @@ public final class PassageSegmentation {
             if (blockSentences.isEmpty() || block.getKind() == SourceCapture.BlockKind.HEADING) {
                 continue; // headings structure the heading path; they are no passage content
             }
-            if (dropsStatementless && block.getKind() == SourceCapture.BlockKind.PARAGRAPH
-                    && StatementlessText.isStatementless(block.getText())) {
+            if (saysNothing) {
                 continue; // package D: navigation, a lone heading or question, contents: no passage
             }
             for (List<Sentence> semantic : splitSemantically(blockSentences, block)) {
@@ -178,6 +183,30 @@ public final class PassageSegmentation {
             }
         }
         return new Result(allSentences, allPassages, passageVectors);
+    }
+
+    /**
+     * Which blocks say nothing (package D): a paragraph block of any kind but {@link StatementlessText.Kind#STATEMENT},
+     * except a block with a single question when the block after it can answer it; that answer stays too.
+     */
+    static boolean[] statementlessBlocks(List<SourceCapture.StructuralBlock> blocks) {
+        int n = blocks.size();
+        StatementlessText.Kind[] kind = new StatementlessText.Kind[n];
+        boolean[] drop = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            SourceCapture.StructuralBlock block = blocks.get(i);
+            kind[i] = block.getKind() == SourceCapture.BlockKind.PARAGRAPH
+                    ? StatementlessText.classify(block.getText()) : StatementlessText.Kind.STATEMENT;
+            drop[i] = kind[i] != StatementlessText.Kind.STATEMENT;
+        }
+        for (int i = 0; i + 1 < n; i++) {
+            if (kind[i] == StatementlessText.Kind.QUESTIONS && StatementlessText.canAnswer(kind[i + 1])
+                    && StatementlessText.questions(blocks.get(i).getText()) == 1) {
+                drop[i] = false;
+                drop[i + 1] = false;
+            }
+        }
+        return drop;
     }
 
     /** One embedding input: whole sentences, or one piece of a sentence longer than the budget. */

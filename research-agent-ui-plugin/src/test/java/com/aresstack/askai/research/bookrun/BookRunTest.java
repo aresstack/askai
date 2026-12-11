@@ -335,6 +335,25 @@ public class BookRunTest {
     }
 
     @Test
+    public void aStoredQuestionKeepsADateAnswerButAListOfQuestionsStaysAside() {
+        List<BasketReader.Passage> reads = new ArrayList<BasketReader.Passage>();
+        reads.add(new BasketReader.Passage("cap-8#p1@seg-v2-fp", "", "Ab wann gilt die Regel?"));
+        reads.add(new BasketReader.Passage("cap-8#p2@seg-v2-fp", "", "01.07.2026"));
+        reads.add(new BasketReader.Passage("cap-8#p3@seg-v2-fp", "", "Häufige Fragen\nWas kostet die Meldung?\nWer prüft das?"));
+        reads.add(new BasketReader.Passage("cap-8#p4@seg-v2-fp", "", "Die Meldung ist kostenlos und dauert zehn Minuten."));
+        Map<String, StatementlessText.Kind> expected = new LinkedHashMap<String, StatementlessText.Kind>();
+        expected.put("cap-8#p3@seg-v2-fp", StatementlessText.Kind.QUESTIONS);
+        assertEquals(expected, BookRun.statementlessKinds(reads));
+
+        // a question with its options on one line is one question: its short answer stays with it
+        List<BasketReader.Passage> options = new ArrayList<BasketReader.Passage>();
+        options.add(new BasketReader.Passage("cap-7#p1@seg-v2-fp", "",
+                "Wer zahlt den Zähler? Der Mieter oder der Vermieter?"));
+        options.add(new BasketReader.Passage("cap-7#p2@seg-v2-fp", "", "Der Vermieter"));
+        assertTrue(BookRun.statementlessKinds(options).isEmpty());
+    }
+
+    @Test
     public void aFailedEvidenceCheckIsAFailedCheckOnItsQuestionNotMissingEvidenceAndTheRunGoesOn() throws Exception {
         BasketStock stock;
         try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {

@@ -18,9 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -75,21 +73,16 @@ public class PageTextRereadCutStockTest {
             SourceCapture after = capture(id, VisitedCaptureSourceCaptureAdapter.paragraphBlocks(textNew));
             List<String> all = texts(keepAll.segment(after).getPassages());
             List<String> kept = texts(filtered.segment(after).getPassages());
+            // the segmentation judges whole paragraph blocks: list each left-out block with its kind
             JsonArray leftOut = new JsonArray();
-            Map<String, Integer> keptCount = new HashMap<String, Integer>();
-            for (String text : kept) {
-                keptCount.merge(text, 1, Integer::sum);
-            }
-            for (String text : all) {
-                Integer n = keptCount.get(text);
-                if (n != null && n > 0) {
-                    keptCount.put(text, n - 1);
-                    continue;
+            for (SourceCapture.StructuralBlock block : after.getBlocks()) {
+                if (block.getKind() == SourceCapture.BlockKind.PARAGRAPH
+                        && StatementlessText.isStatementless(block.getText())) {
+                    JsonObject dropped = new JsonObject();
+                    dropped.addProperty("kind", StatementlessText.classify(block.getText()).label());
+                    dropped.addProperty("text", block.getText());
+                    leftOut.add(dropped);
                 }
-                JsonObject dropped = new JsonObject();
-                dropped.addProperty("kind", StatementlessText.classify(text).label());
-                dropped.addProperty("text", text);
-                leftOut.add(dropped);
             }
             JsonObject cut = new JsonObject();
             cut.addProperty("id", id);
@@ -97,6 +90,7 @@ public class PageTextRereadCutStockTest {
             cut.add("before", array(before));
             cut.add("after", array(kept));
             cut.add("leftOut", leftOut);
+            cut.addProperty("leftOutPassages", all.size() - kept.size());
             Files.write(new File(folder, id + ".json").toPath(), gson.toJson(cut).getBytes(StandardCharsets.UTF_8));
             summary.append(id).append('\t').append(textOld.length()).append('\t').append(textNew.length())
                     .append('\t').append(before.size()).append('\t').append(kept.size()).append('\t')

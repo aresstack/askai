@@ -65,6 +65,15 @@ public class PassageSegmentationStatementlessTest {
     }
 
     @Test
+    public void aSingleQuestionInABlockOfItsOwnKeepsTheShortAnswerAfterIt() {
+        // a capture stored before package D: every question and every short answer is a block of its own
+        SourceCapture capture = capture("Ist eine Genehmigung nötig?", "Nicht erforderlich", "Was kostet die Meldung?",
+                "Ab wann gilt die Regel?", "01.07.2026", "Wer prüft das?", "Startseite\nThemen\nKontakt");
+        assertEquals(Arrays.asList("Ist eine Genehmigung nötig?", "Nicht erforderlich", "Ab wann gilt die Regel?",
+                "01.07.2026"), texts(segmentation().segment(capture)));
+    }
+
+    @Test
     public void theSwitchKeepsEveryBlock() {
         System.setProperty(PassageSegmentation.KEEP_STATEMENTLESS_PROPERTY, "true");
         SourceCapture capture = capture("Startseite\nThemen\nKontakt", "Die Meldung ist kostenlos und dauert zehn Minuten.");

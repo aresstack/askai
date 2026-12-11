@@ -13,17 +13,32 @@
     return { text: '', folds: 0, foldChars: 0, drops: 0, dropChars: 0, reasons: '' };
   }
   const base = body.innerText || '';
+  // the page's own scripts may replace Array.from (older libraries do): lists are copied by iteration
+  const listOf = items => { const out = []; for (const x of items) { out.push(x); } return out; };
   // tagName is upper case for HTML elements but lower case for inline SVG and MathML: compare upper case
   const tagOf = n => String(n.tagName || '').toUpperCase();
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED',
     'LINK', 'META', 'HEAD', 'MATH', 'VIDEO', 'AUDIO', 'PICTURE', 'IMG', 'SOURCE', 'TRACK', 'MAP']);
   // form controls hold no page text; a BUTTON is no control here: an accordion question is often a button
   const CONTROL = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'OPTGROUP', 'DATALIST']);
-  const BLOCK = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BUTTON', 'CAPTION', 'DD', 'DETAILS', 'DIALOG', 'DIV',
-    'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER',
-    'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'TFOOT', 'THEAD', 'TR', 'UL']);
+  const BLOCK = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BUTTON', 'CAPTION', 'DD', 'DETAILS', 'DIALOG',
+    'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+    'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'TFOOT', 'THEAD',
+    'TR', 'UL']);
+  // a hidden element inside these flows inline with the sentence or row around it: its fold goes after the block
+  const INLINE_HOST = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'CAPTION', 'DT', 'LABEL', 'SUMMARY', 'TD',
+    'TH']);
+  const TABLE_PART = new Set(['TD', 'TH', 'TR', 'TBODY', 'THEAD', 'TFOOT', 'CAPTION']);
+  // elements that flow inside a line of text: hidden, such an element still belongs to the sentence around it
+  const PHRASING = new Set(['SPAN', 'A', 'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'CODE', 'DATA', 'DFN', 'EM', 'I', 'KBD',
+    'MARK', 'Q', 'S', 'SAMP', 'SMALL', 'STRONG', 'SUB', 'SUP', 'TIME', 'U', 'VAR', 'INS', 'DEL', 'FONT']);
+  // a header or footer is the page's own banner or footer only outside these (else it belongs to a section, a quote)
+  const SECTIONING = 'article,aside,main,nav,section,blockquote,figure,[role=main]';
+  const TAB_LIST = '[role=tablist],[role=tab],[data-toggle=tab],[data-bs-toggle=tab],[data-toggle=pill],'
+    + '[data-bs-toggle=pill]';
   const CHROME_CONTEXT = 'nav,[role=navigation],[role=menu],[role=menubar],dialog,[role=dialog],[role=alertdialog],'
     + '[aria-modal=true]';
+  const POPUP_CONTEXT = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]';
   const NO_FOLD_ROLES = new Set(['listbox', 'menu', 'menubar', 'tooltip', 'dialog', 'alertdialog', 'combobox', 'tree',
     'navigation', 'search', 'banner', 'contentinfo']);
   // ids and classes of consent layers ('cmp' is no such mark: component libraries prefix every class with it)
@@ -31,11 +46,13 @@
   // what a consent layer says (a fixed box that merely mentions cookies, a recipe or a product, is none)
   const CONSENT_WORDS = /akzeptier|zustimm|einwillig|ablehn|einverstanden|accept|agree|reject|consent|einstellungen|settings/i;
   const SCREEN_READER_ONLY = /(^|\s)(sr-only|visually-hidden|visuallyhidden|screen-reader-text|screenreader-only)(\s|$)/i;
-  const MIN_FOLD_CHARS = 15;
+  const MIN_FOLD_CHARS = 15;   // a fold found by the page layout alone
+  const MIN_ANSWER_CHARS = 2;  // an answer behind its own question or trigger ("13 Euro.", "Ja, mit eID.")
   const MAX_FOLDS = 400;
 
   const norm = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const baseNorm = norm(base);
+  const baseWords = ' ' + baseNorm + ' ';
   const shownLength = new Map();
   const shownChars = el => {
     let n = shownLength.get(el);
@@ -43,34 +60,80 @@
     return n;
   };
   const styleOf = el => { try { return getComputedStyle(el); } catch (e) { return null; } };
-  const rendered = el => {
+  // Shown, judged by the element's own style: enough where its parent is known to be shown (the scan and the
+  // composition only go down through shown elements). hidden=until-found and collapsed panels keep their box but
+  // show nothing of their content.
+  const shownHere = el => {
     const cs = styleOf(el);
     if (!cs) { return true; }
-    if (cs.display === 'none') { return false; }
-    if (cs.display === 'contents') { return true; }
+    const display = cs.display;
+    if (display === 'none') { return false; }
+    if (display === 'contents') { return true; }
+    const visibility = cs.visibility;
+    return visibility !== 'hidden' && visibility !== 'collapse' && cs.contentVisibility !== 'hidden';
+  };
+  const displayed = el => { const cs = styleOf(el); return !cs || cs.display !== 'none'; };
+  // Shown anywhere in the page (a trigger elsewhere): its ancestors count too.
+  const rendered = el => {
+    if (!shownHere(el)) { return false; }
+    const cs = styleOf(el);
+    if (cs && cs.display === 'contents') { return true; }
     if (typeof el.checkVisibility === 'function') { return el.checkVisibility(); }
     return el.getClientRects().length > 0;
   };
+  const inlineish = el => { const cs = styleOf(el); return !!cs && String(cs.display || '').startsWith('inline'); };
   const classOf = el => String(el.getAttribute('class') || '');
   const roleOf = el => String(el.getAttribute('role') || '').toLowerCase();
   const insideMainContent = el => !!el.closest('main,article,[role=main]');
+  // the page's banner or footer: a header or footer outside any section or quote, or the explicit roles
+  const pageLevelFrame = el => {
+    const tag = tagOf(el);
+    if (tag === 'HEADER' || tag === 'FOOTER') { return !el.parentElement || !el.parentElement.closest(SECTIONING); }
+    const role = roleOf(el);
+    return (role === 'banner' || role === 'contentinfo')
+      && !(el.parentElement && el.parentElement.closest('main,article,[role=main]'));
+  };
   const pageFrame = el => {
-    const frame = el.closest('header,footer,[role=banner],[role=contentinfo]');
-    return !!frame && !frame.parentElement.closest('main,article,[role=main]');
+    for (let f = el.closest('header,footer,[role=banner],[role=contentinfo]'); f;
+      f = f.parentElement ? f.parentElement.closest('header,footer,[role=banner],[role=contentinfo]') : null) {
+      if (pageLevelFrame(f)) { return true; }
+    }
+    return false;
   };
   // inside an element marked as a consent layer; a large marked wrapper (a state class on the page wrapper) is none
+  const consentVerdict = new Map();
   const consentish = el => {
     for (let n = el, depth = 0; n && n !== body && depth < 12; n = n.parentElement, depth++) {
       if (CONSENT.test(String(n.id || '')) || CONSENT.test(classOf(n))) {
-        return norm(n.textContent).length < 4000 && !n.querySelector('main,article,[role=main],h1');
+        let small = consentVerdict.get(n);
+        if (small === undefined) {
+          small = !n.querySelector('main,article,[role=main],h1') && norm(n.textContent).length < 4000;
+          consentVerdict.set(n, small);
+        }
+        return small;
       }
     }
     return false;
   };
   const chromeContext = el => !!el.closest(CHROME_CONTEXT) || pageFrame(el) || consentish(el);
+  // a tab of a tab widget is no menu entry, even where the tab list sits in a <nav>
+  const tabish = t => roleOf(t) === 'tab' || /(^|\s)(tab|pill)(\s|$)/i.test(String(t.getAttribute('data-toggle') || '')
+    + ' ' + String(t.getAttribute('data-bs-toggle') || '')) || !!t.closest('[role=tablist]');
+  const triggerChrome = t => tabish(t) ? !!t.closest(POPUP_CONTEXT) || consentish(t) : chromeContext(t);
+  // a link to another page that also opens a panel is a menu entry with its flyout, not a question
+  const linkTrigger = t => {
+    if (tagOf(t) !== 'A') { return false; }
+    const href = String(t.getAttribute('href') || '').trim();
+    return href !== '' && !href.startsWith('#') && !/^javascript:/i.test(href);
+  };
+  // links to call or mail are contact data, not navigation
   const linkChars = el => {
     let n = 0;
-    for (const a of el.querySelectorAll('a[href]')) { n += norm(a.textContent).length; }
+    for (const a of el.querySelectorAll('a[href]')) {
+      const href = String(a.getAttribute('href') || '').trim().toLowerCase();
+      if (href.startsWith('tel:') || href.startsWith('mailto:')) { continue; }
+      n += norm(a.textContent).length;
+    }
     return n;
   };
   const linkShare = (el, total) => total > 0 ? linkChars(el) / total : 0;
@@ -85,11 +148,18 @@
         if (n.nodeType === 3) { parts.push(n.data.replace(/\s+/g, ' ')); continue; }
         if (n.nodeType !== 1) { continue; }
         const tag = tagOf(n);
-        if (SKIP.has(tag) || CONTROL.has(tag) || n.getAttribute('aria-hidden') === 'true'
-          || SCREEN_READER_ONLY.test(classOf(n))) { continue; }
+        if (SKIP.has(tag) || CONTROL.has(tag) || SCREEN_READER_ONLY.test(classOf(n))) { continue; }
+        // aria-hidden marks icons, and also the closed panels inside a closed region: only icons are left out
+        if (n.getAttribute('aria-hidden') === 'true' && norm(n.textContent).length < 3) { continue; }
         if (tag === 'BR') { parts.push('\n'); continue; }
-        if (tag === 'TD' || tag === 'TH') { rec(n); parts.push('\t'); continue; }
-        const block = BLOCK.has(tag);
+        if (tag === 'TD' || tag === 'TH') { parts.push(' '); rec(n); parts.push('\t'); continue; }
+        let block = BLOCK.has(tag);
+        if (!block) {
+          // a span or custom element shown as a block (label and value lines) is a line of its own
+          const cs = styleOf(n);
+          const display = cs ? String(cs.display || '') : '';
+          block = display !== '' && display !== 'none' && display !== 'contents' && !display.startsWith('inline');
+        }
         if (block) { parts.push('\n'); }
         rec(n);
         if (block) { parts.push('\n'); }
@@ -98,6 +168,7 @@
     rec(root);
     return parts.join('').split('\n').map(l => l.replace(/[ \t ]+/g, ' ').trim()).filter(l => l).join('\n');
   };
+  const lineOf = el => String(el.innerText || '').replace(/\s+/g, ' ').trim();
 
   // Triggers that name the region they open: aria-controls, data-(bs-)target, an in-page href of a toggle.
   const triggerById = new Map();
@@ -132,24 +203,34 @@
     if (inner && norm(inner.innerText).length * 2 >= norm(text).length) { return true; }
     return /\?\s*$/.test(text);
   };
-  // Why a not-rendered region folds out: 'aria', 'tab', 'until-found', 'labelled'; NEVER when it must not fold
-  // (a popup, a menu, a region whose named trigger is hidden or chrome); null when only the sibling rule may apply.
+  const nextElement = el => {
+    for (let n = el.nextElementSibling; n; n = n.nextElementSibling) { if (!SKIP.has(tagOf(n))) { return n; } }
+    return null;
+  };
+  const previousElement = el => {
+    for (let n = el.previousElementSibling; n; n = n.previousElementSibling) { if (!SKIP.has(tagOf(n))) { return n; } }
+    return null;
+  };
+  // Why a not-rendered region folds out: {reason, trigger} with reason 'aria', 'tab', 'until-found' or 'labelled';
+  // NEVER when it must not fold (a popup, a menu, a flyout of a menu link, a region whose named trigger is hidden or
+  // chrome); null when only the sibling rules may apply.
   const NEVER = '-';
+  const labelledBy = h => {
+    const id = String(h.getAttribute('aria-labelledby') || '').trim().split(/\s+/)[0];
+    const t = id ? document.getElementById(id) : null;
+    return t && rendered(t) && !triggerChrome(t) ? t : null;
+  };
   const foldReason = h => {
     if (NO_FOLD_ROLES.has(roleOf(h))) { return NEVER; }
     if (h.id && triggerById.has(h.id)) {
       const t = triggerById.get(h.id);
-      return rendered(t) && !chromeContext(t) ? 'aria' : NEVER;
+      return rendered(t) && !triggerChrome(t) && !linkTrigger(t) ? { reason: 'aria', trigger: t } : NEVER;
     }
-    if (roleOf(h) === 'tabpanel') { return 'tab'; }
-    if (h.getAttribute('hidden') === 'until-found') { return 'until-found'; }
-    const labelled = String(h.getAttribute('aria-labelledby') || '').trim();
-    if (labelled) {
-      const t = document.getElementById(labelled.split(/\s+/)[0]);
-      if (t && rendered(t) && !chromeContext(t)
-        && (t.hasAttribute('aria-expanded') || t.tagName === 'BUTTON' || /^(button|tab)$/.test(roleOf(t)))) {
-        return 'labelled';
-      }
+    if (roleOf(h) === 'tabpanel') { return { reason: 'tab', trigger: labelledBy(h) }; }
+    if (h.getAttribute('hidden') === 'until-found') { return { reason: 'until-found', trigger: labelledBy(h) }; }
+    const t = labelledBy(h);
+    if (t && (t.hasAttribute('aria-expanded') || tagOf(t) === 'BUTTON' || /^(button|tab)$/.test(roleOf(t)))) {
+      return { reason: 'labelled', trigger: t };
     }
     return null;
   };
@@ -164,16 +245,44 @@
   // block after a heading or button (a result, a message) folds only when its trigger asks a question.
   const firstClass = el => el ? tagOf(el) + '.' + (classOf(el).trim().split(/\s+/)[0] || '') : '';
   const signatureOf = el => firstClass(el) + '<' + firstClass(el.parentElement);
+  // A read-more continuation: a hidden block between a paragraph and a short toggle after it ("Mehr lesen").
+  const moreToggle = n => {
+    if (!n || !rendered(n) || chromeContext(n)) { return false; }
+    const kids = listOf(n.children);
+    const toggle = n.matches('button,[role=button],[aria-expanded],a') ? n : (kids.length === 1 ? kids[0] : null);
+    if (!toggle || !toggle.matches('button,[role=button],[aria-expanded],a') || linkTrigger(toggle) || submits(toggle)) {
+      return false;
+    }
+    const words = lineOf(n).split(' ').filter(w => w).length;
+    return words >= 1 && words <= 4;
+  };
+  // folds keyed by their trigger and text: the same answer under two questions stays with both
   const seenFolds = new Set();
-  const acceptFold = (region, skip) => {
+  const acceptFold = (region, skip, label, min, linkCheck) => {
     if (chromeContext(region)) { return null; }
     const text = hiddenText(region, skip);
     const n = norm(text);
-    if (n.length < MIN_FOLD_CHARS || seenFolds.has(n) || baseNorm.includes(n)) { return null; }
-    if (linkShare(region, norm(region.textContent).length) >= 0.6) { return null; }
+    const key = norm(label) + '|' + n;
+    if (n.length < min || seenFolds.has(key)) { return null; }
+    // a longer hidden text that the page shows anyway (a second layout of the same text) adds nothing
+    if (n.length >= MIN_FOLD_CHARS && baseWords.includes(' ' + n + ' ')) { return null; }
+    if (linkCheck && linkShare(region, norm(region.textContent).length) >= 0.6) { return null; }
     if (region.querySelector('input:not([type=hidden]),select,textarea') && n.length < 300) { return null; }
-    seenFolds.add(n);
+    seenFolds.add(key);
     return text;
+  };
+  // A trigger that is not right before its region (a tab of a tab list) names the fold: "Gewerbekunden" + panel. A
+  // toggle after its region ("mehr" behind a sentence) names nothing.
+  const withLabel = (region, trigger, text) => {
+    if (!trigger || region.contains(trigger) || (region.compareDocumentPosition(trigger) & 4) !== 0) {
+      return { text: text, answer: text };
+    }
+    const prev = previousElement(region);
+    if (prev && (prev === trigger || prev.contains(trigger))) { return { text: text, answer: text }; }
+    const label = lineOf(trigger);
+    const words = label.split(' ').filter(w => w).length;
+    if (words === 0 || words > 12 || norm(text).startsWith(norm(label))) { return { text: text, answer: text }; }
+    return { text: label + '\n' + text, answer: text };
   };
   const holdsMainContent = el => el.matches('main,article,[role=main],h1')
     || !!el.querySelector('main,article,[role=main],h1');
@@ -187,12 +296,18 @@
   const chromeReason = el => {
     const tag = tagOf(el);
     const role = roleOf(el);
-    const total = norm(el.textContent).length;
-    if (total === 0) { return null; }
     const cs = styleOf(el);
     const modal = tag === 'DIALOG' || role === 'dialog' || role === 'alertdialog'
       || el.getAttribute('aria-modal') === 'true';
-    if (modal || (cs && (cs.position === 'fixed' || cs.position === 'sticky'))) {
+    const layer = modal || (cs && (cs.position === 'fixed' || cs.position === 'sticky'));
+    const menu = tag === 'NAV' || role === 'navigation' || role === 'menu' || role === 'menubar';
+    const frame = (tag === 'HEADER' || tag === 'FOOTER' || role === 'banner' || role === 'contentinfo')
+      && pageLevelFrame(el);
+    // the text of an element is measured only where a rule may apply (a wrapper may hold megabytes of script data)
+    if (!layer && !menu && !frame && tag !== 'UL' && tag !== 'OL') { return null; }
+    const total = norm(el.textContent).length;
+    if (total === 0) { return null; }
+    if (layer) {
       const shown = shownChars(el);
       if (shown > 0 && shown < 4000) {
         const said = String(el.innerText || '');
@@ -204,14 +319,23 @@
         if (modal) { return 'dialog'; }
       }
     }
-    if (tag === 'NAV' || role === 'navigation' || role === 'menu' || role === 'menubar') {
+    if (menu) {
+      // a tab list in a <nav> holds the labels of tab panels, which are page content
+      if (el.matches(TAB_LIST) || el.querySelector(TAB_LIST)) { return null; }
       return linkShare(el, total) >= 0.5 ? 'navigation' : null;
     }
-    if ((tag === 'HEADER' || tag === 'FOOTER' || role === 'banner' || role === 'contentinfo') && !insideMainContent(el)) {
-      return linkShare(el, total) >= 0.6 ? 'frame' : null;
+    if (frame && !insideMainContent(el)) {
+      // a whole header or footer only when it holds next to nothing but links (a copyright line); one with an
+      // address, opening hours or a contact box is read further, so only its link lists and menus are left out
+      return linkShare(el, total) >= 0.6 && total - linkChars(el) <= 80 ? 'frame' : null;
     }
     if (tag === 'UL' || tag === 'OL') {
-      // a pure link list: short link entries only; a list of linked cards that hold a sentence is content
+      // a pure link list outside the main content: short link entries only. In the main content a list of links
+      // is often what the page says (documents to bring, offices, reports), and a list after a lead-in ending in a
+      // colon belongs to it. A list of linked cards or teasers that hold a sentence is content.
+      if (insideMainContent(el) || el.matches(TAB_LIST) || el.querySelector(TAB_LIST)) { return null; }
+      const lead = previousElement(el);
+      if (lead && /:\s*$/.test(String(lead.innerText || '').trim())) { return null; }
       let items = 0;
       for (const li of el.children) {
         if (tagOf(li) !== 'LI') { continue; }
@@ -220,7 +344,7 @@
         if (own === 0) { continue; }
         if (linkChars(li) < own * 0.9) { return null; }
         if (own > 160 || li.querySelector('p,h1,h2,h3,h4,h5,h6,blockquote,figcaption,dl,table')) { return null; }
-        if (/[.!](\s|$)/.test(said) && said.split(' ').length >= 5) { return null; }
+        if (said.split(' ').length > 6 || /[.!…](\s|$)/.test(said)) { return null; }
         items++;
       }
       return items >= 3 ? 'links' : null;
@@ -229,7 +353,7 @@
   };
 
   const units = new Map();
-  const siblings = [];
+  const loose = [];
   // One pass over the children: the last element sibling and whether it was rendered are carried along, so a hidden
   // block finds its trigger without walking back (long hidden lists stay linear).
   const scan = el => {
@@ -239,29 +363,34 @@
       if (units.size >= MAX_FOLDS) { return; }
       const tag = tagOf(c);
       if (SKIP.has(tag)) { continue; }
-      const shown = rendered(c);
+      const shown = shownHere(c);
       const trigger = beforeShown ? before : null;
       before = c;
       beforeShown = shown;
       if (CONTROL.has(tag)) { continue; }
       if (!shown) {
         if (tagOf(el) === 'DETAILS') { continue; }
-        const reason = foldReason(c);
-        if (reason === NEVER) { continue; }
-        if (reason) {
-          const text = acceptFold(c, null);
-          if (text !== null) { units.set(c, { kind: 'fold', text: text, reason: reason }); }
+        const why = foldReason(c);
+        if (why === NEVER) { continue; }
+        if (why) {
+          const label = why.trigger ? lineOf(why.trigger) : '';
+          const text = acceptFold(c, null, label, MIN_ANSWER_CHARS, why.reason === 'until-found');
+          if (text !== null) {
+            const named = withLabel(c, why.trigger, text);
+            units.set(c, { kind: 'fold', text: named.text, answer: named.answer, reason: why.reason });
+          }
           continue;
         }
-        if (trigger && siblingTrigger(trigger)) { siblings.push({ el: c, trigger: trigger }); }
+        loose.push({ el: c, trigger: trigger });
         continue;
       }
       if (tag === 'DETAILS' && !c.open) {
-        const summary = Array.from(c.children).find(k => tagOf(k) === 'SUMMARY') || null;
-        const answer = acceptFold(c, summary);
+        const summary = listOf(c.children).find(k => tagOf(k) === 'SUMMARY') || null;
+        const question = summary ? String(summary.innerText || '').trim() : '';
+        const answer = acceptFold(c, summary, question, MIN_ANSWER_CHARS, false);
         if (answer !== null) {
-          const question = summary ? String(summary.innerText || '').trim() : '';
-          units.set(c, { kind: 'details', text: question ? question + '\n' + answer : answer, reason: 'details' });
+          units.set(c, { kind: 'details', text: question ? question + '\n' + answer : answer, answer: answer,
+            reason: 'details' });
           continue;
         }
       }
@@ -271,36 +400,46 @@
     }
   };
   scan(body);
+  const siblings = loose.filter(s => s.trigger && siblingTrigger(s.trigger));
   const signatures = new Map();
   for (const s of siblings) { signatures.set(signatureOf(s.el), (signatures.get(signatureOf(s.el)) || 0) + 1); }
-  for (const s of siblings) {
+  for (const s of loose) {
     if (units.size >= MAX_FOLDS) { break; }
-    if (signatures.get(signatureOf(s.el)) < 2 && !asksQuestion(s.trigger)) { continue; }
-    const text = acceptFold(s.el, null);
-    if (text !== null) { units.set(s.el, { kind: 'fold', text: text, reason: 'sibling' }); }
+    if (s.trigger && siblingTrigger(s.trigger)) {
+      const question = asksQuestion(s.trigger);
+      if (signatures.get(signatureOf(s.el)) < 2 && !question) { continue; }
+      const text = acceptFold(s.el, null, lineOf(s.trigger), question ? MIN_ANSWER_CHARS : MIN_FOLD_CHARS, true);
+      if (text !== null) { units.set(s.el, { kind: 'fold', text: text, answer: text, reason: 'sibling' }); }
+      continue;
+    }
+    if (s.trigger && tagOf(s.trigger) === 'P' && shownChars(s.trigger) >= 40 && moreToggle(nextElement(s.el))) {
+      const text = acceptFold(s.el, null, '', MIN_FOLD_CHARS, true);
+      if (text !== null) { units.set(s.el, { kind: 'fold', text: text, answer: text, reason: 'more' }); }
+    }
   }
   // A hidden copy of an accordion (the mobile layout) is one fold that repeats the answers folded one by one at the
-  // visible copy: a fold whose every line stands already in the page or in a shorter fold is left out.
-  const foldUnits = Array.from(units).filter(([, u]) => u.kind !== 'drop');
-  if (foldUnits.length > 1 && foldUnits.length <= 150) {
-    const entries = foldUnits.map(([el, u]) => ({ el: el, n: norm(u.text),
-      lines: u.text.split('\n').map(norm).filter(l => l.length >= MIN_FOLD_CHARS) }));
-    entries.sort((a, b) => a.n.length - b.n.length);
-    let shorter = '', sameLength = '', length = -1;
-    for (const e of entries) {
-      if (e.n.length !== length) { shorter += sameLength; sameLength = ''; length = e.n.length; }
-      if (e.lines.length > 0 && e.lines.every(l => baseNorm.includes(l) || shorter.includes(l))) {
-        units.delete(e.el);
-        continue;
-      }
-      sameLength += '|' + e.n;
+  // visible copy: a fold whose every line stands as a line in the page or in a shorter fold is left out. Lines are
+  // compared whole, so a short answer ("Reisepass", "22,80 Euro") is never taken for a word somewhere on the page.
+  const baseLines = new Set(base.split('\n').map(norm).filter(l => l));
+  const entries = listOf(units.entries()).filter(e => e[1].kind !== 'drop').map(e => ({ el: e[0],
+    length: norm(e[1].answer).length, lines: e[1].answer.split('\n').map(norm).filter(l => l) }));
+  entries.sort((a, b) => a.length - b.length);
+  const shorterLines = new Set();
+  let sameLength = [], length = -1;
+  for (const e of entries) {
+    if (e.length !== length) { sameLength.forEach(l => shorterLines.add(l)); sameLength = []; length = e.length; }
+    if (e.lines.some(l => l.length >= MIN_FOLD_CHARS)
+      && e.lines.every(l => baseLines.has(l) || shorterLines.has(l))) {
+      units.delete(e.el);
+      continue;
     }
+    sameLength = sameLength.concat(e.lines);
   }
   // When the left-out parts would be most of the page, the page is no page with chrome around it: keep it whole.
   let dropTotal = 0;
   for (const [el, u] of units) { if (u.kind === 'drop') { dropTotal += shownChars(el); } }
   if (dropTotal > 0.6 * baseNorm.length) {
-    for (const [el, u] of Array.from(units)) { if (u.kind === 'drop') { units.delete(el); } }
+    for (const [el, u] of listOf(units.entries())) { if (u.kind === 'drop') { units.delete(el); } }
   }
 
   let folds = 0, foldChars = 0, drops = 0, dropChars = 0;
@@ -308,7 +447,7 @@
   for (const [el, u] of units) {
     reasons[u.reason] = (reasons[u.reason] || 0) + 1;
     if (u.kind === 'drop') { drops++; dropChars += String(el.innerText || '').length; }
-    else { folds++; foldChars += u.text.length; }
+    else { folds++; foldChars += u.text.length + 2; } // the text and the breaks around it
   }
   // schema.org FAQ data (JSON-LD, also when a script put it in later): question and answer pairs whose answer the
   // page shows nowhere, because the page renders an answer only while it is open. Added after the page text.
@@ -339,13 +478,17 @@
     }
     return pairs;
   };
+  // FAQ data the text does not hold yet, question and answer as one paragraph
   const appendFaqData = text => {
-    const have = norm(text);
+    const have = ' ' + norm(text) + ' ';
+    const added = new Set();
     const extra = [];
     for (const [q, a] of faqData()) {
       const n = norm(a);
-      if (n.length < MIN_FOLD_CHARS || have.includes(n) || seenFolds.has(n)) { continue; }
-      seenFolds.add(n);
+      if (n.length < MIN_ANSWER_CHARS || added.has(norm(q) + '|' + n)) { continue; }
+      // a short answer is checked with its question, a longer one alone
+      if (have.includes(' ' + (n.length < MIN_FOLD_CHARS ? norm(q) + ' ' + n : n) + ' ')) { continue; }
+      added.add(norm(q) + '|' + n);
       extra.push(q + '\n' + a);
     }
     return extra;
@@ -356,15 +499,66 @@
     if (extra.length === 0) {
       return { text: base, folds: 0, foldChars: 0, drops: 0, dropChars: 0, reasons: '' };
     }
-    const chars = extra.reduce((n, e) => n + e.length, 0);
+    const chars = extra.reduce((n, e) => n + e.length + 2, 0);
     return { text: base.replace(/\s+$/, '') + '\n\n' + extra.join('\n\n'), folds: extra.length, foldChars: chars,
       drops: 0, dropChars: 0, reasons: 'faq-data:' + extra.length };
   }
 
+  // A fold whose hidden element sits inside a sentence, a heading or a table row goes after that block, so the
+  // sentence or the row stays whole: the block it goes after is the outermost inline host, or the table around a
+  // row (the innermost one). A hidden block in a cell that holds blocks (an accordion panel in a page laid out in a
+  // table) is no part of a row and stays after its trigger; a hidden phrase inside a list item or a box of text
+  // ("Sie brauchen eine <span hidden>...</span> und ...") goes after that item.
+  const textAround = hidden => {
+    const parent = hidden.parentElement;
+    let text = false;
+    for (const s of parent.childNodes) {
+      if (s.nodeType === 3 && s.data.trim()) { text = true; }
+      if (s.nodeType === 1 && s !== hidden && displayed(s) && !inlineish(s) && !SKIP.has(tagOf(s))) { return false; }
+    }
+    return text;
+  };
+  // a cell of a data table holds a short line (a word, a button), a cell of a page laid out in a table holds blocks
+  const dataCell = cell => {
+    for (const c of cell.children) {
+      if (displayed(c) && !inlineish(c) && !SKIP.has(tagOf(c))) { return false; }
+    }
+    return true;
+  };
+  const anchorOf = hidden => {
+    const parent = hidden.parentElement;
+    if (!parent || parent === body) { return null; }
+    const phrasing = PHRASING.has(tagOf(hidden));
+    const cell = tagOf(parent) === 'TD' || tagOf(parent) === 'TH';
+    const host = inlineish(parent) || (INLINE_HOST.has(tagOf(parent)) && (phrasing || !cell || dataCell(parent)))
+      || (phrasing && textAround(hidden));
+    if (!host) { return null; }
+    let e = parent;
+    while (e.parentElement && e.parentElement !== body && tagOf(e) !== 'TABLE') {
+      const up = e.parentElement;
+      if (inlineish(e) || TABLE_PART.has(tagOf(e)) || inlineish(up) || INLINE_HOST.has(tagOf(up))
+        || TABLE_PART.has(tagOf(up))) {
+        e = up;
+        continue;
+      }
+      break;
+    }
+    return e;
+  };
+  const after = new Map();
+  for (const [el, u] of units) {
+    if (u.kind !== 'fold') { continue; }
+    const at = anchorOf(el);
+    if (at) {
+      u.at = at;
+      if (!after.has(at)) { after.set(at, []); }
+      after.get(at).push(u.text);
+    }
+  }
   // Compose: the ancestors of the changed places are walked, every other element contributes its own innerText.
   const ancestors = new Set();
-  for (const el of units.keys()) {
-    for (let p = el.parentElement; p && p !== body; p = p.parentElement) { ancestors.add(p); }
+  for (const [el, u] of units) {
+    for (let p = (u.at || el).parentElement; p && p !== body; p = p.parentElement) { ancestors.add(p); }
   }
   const breaksOf = el => {
     if (el.tagName === 'P') { return 2; }
@@ -374,9 +568,48 @@
     if (d === 'table-cell') { return -1; }
     return 1;
   };
+  // innerText sets a paragraph apart by a blank line; a block that starts or ends with a paragraph keeps it
+  const edgeParagraph = (el, first) => {
+    let e = el;
+    for (let depth = 0; e && depth < 8; depth++) {
+      if (tagOf(e) === 'P') { return true; }
+      e = first ? e.firstElementChild : e.lastElementChild;
+    }
+    return false;
+  };
+  // An inline element (a custom element, a link card, display:contents) that starts or ends with a block: innerText
+  // sets that block apart, so the element's text is set apart the same way
+  const edgeBlock = (el, first) => {
+    let n = first ? el.firstChild : el.lastChild;
+    for (let depth = 0; n && depth < 12; depth++) {
+      if (n.nodeType === 3) {
+        if (n.data.trim()) { return 0; }
+      } else if (n.nodeType === 1 && !SKIP.has(tagOf(n))) {
+        const cs = styleOf(n);
+        const d = cs ? String(cs.display || '') : 'inline';
+        if (d !== 'none') {
+          if (d === 'contents' || d.startsWith('inline')) {
+            if (d === 'contents' || d === 'inline') { n = first ? n.firstChild : n.lastChild; continue; }
+            return 0;
+          }
+          return tagOf(n) === 'P' || edgeParagraph(n, first) ? 2 : 1;
+        }
+      }
+      n = first ? n.nextSibling : n.previousSibling;
+    }
+    return 0;
+  };
   // text of an inline SVG (its <text> elements) or MathML, which innerText shows and which has no innerText itself
-  const drawnText = el => (tagOf(el) === 'SVG' ? Array.from(el.querySelectorAll('text')).map(t => t.textContent)
+  const drawnText = el => (tagOf(el) === 'SVG' ? listOf(el.querySelectorAll('text')).map(t => t.textContent)
     : [el.textContent]).map(t => String(t || '').replace(/\s+/g, ' ').trim()).filter(t => t).join(' ');
+  const tightBefore = el => {
+    if (['LI', 'DD', 'DT', 'TD', 'TH'].includes(tagOf(el.parentElement))) { return true; }
+    for (let s = el.previousSibling; s; s = s.previousSibling) {
+      if (s.nodeType === 3) { if (s.data.trim()) { return true; } continue; }
+      if (s.nodeType === 1) { return inlineish(s); }
+    }
+    return false;
+  };
   const items = [];
   const walk = el => {
     const cs = styleOf(el);
@@ -387,11 +620,11 @@
       if (n.nodeType === 3) {
         if (!visible) { continue; }
         if (!keepsLines) { items.push(n.data.replace(/\s+/g, ' ')); continue; }
-        // pre, pre-wrap, pre-line: the line breaks of the text are the page's own
+        // pre, pre-wrap, pre-line: the line breaks (and in pre, the indentation) of the text are the page's own
         for (const part of n.data.split(/(\n+)/)) {
           if (part === '') { continue; }
           if (part[0] === '\n') { items.push({ lines: Math.min(2, part.length) }); continue; }
-          items.push(space === 'pre-line' ? part.replace(/[ \t\f\r]+/g, ' ') : part);
+          items.push({ pre: space === 'pre-line' ? part.replace(/[ \t\f\r]+/g, ' ') : part });
         }
         continue;
       }
@@ -399,7 +632,7 @@
       const tag = tagOf(n);
       if (tag === 'BR') { items.push({ lines: 1 }); continue; }
       if (SKIP.has(tag)) {
-        if ((tag === 'SVG' || tag === 'MATH') && n.getAttribute('aria-hidden') !== 'true' && rendered(n)) {
+        if ((tag === 'SVG' || tag === 'MATH') && n.getAttribute('aria-hidden') !== 'true' && shownHere(n)) {
           const drawn = drawnText(n);
           if (drawn) { items.push(drawn); }
         }
@@ -407,21 +640,27 @@
       }
       const u = units.get(n);
       if (u) {
+        if (u.at) { continue; }
         if (u.kind === 'drop') { items.push(Math.max(1, breaksOf(n))); continue; }
         if (u.kind === 'fold') { items.push({ force: 1 }); items.push(u.text); items.push(2); continue; }
-        items.push(2); items.push(u.text); items.push(2);
+        // a closed details: its summary stays on the line after the text before it in a list item or a cell
+        items.push(tightBefore(n) ? 1 : 2); items.push(u.text); items.push(2);
         continue;
       }
       const b = breaksOf(n);
       if (ancestors.has(n)) {
         items.push(Math.max(0, b)); walk(n); items.push(b === -1 ? '\t' : Math.max(0, b));
-        continue;
+      } else if (displayed(n)) {
+        // the element's own innerText leaves out whatever of it is hidden and keeps a shown child of a hidden box
+        const t = String(n.innerText || '').replace(/^\n+|\n+$/g, '');
+        if (b === -1) { items.push(t); items.push('\t'); }
+        else if (b === 0) { items.push(edgeBlock(n, true)); items.push(t); items.push(edgeBlock(n, false)); }
+        else { items.push(edgeParagraph(n, true) ? 2 : b); items.push(t); items.push(edgeParagraph(n, false) ? 2 : b); }
       }
-      if (!rendered(n)) { continue; }
-      const t = String(n.innerText || '');
-      if (b === -1) { items.push(t); items.push('\t'); }
-      else if (b === 0) { items.push(t); }
-      else { items.push(b); items.push(t); items.push(b); }
+      const later = after.get(n);
+      if (later) {
+        for (const text of later) { items.push({ force: 1 }); items.push(text); items.push(2); }
+      }
     }
   };
   walk(body);
@@ -429,23 +668,32 @@
   let pending = 0, force = -1, started = false;
   for (const it of items) {
     if (typeof it === 'number') { pending = Math.max(pending, it); continue; }
+    let s = it;
+    let pre = false;
     if (typeof it === 'object') {
-      if (it.lines) { pending = started ? Math.min(2, pending + it.lines) : 0; } else { force = it.force; }
-      continue;
+      if (it.pre === undefined) {
+        if (it.lines) { pending = started ? Math.min(2, pending + it.lines) : 0; } else { force = it.force; }
+        continue;
+      }
+      s = it.pre;
+      pre = true;
     }
-    if (it === '') { continue; }
-    if (it.trim() === '' && it !== '\t') {
+    if (s === '') { continue; }
+    if (!pre && s.trim() === '' && s !== '\t') {
       if (started && pending === 0 && force < 0) { out += ' '; }
       continue;
     }
-    if (started) {
-      const k = force >= 0 ? force : pending;
-      if (k > 0) { out += '\n'.repeat(k); }
+    const k = started ? (force >= 0 ? force : pending) : 0;
+    if (k > 0) { out += '\n'.repeat(k); }
+    if (!pre) {
+      // a joined text starts its line without the spaces of the join, and two joins leave one space
+      if (k > 0 || !started) { s = s.replace(/^[ \t]+/, ''); }
+      else if (out.endsWith(' ')) { s = s.replace(/^ +/, ''); }
     }
-    out += it;
+    out += s;
     started = true; pending = 0; force = -1;
   }
-  out = out.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/ {2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   if (norm(out).length < 0.3 * baseNorm.length) {
     // the composed text lost most of the page, which no rule here means to do: read the page as before
     return { text: base, folds: 0, foldChars: 0, drops: 0, dropChars: 0, reasons: '' };
@@ -454,7 +702,7 @@
   if (extra.length > 0) {
     out += '\n\n' + extra.join('\n\n');
     folds += extra.length;
-    foldChars += extra.reduce((n, e) => n + e.length, 0);
+    foldChars += extra.reduce((n, e) => n + e.length + 2, 0);
     reasons['faq-data'] = extra.length;
   }
   const reasonLine = Object.keys(reasons).sort().map(k => k + ':' + reasons[k]).join(',');

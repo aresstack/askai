@@ -85,6 +85,21 @@ public class PageTextCaptureTest {
     }
 
     @Test
+    public void aSilentReadChannelKeepsThePlainTextAndSaysSo() {
+        final class Silent extends RuntimeException implements PageTextCapture.Unanswered {
+            Silent() {
+                super("The research add-on did not answer the page read within 30 s");
+            }
+        }
+        FakePage page = new FakePage(null, new Silent());
+        PageTextCapture.Result result = PageTextCapture.capture(page);
+        assertEquals("innerText does not go through the silent channel", "Frage?\nnur sichtbar", result.text);
+        assertEquals(1, page.innerTextReads);
+        assertTrue("the caller reads nothing more through it", result.channelSilent);
+        assertFalse(PageTextCapture.capture(new FakePage(null, new IllegalStateException("boom"))).channelSilent);
+    }
+
+    @Test
     public void anUnchangedPageLogsNothing() {
         PageTextCapture.Result result = PageTextCapture.capture(new FakePage(answer("Text", 0.0, 0.0), null));
         assertTrue(result.scripted);
@@ -133,9 +148,7 @@ public class PageTextCaptureTest {
         String script = PageTextCapture.SCRIPT;
         assertTrue(script.startsWith("() => {"));
         assertTrue(script.endsWith("}"));
-        Pattern forbidden = Pattern.compile("\\.(click|focus|submit|dispatchEvent|setAttribute|removeAttribute|"
-                + "appendChild|removeChild|insertBefore|replaceChild|remove|scrollIntoView|toggleAttribute)\\s*\\("
-                + "|\\.(innerHTML|outerHTML|textContent|innerText|open|hidden|className|value)\\s*=[^=]"
+        Pattern forbidden = Pattern.compile(PageScriptGateTest.PAGE_CHANGES
                 + "|location\\s*(\\.|=)|window\\.open|document\\.write|\\bfetch\\s*\\(|XMLHttpRequest|localStorage");
         assertFalse("the page text script must only read: " + forbidden.matcher(script).results()
                 .map(m -> m.group()).toList(), forbidden.matcher(script).find());

@@ -66,6 +66,13 @@ final class Playwright4jDriver implements PlaywrightDriver {
     private PlaywrightPageState viewedDocument;
     /** True while a search engine's result pages are read: they keep the plain innerText (package D). */
     private volatile boolean searchResults;
+    /** True while a page is only probed for readiness: the plain innerText is enough (package D). */
+    private volatile boolean probing;
+    /**
+     * A probed page with less visible text than this takes the page-text capture all the same (package D): its
+     * fold-out answers may be all it says, and the readiness check must see them. On such a page it costs little.
+     */
+    static final int PROBE_PLAIN_CHARS = 1_000;
     private Page page;
     /** The parked manual-challenge page (kept open for the user), or null. At most one at a time. */
     private Page challengePage;
@@ -426,7 +433,7 @@ final class Playwright4jDriver implements PlaywrightDriver {
             if (viewedDocument != null && viewedDocument.url.equals(page.url())) {
                 return viewedDocument;
             }
-            return state(!searchResults);
+            return state(readsPageText());
         } catch (PlaywrightException ex) {
             throw asBrowserException("Reading the current page failed", ex);
         }
@@ -483,7 +490,12 @@ final class Playwright4jDriver implements PlaywrightDriver {
             return viewedDocument;
         }
         viewedDocument = null;
-        return state(!searchResults);
+        return state(readsPageText());
+    }
+
+    /** A READ page takes the page-text capture; result pages of a search and a readiness probe keep innerText. */
+    private boolean readsPageText() {
+        return !searchResults && !probing;
     }
 
     static boolean isPdf(String contentType) {
@@ -1245,6 +1257,11 @@ final class Playwright4jDriver implements PlaywrightDriver {
     @Override
     public void readSearchResults(boolean searching) {
         searchResults = searching;
+    }
+
+    @Override
+    public void readForProbe(boolean probe) {
+        probing = probe;
     }
 
     @Override
@@ -2069,8 +2086,18 @@ final class Playwright4jDriver implements PlaywrightDriver {
     private PlaywrightPageState state(boolean pageText) {
         String url = page.url();
         String title = page.title();
-        String text;
-        if (pageText) {
+        String text = null;
+        int foldChars = 0;
+        boolean addonSilent = false;
+        if (!pageText && probing && !searchResults) {
+            String plain = page.innerText("body");
+            if (plain != null && plain.length() >= PROBE_PLAIN_CHARS) {
+                text = plain;
+            } else {
+                pageText = true; // a short page: its answers may sit in fold-outs only
+            }
+        }
+        if (text == null && pageText) {
             final Page target = page;
             PageTextCapture.Result captured = PageTextCapture.capture(new PageTextCapture.PageReads() {
                 public Object read(String script) {
@@ -2086,11 +2113,15 @@ final class Playwright4jDriver implements PlaywrightDriver {
                 System.err.println(line);
             }
             text = captured.text;
-        } else {
+            foldChars = captured.foldChars;
+            addonSilent = captured.channelSilent;
+        } else if (text == null) {
             text = page.innerText("body");
         }
         List<PlaywrightPageState.Anchor> anchors = new ArrayList<PlaywrightPageState.Anchor>();
-        Object raw = readPage(page,
+        // after a page read the add-on did not answer, a second read through it would wait as long again: the page
+        // keeps its text without links
+        Object raw = addonSilent ? null : readPage(page,
                 "() => Array.from(document.querySelectorAll('a[href]'))"
                         + ".map(a => [String(a.innerText || '').trim(), String(a.href || '')])");
         if (raw instanceof List) {
@@ -2102,7 +2133,7 @@ final class Playwright4jDriver implements PlaywrightDriver {
                 }
             }
         }
-        return new PlaywrightPageState(url, title, text, anchors);
+        return new PlaywrightPageState(url, title, text, anchors, foldChars);
     }
 
     /**
@@ -2132,7 +2163,7 @@ final class Playwright4jDriver implements PlaywrightDriver {
             }
             return read.value();
         } catch (com.microsoft.playwright.TimeoutError timedOut) {
-            throw new PlaywrightException("The research add-on did not answer the page read within "
+            throw new AddonSilent("The research add-on did not answer the page read within "
                     + (PAGE_READ_TIMEOUT_MILLIS / 1000L) + " s");
         } catch (AddonBridge.PageReadFailed failed) {
             throw new PlaywrightException(failed.getMessage());
@@ -2140,6 +2171,17 @@ final class Playwright4jDriver implements PlaywrightDriver {
             if (!read.isDone()) {
                 read.cancel();
             }
+        }
+    }
+
+    /**
+     * The add-on did not answer a page read in time. The page-text capture falls back to innerText on it, which does
+     * not go through the add-on, and the page state skips its links read through the same add-on (package D): that
+     * read would wait as long again.
+     */
+    static final class AddonSilent extends PlaywrightException implements PageTextCapture.Unanswered {
+        AddonSilent(String message) {
+            super(message);
         }
     }
 

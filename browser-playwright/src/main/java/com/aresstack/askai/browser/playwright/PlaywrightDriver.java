@@ -90,7 +90,6 @@ interface PlaywrightDriver extends AutoCloseable {
         return false;
     }
 
-    /** Closes the search tabs (a parked challenge tab stays open) and returns to the page before the search. */
     /**
      * While {@code true}, {@link #open(String)} and {@link #current()} read result pages of a search engine: they keep
      * the plain body innerText, whose snippets and links the search reads. Otherwise a page is a READ page and takes
@@ -99,6 +98,16 @@ interface PlaywrightDriver extends AutoCloseable {
     default void readSearchResults(boolean searching) {
     }
 
+    /**
+     * While {@code true}, {@link #open(String)}, {@link #current()} and {@link #back()} only probe a page for its
+     * readiness (package D): its length and an excerpt need no more than the plain body innerText, and the page-text
+     * capture runs once, for the read. A page with little visible text takes the capture all the same (its answers
+     * may sit in fold-outs only). The default driver has no capture to switch.
+     */
+    default void readForProbe(boolean probing) {
+    }
+
+    /** Closes the search tabs (a parked challenge tab stays open) and returns to the page before the search. */
     default void closeSearchTabs() {
     }
 

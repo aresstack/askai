@@ -985,8 +985,9 @@ public final class BookRun {
      * The passages of one source that say nothing, with their kind (package D). Stored passages were cut before the
      * rules existed, so a question and its answer, or a long sentence cut to the embedding budget, may be separate
      * passages. Three things keep such a passage: every piece of a cut sentence stays (cutting judged the sentence
-     * as a whole); a question stays when the passage after it in the source can answer it (anything but a further
-     * question or navigation, contents, frame or nothing), and that answer stays too, however short it is.
+     * as a whole); a passage with a single question stays when the passage after it in the source can answer it
+     * ({@link StatementlessText#canAnswer}: anything but a further question, navigation or the page frame), and that
+     * answer stays too, however short it is (a label, a date alone).
      */
     static Map<String, StatementlessText.Kind> statementlessKinds(List<BasketReader.Passage> reads) {
         int n = reads.size();
@@ -1033,7 +1034,9 @@ public final class BookRun {
                 kind[i] = StatementlessText.Kind.STATEMENT;
                 continue;
             }
-            if (kind[i] == StatementlessText.Kind.QUESTIONS && k + 1 < n && canAnswer(kind[order.get(k + 1)])) {
+            if (kind[i] == StatementlessText.Kind.QUESTIONS && k + 1 < n
+                    && StatementlessText.canAnswer(kind[order.get(k + 1)])
+                    && StatementlessText.questions(reads.get(i).getText()) == 1) {
                 kind[i] = StatementlessText.Kind.STATEMENT;
                 answer[order.get(k + 1)] = true;
             }
@@ -1045,10 +1048,6 @@ public final class BookRun {
             }
         }
         return out;
-    }
-
-    private static boolean canAnswer(StatementlessText.Kind next) {
-        return next == StatementlessText.Kind.STATEMENT || next == StatementlessText.Kind.HEADING;
     }
 
     // ------------------------------------------------------------------------------------------------- open
