@@ -226,15 +226,25 @@ final class AttributionStyle {
     private static final String ADVERB = "(?:zudem|auch|außerdem|ebenfalls|jedoch|allerdings|ferner|weiter|weiterhin"
             + "|darüber\\s+hinaus)";
     /**
-     * A verb of saying with its speaker as the subject in front of it, a separable one with its particle: "gibt
-     * zudem an", "betont".
-     * Verbs a device may have too ("weist … hin", "stellt … fest") are none: "Das System weist den Fahrer hin".
+     * Words between a separable verb and its particle; not a subject behind the verb ("Zudem gibt der Hersteller an").
      */
-    private static final String SAYS = "(?:(?:gibt|gab|führt|führte|teilt|teilte)\\s+"
-            // not a subject behind the verb: "Zudem gibt der Hersteller an" has its speaker there, not in front
-            + "(?:(?!(?:der|die|das|ein|eine|er|sie|es|man)\\s)[^\\s,;.\\[\\]]+\\s+){0,10}?"
-            + "(?:an|aus|mit)|betont|betonte|erklärt|erklärte|erläutert|erläuterte|schreibt|schrieb|berichtet"
-            + "|berichtete|sagt|sagte|empfiehlt|empfahl|rät|riet)(?![\\p{L}])";
+    private static final String BETWEEN = "(?:(?!(?:der|die|das|ein|eine|er|sie|es|man)\\s)[^\\s,;.\\[\\]]+\\s+)"
+            + "{0,10}?";
+    /**
+     * A verb of saying with its speaker as the subject in front of it, a separable one with its particle: "gibt
+     * zudem an", "betont", "stellt jedoch klar" (the second book of round 4 on 11.12.2026: "Der VDE FNN stellt jedoch
+     * klar, dass …" was no speaker to the style).
+     * Verbs a device may have too ("weist … hin" without "darauf", "stellt … fest", "warnt", "bestätigt") are none:
+     * "Das System weist den Fahrer hin", "Das Gerät warnt, wenn …".
+     */
+    private static final String SAYS = "(?:(?:gibt|gab|führt|führte|teilt|teilte)\\s+" + BETWEEN + "(?:an|aus|mit)"
+            + "|(?:stellt|stellte)\\s+" + BETWEEN + "klar|(?:hebt|hob)\\s+" + BETWEEN + "hervor"
+            + "|(?:macht|machte)\\s+" + BETWEEN + "deutlich|(?:räumt|räumte)\\s+" + BETWEEN + "ein"
+            + "|(?:rechnet|rechnete)\\s+" + BETWEEN + "vor|(?:weist|wies)\\s+" + BETWEEN + "darauf\\s+hin"
+            + "|(?:verweist|verwies)\\s+" + BETWEEN + "darauf"
+            + "|betont|betonte|erklärt|erklärte|erläutert|erläuterte|schreibt|schrieb|berichtet"
+            + "|berichtete|sagt|sagte|empfiehlt|empfahl|rät|riet|fordert|forderte|kritisiert|kritisierte"
+            + "|unterstreicht|unterstrich|schätzt|schätzte)(?![\\p{L}])";
     /**
      * Behind a speaker: its verb of saying and what it says, after a comma or a colon ("gibt an, dass", "erklärt, die
      * Anlage diene", "empfiehlt zudem, … zu regeln", "betont:"). An object without a comma ("gibt 800 Watt an das Netz
@@ -258,6 +268,18 @@ final class AttributionStyle {
      * quotation marks and brackets, in any order.
      */
     private static final String SENTENCE_END = "(?=(?:\\s+weiter)?(?:\\s*(?:\\[[^\\]]*\\]|[.!?…\"“”»’)]))*+\\s*$)";
+    /** {@link #SENTENCE_END} as a pattern of its own: whether a speaker's words end the sentence. */
+    private static final Pattern ENDS_SENTENCE = Pattern.compile(SENTENCE_END);
+    /**
+     * A speaker at the end of its sentence after ", so": ", so HTW Berlin [58].", ", so der Hersteller.", group 1
+     * "so", 2 the article, 3 the name or role. The round-4 books of 11.12.2026 ended 63 and 44 sentences so; the style
+     * read none of them, and ", so SolarEdge [28]" of a site that only describes the maker stayed unseen. The name is
+     * the shortest that reaches the end, so its last word keeps no full stop; "so" before a list or a noun phrase in
+     * the middle of the sentence names nobody ("so Photovoltaik, Solarthermie und Wärmepumpen"). Whether the words
+     * name a speaker or an example is {@link #endSpeaker}'s question.
+     */
+    private static final Pattern END_TAG = Pattern.compile("(?<=,)\\s*(so)\\s+(?:(der|die|das|dem)\\s+)?(\\p{Lu}"
+            + "[\\p{L}\\d&.'’-]*?(?:\\s+\\p{Lu}[\\p{L}\\d&.'’-]*?){0,2})" + SENTENCE_END);
     /** A speaker as the subject of a verb of saying that opens what it says: "Die Verbraucherzentrale gibt an, dass". */
     private static final Pattern SUBJECT = Pattern.compile("^(?:(?:Die|Der|Das)\\s+)?(" + NAME_PHRASE + ")"
             + OPENS_WHAT_IT_SAYS + ")");
@@ -422,15 +444,21 @@ final class AttributionStyle {
             int notes = figureNotes;
             List<String> kinds = new ArrayList<String>();
             if (german) {
+                sentence = withNameBeforeGroup(sentence, paragraph);
+                sentence = SO_LAUT.matcher(sentence).replaceAll("$1");
                 sentence = named(sentence, span.cited, paragraph);
-                sentence = credited(sentence);
+                String respelled = respelled(sentence, span.cited);
+                if (!respelled.equals(sentence)) {
+                    kinds.add(SPELLING);
+                }
+                sentence = credited(respelled);
                 String spelled = spelledEverywhere(sentence, span.cited);
-                if (!spelled.equals(sentence)) {
+                if (!spelled.equals(sentence) && !kinds.contains(SPELLING)) {
                     kinds.add(SPELLING);
                 }
                 sentence = spelled;
             }
-            sentence = withFigureNote(sentence);
+            sentence = capitalised(withFigureNote(sentence), written);
             if (sitesNamed > sites) {
                 kinds.add(0, SITE_TO_NAME);
             }
@@ -453,6 +481,171 @@ final class AttributionStyle {
             at = span.end;
         }
         return out.append(paragraph, at, paragraph.length()).toString();
+    }
+
+    /**
+     * "laut" with a marker group where the speaker's name belongs (the bkw1 runs of 11.12.2026: "laut [4]
+     * Regional-Photovoltaik, laut [28] Blauarbeit", "laut [22] nicht grundlos", "laut [4, 8, 9, 20, 28] ein
+     * grundsätzlicher Anspruch"). Group 1 "laut", 2 the group, 3 its numbers.
+     */
+    private static final Pattern LAUT_GROUP = Pattern.compile(NO_WORD_BEFORE + "([Ll]aut)\\s+(" + GROUP.pattern()
+            + ")");
+    /** The articles a speaker takes after "laut" ("laut [3] einer Studie"); "der" may be the subject's too. */
+    private static final Set<String> SPEAKER_ARTICLES = new HashSet<String>(Arrays.asList("einem", "einer", "eines",
+            "dem", "den", "der", "des", "von", "vom"));
+    /** ", so laut X": two frames for one speaker (the B2 runs of 11.12.2026); ", laut X" keeps one. */
+    private static final Pattern SO_LAUT = Pattern.compile("(,\\s*)so\\s+(?=laut\\s+(?:(?:der|die|das|dem|den)\\s+)?"
+            + "\\p{Lu})");
+    /** A word in capitals, with hyphens inside, that is no part of an address: a name a writer may misspell. */
+    private static final Pattern CAPITAL_WORD = Pattern.compile(NO_WORD_BEFORE
+            + "(\\p{Lu}[\\p{L}\\d]*(?:-[\\p{L}\\d]+)*)" + NO_HOST_AFTER);
+
+    /**
+     * The name in place of the group that stands where it belongs: a name of a source of the group right behind
+     * "laut [n]" goes before the group ("laut Regional-Photovoltaik [4]"); with no name behind, the group's one source
+     * by its name, several as "mehreren Quellen" ("laut mehreren Quellen [4, 8, 9, 20, 28] ein grundsätzlicher
+     * Anspruch"). A word in capitals that names no source of the group, an article of a speaker ("laut [3] einer
+     * Studie") and a group with a passage the book does not know stay as they are.
+     */
+    private String withNameBeforeGroup(String sentence, String paragraph) {
+        Matcher m = LAUT_GROUP.matcher(sentence);
+        StringBuilder out = new StringBuilder();
+        int at = 0;
+        int from = 0;
+        while (from < sentence.length() && m.find(from)) {
+            from = m.end();
+            List<Source> its = new ArrayList<Source>();
+            boolean unknown = false;
+            for (String part : m.group(3).split(", ")) {
+                Source one = "?".equals(part) ? null : sources.get(Integer.valueOf(part));
+                unknown |= one == null;
+                if (one != null && !its.contains(one)) {
+                    its.add(one);
+                }
+            }
+            if (unknown || its.isEmpty()) {
+                continue;
+            }
+            String rest = sentence.substring(m.end());
+            String name = null;
+            int end = m.end();
+            for (Source source : its) {
+                for (String one : source.spokenNames()) {
+                    Matcher behind = Pattern.compile("^\\s+((?iu:" + Pattern.quote(one) + "))" + NO_HOST_AFTER)
+                            .matcher(rest);
+                    if (name == null && one.length() >= 3 && behind.find()) {
+                        name = behind.group(1);
+                        end = m.end() + behind.end();
+                    }
+                }
+            }
+            if (name == null) {
+                Matcher next = Pattern.compile("^(?:\\s+(\\p{Ll}\\p{L}*)|\\s*[,;])").matcher(rest);
+                if (!next.find() || next.group(1) != null && SPEAKER_ARTICLES.contains(next.group(1))) {
+                    continue;
+                }
+                name = its.size() == 1 ? written(its.get(0), paragraph) : "mehreren Quellen";
+                if (name.isEmpty()) {
+                    continue;
+                }
+                speakersNamed += its.size() == 1 ? 1 : 0;
+            }
+            out.append(sentence, at, m.start()).append(m.group(1)).append(' ').append(name).append(' ')
+                    .append(m.group(2));
+            at = end;
+            from = end;
+        }
+        return out.append(sentence.substring(at)).toString();
+    }
+
+    /**
+     * A name of a cited source the writer misspelt, put right (the second book of round 4 on 11.12.2026: "der
+     * Balkonwerkguide" for balkonkraftwerkguide.de, "laut Solanbieter-Vergleich" for solaranbieter-vergleich.com): a
+     * word in capitals of at least eight letters that is no name of any source of the book and that the cited passages
+     * do not hold, whose letters are the letters of a name of exactly one source of the sentence with some left out,
+     * at least seven in ten of them, and with the same first three and last three.
+     */
+    private String respelled(String sentence, Set<Integer> cited) {
+        List<Source> its = new ArrayList<Source>();
+        for (Integer number : cited) {
+            Source source = sources.get(number);
+            if (source != null && !its.contains(source) && !source.shown().isEmpty()) {
+                its.add(source);
+            }
+        }
+        if (its.isEmpty()) {
+            return sentence;
+        }
+        Matcher m = CAPITAL_WORD.matcher(sentence);
+        StringBuffer out = new StringBuffer();
+        while (m.find()) {
+            String word = m.group(1);
+            Source to = misspelt(word, its);
+            m.appendReplacement(out, Matcher.quoteReplacement(to == null ? word : to.shown()));
+        }
+        return m.appendTail(out).toString();
+    }
+
+    /** The one source of the sentence whose name the word misspells ({@link #respelled}); {@code null} for none. */
+    private Source misspelt(String word, List<Source> its) {
+        String w = letters(word);
+        if (w.length() < 8) {
+            return null;
+        }
+        for (Source source : sources.values()) {
+            for (String name : source.mentions) {
+                if (letters(name).equals(w)) {
+                    return null;
+                }
+            }
+        }
+        Source found = null;
+        for (Source source : its) {
+            if (source.passages.length() > 0 && holds(source.passages.toString(), word)) {
+                continue;
+            }
+            for (String name : source.mentions) {
+                String n = letters(name);
+                if (n.length() > w.length() && w.length() * 10 >= n.length() * 7 && n.startsWith(w.substring(0, 3))
+                        && n.endsWith(w.substring(w.length() - 3)) && within(w, n)) {
+                    if (found != null && found != source) {
+                        return null;
+                    }
+                    found = source;
+                }
+            }
+        }
+        return found;
+    }
+
+    /** Whether the letters of the first stand in the second in their order, with others between them. */
+    private static boolean within(String shorter, String longer) {
+        int at = 0;
+        for (int i = 0; i < shorter.length(); i++) {
+            at = longer.indexOf(shorter.charAt(i), at);
+            if (at < 0) {
+                return false;
+            }
+            at++;
+        }
+        return true;
+    }
+
+    /**
+     * A sentence the style made begin with a small letter begins with a capital again: "Das
+     * Bundeswirtschaftsministerium erklärt" became "bundeswirtschaftsministerium.de erklärt" in the first book of round
+     * 4 on 11.12.2026; now "Bundeswirtschaftsministerium.de erklärt".
+     */
+    private static String capitalised(String sentence, String written) {
+        if (sentence.equals(written) || sentence.isEmpty() || written.isEmpty()) {
+            return sentence;
+        }
+        int first = sentence.codePointAt(0);
+        if (!Character.isLowerCase(first) || !Character.isUpperCase(written.codePointAt(0))) {
+            return sentence;
+        }
+        return new String(Character.toChars(Character.toUpperCase(first)))
+                + sentence.substring(Character.charCount(first));
     }
 
     /**
@@ -778,14 +971,26 @@ final class AttributionStyle {
         final boolean role;
         /** Whether words hang on the role that say whose it is ("des Verbands der Privatangestellten"). */
         final boolean attribute;
+        /** The article before a speaker at the end of the sentence (", so der Hersteller"); {@code ""} for none. */
+        final String article;
 
         Speaker(int start, int end, String said, String frame, boolean role, boolean attribute) {
+            this(start, end, said, frame, role, attribute, "");
+        }
+
+        Speaker(int start, int end, String said, String frame, boolean role, boolean attribute, String article) {
             this.start = start;
             this.end = end;
             this.said = said;
             this.frame = frame;
             this.role = role;
             this.attribute = attribute;
+            this.article = article == null ? "" : article;
+        }
+
+        /** Whether the speaker stands at the end of its sentence after ", so" ({@link #END_TAG}). */
+        boolean endTag() {
+            return "so".equals(frame);
         }
 
         /** The words that name the source in its place: "laut Stern", "nach Angaben von Stern", "Inoutic". */
@@ -818,6 +1023,16 @@ final class AttributionStyle {
             }
             out.add(new Speaker(framed.start(), framed.end(), said, framed.group(1), role,
                     !framed.group(3).trim().isEmpty()));
+        }
+        Matcher tag = END_TAG.matcher(sentence);
+        if (tag.find()) {
+            String said = tag.group(3);
+            boolean role = ROLE_WORD.matcher(said.split("\\s+")[0]).matches();
+            if (role && said.indexOf(' ') > 0) {
+                said = said.substring(said.indexOf(' ') + 1);
+                role = false;
+            }
+            out.add(new Speaker(tag.start(1), tag.end(), said, tag.group(1), role, false, tag.group(2)));
         }
         Matcher subject = SUBJECT.matcher(sentence);
         if (subject.find()) {
@@ -866,12 +1081,22 @@ final class AttributionStyle {
         for (int k = found.size() - 1; k >= 0; k--) {
             Speaker speaker = found.get(k);
             Matcher group = GROUP.matcher(text);
-            if (!group.find(speaker.end)) {
+            // the group of its claim: the next one behind the speaker, or, for a speaker that ends the sentence, the
+            // last one before it ("… [58], so HTW Berlin.")
+            boolean behind = group.find(speaker.end);
+            String numbers = behind ? group.group(1) : null;
+            if (!behind && ENDS_SENTENCE.matcher(text).region(speaker.end, text.length()).lookingAt()) {
+                Matcher before = GROUP.matcher(text.substring(0, speaker.start));
+                while (before.find()) {
+                    numbers = before.group(1);
+                }
+            }
+            if (numbers == null) {
                 continue;
             }
             List<Source> its = new ArrayList<Source>();
             boolean unknown = false;
-            for (String part : group.group(1).split(", ")) {
+            for (String part : numbers.split(", ")) {
                 Source one = "?".equals(part) ? null : sources.get(Integer.valueOf(part));
                 unknown |= one == null;
                 if (one != null && !its.contains(one)) {
@@ -886,6 +1111,11 @@ final class AttributionStyle {
             }
             boolean subject = !speaker.role && aboutSubject(speaker.said);
             if (!subject && namesAny(speaker.said, all)) {
+                continue;
+            }
+            if (speaker.endTag() && !endSpeaker(speaker, its)) {
+                // ", so" before an example of what the sentence names: "mehrere Faktoren …, so Standort", "mehrere
+                // Akteure, so Verbände"; not counted, it is no speaker
                 continue;
             }
             if (unknown || its.size() != 1) {
@@ -953,7 +1183,12 @@ final class AttributionStyle {
             // Balkonkraftwerk") is quoted only where a passage names it as its speaker: "laut Verbraucherzentrale"
             boolean quoted = speaker.role ? roleSpeaks || !source.ownInterest && QUOTATION.matcher(passages).find()
                     : siteWord(speaker.said) ? namedAsSpeaker(passages, first) : speaks(passages, first);
-            if (quoted) {
+            if (quoted && !behind) {
+                // the bracket behind the speaker that ends the sentence: "…, so HTW Berlin (zitiert nach n-tv.de)."
+                text = text.substring(0, speaker.end) + " (zitiert nach " + source.shown() + ")"
+                        + text.substring(speaker.end);
+                quotesCredited++;
+            } else if (quoted) {
                 int end = group.start();
                 while (end > 0 && text.charAt(end - 1) == ' ') {
                     end--;
@@ -965,6 +1200,31 @@ final class AttributionStyle {
             }
         }
         return text;
+    }
+
+    /**
+     * Whether words after ", so" at the end of a sentence name a speaker and no example of what the sentence names
+     * (the review of 11.12.2026 against reading such words at all: "Mehrere Faktoren bestimmen den Ertrag, so
+     * Standort", "so Verbände"): a name, by a capital inside a word ("SolarEdge", "HTW"), a second word in capitals
+     * ("Stiftung Warentest"), a digit, or as a source of the book; a role in the singular ("so der Hersteller"); a word
+     * the cited passages name as the one who speaks ({@link #namedAsSpeaker}).
+     */
+    private boolean endSpeaker(Speaker speaker, List<Source> its) {
+        if (speaker.role) {
+            return "der".equals(speaker.article);
+        }
+        String said = speaker.said;
+        if (said.indexOf(' ') > 0 || said.substring(1).matches("(?s).*[\\p{Lu}\\d].*")
+                || otherSource(said, null) != null) {
+            return true;
+        }
+        String first = said.split("\\s+")[0];
+        for (Source source : its) {
+            if (namedAsSpeaker(source.passages.toString(), first)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** An article, in any case: the first word of a heading taken for a speaker. */
@@ -1050,9 +1310,12 @@ final class AttributionStyle {
         return Pattern.compile(NO_WORD_BEFORE + "(?iu:" + Pattern.quote(source.shown()) + ")").matcher(sentence).find();
     }
 
-    /** Whether a passage text holds a word as a word, in any case, with a genitive ending or none. */
+    /**
+     * Whether a passage text holds a word as a word, in any case, with a genitive ending or none. A full stop inside
+     * the word stays ("MachdeinStrom.de"): without it the word is one the passage never writes.
+     */
     private static boolean holds(String passages, String word) {
-        String w = word.replaceAll("[^\\p{L}\\d&-]", "");
+        String w = clean(word);
         return w.length() >= 3 && Pattern.compile(NO_WORD_BEFORE + "(?iu:" + Pattern.quote(w) + ")(?:s|es|n|e|en)?"
                 + NO_WORD_AFTER).matcher(passages).find();
     }
@@ -1065,17 +1328,43 @@ final class AttributionStyle {
     private static boolean speaks(String passages, String word) {
         for (String one : PASSAGE_SENTENCE.split(passages)) {
             // a quotation with its speaker is reported ("„…“, sagt der Verband"); a term in quotation marks is not
-            if (holds(one, word) && (VisibleAttribution.reported(one) || COLON_QUOTE.matcher(one).find())) {
+            if (holds(one, word) && (VisibleAttribution.reported(one) || COLON_QUOTE.matcher(one).find()
+                    || credits(one, word))) {
                 return true;
             }
         }
         return false;
     }
 
+    /**
+     * A line that names where a text comes from: "(Quelle: HTW Berlin)" behind a sentence of n-tv.de, "Quelle,
+     * Newsletter von MachdeinStrom.de: https://…" behind a quotation on balkon.solar (the round-4 books of 11.12.2026,
+     * where "Laut HTW Berlin … [58]" and "Laut MachdeinStrom.de … [22]" got no "zitiert nach").
+     */
+    private static final Pattern CREDIT = Pattern.compile("(?<![\\p{L}])(?:Quellen?|Quellenangabe)\\s*[:,]");
+
+    /** Whether a sentence of the passages names the word as where it comes from, behind "Quelle:" ({@link #CREDIT}). */
+    private static boolean credits(String passageSentence, String word) {
+        Matcher credit = CREDIT.matcher(passageSentence);
+        while (credit.find()) {
+            String behind = passageSentence.substring(credit.end(), Math.min(passageSentence.length(),
+                    credit.end() + 100));
+            if (holds(behind, word)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A word as a passage would write it: its letters, digits, "&", "-" and a full stop inside it. */
+    private static String clean(String word) {
+        return word.replaceAll("[^\\p{L}\\d&.-]", "").replaceAll("^\\.+|\\.+$", "");
+    }
+
     /** Whether a sentence of the passages has the word as its speaker ({@link #speakers}): "laut Verbraucherzentrale". */
     private static boolean namedAsSpeaker(String passages, String word) {
         String w = letters(word);
-        String clean = word.replaceAll("[^\\p{L}\\d&-]", "");
+        String clean = clean(word);
         if (clean.length() >= 3) {
             String it = "(?iu:" + Pattern.quote(clean) + ")(?:s|es|n|en)?" + NO_WORD_AFTER;
             // ", so die Verbraucherzentrale", "Wie die Verbraucherzentrale betont,", "der Verbraucherzentrale zufolge",
@@ -1093,6 +1382,8 @@ final class AttributionStyle {
                     + says + "|(?:mitteilt|mitteilte|angibt|angab|hinweist|hinwies|ausführt|ausführte|feststellt"
                     + "|feststellte|hervorhebt|hervorhob|darlegt|darlegte|vorrechnet|vorrechnete)(?![\\p{L}]))"
                     + "|" + NO_WORD_BEFORE + it + "\\s+zufolge"
+                    // "(Quelle: Verbraucherzentrale)" ({@link #CREDIT})
+                    + "|" + CREDIT.pattern() + "[^\\n]{0,100}?" + NO_WORD_BEFORE + it
                     + "|" + NO_WORD_BEFORE + "[Nn]ach\\s+" + SAID + "\\s+(?:(?:der|des|von|vom)\\s+)?" + it
                     + "|(?:^|[.!?]\\s+)(?:(?:Auch|Zudem|Ebenso)\\s+)?(?:Die|Der|Das|die|der|das)\\s+" + it
                     // what hangs on the word before its verb: "Der Verband der Elektrotechnik … (VDE) empfiehlt"
