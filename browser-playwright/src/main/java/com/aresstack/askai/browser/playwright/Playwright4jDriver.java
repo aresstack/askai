@@ -64,6 +64,8 @@ final class Playwright4jDriver implements PlaywrightDriver {
      * a page read that never answers.
      */
     private PlaywrightPageState viewedDocument;
+    /** True while a search engine's result pages are read: they keep the plain innerText (package D). */
+    private volatile boolean searchResults;
     private Page page;
     /** The parked manual-challenge page (kept open for the user), or null. At most one at a time. */
     private Page challengePage;
@@ -424,7 +426,7 @@ final class Playwright4jDriver implements PlaywrightDriver {
             if (viewedDocument != null && viewedDocument.url.equals(page.url())) {
                 return viewedDocument;
             }
-            return state(true);
+            return state(!searchResults);
         } catch (PlaywrightException ex) {
             throw asBrowserException("Reading the current page failed", ex);
         }
@@ -481,7 +483,7 @@ final class Playwright4jDriver implements PlaywrightDriver {
             return viewedDocument;
         }
         viewedDocument = null;
-        return state(true);
+        return state(!searchResults);
     }
 
     static boolean isPdf(String contentType) {
@@ -1238,6 +1240,11 @@ final class Playwright4jDriver implements PlaywrightDriver {
     private static String withoutFragment(String url) {
         int hash = url.indexOf('#');
         return hash < 0 ? url : url.substring(0, hash);
+    }
+
+    @Override
+    public void readSearchResults(boolean searching) {
+        searchResults = searching;
     }
 
     @Override

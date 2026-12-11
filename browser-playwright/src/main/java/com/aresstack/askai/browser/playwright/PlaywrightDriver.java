@@ -91,6 +91,14 @@ interface PlaywrightDriver extends AutoCloseable {
     }
 
     /** Closes the search tabs (a parked challenge tab stays open) and returns to the page before the search. */
+    /**
+     * While {@code true}, {@link #open(String)} and {@link #current()} read result pages of a search engine: they keep
+     * the plain body innerText, whose snippets and links the search reads. Otherwise a page is a READ page and takes
+     * the page-text capture (fold-out answers, chrome left out). The default driver has no capture to switch.
+     */
+    default void readSearchResults(boolean searching) {
+    }
+
     default void closeSearchTabs() {
     }
 

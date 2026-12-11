@@ -40,7 +40,9 @@ public class PageTextFixturesLiveTest {
             "05-sibling-answer", "06-mega-menu", "07-hidden-duplicate", "08-consent-layer", "09-link-lists",
             "10-plain-article", "11-page-footer", "12-hidden-form-and-dialog", "13-read-more",
             "14-heading-class-accordion", "15-widget-accordion", "16-faq-data", "17-faq-data-visible",
-            "18-popup-dialog", "19-wizard-step"};
+            "18-popup-dialog", "19-wizard-step", "20-fixed-page-wrapper", "21-line-breaks",
+            "22-button-accordion-in-fold", "23-result-variants", "24-faq-data-html-visible", "25-card-links",
+            "26-icon-sprite", "27-responsive-copy"};
 
     private static final Pattern EXPECT = Pattern.compile(
             "<script type=\"application/json\" id=\"expect\">(.*?)</script>", Pattern.DOTALL);

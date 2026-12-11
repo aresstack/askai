@@ -75,6 +75,16 @@ public class PageTextCaptureTest {
     }
 
     @Test
+    public void anEmptyCaptureOfAPageWithTextFallsBackToInnerText() {
+        FakePage page = new FakePage(answer("  ", 0.0, 1.0), null);
+        PageTextCapture.Result result = PageTextCapture.capture(page);
+        assertFalse(result.scripted);
+        assertEquals("Frage?\nnur sichtbar", result.text);
+        assertEquals(1, page.innerTextReads);
+        assertTrue(result.logLine("https://example.org/").contains("script answered an empty text"));
+    }
+
+    @Test
     public void anUnchangedPageLogsNothing() {
         PageTextCapture.Result result = PageTextCapture.capture(new FakePage(answer("Text", 0.0, 0.0), null));
         assertTrue(result.scripted);

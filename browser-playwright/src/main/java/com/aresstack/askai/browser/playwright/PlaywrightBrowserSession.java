@@ -343,9 +343,13 @@ final class PlaywrightBrowserSession implements BrowserSession, EngineGroupSessi
         List<BrowserLink> linksBefore = currentLinks;
         boolean hadPage = hasPage;
         searchTabsUsed = false;
+        // result pages (also opened by URL, a pager or a consent re-read) keep the plain innerText: the page-text
+        // capture is for READ pages only
+        driver.readSearchResults(true);
         try {
             return navigateAndCapture(query, consumer);
         } finally {
+            driver.readSearchResults(false);
             searchTabs = null;
             driver.closeSearchTabs(); // a parked challenge tab stays open; the session returns to its own page
             if (searchTabsUsed) {

@@ -43,6 +43,14 @@ public class PlaywrightBrowserSessionTest {
         boolean parkedChallengeGone;
         int parkCalls;
         int closeParkedCalls;
+        /** Whether open()/current() were told they read search results, per opened url (package D). */
+        boolean searchResults;
+        final Map<String, Boolean> openedAsSearchResult = new LinkedHashMap<String, Boolean>();
+
+        @Override
+        public void readSearchResults(boolean searching) {
+            searchResults = searching;
+        }
 
         @Override
         public String tryDismissConsent() {
@@ -92,6 +100,7 @@ public class PlaywrightBrowserSessionTest {
 
         public PlaywrightPageState open(String url) throws BrowserException {
             opened.add(url);
+            openedAsSearchResult.put(url, searchResults);
             PlaywrightPageState state = byUrl.get(url);
             if (state == null) {
                 throw new BrowserException("Navigation failed: 404 " + url);
@@ -982,6 +991,24 @@ public class PlaywrightBrowserSessionTest {
                 result.getProviderHosts().isEmpty());
         assertEquals(com.aresstack.askai.browser.LegacySearchAttemptOutcome.ORGANIC_RESULTS,
                 result.getAttempts().get(0).getOutcome());
+    }
+
+    @Test
+    public void searchResultPagesKeepThePlainTextAndAReadPageTakesTheCapture() throws Exception {
+        FakeDriver driver = new FakeDriver();
+        driver.byUrl.put("http://8.8.8.8/find?q=pf4j", state("http://8.8.8.8/find?q=pf4j",
+                "Results", "results page", "PF4J primer", "http://9.9.9.9/a",
+                "PF4J guide", "http://9.9.9.10/b", "PF4J docs", "http://9.9.9.11/c"));
+        driver.byUrl.put("http://9.9.9.9/a", state("http://9.9.9.9/a", "Primer", "the primer"));
+        PlaywrightBrowserSession s = session(driver, UrlSafetyPolicy.strict(),
+                BrowserLimits.defaults(), "http://8.8.8.8/find?q={query}");
+        s.search("pf4j");
+        assertEquals("a result page opened by URL is read as a search result",
+                Boolean.TRUE, driver.openedAsSearchResult.get("http://8.8.8.8/find?q=pf4j"));
+        assertFalse("after the search the switch is back", driver.searchResults);
+        s.open("http://9.9.9.9/a");
+        assertEquals("a page opened afterwards is a read page",
+                Boolean.FALSE, driver.openedAsSearchResult.get("http://9.9.9.9/a"));
     }
 
     @Test

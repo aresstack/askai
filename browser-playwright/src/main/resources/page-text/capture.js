@@ -6,28 +6,42 @@
   //  - CHROME: navigation, menus, pure link lists, link-dominated page headers/footers and consent layers are left out.
   // Everything else of the page is the element's own innerText, so a page without such places reads exactly as
   // before. All rules are about the page structure (tags, ARIA roles and attributes, link share); none names a site.
+  // Guards: nothing holding the main content, a top heading or 40 % of the page text is ever left out, and when the
+  // left-out parts add up to more than 60 % of the page, nothing is left out at all.
   const body = document.body;
   if (!body) {
     return { text: '', folds: 0, foldChars: 0, drops: 0, dropChars: 0, reasons: '' };
   }
   const base = body.innerText || '';
+  // tagName is upper case for HTML elements but lower case for inline SVG and MathML: compare upper case
+  const tagOf = n => String(n.tagName || '').toUpperCase();
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED',
     'LINK', 'META', 'HEAD', 'MATH', 'VIDEO', 'AUDIO', 'PICTURE', 'IMG', 'SOURCE', 'TRACK', 'MAP']);
-  const CONTROL = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'OPTGROUP', 'BUTTON', 'DATALIST']);
-  const BLOCK = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'CAPTION', 'DD', 'DETAILS', 'DIALOG', 'DIV',
+  // form controls hold no page text; a BUTTON is no control here: an accordion question is often a button
+  const CONTROL = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'OPTGROUP', 'DATALIST']);
+  const BLOCK = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BUTTON', 'CAPTION', 'DD', 'DETAILS', 'DIALOG', 'DIV',
     'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER',
     'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'TFOOT', 'THEAD', 'TR', 'UL']);
   const CHROME_CONTEXT = 'nav,[role=navigation],[role=menu],[role=menubar],dialog,[role=dialog],[role=alertdialog],'
     + '[aria-modal=true]';
   const NO_FOLD_ROLES = new Set(['listbox', 'menu', 'menubar', 'tooltip', 'dialog', 'alertdialog', 'combobox', 'tree',
     'navigation', 'search', 'banner', 'contentinfo']);
-  const CONSENT = /cookie|consent|gdpr|(^|[\s_-])cmp([\s_-]|$)/i;
+  // ids and classes of consent layers ('cmp' is no such mark: component libraries prefix every class with it)
+  const CONSENT = /cookie|consent|gdpr|onetrust|usercentrics|didomi/i;
+  // what a consent layer says (a fixed box that merely mentions cookies, a recipe or a product, is none)
+  const CONSENT_WORDS = /akzeptier|zustimm|einwillig|ablehn|einverstanden|accept|agree|reject|consent|einstellungen|settings/i;
   const SCREEN_READER_ONLY = /(^|\s)(sr-only|visually-hidden|visuallyhidden|screen-reader-text|screenreader-only)(\s|$)/i;
   const MIN_FOLD_CHARS = 15;
   const MAX_FOLDS = 400;
 
   const norm = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const baseNorm = norm(base);
+  const shownLength = new Map();
+  const shownChars = el => {
+    let n = shownLength.get(el);
+    if (n === undefined) { n = norm(el.innerText).length; shownLength.set(el, n); }
+    return n;
+  };
   const styleOf = el => { try { return getComputedStyle(el); } catch (e) { return null; } };
   const rendered = el => {
     const cs = styleOf(el);
@@ -44,9 +58,12 @@
     const frame = el.closest('header,footer,[role=banner],[role=contentinfo]');
     return !!frame && !frame.parentElement.closest('main,article,[role=main]');
   };
+  // inside an element marked as a consent layer; a large marked wrapper (a state class on the page wrapper) is none
   const consentish = el => {
     for (let n = el, depth = 0; n && n !== body && depth < 12; n = n.parentElement, depth++) {
-      if (CONSENT.test(String(n.id || '')) || CONSENT.test(classOf(n))) { return true; }
+      if (CONSENT.test(String(n.id || '')) || CONSENT.test(classOf(n))) {
+        return norm(n.textContent).length < 4000 && !n.querySelector('main,article,[role=main],h1');
+      }
     }
     return false;
   };
@@ -67,7 +84,7 @@
         if (n === skip) { continue; }
         if (n.nodeType === 3) { parts.push(n.data.replace(/\s+/g, ' ')); continue; }
         if (n.nodeType !== 1) { continue; }
-        const tag = n.tagName;
+        const tag = tagOf(n);
         if (SKIP.has(tag) || CONTROL.has(tag) || n.getAttribute('aria-hidden') === 'true'
           || SCREEN_READER_ONLY.test(classOf(n))) { continue; }
         if (tag === 'BR') { parts.push('\n'); continue; }
@@ -101,20 +118,13 @@
       if (id && !triggerById.has(id)) { triggerById.set(id, t); }
     }
   }
-  const previousRendered = el => {
-    for (let p = el.previousElementSibling; p; p = p.previousElementSibling) {
-      if (SKIP.has(p.tagName)) { continue; }
-      if (!rendered(p)) { continue; }
-      return norm(p.innerText).length > 0 ? p : null;
-    }
-    return null;
-  };
   const TRIGGER = 'h1,h2,h3,h4,h5,h6,dt,button,summary,[role=button],[role=tab],[aria-expanded]';
   // A visible question or header bar: a heading or button itself, a short block that is mostly one such element
   // (an accordion header wrapping its button), or a short block that ends in a question mark. A block that only
   // holds some buttons among other text (a form step) is none.
   const looksLikeTrigger = p => {
     if (p.matches(TRIGGER)) { return true; }
+    if (shownChars(p) > 400) { return false; }
     const text = String(p.innerText || '').trim();
     const words = text.split(/\s+/).filter(w => w).length;
     if (words > 30) { return false; }
@@ -122,11 +132,14 @@
     if (inner && norm(inner.innerText).length * 2 >= norm(text).length) { return true; }
     return /\?\s*$/.test(text);
   };
+  // Why a not-rendered region folds out: 'aria', 'tab', 'until-found', 'labelled'; NEVER when it must not fold
+  // (a popup, a menu, a region whose named trigger is hidden or chrome); null when only the sibling rule may apply.
+  const NEVER = '-';
   const foldReason = h => {
-    if (NO_FOLD_ROLES.has(roleOf(h))) { return null; }
+    if (NO_FOLD_ROLES.has(roleOf(h))) { return NEVER; }
     if (h.id && triggerById.has(h.id)) {
       const t = triggerById.get(h.id);
-      return rendered(t) && !chromeContext(t) ? 'aria' : null;
+      return rendered(t) && !chromeContext(t) ? 'aria' : NEVER;
     }
     if (roleOf(h) === 'tabpanel') { return 'tab'; }
     if (h.getAttribute('hidden') === 'until-found') { return 'until-found'; }
@@ -138,9 +151,19 @@
         return 'labelled';
       }
     }
-    const p = previousRendered(h);
-    return p && looksLikeTrigger(p) && !chromeContext(p) ? 'sibling' : null;
+    return null;
   };
+  // The sibling rule: a hidden block right after its visible question or header bar. A submit button is no
+  // question (what follows it is a message after sending), and the block must be the very next element: a second
+  // hidden block after the first (another result of a calculator) has no trigger of its own.
+  const submits = p => p.matches('button[type=submit],input[type=submit]')
+    || !!p.querySelector('button[type=submit],input[type=submit]');
+  const siblingTrigger = p => shownChars(p) > 0 && looksLikeTrigger(p) && !chromeContext(p) && !submits(p);
+  const asksQuestion = p => /\?\s*$/.test(String(p.innerText || '').trim());
+  // Accordions repeat their pattern (the same kind of hidden block in the same kind of container); a lone hidden
+  // block after a heading or button (a result, a message) folds only when its trigger asks a question.
+  const firstClass = el => el ? tagOf(el) + '.' + (classOf(el).trim().split(/\s+/)[0] || '') : '';
+  const signatureOf = el => firstClass(el) + '<' + firstClass(el.parentElement);
   const seenFolds = new Set();
   const acceptFold = (region, skip) => {
     if (chromeContext(region)) { return null; }
@@ -152,18 +175,35 @@
     seenFolds.add(n);
     return text;
   };
+  const holdsMainContent = el => el.matches('main,article,[role=main],h1')
+    || !!el.querySelector('main,article,[role=main],h1');
   const dropReason = el => {
-    const tag = el.tagName;
+    const reason = chromeReason(el);
+    if (!reason || holdsMainContent(el)) { return null; }
+    // never a large part of the page: a fixed wrapper around the whole page is no layer over it
+    return shownChars(el) > 0.4 * baseNorm.length && reason !== 'navigation' && reason !== 'frame'
+      && reason !== 'links' ? null : reason;
+  };
+  const chromeReason = el => {
+    const tag = tagOf(el);
     const role = roleOf(el);
     const total = norm(el.textContent).length;
     if (total === 0) { return null; }
     const cs = styleOf(el);
-    const overlay = tag === 'DIALOG' || role === 'dialog' || role === 'alertdialog'
-      || el.getAttribute('aria-modal') === 'true' || (cs && (cs.position === 'fixed' || cs.position === 'sticky'));
-    if (overlay && total < 4000 && (consentish(el) || /cookie/i.test(el.textContent))) { return 'consent'; }
-    // a dialog open over the page on load is a popup (newsletter, offer, sign-in), never the article
-    if ((tag === 'DIALOG' || role === 'dialog' || role === 'alertdialog' || el.getAttribute('aria-modal') === 'true')
-      && total < 4000) { return 'dialog'; }
+    const modal = tag === 'DIALOG' || role === 'dialog' || role === 'alertdialog'
+      || el.getAttribute('aria-modal') === 'true';
+    if (modal || (cs && (cs.position === 'fixed' || cs.position === 'sticky'))) {
+      const shown = shownChars(el);
+      if (shown > 0 && shown < 4000) {
+        const said = String(el.innerText || '');
+        // a consent layer: marked as one by id or class, or a short box that asks to accept cookies
+        if (consentish(el) && (/cookie/i.test(said) || CONSENT_WORDS.test(said))) { return 'consent'; }
+        if (shown < 1500 && /cookie/i.test(said) && CONSENT_WORDS.test(said)
+          && el.querySelector('button,[role=button],input[type=submit],input[type=button]')) { return 'consent'; }
+        // a dialog open over the page on load is a popup (newsletter, offer, sign-in), never the article
+        if (modal) { return 'dialog'; }
+      }
+    }
     if (tag === 'NAV' || role === 'navigation' || role === 'menu' || role === 'menubar') {
       return linkShare(el, total) >= 0.5 ? 'navigation' : null;
     }
@@ -171,12 +211,16 @@
       return linkShare(el, total) >= 0.6 ? 'frame' : null;
     }
     if (tag === 'UL' || tag === 'OL') {
+      // a pure link list: short link entries only; a list of linked cards that hold a sentence is content
       let items = 0;
       for (const li of el.children) {
-        if (li.tagName !== 'LI') { continue; }
-        const own = norm(li.textContent).length;
+        if (tagOf(li) !== 'LI') { continue; }
+        const said = String(li.textContent || '').replace(/\s+/g, ' ').trim();
+        const own = norm(said).length;
         if (own === 0) { continue; }
         if (linkChars(li) < own * 0.9) { return null; }
+        if (own > 160 || li.querySelector('p,h1,h2,h3,h4,h5,h6,blockquote,figcaption,dl,table')) { return null; }
+        if (/[.!](\s|$)/.test(said) && said.split(' ').length >= 5) { return null; }
         items++;
       }
       return items >= 3 ? 'links' : null;
@@ -185,18 +229,35 @@
   };
 
   const units = new Map();
+  const siblings = [];
+  // One pass over the children: the last element sibling and whether it was rendered are carried along, so a hidden
+  // block finds its trigger without walking back (long hidden lists stay linear).
   const scan = el => {
+    let before = null;
+    let beforeShown = false;
     for (const c of el.children) {
       if (units.size >= MAX_FOLDS) { return; }
-      if (SKIP.has(c.tagName)) { continue; }
-      if (!rendered(c)) {
-        if (el.tagName === 'DETAILS' || !foldReason(c)) { continue; }
-        const text = acceptFold(c, null);
-        if (text !== null) { units.set(c, { kind: 'fold', text: text, reason: foldReason(c) }); }
+      const tag = tagOf(c);
+      if (SKIP.has(tag)) { continue; }
+      const shown = rendered(c);
+      const trigger = beforeShown ? before : null;
+      before = c;
+      beforeShown = shown;
+      if (CONTROL.has(tag)) { continue; }
+      if (!shown) {
+        if (tagOf(el) === 'DETAILS') { continue; }
+        const reason = foldReason(c);
+        if (reason === NEVER) { continue; }
+        if (reason) {
+          const text = acceptFold(c, null);
+          if (text !== null) { units.set(c, { kind: 'fold', text: text, reason: reason }); }
+          continue;
+        }
+        if (trigger && siblingTrigger(trigger)) { siblings.push({ el: c, trigger: trigger }); }
         continue;
       }
-      if (c.tagName === 'DETAILS' && !c.open) {
-        const summary = Array.from(c.children).find(k => k.tagName === 'SUMMARY') || null;
+      if (tag === 'DETAILS' && !c.open) {
+        const summary = Array.from(c.children).find(k => tagOf(k) === 'SUMMARY') || null;
         const answer = acceptFold(c, summary);
         if (answer !== null) {
           const question = summary ? String(summary.innerText || '').trim() : '';
@@ -210,6 +271,37 @@
     }
   };
   scan(body);
+  const signatures = new Map();
+  for (const s of siblings) { signatures.set(signatureOf(s.el), (signatures.get(signatureOf(s.el)) || 0) + 1); }
+  for (const s of siblings) {
+    if (units.size >= MAX_FOLDS) { break; }
+    if (signatures.get(signatureOf(s.el)) < 2 && !asksQuestion(s.trigger)) { continue; }
+    const text = acceptFold(s.el, null);
+    if (text !== null) { units.set(s.el, { kind: 'fold', text: text, reason: 'sibling' }); }
+  }
+  // A hidden copy of an accordion (the mobile layout) is one fold that repeats the answers folded one by one at the
+  // visible copy: a fold whose every line stands already in the page or in a shorter fold is left out.
+  const foldUnits = Array.from(units).filter(([, u]) => u.kind !== 'drop');
+  if (foldUnits.length > 1 && foldUnits.length <= 150) {
+    const entries = foldUnits.map(([el, u]) => ({ el: el, n: norm(u.text),
+      lines: u.text.split('\n').map(norm).filter(l => l.length >= MIN_FOLD_CHARS) }));
+    entries.sort((a, b) => a.n.length - b.n.length);
+    let shorter = '', sameLength = '', length = -1;
+    for (const e of entries) {
+      if (e.n.length !== length) { shorter += sameLength; sameLength = ''; length = e.n.length; }
+      if (e.lines.length > 0 && e.lines.every(l => baseNorm.includes(l) || shorter.includes(l))) {
+        units.delete(e.el);
+        continue;
+      }
+      sameLength += '|' + e.n;
+    }
+  }
+  // When the left-out parts would be most of the page, the page is no page with chrome around it: keep it whole.
+  let dropTotal = 0;
+  for (const [el, u] of units) { if (u.kind === 'drop') { dropTotal += shownChars(el); } }
+  if (dropTotal > 0.6 * baseNorm.length) {
+    for (const [el, u] of Array.from(units)) { if (u.kind === 'drop') { units.delete(el); } }
+  }
 
   let folds = 0, foldChars = 0, drops = 0, dropChars = 0;
   const reasons = {};
@@ -222,9 +314,12 @@
   // page shows nowhere, because the page renders an answer only while it is open. Added after the page text.
   const faqData = () => {
     const pairs = [];
+    // answer HTML as text with its paragraphs, list items and line breaks as lines (textContent glues them)
     const plain = html => {
-      try { return new DOMParser().parseFromString(String(html || ''), 'text/html').body.textContent || ''; }
-      catch (e) { return String(html || ''); }
+      const s = String(html || '');
+      if (!/[<&]/.test(s)) { return s.replace(/\s+/g, ' ').trim(); }
+      try { return hiddenText(new DOMParser().parseFromString(s, 'text/html').body, null); }
+      catch (e) { return s.replace(/\s+/g, ' ').trim(); }
     };
     const visit = (node, depth) => {
       if (!node || typeof node !== 'object' || depth > 6 || pairs.length >= MAX_FOLDS) { return; }
@@ -233,7 +328,7 @@
       if (type.includes('Question')) {
         const answer = [].concat(node.acceptedAnswer || node.suggestedAnswer || [])[0];
         const q = plain(node.name).replace(/\s+/g, ' ').trim();
-        const a = answer ? plain(answer.text).replace(/\s+/g, ' ').trim() : '';
+        const a = answer ? plain(answer.text) : '';
         if (q && a) { pairs.push([q, a]); }
         return;
       }
@@ -279,15 +374,37 @@
     if (d === 'table-cell') { return -1; }
     return 1;
   };
+  // text of an inline SVG (its <text> elements) or MathML, which innerText shows and which has no innerText itself
+  const drawnText = el => (tagOf(el) === 'SVG' ? Array.from(el.querySelectorAll('text')).map(t => t.textContent)
+    : [el.textContent]).map(t => String(t || '').replace(/\s+/g, ' ').trim()).filter(t => t).join(' ');
   const items = [];
   const walk = el => {
+    const cs = styleOf(el);
+    const visible = !cs || cs.visibility === 'visible';
+    const space = cs ? String(cs.whiteSpace || 'normal') : 'normal';
+    const keepsLines = /^(pre|break-spaces)/.test(space);
     for (const n of el.childNodes) {
       if (n.nodeType === 3) {
-        const cs = styleOf(el);
-        if (!cs || cs.visibility === 'visible') { items.push(n.data.replace(/\s+/g, ' ')); }
+        if (!visible) { continue; }
+        if (!keepsLines) { items.push(n.data.replace(/\s+/g, ' ')); continue; }
+        // pre, pre-wrap, pre-line: the line breaks of the text are the page's own
+        for (const part of n.data.split(/(\n+)/)) {
+          if (part === '') { continue; }
+          if (part[0] === '\n') { items.push({ lines: Math.min(2, part.length) }); continue; }
+          items.push(space === 'pre-line' ? part.replace(/[ \t\f\r]+/g, ' ') : part);
+        }
         continue;
       }
-      if (n.nodeType !== 1 || SKIP.has(n.tagName)) { continue; }
+      if (n.nodeType !== 1) { continue; }
+      const tag = tagOf(n);
+      if (tag === 'BR') { items.push({ lines: 1 }); continue; }
+      if (SKIP.has(tag)) {
+        if ((tag === 'SVG' || tag === 'MATH') && n.getAttribute('aria-hidden') !== 'true' && rendered(n)) {
+          const drawn = drawnText(n);
+          if (drawn) { items.push(drawn); }
+        }
+        continue;
+      }
       const u = units.get(n);
       if (u) {
         if (u.kind === 'drop') { items.push(Math.max(1, breaksOf(n))); continue; }
@@ -312,7 +429,10 @@
   let pending = 0, force = -1, started = false;
   for (const it of items) {
     if (typeof it === 'number') { pending = Math.max(pending, it); continue; }
-    if (typeof it === 'object') { force = it.force; continue; }
+    if (typeof it === 'object') {
+      if (it.lines) { pending = started ? Math.min(2, pending + it.lines) : 0; } else { force = it.force; }
+      continue;
+    }
     if (it === '') { continue; }
     if (it.trim() === '' && it !== '\t') {
       if (started && pending === 0 && force < 0) { out += ' '; }
@@ -326,6 +446,10 @@
     started = true; pending = 0; force = -1;
   }
   out = out.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/ {2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  if (norm(out).length < 0.3 * baseNorm.length) {
+    // the composed text lost most of the page, which no rule here means to do: read the page as before
+    return { text: base, folds: 0, foldChars: 0, drops: 0, dropChars: 0, reasons: '' };
+  }
   const extra = appendFaqData(out);
   if (extra.length > 0) {
     out += '\n\n' + extra.join('\n\n');

@@ -111,6 +111,13 @@ final class PageTextCapture {
         if (!(text instanceof String)) {
             return new Result(page.innerText(), false, 0, 0, 0, 0, "", "script answered without text");
         }
+        if (((String) text).isBlank()) {
+            // an empty capture of a page that shows text would park the page as unreadable: read it as before
+            String plain = page.innerText();
+            if (plain != null && !plain.isBlank()) {
+                return new Result(plain, false, 0, 0, 0, 0, "", "script answered an empty text");
+            }
+        }
         return new Result((String) text, true, intOf(map.get("folds")), intOf(map.get("foldChars")),
                 intOf(map.get("drops")), intOf(map.get("dropChars")), stringOf(map.get("reasons")), "");
     }
