@@ -53,6 +53,15 @@ final class SourceNames {
      * @param passages the passages of the opening (all sources the run read)
      */
     static Map<String, String> of(List<BookRun.BasketPassage> passages) {
+        return of(passages, java.util.Collections.<String, String>emptyMap());
+    }
+
+    /**
+     * @param passages   the passages of the opening (all sources the run read)
+     * @param publishers the publisher the source rating gave each source by its id; a site whose publisher bears its
+     *                   name keeps the name ("Verbraucherzentrale" of the Verbraucherzentrale Bundesverband)
+     */
+    static Map<String, String> of(List<BookRun.BasketPassage> passages, Map<String, String> publishers) {
         Map<String, String> urls = new LinkedHashMap<String, String>();
         Map<String, StringBuilder> texts = new LinkedHashMap<String, StringBuilder>();
         for (BookRun.BasketPassage passage : passages) {
@@ -64,7 +73,7 @@ final class SourceNames {
         for (Map.Entry<String, StringBuilder> text : texts.entrySet()) {
             plain.put(text.getKey(), text.getValue().toString());
         }
-        return of(urls, plain);
+        return of(urls, plain, publishers);
     }
 
     /**
@@ -72,6 +81,18 @@ final class SourceNames {
      * @param texts the text the run read of each source by its id
      */
     static Map<String, String> of(Map<String, String> urls, Map<String, String> texts) {
+        return of(urls, texts, java.util.Collections.<String, String>emptyMap());
+    }
+
+    /**
+     * @param urls       the address of each source by its id
+     * @param texts      the text the run read of each source by its id
+     * @param publishers the publisher of each source by its id, where the source rating gave one: a site whose
+     *                   publisher bears its name is that name ("Deutsche Telekom" of telekom.com, "Umweltbundesamt" of
+     *                   umweltbundesamt.de), however the texts use the word
+     */
+    static Map<String, String> of(Map<String, String> urls, Map<String, String> texts,
+                                  Map<String, String> publishers) {
         Map<String, String> out = new LinkedHashMap<String, String>();
         Map<String, Boolean> words = new LinkedHashMap<String, Boolean>();
         for (Map.Entry<String, String> source : urls.entrySet()) {
@@ -79,6 +100,11 @@ final class SourceNames {
             String name = VisibleAttribution.nameOf(url);
             String host = VisibleAttribution.hostOf(url);
             if (name.isEmpty() || name.equals(host) || !ONE_WORD.matcher(name).matches()) {
+                out.put(source.getKey(), name);
+                continue;
+            }
+            String publisher = publishers.getOrDefault(source.getKey(), "");
+            if (publisher != null && letters(publisher).contains(letters(name))) {
                 out.put(source.getKey(), name);
                 continue;
             }
@@ -110,6 +136,10 @@ final class SourceNames {
             }
         }
         return false;
+    }
+
+    private static String letters(String text) {
+        return text == null ? "" : text.toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\d]", "");
     }
 
     /** Whether a name is one the book gives instead of the site's own name (a host for a word of the language). */

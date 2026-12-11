@@ -527,7 +527,14 @@ public final class BookRun {
          */
         public synchronized Map<String, String> getSourceNames() {
             if (sourceNames == null) {
-                sourceNames = Collections.unmodifiableMap(SourceNames.of(passages));
+                Map<String, String> publishers = new LinkedHashMap<String, String>();
+                for (Map.Entry<String, SourceRating> profile : profiles.entrySet()) {
+                    if (profile.getValue() != null && profile.getValue().isOk()
+                            && profile.getValue().getPublisher() != null) {
+                        publishers.put(profile.getKey(), profile.getValue().getPublisher());
+                    }
+                }
+                sourceNames = Collections.unmodifiableMap(SourceNames.of(passages, publishers));
             }
             return sourceNames;
         }

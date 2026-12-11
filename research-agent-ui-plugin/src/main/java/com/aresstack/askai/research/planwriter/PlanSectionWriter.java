@@ -139,10 +139,13 @@ public final class PlanSectionWriter {
     static final String LETTER_FINDING = "the sentence names a source by a letter (\"Quelle C\", \"source C\"), "
             + "which no reader knows: name the kind of source (a maker, an authority, a study) or its site, never a "
             + "letter";
-    /** The finding for one statement strung together once per source ({@link TextShape#restates}). */
-    /** The end of a sentence: its stop, and a closing quotation mark or bracket behind it. */
+    /**
+     * The end of a sentence: its stop, a closing quotation mark or bracket behind it, and the markers a writer may put
+     * after the stop ("… zuverlässig. [2]").
+     */
     private static final Pattern ENDS_A_SENTENCE = Pattern.compile(
-            "[.!?…][\"'“”»)]*$");
+            "[.!?…][\"'“”»)]*(?:\\s*\\[\\d{1,3}(?:\\s*[,;]\\s*\\d{1,3})*\\])*$");
+    /** The finding for one statement strung together once per source ({@link TextShape#restates}). */
     static final String RESTATE_FINDING = "the sentence says one thing several times, once for each source: say it "
             + "once and cite all the passages that say it together, like [1, 2]";
     /** The finding for the first sentence of a section that points back ({@link TextShape#pointsBack}). */

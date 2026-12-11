@@ -42,9 +42,18 @@ public final class TextShape {
             + "|tausend|und|einhalb|anderthalb|eineinhalb)+|millionen|million|milliarden|milliarde|two|three|four|five"
             + "|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
             + "|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|one|eins)");
-    /** The article that is also the number one: a figure where the parts before give one ("bei einem bis fünf"). */
-    private static final Pattern ONE = Pattern.compile("(?<![\\p{L}])(?iu:ein|eine|einem|einen|einer|eines|one|a)"
-            + "(?![\\p{L}])");
+    /**
+     * The article that is the number one in a range or a list of figures ("bei einem bis fünf Jahren", "ein oder zwei
+     * Module"); not the article before a noun ("eines Balkonkraftwerks").
+     */
+    private static final Pattern ONE = Pattern.compile("(?<![\\p{L}])(?iu:ein|eine|einem|einen|einer|eines)"
+            + "\\s+(?:bis|oder|und|-|–)\\s");
+    /** The article before a noun: the number one where a part before counts the same noun ("zwei Module", "ein Modul"). */
+    private static final Pattern ONE_BEFORE = Pattern.compile("(?<![\\p{L}])(?iu:ein|eine|einem|einen|einer|eines)"
+            + "\\s+(\\p{Lu}\\p{Ll}+)");
+    /** A figure before a noun: "zwei Module", "800 Watt". */
+    private static final Pattern COUNTED = Pattern.compile("(?<![\\p{L}\\d])(?:\\d+(?:[.,]\\d+)*|\\p{Ll}+)\\s+"
+            + "(\\p{Lu}\\p{Ll}+)");
     private static final Pattern NO_NUMBER_WORD = Pattern.compile("(?iu:(?:ein|und|sech|sieb)+)");
 
     /** A sentence that opens so points back at the one before it. */
@@ -104,8 +113,19 @@ public final class TextShape {
             + "(?![\\p{L}])"
             // an infinitive with "zu" that closes the clause, not one of purpose ("um … zu", "ohne … zu"): "Kabel zu
             // prüfen", "Verschattung auszugleichen"
-            + "|(?!(?:um|ohne|anstatt|statt)\\s)[^,;:]*(?:(?<![\\p{L}])zu\\s+\\p{Ll}+|\\p{Ll}+zu\\p{Ll}{2,})"
-            + "(?:en|ern|eln)\\s*(?:\\[[^\\]]*\\]\\s*)?(?:[,.;:!?]|$))");
+            + "|(?!(?:um|ohne|anstatt|statt)\\s)[^,;:]*(?:(?<![\\p{L}])zu\\s+\\p{Ll}+n|\\p{Ll}+zu\\p{Ll}{2,}"
+            + "(?:en|ern|eln))\\s*(?:\\[[^\\]]*\\]\\s*)?(?:[,.;:!?]|$))");
+    /**
+     * "dadurch" inside a clause with "dass" or "indem" after the comma: the correlative ("kann dadurch erreicht werden,
+     * dass …", "unterscheiden sich dadurch von …, dass …"); not where "so", "derart" or "es" own the clause ("steigt
+     * dadurch so stark, dass …").
+     */
+    private static final Pattern CORRELATIVE = Pattern.compile("^(?:(?!(?:so|derart|dermaßen|es|zu|genug)(?![\\p{L}]))"
+            + "[^,.;:])*,\\s*(?:dass|indem)(?![\\p{L}])");
+    /** The words that point back plainly on their own, without a noun: what may go with a sentence across a paragraph. */
+    private static final Pattern BARE_BACK_WORD = Pattern.compile(
+            "^[^,]*(?<![\\p{L}\\p{N}-])(?:[Dd]ies|[Dd]abei|[Hh]ierbei|[Dd]adurch)(?![\\p{L}\\p{N}-])"
+                    + "|^[\"'“”(]*This(?![\\p{L}\\p{N}-])");
     /** An impersonal "es" before the comma: "Es ist dabei wichtig, …" points back ("in doing so"). */
     private static final Pattern IMPERSONAL = Pattern.compile("(?<![\\p{L}])[Ee]s(?![\\p{L}])");
     /** After "solche" or "derartige": a noun and the relative clause that says which ("solche Anlagen, die …"). */
@@ -132,8 +152,15 @@ public final class TextShape {
             + "|anders|statt|sondern|gegensatz|unterschied|wohingegen|wogegen|demgegenüber|whereas|however|but|unlike"
             + "|while|whilst|contrast|instead)(?![\\p{L}])");
     /** Words that limit what a part says: a part with one the parts before lack says something else. */
-    private static final Pattern LIMIT = Pattern.compile("(?<![\\p{L}])(?iu:nicht|kein|keine|keinen|keinem|keiner"
-            + "|nur|lediglich|außer|ohne|not|no|only|except|without)(?![\\p{L}])");
+    private static final Pattern LIMIT = Pattern.compile("(?<![\\p{L}])(?iu:nur|lediglich|außer|ohne|only|except"
+            + "|without)(?![\\p{L}])");
+    /** A negation: a part with one and a part without say opposite things, whichever comes first. */
+    private static final Pattern NEGATION = Pattern.compile("(?<![\\p{L}])(?iu:nicht|kein|keine|keinen|keinem|keiner"
+            + "|keines|nie|niemals|not|no|never)(?![\\p{L}])");
+    /** A comparison after a marker: "einen höheren Wirkungsgrad [1] als polykristalline Module [2]". */
+    private static final Pattern COMPARED = Pattern.compile("^\\s*(?iu:als|than)(?![\\p{L}])");
+    /** A noun: a word in capitals that does not open the part. */
+    private static final Pattern NOUN = Pattern.compile("(?<![\\p{L}\\d])\\p{Lu}\\p{Ll}[\\p{L}-]*");
     /**
      * The start of a sentence that sets its parts against each other: a clause of contrast ("Während ein Gerät …
      * [1], …", "Whereas …"), or a limit ("Ohne Speicher … [1], mit Speicher … [2]"); not "Während des Betriebs
@@ -188,6 +215,8 @@ public final class TextShape {
             "durfte", "durften", "möge", "mochte", "hätte", "hätten"));
     private static final Set<String> ARTICLES = new HashSet<String>(Arrays.asList("der", "die", "das", "den", "dem",
             "des", "ein", "eine", "einen", "einem", "einer", "eines"));
+    /** The endings of an adjective or an adverb that ends like a verb: "effizient", "konstant", "aktuell". */
+    private static final Pattern ADJECTIVE_END = Pattern.compile("(?:zient|ent|ant|ell|haft|ig|lich|isch|bar|sam|iv)$");
     /** Lowercase words with a verb's ending that are no finite verb. */
     private static final Set<String> NO_FINITE = new HashSet<String>(Arrays.asList("nicht", "jetzt", "meist",
             "erst", "selbst", "bereits", "zuletzt", "zunächst", "sicherlich", "mindestens", "höchstens", "spätestens",
@@ -200,7 +229,10 @@ public final class TextShape {
             "zusammen", "inzwischen", "einen", "selten", "sofort", "vielleicht", "leicht", "recht", "zumindest",
             "weiterhin", "mittlerweile", "zunehmend", "ausreichend", "jeweils", "monatlich", "jährlich", "täglich",
             "fast", "fest", "konkret", "seinerzeit", "nebst", "sonst", "meisten", "letzten", "ersten", "besten",
-            "neuesten", "weitesten", "höchsten", "spätesten", "frühesten"));
+            "neuesten", "weitesten", "höchsten", "spätesten", "frühesten", "bewusst", "gezielt", "dauerhaft",
+            "permanent", "konstant", "explizit", "überhaupt", "korrekt", "exakt", "perfekt", "kompakt", "effizient",
+            "intelligent", "transparent", "relevant", "gesamt", "sanft", "oft", "stets", "gern", "gerne", "ungern",
+            "meistens", "wenigstens", "zuverlässig", "vorab", "bislang", "bisher", "komplett", "extrem", "massiv"));
 
     private TextShape() {
     }
@@ -245,6 +277,16 @@ public final class TextShape {
     }
 
     /**
+     * Whether a sentence points back plainly with a word that names nothing itself ("Dies", "Dabei", "dadurch", not
+     * "Diese Systeme"): across a paragraph break only such a sentence goes with the one before it, since a
+     * demonstrative with its noun at the head of a paragraph mostly takes up what the section is about.
+     */
+    public static boolean pointsBackBare(String sentence) {
+        String t = sentence == null ? "" : sentence;
+        return pointsBackPlainly(t) && BARE_BACK_WORD.matcher(t).find();
+    }
+
+    /**
      * Whether one of the pointing words stands before the first comma and points back: not "dabei" or "dadurch" that
      * announce the clause after the comma right behind them or their verb ({@link #ANNOUNCED}: "hilft dabei, … zu
      * prüfen", "dadurch gekennzeichnet, dass"), not "solche" or "derartige" before a relative clause
@@ -256,8 +298,13 @@ public final class TextShape {
         while (word.find()) {
             String found = word.group().toLowerCase(Locale.ROOT);
             String rest = sentence.substring(word.end());
-            if ((found.equals("dabei") || found.equals("dadurch")) && ANNOUNCED.matcher(rest).find()
-                    && !IMPERSONAL.matcher(sentence.substring(0, word.start())).find()) {
+            boolean impersonal = IMPERSONAL.matcher(sentence.substring(0, word.start())).find();
+            if ((found.equals("dabei") || found.equals("dadurch")) && ANNOUNCED.matcher(rest).find() && !impersonal) {
+                continue;
+            }
+            // inside the clause, not its first word: "kann dadurch erreicht werden, dass …"
+            if (found.equals("dadurch") && !impersonal && sentence.substring(0, word.start()).codePoints()
+                    .anyMatch(Character::isLetter) && CORRELATIVE.matcher(rest).find()) {
                 continue;
             }
             if ((found.startsWith("solch") || found.startsWith("derartig")) && RELATIVE.matcher(rest).find()) {
@@ -281,35 +328,98 @@ public final class TextShape {
         if (parts.size() < 2) {
             return false;
         }
-        Set<String> earlier = new LinkedHashSet<String>();
-        Set<String> earlierFigures = new HashSet<String>();
-        Set<String> earlierLimits = new HashSet<String>();
         // a sentence that opens with a contrast or a limit sets its parts against each other ("Während … [1], … [2]")
-        boolean opposed = OPENS_CONTRAST.matcher(sentence).find();
-        for (int i = 0; i < parts.size(); i++) {
-            String part = parts.get(i);
-            Set<String> content = content(part);
-            Set<String> figures = figures(part);
-            if (!earlierFigures.isEmpty() && ONE.matcher(SPEAKER.matcher(part).replaceAll(" ")).find()) {
-                // where the parts before give a figure, "einem" may be the number one ("laut einem Händler" is not)
-                figures.add("1");
+        if (OPENS_CONTRAST.matcher(sentence).find()) {
+            return false;
+        }
+        List<Set<String>> contents = new ArrayList<Set<String>>();
+        List<Set<String>> figures = new ArrayList<Set<String>>();
+        List<Set<String>> limits = new ArrayList<Set<String>>();
+        List<Set<String>> negations = new ArrayList<Set<String>>();
+        Set<String> counted = new HashSet<String>();
+        for (String part : parts) {
+            String plain = SPEAKER.matcher(part).replaceAll(" ");
+            Set<String> its = figures(part);
+            if (ONE.matcher(plain).find()) {
+                // "bei einem bis fünf Jahren": the article is the number one
+                its.add("1");
             }
-            Set<String> limits = words(LIMIT, part);
-            boolean against = opposed || CONTRAST.matcher(part).find() || !earlierLimits.containsAll(limits);
-            if (i > 0 && !content.isEmpty() && earlierFigures.containsAll(figures) && !against) {
+            Matcher one = ONE_BEFORE.matcher(plain);
+            while (one.find()) {
+                // "zwei Module [1], ein Modul [2]": the article counts the noun a part before counted
+                if (occurs(one.group(1).toLowerCase(Locale.ROOT), counted)) {
+                    its.add("1");
+                }
+            }
+            Matcher count = COUNTED.matcher(plain);
+            while (count.find()) {
+                String before = plain.substring(count.start()).split("\\s+")[0].toLowerCase(Locale.ROOT);
+                if (FIGURE.matcher(before).matches() || NUMBER_WORD.matcher(before).matches()
+                        && !NO_NUMBER_WORD.matcher(before).matches()) {
+                    counted.add(count.group(1).toLowerCase(Locale.ROOT));
+                }
+            }
+            contents.add(content(part));
+            figures.add(its);
+            limits.add(words(LIMIT, part));
+            negations.add(words(NEGATION, part));
+        }
+        for (int i = 1; i < parts.size(); i++) {
+            String part = parts.get(i);
+            Set<String> content = contents.get(i);
+            if (content.isEmpty() || CONTRAST.matcher(part).find() || COMPARED.matcher(part).find()) {
+                continue;
+            }
+            String head = head(SPEAKER.matcher(part).replaceAll(" "));
+            for (int j = 0; j < i; j++) {
+                // a negation on one side only says the opposite; a limit the earlier part lacks says something else
+                if (!negations.get(j).equals(negations.get(i)) || !limits.get(j).containsAll(limits.get(i))
+                        || !figures.get(j).containsAll(figures.get(i))) {
+                    continue;
+                }
+                Set<String> earlier = contents.get(j);
                 int held = 0;
                 for (String word : content) {
                     held += occurs(word, earlier) ? 1 : 0;
                 }
-                if (held > 0 && held * 100 >= RESTATE_PERCENT * content.size()) {
+                int fresh = 0;
+                for (String noun : nouns(SPEAKER.matcher(part).replaceAll(" "))) {
+                    fresh += content.contains(noun) && !occurs(noun, earlier) ? 1 : 0;
+                }
+                boolean same = held > 0 && held * 100 >= RESTATE_PERCENT * content.size()
+                        // its noun is one said before: "das Herzstück des Balkonkraftwerks" after "das Herzstück der
+                        // Anlage", not "die Weste misst die Temperatur" after "die Smartwatch misst den Puls"
+                        && (head.isEmpty() || occurs(head, earlier))
+                        // and it brings at most one noun of its own, or the same figure with two words said before
+                        && (fresh <= 1 || !figures.get(i).isEmpty() && held >= 2);
+                if (same) {
                     return true;
                 }
             }
-            earlier.addAll(content);
-            earlierFigures.addAll(figures);
-            earlierLimits.addAll(limits);
         }
         return false;
+    }
+
+    /** The nouns of a part, lower case. */
+    private static Set<String> nouns(String part) {
+        Set<String> out = new LinkedHashSet<String>();
+        Matcher noun = NOUN.matcher(part);
+        while (noun.find()) {
+            out.add(noun.group().toLowerCase(Locale.ROOT));
+        }
+        return out;
+    }
+
+    /** The first noun of a part, lower case: what it speaks of; {@code ""} when it has none. */
+    private static String head(String part) {
+        Matcher noun = NOUN.matcher(part);
+        while (noun.find()) {
+            String word = noun.group().toLowerCase(Locale.ROOT);
+            if (word.length() >= CONTENT_LETTERS && !FUNCTION_WORDS.contains(word) && !SPEAKER_WORDS.contains(word)) {
+                return word;
+            }
+        }
+        return "";
     }
 
     private static Set<String> words(Pattern pattern, String part) {
@@ -337,7 +447,7 @@ public final class TextShape {
         }
         String[] words = clause.group(1).trim().split("\\s+");
         String last = words[words.length - 1].replaceAll("[^\\p{L}]", "");
-        if (AUXILIARIES.contains(last) || preterite(last)) {
+        if (AUXILIARIES.contains(last) || preterite(last) || finite(last) && !ADJECTIVE_END.matcher(last).find()) {
             // the clause ends in its verb, as a subordinate clause does ("Wenn die Anlage seit 2024 betrieben wird",
             // "Weil der Betreiber fast den gesamten Strom selbst verbrauchte"); a verb of the present at the end is
             // not asked for, an adjective ends so as often ("effizient", "ungern")

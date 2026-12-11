@@ -92,6 +92,31 @@ public class SourceNamesTest {
         assertEquals("Garmin", names.get("s40"));
     }
 
+    /**
+     * The third review of 11.12.2026: German puts an article before the names of companies and authorities too. A site
+     * whose publisher bears its name keeps that name, as the source list prints it.
+     */
+    @Test
+    public void aSiteWhosePublisherBearsItsNameKeepsIt() {
+        Map<String, String> urls = new LinkedHashMap<String, String>();
+        Map<String, String> texts = new LinkedHashMap<String, String>();
+        add(urls, texts, "s40", "https://www.verbraucherzentrale.de/balkonkraftwerk",
+                "Eine Verbraucherzentrale berät zu Balkonkraftwerken.");
+        add(urls, texts, "s41", "https://www.stern.de/balkonkraftwerk",
+                "Die Verbraucherzentrale rät zu Geräten mit 800 Watt; eine Verbraucherzentrale prüft die Angebote.");
+        add(urls, texts, "s7", "https://balkonkraftwerk.blog/wechselrichter",
+                "Ein Balkonkraftwerk braucht einen Wechselrichter.");
+        add(urls, texts, "s5", "https://www.regional-photovoltaik.de/balkonkraftwerk",
+                "Ein Balkonkraftwerk besteht aus Solarmodulen.");
+        Map<String, String> publishers = new LinkedHashMap<String, String>();
+        publishers.put("s40", "Verbraucherzentrale Bundesverband e.V.");
+        Map<String, String> names = SourceNames.of(urls, texts, publishers);
+        assertEquals("Verbraucherzentrale", names.get("s40"));
+        assertEquals("a site without a publisher of its name is named by its host", "balkonkraftwerk.blog",
+                names.get("s7"));
+        assertEquals("verbraucherzentrale.de", SourceNames.of(urls, texts).get("s40"));
+    }
+
     private static void add(Map<String, String> urls, Map<String, String> texts, String id, String url, String text) {
         urls.put(id, url);
         texts.put(id, text);

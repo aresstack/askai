@@ -270,4 +270,83 @@ public class SpeakerNamesTest {
         assertEquals(0, style.quotesCredited());
         assertEquals(0, style.sitesNamed());
     }
+    /**
+     * The third review of 11.12.2026: a seller's site passes on the maker's word, a source is no speaker it quotes under
+     * its short name, the subject of a clause after the site word, a body that speaks by a short name of its own, a
+     * quotation behind a colon, the article a site's word takes, a speaker the passage names in other frames.
+     */
+    @Test
+    public void theThirdReviewCreditsWhoIsQuotedAndKeepsTheSourceItself() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(1, new AttributionStyle.Source(STERN, "", false, 2, "Stern"));
+        sources.put(3, new AttributionStyle.Source("https://www.umweltbundesamt.de/balkonkraftwerke", "", false, 1,
+                "Umweltbundesamt"));
+        sources.put(5, new AttributionStyle.Source(REGIONAL, "", true, 3, "Regional-Photovoltaik"));
+        sources.put(7, new AttributionStyle.Source(BLOG, "", true, 3, "balkonkraftwerk.blog"));
+        sources.put(8, new AttributionStyle.Source("https://www.priwatt.de/speicher", "", true, 3, "Priwatt"));
+        sources.put(9, new AttributionStyle.Source("https://www.bsi.bund.de/wearables", "", false, 1, "Bsi"));
+        sources.put(12, new AttributionStyle.Source("https://www.tagesschau.de/wirtschaft/wearables", "", false, 2,
+                "Tagesschau"));
+        sources.put(17, new AttributionStyle.Source(ECOFLOW, "", true, 3, "Ecoflow"));
+        sources.put(34, new AttributionStyle.Source(INOUTIC, "", true, 3, "Inoutic"));
+        sources.put(35, new AttributionStyle.Source(BETRIEBSRAT, "", true, 3, "betriebsrat.com"));
+        sources.put(40, new AttributionStyle.Source("https://www.verbraucherzentrale.de/balkonkraftwerk", "", false, 2,
+                "verbraucherzentrale.de"));
+        sources.get(1).cites("Andreas Müller vom VDE: „Balkonkraftwerke sind sicher.“");
+        sources.get(3).cites("Das UBA empfiehlt, beim Kauf auf das Prüfzeichen zu achten. Ein Balkonkraftwerk spart "
+                + "nach Berechnungen des UBA rund 300 Kilogramm CO2 im Jahr.");
+        sources.get(5).cites("Der Verband der Elektrotechnik, Elektronik und Informationstechnik (VDE) empfiehlt eine "
+                + "Wieland-Steckdose.");
+        sources.get(7).cites("Der Wechselrichter macht aus dem Gleichstrom Wechselstrom.");
+        sources.get(8).cites("Laut Hersteller hält der Speicher 6000 Ladezyklen. Nach Angaben des Herstellers ist er "
+                + "bis minus 20 Grad nutzbar.");
+        sources.get(9).cites("Das Bundesamt für Sicherheit in der Informationstechnik (BSI) empfiehlt, die "
+                + "Standardpasswörter sofort zu ändern.");
+        sources.get(12).cites("Laut DGB nutzt bereits jeder dritte Betrieb Wearables. „Die Beschäftigten müssen "
+                + "geschützt werden“, sagt eine DGB-Sprecherin.");
+        sources.get(17).cites("EcoFlow stellt einen neuen Speicher vor. Das Unternehmen betont, dass der Speicher bis "
+                + "minus 20 Grad arbeitet.");
+        sources.get(34).cites("Wie die Verbraucherzentrale betont, rechnet sich ein Balkonkraftwerk ohne Speicher nach "
+                + "drei bis fünf Jahren.");
+        sources.get(35).cites("Der Arbeitgeber muss die Beschäftigten informieren.");
+        sources.get(40).cites("Die Verbraucherzentrale rät zu Geräten mit 800 Watt. Nach Einschätzung der "
+                + "Verbraucherzentrale lohnt sich die Anlage.");
+        AttributionStyle style = new AttributionStyle(sources);
+
+        // a seller's site passes on the maker's word, a shop's site the association's
+        assertEquals("Laut Hersteller hält der Speicher 6000 Ladezyklen (zitiert nach Priwatt) [8].",
+                style.paragraph("Laut Hersteller hält der Speicher 6000 Ladezyklen [8]."));
+        assertEquals("Laut einem Verband sollte eine Wieland-Steckdose genutzt werden (zitiert nach "
+                        + "Regional-Photovoltaik) [5].",
+                style.paragraph("Laut einem Verband sollte eine Wieland-Steckdose genutzt werden [5]."));
+        // a union a news site quotes, and a person it quotes behind a colon
+        assertEquals("Laut DGB nutzt bereits jeder dritte Betrieb Wearables (zitiert nach Tagesschau) [12].",
+                style.paragraph("Laut DGB nutzt bereits jeder dritte Betrieb Wearables [12]."));
+        assertEquals("Laut Andreas Müller vom VDE sind Balkonkraftwerke sicher (zitiert nach Stern) [1].",
+                style.paragraph("Laut Andreas Müller vom VDE sind Balkonkraftwerke sicher [1]."));
+        // a speaker the passage names in a frame of its own
+        assertEquals("Die Verbraucherzentrale gibt an, dass sich ein Balkonkraftwerk ohne Speicher nach drei bis fünf "
+                        + "Jahren rechnet (zitiert nach Inoutic) [34].",
+                style.paragraph("Die Verbraucherzentrale gibt an, dass sich ein Balkonkraftwerk ohne Speicher nach "
+                        + "drei bis fünf Jahren rechnet [34]."));
+        // the site word with the subject of its clause behind it
+        assertEquals("Der Wechselrichter ist das Herzstück, wobei laut balkonkraftwerk.blog der Wechselrichter auch "
+                        + "die Einspeisung begrenzt [7].",
+                style.paragraph("Der Wechselrichter ist das Herzstück, wobei laut Balkonkraftwerk der Wechselrichter "
+                        + "auch die Einspeisung begrenzt [7]."));
+        assertEquals("Daher muss laut betriebsrat.com der Arbeitgeber die Beschäftigten informieren [35].",
+                style.paragraph("Daher muss laut Betriebsrat der Arbeitgeber die Beschäftigten informieren [35]."));
+        for (String same : new String[]{
+                // the source itself by its short name, by a name its passage gives that short name, as "das
+                // Unternehmen" on its own page
+                "Das UBA empfiehlt, beim Kauf auf das Prüfzeichen zu achten [3].",
+                "Laut UBA spart ein Balkonkraftwerk rund 300 Kilogramm CO2 im Jahr [3].",
+                "Laut dem Bundesamt für Sicherheit in der Informationstechnik sollten Standardpasswörter sofort "
+                        + "geändert werden [9].",
+                "Das Unternehmen betont, dass der Speicher bis minus 20 Grad arbeitet [17].",
+                // the article the passages give the word: the organisation, not the site
+                "Die Verbraucherzentrale rät, auf Geräte mit 800 Watt zu setzen [40]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+    }
 }

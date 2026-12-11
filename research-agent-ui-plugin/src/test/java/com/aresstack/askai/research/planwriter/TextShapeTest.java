@@ -246,4 +246,64 @@ public class TextShapeTest {
         assertTrue(TextShape.pointsBack("A refusal of this consent is only allowed for serious reasons [24]."));
         assertTrue(TextShape.pointsBack(REFUSAL));
     }
+    /**
+     * The third review of 11.12.2026: two parts that say opposite things or different facts are no repeat, an article
+     * is no figure, "dadurch …, dass" and "dabei, … zu sein" point forward, an adverb is no verb.
+     */
+    @Test
+    public void oppositesAndDifferentFactsAreNoRepeatAndForwardWordsPointForward() {
+        for (String two : new String[]{
+                "Für Mieter ist keine Baugenehmigung erforderlich [1], für denkmalgeschützte Gebäude ist eine "
+                        + "Baugenehmigung erforderlich [2].",
+                "Ein Wechselrichter ohne NA-Schutz ist in Deutschland nicht zulässig [1], ein Wechselrichter mit "
+                        + "NA-Schutz ist in Deutschland zulässig [2].",
+                "Kleine Anlagen müssen nicht beim Netzbetreiber angemeldet werden [1], größere Anlagen müssen beim "
+                        + "Netzbetreiber angemeldet werden [2].",
+                "Die Smartwatch erkennt nur Stürze [1], die Weste erkennt Stürze und Hitzestress [2].",
+                "Tenants do not need a building permit for a balcony plant [1], owners of listed buildings need a "
+                        + "building permit for a balcony plant [2].",
+                "Die Smartwatch misst den Puls des Trägers [1], die Weste misst die Temperatur des Trägers [2].",
+                "Mieter benötigen die Zustimmung des Vermieters [1], Wohnungseigentümer benötigen die Zustimmung der "
+                        + "Eigentümergemeinschaft [2].",
+                "Die Bundesnetzagentur empfiehlt die Anmeldung im Marktstammdatenregister [1], die Verbraucherzentrale "
+                        + "empfiehlt die Anmeldung beim Netzbetreiber [2].",
+                "Der Wechselrichter überwacht die Spannung im Netz [1] und die Frequenz im Netz [2].",
+                "Die Brille zeigt Baupläne an [1] und zeigt Warnhinweise an [2].",
+                "Monokristalline Module erreichen einen höheren Wirkungsgrad [1] als polykristalline Module [2]."}) {
+            assertFalse(two, TextShape.restates(two));
+        }
+        for (String once : new String[]{
+                "Der Wechselrichter darf bis zu 800 Watt einspeisen [1] und ein Wechselrichter darf laut Balkonstrom "
+                        + "bis zu 800 Watt einspeisen [2].",
+                "Seit dem Solarpaket I von 2024 ist der Wechselrichter das Herzstück der Anlage [1], das Herzstück "
+                        + "eines Balkonkraftwerks [2] und das technische Herzstück einer Solaranlage [3].",
+                "Die maximale Einspeiseleistung von Balkonkraftwerken liegt bei 800 Watt [1], die maximale "
+                        + "Einspeiseleistung eines Balkonkraftwerks bei 800 Watt [2].",
+                "The inverter may feed in up to 800 watts [1], and a balcony plant's inverter may feed in up to 800 "
+                        + "watts [2]."}) {
+            assertTrue(once, TextShape.restates(once));
+        }
+        for (String ahead : new String[]{
+                "Eine höhere Eigenverbrauchsquote kann dadurch erreicht werden, dass ein Speicher genutzt wird [3].",
+                "Der Eigenverbrauch lässt sich dadurch deutlich steigern, dass Großverbraucher tagsüber laufen [3].",
+                "Mikrowechselrichter unterscheiden sich dadurch von Stringwechselrichtern, dass sie an jedem Modul "
+                        + "sitzen [3].",
+                "Ein Speicher hilft dabei, unabhängiger vom Stromnetz zu sein [3].",
+                "Wearables helfen dabei, im Notfall schneller vor Ort zu sein [3]."}) {
+            assertFalse(ahead, TextShape.pointsBack(ahead));
+            assertFalse(ahead, TextShape.pointsBackPlainly(ahead));
+        }
+        for (String good : new String[]{
+                "Wenn der Betreiber bewusst den Verbrauch in die Mittagsstunden verschiebt, steigt der Eigenverbrauch "
+                        + "[3].",
+                "Wenn das System permanent die Vitaldaten der Beschäftigten überwacht, muss der Betriebsrat zustimmen "
+                        + "[3].",
+                "Sobald ein Sensor konstant die Temperatur des Körpers misst, erkennt er Hitzestress [3]."}) {
+            assertFalse(good, TextShape.blended(good));
+        }
+        // across a paragraph only a bare pointing word goes with the sentence before
+        assertFalse(TextShape.pointsBackBare("Diese Systeme werden bereits auf mehreren Großbaustellen eingesetzt "
+                + "[3]."));
+        assertTrue(TextShape.pointsBackBare("Dies zeigt eine Studie aus dem Jahr 2024 [3]."));
+    }
 }

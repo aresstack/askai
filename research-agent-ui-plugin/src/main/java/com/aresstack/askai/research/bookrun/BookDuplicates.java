@@ -289,8 +289,9 @@ public final class BookDuplicates {
                 boolean[] unprinted = new boolean[sentences.size()];
                 for (int i = 0; i < unprinted.length; i++) {
                     String text = sentences.get(i).getText();
-                    unprinted[i] = uncovered.contains(text.trim())
-                            || ((i > 0 ? unprinted[i - 1] : lastUnprinted) && pointsBack(text));
+                    // across a paragraph break only a sentence that points back with a bare word goes with it
+                    unprinted[i] = uncovered.contains(text.trim()) || (i > 0 ? unprinted[i - 1] && pointsBack(text)
+                            : lastUnprinted && TextShape.pointsBackBare(text));
                 }
                 lastUnprinted = unprinted.length > 0 && unprinted[unprinted.length - 1];
                 List<Seen> seenHere = new ArrayList<Seen>();

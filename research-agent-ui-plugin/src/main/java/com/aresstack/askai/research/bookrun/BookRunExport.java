@@ -670,7 +670,7 @@ public final class BookRunExport {
             }
             int end = blanks(text, at + mark.getSentence().length());
             int paragraphEnd = text.indexOf("\n\n", end);
-            end = pointingBack(text, end, paragraphEnd < 0 ? text.length() : paragraphEnd);
+            end = pointingBack(text, end, paragraphEnd < 0 ? text.length() : paragraphEnd, false);
             if (paragraphEnd >= 0 && text.substring(end, paragraphEnd).trim().isEmpty()) {
                 // the paragraph ends with it: the sentences that open the next one and point back go with it too
                 int next = paragraphEnd;
@@ -678,7 +678,7 @@ public final class BookRunExport {
                     next++;
                 }
                 int nextEnd = text.indexOf("\n\n", next);
-                int cut = pointingBack(text, next, nextEnd < 0 ? text.length() : nextEnd);
+                int cut = pointingBack(text, next, nextEnd < 0 ? text.length() : nextEnd, true);
                 text = text.substring(0, at) + text.substring(end, next) + text.substring(cut);
                 continue;
             }
@@ -697,10 +697,15 @@ public final class BookRunExport {
      * The place behind the sentences from {@code from} up to {@code limit} that point back plainly
      * ({@link BookDuplicates#pointsBack}), one after the other; {@code from} when the first does not.
      */
-    private static int pointingBack(String text, int from, int limit) {
+    private static int pointingBack(String text, int from, int limit, boolean acrossParagraph) {
         int end = from;
+        boolean first = true;
         for (CitationValidator.Sentence next : CitationValidator.sentencesOf(text.substring(from, limit))) {
-            if (!BookDuplicates.pointsBack(next.getText()) || !text.startsWith(next.getText(), end)) {
+            // the first sentence of the next paragraph only with a bare pointing word ("Dies", not "Diese Systeme")
+            boolean points = acrossParagraph && first ? TextShape.pointsBackBare(next.getText())
+                    : BookDuplicates.pointsBack(next.getText());
+            first = false;
+            if (!points || !text.startsWith(next.getText(), end)) {
                 break;
             }
             end = blanks(text, end + next.getText().length());
