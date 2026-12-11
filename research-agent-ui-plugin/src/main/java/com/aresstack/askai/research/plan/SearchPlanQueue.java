@@ -1671,6 +1671,10 @@ public final class SearchPlanQueue {
                     SearchPlanEntry started = next.started(requestId, clock.now());
                     runningEntries.put(requestId, started);
                     runningCaps.put(requestId, perQueryCap);
+                    // a search runs after the plan ended at the bound of deepening (e.g. a bounded follow-up run,
+                    // which ends without a cycle check): that end's verdict no longer holds; a run that reaches a
+                    // boundary checks again
+                    endedThin = false;
                     if (bounded != null) {
                         boundedRequests.add(requestId);
                     }
