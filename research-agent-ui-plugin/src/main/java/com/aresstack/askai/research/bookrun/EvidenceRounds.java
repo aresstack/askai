@@ -19,8 +19,8 @@ import java.util.function.Function;
 
 /**
  * How much the evidence check of a book run reads per question: the first reading (the calls the run gives every
- * question, {@link BookRun.Settings#withEvidenceCalls}), then further rounds of one context-sized call each (cut back
- * to whole answers, {@link #wholeAnswers}), only for the questions that still lack what a section needs, until the rule is met, the cap is reached or the question's
+ * question, {@link BookRun.Settings#withEvidenceCalls}), then further rounds of one context-sized call each (without
+ * a small remainder call, {@link #withoutSmallRemainder}), only for the questions that still lack what a section needs, until the rule is met, the cap is reached or the question's
  * candidates are used up. A round asks all short questions at once ({@link EvidenceBundleJudge#judgeAll}); a question
  * that has what it needs gets no further call. The call of a round holds texts the question has no verdict for yet:
  * a candidate that repeats a judged text rides along and takes no room, since the check takes the verdict over.
@@ -464,8 +464,9 @@ public final class EvidenceRounds {
 
     /**
      * The candidates of the next round of one question, from {@code from} on: as many not yet judged texts as one
-     * context-sized call holds, cut back to whole answers ({@link #wholeAnswers}), with the candidates between them
-     * that repeat a text the question already has a verdict for (the check takes that verdict over and asks nothing
+     * context-sized call holds, without a small remainder call ({@link #withoutSmallRemainder}) while further new
+     * texts are left behind them, with the candidates between them that repeat a text the question already has a
+     * verdict for (the check takes that verdict over and asks nothing
      * for them, so they take no room). Empty when no candidate from {@code from} on has a new text.
      */
     static List<EvidenceBundleJudge.Candidate> window(EvidenceBundleJudge judge, EvidenceJudge.Question question,
@@ -488,7 +489,11 @@ public final class EvidenceRounds {
             fresh.add(candidates.get(i));
             at.add(i);
         }
-        int fits = wholeAnswers(judge.fitting(question, fresh, 1).size(), judge.passagesPerAnswer());
+        int fits = judge.fitting(question, fresh, 1).size();
+        if (fits < fresh.size()) {
+            // the last new texts of a question are read in this round, a remainder call or not: no round for them
+            fits = withoutSmallRemainder(fits, judge.passagesPerAnswer());
+        }
         if (fits == 0) {
             return new ArrayList<EvidenceBundleJudge.Candidate>();
         }
@@ -496,14 +501,16 @@ public final class EvidenceRounds {
     }
 
     /**
-     * What a round reads of the {@code fits} new texts one context holds: where the context holds more than one
-     * answer ({@code perAnswer} passages), as many whole answers as fit, so the round asks no remainder call of a few
-     * texts; otherwise all {@code fits}. Stock replay of the first real book (11.12.2026, 16,384 tokens): the context
-     * held about 58 new texts and one answer 51, so every round asked a second call of about 7 texts beside its full
-     * one; the rounds took 135 context-sized calls but 221 model calls, against 66 and 71 without rounds.
+     * What a round reads of the {@code fits} new texts one context holds when more are left behind them: the check
+     * asks them in calls of {@code perAnswer} passages (the bound on one answer), and a last call of less than half an
+     * answer is left to the next round, which reads those texts in a full call; a larger remainder is read. Stock
+     * replay of the first real book (11.12.2026, 16,384 tokens): the context held about 58 new texts and one answer
+     * 51, so every round asked a second call of about 7 texts beside its full one; the rounds took 135 context-sized
+     * calls but 221 model calls, against 66 and 71 without rounds.
      */
-    static int wholeAnswers(int fits, int perAnswer) {
-        return fits > perAnswer ? fits / perAnswer * perAnswer : fits;
+    static int withoutSmallRemainder(int fits, int perAnswer) {
+        int remainder = perAnswer < 1 ? 0 : fits % perAnswer;
+        return fits > perAnswer && remainder < (perAnswer + 1) / 2 ? fits - remainder : fits;
     }
 
     /** The context-sized calls a reading of these candidates takes, in their order. */
