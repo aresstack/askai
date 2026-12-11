@@ -258,8 +258,13 @@ public final class SourceRatingLog {
             }
             fit = new SourceRating.Fit(text(o, "gegenstand"), relation, outside);
         }
+        // the same window as the rater's ({@link SourceRater#sourceDate}): a line written before it may hold the year
+        // of an event the page is about
+        String date = status == SourceRating.Status.OK
+                ? SourceRater.sourceDate(text(o, "datum"), text(o, "adresse"), text(o, "zeit"))
+                : SourceRater.plausible(text(o, "datum"), text(o, "zeit"));
         return new SourceRating(sourceId, text(o, "adresse"), text(o, "domain"), text(o, "titel"), kind,
-                jurisdiction, text(o, "datum"), selfInterest, text(o, "anbieter"), text(o, "grund"), suggestion,
+                jurisdiction, date, selfInterest, text(o, "anbieter"), text(o, "grund"), suggestion,
                 text(o, "modell"), text(o, "zeit"), status, text(o, "fehler"), text(o, "beispiel"), answers, fit);
     }
 
