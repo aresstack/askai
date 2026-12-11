@@ -262,8 +262,10 @@ public class BookRunJobTest {
         assertTrue(questions, questions.startsWith("# Fragen des Buchs: " + ScriptedBookRun.TITLE + "\n\n"
                 + "7 Fragen aus dem Auftrag: 6 beantwortet, 0 nur mit Hinweisen, 0 offen, 1 mit "
                 + "Nachrecherchebedarf.\n\n## Beantwortet\n\n- F001 "));
-        assertTrue("an answered question names its section and how many sources its direct evidence has",
-                questions.contains(" → Abschnitt „Aufbau der Anlage“, direkte Belege aus 1 Quelle\n"));
+        // "Aufbau der Anlage" has one sentence and stands in the book under "Verwendung im Haushalt"
+        assertTrue("an answered question names the heading it stands under and how many sources its direct evidence "
+                + "has", questions.contains(" → Abschnitt „Verwendung im Haushalt“, direkte Belege aus 1 Quelle\n"));
+        assertFalse(questions, questions.contains("„Aufbau der Anlage“"));
         assertTrue(questions, questions.contains("## Nachrecherche nötig\n\n- F007 " + ScriptedBookRun.UNANSWERED
                 + " (vom Auftrag verlangt"));
         String report = read(new File(out, "bericht.txt"));
@@ -311,12 +313,22 @@ public class BookRunJobTest {
         assertEquals("no percentage of one source in this book", 0, json.getAsJsonObject("buch")
                 .get("prozentangabenMitQuellenzusatz").getAsInt());
         assertFalse(book, book.contains("(Angabe von "));
-        assertTrue(report, report.endsWith(BookRunJob.singleSourceReport(0, single)));
+        assertTrue(report, report.contains(BookRunJob.singleSourceReport(0, single) + "\nTextschwächen\n"));
+        // every changed naming of a source, before and after, and the shape of sentences by kind in the figures
+        String attributions = read(new File(out, "zuschreibungen.md"));
+        assertTrue(attributions, attributions.startsWith("# Geänderte Zuschreibungen: "));
+        JsonObject weak = json.getAsJsonObject("buch").getAsJsonObject("textschwaechen");
+        assertEquals(weak.get("zuschreibungenGeaendert").getAsInt() == 0, attributions.contains("in keinem Satz"));
+        assertTrue(weak.toString(), weak.getAsJsonObject("satzform").has("formZurueck"));
         assertEquals("one number asked for: both bounds are the target", ScriptedBookRun.TARGET_WORDS,
                 json.get("verlangtMinWoerter").getAsInt());
         assertEquals(ScriptedBookRun.TARGET_WORDS, json.get("verlangtMaxWoerter").getAsInt());
         assertEquals("the question on the parts of the plant has one source", 1, json.getAsJsonArray("fragen")
                 .get(0).getAsJsonObject().get("belegtQuellen").getAsInt());
+        assertEquals("the section as written", "Aufbau der Anlage", json.getAsJsonArray("fragen").get(0)
+                .getAsJsonObject().get("abschnitt").getAsString());
+        assertEquals("the heading the book prints it under", "Verwendung im Haushalt", json.getAsJsonArray("fragen")
+                .get(0).getAsJsonObject().get("abschnittImBuch").getAsString());
         JsonObject tiers = json.getAsJsonObject("buch").getAsJsonObject("belegeNachQuellenrang");
         assertTrue(tiers.toString(), tiers.get("direkteBelege").getAsInt() > 0);
         assertEquals(tiers.get("direkteBelege").getAsInt(), tiers.get("rang1").getAsInt()
@@ -340,7 +352,8 @@ public class BookRunJobTest {
                 + cited + " zitierte Quellen von 7 im Korb.\nFragen: 6 beantwortet, 0 nur mit Hinweisen, 0 offen, "
                 + "1 mit Nachrecherchebedarf.\nModellaufrufe: " + json.get("aufrufe").getAsInt()
                 + ", davon 1 fehlgeschlagen. Dauer: "));
-        assertTrue(text, text.endsWith("ergebnis.json (Kennzahlen)."));
+        assertTrue(text, text.endsWith("ergebnis.json (Kennzahlen), zuschreibungen.md (geänderte Nennungen von "
+                + "Quellen)."));
         assertEquals("the status of a job without a run is how the last one ended", text, job.status());
 
         List<String> lines = new ArrayList<String>(heard.lines);
@@ -511,7 +524,8 @@ public class BookRunJobTest {
     /** The four files of a run by name with their bytes. */
     private static Map<String, String> files(File out) throws Exception {
         Map<String, String> files = new LinkedHashMap<String, String>();
-        for (String name : new String[]{"buch.md", "fragen.md", "bericht.txt", "ergebnis.json"}) {
+        for (String name : new String[]{"buch.md", "fragen.md", "bericht.txt", "ergebnis.json",
+                "zuschreibungen.md"}) {
             files.put(name, read(new File(out, name)));
         }
         return files;
@@ -553,7 +567,7 @@ public class BookRunJobTest {
         assertFalse("no step after the outline: " + heard.lines, heard.lines.contains(
                 "Schritt 4 von 7: Prüfung der Fragen am Weidezaun …"));
         assertEquals("the book and the reports of the earlier run are untouched", before, files(out));
-        assertEquals("nothing else was put into the folder", 4, out.list().length);
+        assertEquals("nothing else was put into the folder", 5, out.list().length);
     }
 
     /** The scripted model whose answers a test may replace: {@code null} of the fault lets the script answer. */
@@ -1889,7 +1903,8 @@ public class BookRunJobTest {
         assertTrue(outcome.getText(), outcome.getText().contains(" Ohne Ergebnis blieben: Belegprüfung 7 von 7. "));
         assertTrue(outcome.getText(), outcome.getText().endsWith("\nBerichte dieses Laufs in "
                 + aside.getAbsolutePath() + ": fragen.md (alle Fragen mit Stand und Grund), bericht.txt "
-                + "(Auftragsbericht), ergebnis.json (Kennzahlen)."));
+                + "(Auftragsbericht), ergebnis.json (Kennzahlen), zuschreibungen.md (geänderte Nennungen von "
+                + "Quellen)."));
         assertFalse("no book of a run without a section", new File(out, "buch.md").exists());
         assertFalse(new File(aside, "buch.md").exists());
         assertTrue(read(new File(aside, "fragen.md")).contains("## Belegprüfung fehlgeschlagen\n\n- F001 "));
@@ -1988,7 +2003,7 @@ public class BookRunJobTest {
 
         assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
         assertEquals("the whole result is in the folder beside", new File(beside, "buch.md"), outcome.getBook());
-        assertEquals(4, files(beside).size());
+        assertEquals(5, files(beside).size());
         assertTrue(outcome.getText(), outcome.getText().contains("\nDer Ordner " + out.getAbsolutePath()
                 + " konnte nicht vollständig geschrieben werden ("));
         assertTrue(outcome.getText(), outcome.getText().contains("); von diesem Lauf liegt dort nur buch.md, der "

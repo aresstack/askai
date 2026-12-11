@@ -21,6 +21,7 @@ public interface PassageLookup {
         private final String text;
         private final String sourceKind;
         private final String legalSpace;
+        private final String sourceName;
 
         /**
          * @param sourceKind the kind of the source (component 16, e.g. {@code HERSTELLER_HANDEL}, {@code VERBAND});
@@ -30,6 +31,17 @@ public interface PassageLookup {
          */
         public Passage(String passageId, String sourceId, String sourceUrl, String text, String sourceKind,
                        String legalSpace) {
+            this(passageId, sourceId, sourceUrl, text, sourceKind, legalSpace, "");
+        }
+
+        /**
+         * @param sourceName the name the book gives the source where it is not the site's own name (the host of a
+         *                   site whose name is a word of the language: "balkonkraftwerk.blog"); {@code ""} leaves the
+         *                   naming to the writer ({@link PlanSectionWriter#sourceName})
+         */
+        public Passage(String passageId, String sourceId, String sourceUrl, String text, String sourceKind,
+                       String legalSpace, String sourceName) {
+            this.sourceName = clean(sourceName);
             this.passageId = clean(passageId);
             this.sourceId = clean(sourceId);
             this.sourceUrl = clean(sourceUrl);
@@ -68,6 +80,11 @@ public interface PassageLookup {
 
         public String getLegalSpace() {
             return legalSpace;
+        }
+
+        /** The name the book gives the source, {@code ""} when the writer names it by its site. */
+        public String getSourceName() {
+            return sourceName;
         }
 
         private static String clean(String value) {

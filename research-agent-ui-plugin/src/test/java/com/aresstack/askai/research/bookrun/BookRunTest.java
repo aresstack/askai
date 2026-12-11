@@ -204,7 +204,11 @@ public class BookRunTest {
         assertTrue(book, book.startsWith("# Regenwasser im eigenen Haus\n\nDieses Buch ist aus "));
         assertTrue(book, book.contains(" Die Ziffern in eckigen Klammern nennen die Quelle einer Aussage; das "
                 + "Verzeichnis steht unter „Quellen“. "));
-        assertTrue(book, book.contains("\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n  - 1.1 Aufbau der Anlage\n"));
+        // "Aufbau der Anlage" is written as one sentence: it stands under the heading of the next section of its
+        // chapter (BookRunExport#folded), before that section's text
+        assertTrue(book, book.contains("\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n  - 1.1 Verwendung im Haushalt\n"));
+        assertTrue(book, book.contains("\n\n### 1.1 Verwendung im Haushalt\n\nEine Regenwassernutzungsanlage besteht "
+                + "aus "));
         assertTrue(book, book.contains("\n## 3 Kosten und Nutzen\n\n"));
         assertTrue(book, book.contains("\n\n### 3.1 Kosten und Amortisation\n"));
         int sources = 0;
@@ -641,8 +645,10 @@ public class BookRunTest {
                 + settings.getBundleContextTokens() + " Tokens.\n\nBelege nach Art der Quelle\n- "));
         assertTrue(report, report.contains(named + BookRunJob.duplicatesReport(result.getDuplicates())
                 + BookRunJob.unprintedReport(result.getSections())));
-        assertTrue(report, report.endsWith(BookRunJob.singleSourceReport(json.get("prozentangabenMitQuellenzusatz")
-                .getAsInt(), json.get("fragenAusEinerQuelle").getAsInt())));
+        assertTrue(report, report.contains(BookRunJob.singleSourceReport(json.get("prozentangabenMitQuellenzusatz")
+                .getAsInt(), json.get("fragenAusEinerQuelle").getAsInt()) + "\nTextschwächen\n"));
+        assertTrue(report, report.endsWith(BookRunJob.weaknessReport(result.getSections(), BookRunExport.book("",
+                result, stock.basket, "de").getWeaknesses())));
         String bookOfRun = new String(java.nio.file.Files.readAllBytes(new File(out, "buch.md").toPath()),
                 java.nio.charset.StandardCharsets.UTF_8);
         int single = 0;
