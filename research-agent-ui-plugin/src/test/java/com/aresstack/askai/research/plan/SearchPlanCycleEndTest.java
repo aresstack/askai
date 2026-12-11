@@ -18,6 +18,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -431,6 +432,38 @@ public class SearchPlanCycleEndTest {
         assertEquals("no planner was asked for another cycle", 1, h.plannerRequests.size());
         assertEquals(2, h.store.loadRecord().getCycle());
         assertEquals(1, h.store.loadRecord().getSourcedSinceCycle());
+    }
+
+    @Test
+    public void aSearchAfterTheThinEndLiftsThatEndForTheGateAlsoWhenTheRunStopsBeforeItsBoundary() throws Exception {
+        alphaAndBeta();
+        alphaStaysThin(2);
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(1), BAR);
+        queue.run();
+        h.completeAll(20);
+        assertEquals(1, h.outcomes.size());
+        assertEquals(SearchPlanQueue.Reason.STAYED_THIN, h.outcomes.get(0).getReason());
+        assertEquals("while nothing ran since, the gate reads the thin end", SearchPlanQueue.Reason.STAYED_THIN,
+                queue.outcome().getReason());
+        String thinEnd = ResearchAgentSessionGateAccess.gate(queue.outcome(), h.pending());
+        assertTrue(thinEnd, thinEnd.startsWith("Evidence stayed thin after 1 further research cycle for 1 node:"));
+
+        // the user starts the plan again for a search of their own and stops it before the cycle boundary
+        queue.add("a", "Alpha eigene Suche");
+        queue.run();
+        assertTrue(h.searching());
+        h.stopDuringSearch();
+        assertFalse(queue.isRunning());
+        assertEquals("a stop has no end line", 1, h.outcomes.size());
+
+        SearchPlanQueue.Outcome now = queue.outcome();
+        assertNotEquals("a search ran after the thin end: its verdict no longer holds",
+                SearchPlanQueue.Reason.STAYED_THIN, now.getReason());
+        String gate = ResearchAgentSessionGateAccess.gate(now, h.pending());
+        assertFalse(gate, gate.contains("stayed thin"));
+        assertFalse(gate, gate.contains("/research-book-gaps"));
+        assertTrue(gate, gate.startsWith("1 node has its sources, but its evidence is thin at the last cycle check:"
+                + " Alpha (15 distinct passages, threshold 16)."));
     }
 
     // ---- 7. the record field -------------------------------------------------------------------------
