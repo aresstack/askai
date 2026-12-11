@@ -30,7 +30,7 @@ public class KeptOutlineTest {
     public TemporaryFolder folder = new TemporaryFolder();
 
     private static KeptOutline outline() {
-        return new KeptOutline("abc123", "de", 7, "gemma4:12b", "f00d", "Regenwasser", Arrays.asList(
+        return new KeptOutline("abc123", "de", 7, "gemma4:12b", "m-0a1b2c", "f00d", "Regenwasser", Arrays.asList(
                 new KeptOutline.KeptSection("thema-1-1", "Aufbau", "teil-1", "Anlage", Arrays.asList(
                         new KeptOutline.KeptQuestion("F001", "Woraus besteht die Anlage?",
                                 StockQuestions.Relation.INNEN, "Gehört zum Auftrag."))),
@@ -56,6 +56,7 @@ public class KeptOutlineTest {
         assertEquals("de", back.getLanguage());
         assertEquals(7, back.getSections());
         assertEquals("gemma4:12b", back.getModel());
+        assertEquals("m-0a1b2c", back.getBoundModel());
         assertEquals("f00d", back.getRequest());
         assertEquals("Regenwasser", back.getTitle());
         assertEquals(4, back.questionCount());
@@ -72,17 +73,42 @@ public class KeptOutlineTest {
     @Test
     public void itFitsOnlyTheMissionFenceLanguageLengthModelAndRequestItWasDraftedFor() {
         KeptOutline kept = outline();
-        assertEquals("", kept.whyNot("abc123", "DE ", 7, " gemma4:12b", "f00d"));
+        assertEquals("", kept.whyNot("abc123", "DE ", 7, " gemma4:12b", "m-0a1b2c", "f00d"));
         assertEquals("Auftrag oder Weidezaun haben sich seit dem letzten Buchlauf geändert.",
-                kept.whyNot("abc124", "de", 7, "gemma4:12b", "f00d"));
+                kept.whyNot("abc124", "de", 7, "gemma4:12b", "m-0a1b2c", "f00d"));
         assertEquals("Die Sprache hat sich seit dem letzten Buchlauf geändert.",
-                kept.whyNot("abc123", "en", 7, "gemma4:12b", "f00d"));
+                kept.whyNot("abc123", "en", 7, "gemma4:12b", "m-0a1b2c", "f00d"));
         assertEquals("Der Umfang des Buchs hat sich seit dem letzten Buchlauf geändert.",
-                kept.whyNot("abc123", "de", 8, "gemma4:12b", "f00d"));
+                kept.whyNot("abc123", "de", 8, "gemma4:12b", "m-0a1b2c", "f00d"));
         assertEquals("Das Modell für Gliederung und Fragen hat sich seit dem letzten Buchlauf geändert.",
-                kept.whyNot("abc123", "de", 7, "gemma4:27b", "f00d"));
+                kept.whyNot("abc123", "de", 7, "gemma4:27b", "m-0a1b2c", "f00d"));
         assertEquals("Die Vorgaben für Gliederung und Fragen haben sich mit einer neuen Programmversion geändert.",
-                kept.whyNot("abc123", "de", 7, "gemma4:12b", "beef"));
+                kept.whyNot("abc123", "de", 7, "gemma4:12b", "m-0a1b2c", "beef"));
+    }
+
+    /**
+     * In the app the research chat's name is the slot's, the same in every run: another model bound to the slot
+     * shows only in the identity of the binding. An outline kept without that identity (an older version) or a host
+     * that cannot tell it compares the name alone, so the outline of the older version is still taken.
+     */
+    @Test
+    public void anotherModelBoundToTheSlotDraftsAnewEvenUnderTheSameName() {
+        KeptOutline kept = new KeptOutline("abc123", "de", 7, "slot research.evidence", "m-0a1b2c", "f00d", "",
+                outline().getOutline());
+        assertEquals("", kept.whyNot("abc123", "de", 7, "slot research.evidence", "m-0a1b2c", "f00d"));
+        assertEquals("Das Modell für Gliederung und Fragen hat sich seit dem letzten Buchlauf geändert.",
+                kept.whyNot("abc123", "de", 7, "slot research.evidence", "m-9f8e7d", "f00d"));
+        assertEquals("a host that cannot tell the binding compares the name", "",
+                kept.whyNot("abc123", "de", 7, "slot research.evidence", "", "f00d"));
+
+        JsonObject older = kept.toJson();
+        older.remove("modellKennung");
+        KeptOutline ofOlderVersion = KeptOutline.fromJson(older);
+        assertEquals("", ofOlderVersion.getBoundModel());
+        assertEquals("the outline of the version before the identity is kept by the next run", "",
+                ofOlderVersion.whyNot("abc123", "de", 7, "slot research.evidence", "m-9f8e7d", "f00d"));
+        assertEquals("Das Modell für Gliederung und Fragen hat sich seit dem letzten Buchlauf geändert.",
+                ofOlderVersion.whyNot("abc123", "de", 7, "gemma4:27b", "m-9f8e7d", "f00d"));
     }
 
     /** The fingerprint of the outline request follows everything the request holds but the model. */

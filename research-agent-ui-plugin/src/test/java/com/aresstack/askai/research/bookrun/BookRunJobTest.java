@@ -620,8 +620,13 @@ public class BookRunJobTest {
 
     /** One finished run of the scripted model on a workspace; {@code fresh} drafts the outline anew. */
     private static Heard finishedRun(ResearchProjectContext project, Counting model, boolean fresh) throws Exception {
+        return finishedRun(project, ScriptedBookRun.models(model), fresh);
+    }
+
+    private static Heard finishedRun(ResearchProjectContext project, BookRunJob.Models models, boolean fresh)
+            throws Exception {
         Heard heard = new Heard();
-        assertNull(new BookRunJob(null, null).start(project, "de", ScriptedBookRun.models(model), heard, fresh));
+        assertNull(new BookRunJob(null, null).start(project, "de", models, heard, fresh));
         BookRunJob.Outcome outcome = heard.await();
         assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
         return heard;
@@ -813,7 +818,55 @@ public class BookRunJobTest {
         assertEquals(0, again.count(OUTLINE_ROLE));
     }
 
-    /** A result whose kept outline cannot be read drafts anew and says so; a result without one drafts silently. */
+    /**
+     * In the app the research chat is named after its slot ({@code "slot …"}), the same in every run: another model
+     * bound to the slot shows only in the identity of the binding, and drafts anew. The outline of a version that
+     * stored no identity is still taken by the next run (a live round may change builds between its runs).
+     */
+    @Test
+    public void anotherModelBoundToTheSlotDraftsAnewAndAnOutlineWithoutTheIdentityIsKept() throws Exception {
+        ResearchProjectContext project = workspace();
+        Counting first = new Counting("slot research.evidence");
+        finishedRun(project, bound(first, "m-0a1b2c"), false);
+        assertEquals(1, first.count(OUTLINE_ROLE));
+        assertEquals("m-0a1b2c", result(project).getAsJsonObject(KeptOutline.KEY).get("modellKennung")
+                .getAsString());
+
+        Counting same = new Counting("slot research.evidence");
+        finishedRun(project, bound(same, "m-0a1b2c"), false);
+        assertEquals("the same model in the slot keeps the outline", 0, same.count(OUTLINE_ROLE));
+
+        Counting other = new Counting("slot research.evidence");
+        Heard heard = finishedRun(project, bound(other, "m-9f8e7d"), false);
+        assertEquals("another model in the slot under the same name drafts anew", 1, other.count(OUTLINE_ROLE));
+        assertTrue(heard.lines.toString(), heard.lines.contains("Das Modell für Gliederung und Fragen hat sich seit "
+                + "dem letzten Buchlauf geändert. Gliederung und Fragen werden neu aus dem Auftrag entworfen."));
+        assertEquals("m-9f8e7d", result(project).getAsJsonObject(KeptOutline.KEY).get("modellKennung")
+                .getAsString());
+
+        // the result of the version before the identity: its outline is taken, the next result stores the identity
+        File file = new File(project.getProjectDirectory(), BookRunJob.FOLDER + "/ergebnis.json");
+        JsonObject stored = result(project);
+        stored.getAsJsonObject(KeptOutline.KEY).remove("modellKennung");
+        Files.write(file.toPath(), stored.toString().getBytes(StandardCharsets.UTF_8));
+        Counting older = new Counting("slot research.evidence");
+        Heard kept = finishedRun(project, bound(older, "m-0a1b2c"), false);
+        assertEquals(0, older.count(OUTLINE_ROLE));
+        assertTrue(kept.lines.toString(), saidLine(kept, "Auftrag und Weidezaun sind seit dem letzten Buchlauf "
+                + "unverändert"));
+        assertEquals("m-0a1b2c", result(project).getAsJsonObject(KeptOutline.KEY).get("modellKennung")
+                .getAsString());
+    }
+
+    /** The models of a run on a counting model whose slot the platform binds to the given model. */
+    private static BookRunJob.Models bound(Counting model, String identity) {
+        return new BookRunJob.Models(model, model, model, ScriptedBookRun.vectors(), 1, 0, identity);
+    }
+
+    /**
+     * A result whose kept outline cannot be read drafts anew and says so; so does a result without one (an older
+     * version of the program); a project without a result drafts as every first run, without a word.
+     */
     @Test
     public void anUnreadableOrMissingKeptOutlineDraftsAnew() throws Exception {
         ResearchProjectContext project = workspace();
@@ -826,15 +879,22 @@ public class BookRunJobTest {
         assertTrue(heard.lines.toString(), heard.lines.contains("Die Gliederung des letzten Buchlaufs ist nicht "
                 + "lesbar: Gliederung und Fragen werden neu aus dem Auftrag entworfen."));
 
-        // a result of a run before outlines were kept: drafted as every first run, nothing to say
+        // a result of a run before outlines were kept: drafted anew, and the chat says why
         JsonObject stored = result(project);
         stored.remove(KeptOutline.KEY);
         Files.write(file.toPath(), stored.toString().getBytes(StandardCharsets.UTF_8));
         Counting older = new Counting();
-        Heard first = finishedRun(project, older, false);
+        Heard anew = finishedRun(project, older, false);
         assertEquals(1, older.count(OUTLINE_ROLE));
-        assertFalse(first.lines.toString(), saidLine(first, "Gliederung und Fragen werden"));
-        assertFalse(first.lines.toString(), saidLine(first, "Auftrag und Weidezaun sind"));
+        assertTrue(anew.lines.toString(), anew.lines.contains(BookRunJob.NOTHING_KEPT));
+        assertFalse(anew.lines.toString(), saidLine(anew, "Auftrag und Weidezaun sind"));
+
+        // no result at all: the first run of a project drafts, nothing to say
+        Counting first = new Counting();
+        Heard firstRun = finishedRun(folderWorkspace("ohne-ergebnis"), first, false);
+        assertEquals(1, first.count(OUTLINE_ROLE));
+        assertFalse(firstRun.lines.toString(), saidLine(firstRun, "Gliederung und Fragen werden"));
+        assertFalse(firstRun.lines.toString(), saidLine(firstRun, BookRunJob.NOTHING_KEPT));
     }
 
     /** The scripted model whose answers a test may replace: {@code null} of the fault lets the script answer. */
@@ -2327,7 +2387,7 @@ public class BookRunJobTest {
     }
 
     @Test
-    public void capacityAndContextComeFromTheSlotThePlatformResolvesTheResearchRoleTo() {
+    public void capacityContextAndModelComeFromTheSlotThePlatformResolvesTheResearchRoleTo() {
         // the port's view lists the slots the user sees: phase.research, not the evidence judge's sub-slot
         ModelHandle local = ModelHandle.of("gemma4:12b");
         ModelHandle small = ModelHandle.of("gemma4:e2b");
@@ -2341,6 +2401,8 @@ public class BookRunJobTest {
         BookRunJob.Models models = BookRunJob.Models.onPort(port(view), ScriptedBookRun.vectors());
         assertEquals(2, models.getCapacity());
         assertEquals(16384, models.getContextTokens());
+        assertEquals("the identity of the bound model, not the slot's name", local.getToken(),
+                models.getBoundResearchModel());
 
         // only default is bound: the chain ends there
         ResourceSnapshot onlyDefault = new ResourceSnapshot(Instant.EPOCH, null, Arrays.asList(
@@ -2349,15 +2411,18 @@ public class BookRunJobTest {
         models = BookRunJob.Models.onPort(port(onlyDefault), ScriptedBookRun.vectors());
         assertEquals(1, models.getCapacity());
         assertEquals(4096, models.getContextTokens());
+        assertEquals(small.getToken(), models.getBoundResearchModel());
 
         // nothing bound, or a port that cannot tell: one call at a time, the components' own context
         models = BookRunJob.Models.onPort(port(new ResourceSnapshot(Instant.EPOCH, null, null, null, null, false)),
                 ScriptedBookRun.vectors());
         assertEquals(1, models.getCapacity());
         assertEquals(0, models.getContextTokens());
+        assertEquals("", models.getBoundResearchModel());
         models = BookRunJob.Models.onPort(port(null), ScriptedBookRun.vectors());
         assertEquals(1, models.getCapacity());
         assertEquals(0, models.getContextTokens());
+        assertEquals("", models.getBoundResearchModel());
         assertNull("no port, no models", BookRunJob.Models.onPort(null, ScriptedBookRun.vectors()));
         assertNull("no embedding model, no models", BookRunJob.Models.onPort(port(view), null));
     }
