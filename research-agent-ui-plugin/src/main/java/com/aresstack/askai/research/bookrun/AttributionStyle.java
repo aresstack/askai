@@ -59,6 +59,10 @@ final class AttributionStyle {
         private final int tier;
         private final String label;
         private final List<String> mentions;
+        /** The publisher as the source list prints it, {@code ""} when it has none. */
+        private final String publisher;
+        /** The address of the source. */
+        private final String url;
         /** The name the book gives the source instead of its site's own name ({@link SourceNames}), else {@code ""}. */
         private final String renamed;
         /** The texts of the source's passages the book cites so far: what the source itself says and quotes. */
@@ -83,6 +87,8 @@ final class AttributionStyle {
             this.renamed = SourceNames.replaces(bookName, url) ? bookName.trim() : "";
             this.name = VisibleAttribution.nameOf(url);
             String given = publisher == null ? "" : publisher.trim();
+            this.publisher = given;
+            this.url = url == null ? "" : url.trim();
             // only a spelling, never another name: the letters must be the same
             this.spelling = !given.isEmpty() && !name.isEmpty() && !given.equals(name)
                     && letters(given).equals(letters(name)) ? given : "";
@@ -126,6 +132,21 @@ final class AttributionStyle {
          */
         String shown() {
             return !renamed.isEmpty() ? renamed : spelling.isEmpty() ? name : spelling;
+        }
+
+        /**
+         * What the source list knows of the source, for a reader who weighs a name the style put in: the name the
+         * book calls it by, its site's own name where that is another, its publisher, its address.
+         */
+        String describe() {
+            StringBuilder out = new StringBuilder(shown());
+            if (!name.isEmpty() && !name.equals(shown())) {
+                out.append(" · eigener Name der Seite: ").append(name);
+            }
+            if (!publisher.isEmpty()) {
+                out.append(" · Herausgeber: ").append(publisher);
+            }
+            return out.append(" · ").append(url).toString();
         }
 
         /** Takes the text of a passage of the source the book cites: what the source says, and whom it quotes. */
@@ -322,6 +343,43 @@ final class AttributionStyle {
         return speakersLeft;
     }
 
+    /** A sentence the style changed: as the writer wrote it, as the book prints it, and which rules changed it. */
+    static final class Change {
+        final String before;
+        final String after;
+        final List<String> kinds;
+        final Set<Integer> cited;
+
+        Change(String before, String after, List<String> kinds, Set<Integer> cited) {
+            this.before = before;
+            this.after = after;
+            this.kinds = Collections.unmodifiableList(new ArrayList<String>(kinds));
+            this.cited = Collections.unmodifiableSet(new LinkedHashSet<Integer>(cited));
+        }
+    }
+
+    /** The kinds of change a {@link Change} names. */
+    static final String SITE_TO_NAME = "Quellwort durch Namen ersetzt";
+    static final String ROLE_TO_NAME = "Rolle durch Namen ersetzt";
+    static final String QUOTED = "zitiert nach";
+    static final String SPELLING = "Schreibweise";
+    static final String FIGURE_NOTE = "Angabe von";
+    static final String THEREFORE = "Demnach";
+    static final String OTHER = "Benennung";
+
+    private final List<Change> changes = new ArrayList<Change>();
+
+    /** Every sentence the style changed so far, in the order of the paragraphs it was given. */
+    List<Change> changes() {
+        return Collections.unmodifiableList(changes);
+    }
+
+    /** What the book's list says of the source with this number: the name the book calls it by, its publisher, its address. */
+    String describe(int number) {
+        Source source = sources.get(number);
+        return source == null ? "" : source.describe();
+    }
+
     /** One paragraph of the book, its markers already the book's numbers; the same paragraph where no rule is sure. */
     String paragraph(String paragraph) {
         List<BookRunExport.Span> spans = BookRunExport.spans(paragraph);
@@ -335,13 +393,35 @@ final class AttributionStyle {
         for (BookRunExport.Span span : spans) {
             out.append(paragraph, at, span.start);
             String sentence = paragraph.substring(span.start, span.end);
+            String written = sentence;
+            int sites = sitesNamed;
+            int roles = speakersNamed;
+            int quoted = quotesCredited;
+            int notes = figureNotes;
+            List<String> kinds = new ArrayList<String>();
             if (german) {
                 sentence = named(sentence, span.cited, paragraph);
                 sentence = credited(sentence);
-                sentence = spelledEverywhere(sentence, span.cited);
+                String spelled = spelledEverywhere(sentence, span.cited);
+                if (!spelled.equals(sentence)) {
+                    kinds.add(SPELLING);
+                }
+                sentence = spelled;
             }
             // before "Demnach" takes the place of an opener: a sentence that opens with its source names it
             sentence = withFigureNote(sentence);
+            if (sitesNamed > sites) {
+                kinds.add(0, SITE_TO_NAME);
+            }
+            if (speakersNamed > roles) {
+                kinds.add(0, ROLE_TO_NAME);
+            }
+            if (quotesCredited > quoted) {
+                kinds.add(QUOTED);
+            }
+            if (figureNotes > notes) {
+                kinds.add(FIGURE_NOTE);
+            }
             Matcher opener = OPENER.matcher(sentence);
             if (german && opener.find() && verb(opener.group(3))) {
                 String key = letters(opener.group(2));
@@ -349,10 +429,17 @@ final class AttributionStyle {
                 speaker = key;
                 if (run % 2 == 0) {
                     sentence = "Demnach" + sentence.substring(opener.end(1));
+                    kinds.add(THEREFORE);
                 }
             } else {
                 speaker = null;
                 run = 0;
+            }
+            if (!sentence.equals(written)) {
+                if (kinds.isEmpty()) {
+                    kinds.add(OTHER);
+                }
+                changes.add(new Change(written, sentence, kinds, span.cited));
             }
             out.append(sentence);
             at = span.end;

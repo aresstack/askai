@@ -39,8 +39,10 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Queue;
+import java.util.TreeMap;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -82,9 +84,11 @@ public final class BookRunJob {
     private static final String QUESTIONS = "fragen.md";
     private static final String REPORT = "bericht.txt";
     private static final String FIGURES = "ergebnis.json";
+    private static final String ATTRIBUTIONS = "zuschreibungen.md";
     /** The reports beside the book, as the summary names them. */
     private static final String REPORTS = QUESTIONS + " (alle Fragen mit Stand und Grund), " + REPORT
-            + " (Auftragsbericht), " + FIGURES + " (Kennzahlen).";
+            + " (Auftragsbericht), " + FIGURES + " (Kennzahlen), " + ATTRIBUTIONS + " (geänderte Nennungen von "
+            + "Quellen).";
     /** The time in the name of the folder a run goes to when {@link #FOLDER} cannot be written. */
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     /** The time limit of one model call: the one the stock runs of the book run were made with. */
@@ -924,6 +928,7 @@ public final class BookRunJob {
             back += section.getCounts().getOrDefault("formZurueck", 0);
             fixed += section.getCounts().getOrDefault("formBehoben", 0);
         }
+        Map<String, Integer> shapes = shapeCounts(sections);
         return "\nTextschwächen\n- Sätze, die der Schreiber wegen ihrer Form neu fassen sollte (eine Aussage je "
                 + "Quelle wiederholt, Rückbezug am Abschnittsanfang, zwei Satzbaupläne in einem): " + back
                 + ", davon behoben: " + fixed
@@ -939,7 +944,89 @@ public final class BookRunJob {
                 + "\n- Im Buch verbliebene Sätze, die eine Aussage je Quelle wiederholen: " + weaknesses.getRestated()
                 + "\n- Im Buch verbliebene Abschnitte, deren erster Satz auf Früheres zeigt: "
                 + weaknesses.getPointsBackAtStart()
-                + "\n- Im Buch verbliebene Sätze mit zwei Satzbauplänen in einem: " + weaknesses.getBlended() + "\n";
+                + "\n- Im Buch verbliebene Sätze mit zwei Satzbauplänen in einem: " + weaknesses.getBlended() + "\n"
+                + shapeLine("Eine Aussage je Quelle wiederholt", PlanSectionWriter.SHAPE_RESTATES, shapes,
+                weaknesses.getRestated())
+                + shapeLine("Rückbezug am Abschnittsanfang", PlanSectionWriter.SHAPE_POINTS_BACK, shapes,
+                weaknesses.getPointsBackAtStart())
+                + shapeLine("Zwei Satzbaupläne in einem", PlanSectionWriter.SHAPE_BLENDED, shapes,
+                weaknesses.getBlended())
+                + "- Allein wegen der Form: " + shapes.getOrDefault("formNurAufrufe", 0) + " Neufassungen, "
+                + shapes.getOrDefault("formNurPruefGefragt", 0) + " Fragen an die Satzprüfung, "
+                + String.format(Locale.ROOT, "%.1f", shapes.getOrDefault("formNurMillis", 0) / 60000.0)
+                + " Minuten (Summe über parallel geschriebene Abschnitte)\n";
+    }
+
+    /** The counts of the shape of sentences ({@code form…}) of all sections, summed. */
+    static Map<String, Integer> shapeCounts(List<WrittenSection> sections) {
+        Map<String, Integer> sums = new TreeMap<String, Integer>();
+        for (WrittenSection section : sections) {
+            for (Map.Entry<String, Integer> count : section.getCounts().entrySet()) {
+                if (count.getKey().startsWith("form") && count.getValue() != null) {
+                    sums.merge(count.getKey(), count.getValue(), Integer::sum);
+                }
+            }
+        }
+        return sums;
+    }
+
+    /** Why a rewrite of a sentence for its shape was not taken, by the name of its count. */
+    private static final String[][] REFUSALS = {
+            {"VerworfenFormBleibt", "Form bliebe"}, {"VerworfenDeckung", "schlechter gedeckt"},
+            {"VerworfenFehlgeschlagen", "keine Antwort"}, {"VerworfenSatzgrenzen", "verschöbe die Satzgrenzen"},
+            {"VerworfenSatzzeichen", "ohne Satzzeichen am Ende"}, {"VerworfenNichtGefunden", "Satz nicht gefunden"},
+            {"VerworfenBuchstabe", "Quelle als Buchstabe"}, {"VerworfenWiederholung", "wiederholt einen anderen Satz"},
+            {"VerworfenUnveraendert", "unverändert"}, {"VerworfenBelege", "andere Belege"},
+            {"VerworfenMehrereSaetze", "mehrere Sätze"}, {"VerworfenUngueltig", "ungültig"}};
+
+    /** One kind of shape: found in the drafts, sent back, put right, refused and why, left in the book. */
+    private static String shapeLine(String label, String kind, Map<String, Integer> shapes, int left) {
+        int refused = 0;
+        StringBuilder why = new StringBuilder();
+        for (String[] refusal : REFUSALS) {
+            int n = shapes.getOrDefault(PlanSectionWriter.shapeCount(kind, refusal[0]), 0);
+            if (n > 0) {
+                refused += n;
+                why.append(why.length() == 0 ? "" : ", ").append(refusal[1]).append(' ').append(n);
+            }
+        }
+        return "- " + label + ": in den Entwürfen " + shapes.getOrDefault(PlanSectionWriter.shapeCount(kind, "Funde"), 0)
+                + ", zum Schreiber zurück " + shapes.getOrDefault(PlanSectionWriter.shapeCount(kind, "Zurueck"), 0)
+                + ", behoben " + shapes.getOrDefault(PlanSectionWriter.shapeCount(kind, "Behoben"), 0)
+                + ", neu gefasst ohne die Form zu ändern "
+                + shapes.getOrDefault(PlanSectionWriter.shapeCount(kind, "BehaltenFormBleibt"), 0)
+                + ", verworfen " + refused + (why.length() == 0 ? "" : " (" + why + ")")
+                + ", nicht zurück (ungeprüft) " + shapes.getOrDefault(PlanSectionWriter.shapeCount(kind,
+                "NichtZurueck"), 0) + ", im Buch verblieben " + left + "\n";
+    }
+
+    /**
+     * {@code zuschreibungen.md}: every sentence whose naming of a source the export changed, as the writer wrote it
+     * and as the book prints it, with what the source list knows of the sources it cites; so a reader can weigh
+     * whether the book reads better.
+     */
+    static String attributionChanges(String title, List<BookRunExport.AttributionChange> changes) {
+        StringBuilder out = new StringBuilder("# Geänderte Zuschreibungen: ").append(title).append("\n\n");
+        if (changes.isEmpty()) {
+            return out.append("Der Export hat in keinem Satz die Nennung einer Quelle geändert.\n").toString();
+        }
+        out.append(count(changes.size(), "Satz", "Sätze")).append(", in denen der Export die Nennung einer Quelle ")
+                .append("geändert hat: wie der Schreiber den Satz schrieb, wie das Buch ihn druckt, und was die ")
+                .append("Quellenliste über die zitierten Quellen weiß.\n");
+        String section = null;
+        for (BookRunExport.AttributionChange change : changes) {
+            if (!change.getSection().equals(section)) {
+                section = change.getSection();
+                out.append("\n## ").append(section).append("\n\n");
+            }
+            out.append("- ").append(String.join(", ", change.getKinds())).append('\n')
+                    .append("  - vorher: ").append(change.getBefore()).append('\n')
+                    .append("  - nachher: ").append(change.getAfter()).append('\n');
+            for (String source : change.getSources()) {
+                out.append("  - ").append(source).append('\n');
+            }
+        }
+        return out.toString();
     }
 
     /** The most announcements of one source the report quotes. */
@@ -1232,6 +1319,9 @@ public final class BookRunJob {
         report.append(closingReport(result, basket.getBasket(), settings, book));
         out.files.put(REPORT, report.toString());
 
+        // zuschreibungen.md: every sentence whose naming of a source the export changed, before and after
+        out.files.put(ATTRIBUTIONS, attributionChanges(title, book.getAttributionChanges()));
+
         // ergebnis.json: the figures
         JsonObject json = new JsonObject();
         json.addProperty("titel", title);
@@ -1281,6 +1371,12 @@ public final class BookRunJob {
         weak.addProperty("aussageJeQuelle", weaknesses.getRestated());
         weak.addProperty("rueckbezugAmAnfang", weaknesses.getPointsBackAtStart());
         weak.addProperty("zweiSatzbauplaene", weaknesses.getBlended());
+        weak.addProperty("zuschreibungenGeaendert", book.getAttributionChanges().size());
+        JsonObject shapeFigures = new JsonObject();
+        for (Map.Entry<String, Integer> count : shapeCounts(result.getSections()).entrySet()) {
+            shapeFigures.addProperty(count.getKey(), count.getValue());
+        }
+        weak.add("satzform", shapeFigures);
         figures.add("textschwaechen", weak);
         JsonObject tiers = new JsonObject();
         tiers.addProperty("direkteBelege", result.getEvidenceTiers().total());

@@ -96,6 +96,7 @@ public final class BookRunExport {
         private final Weaknesses weaknesses;
         private final Map<String, String> headingsById;
         private final Map<String, String> headingsByTitle;
+        private final List<AttributionChange> changes;
 
         Book(String markdown, int figureNotes, int singleSourceQuestions) {
             this(markdown, figureNotes, singleSourceQuestions, new Weaknesses());
@@ -113,6 +114,14 @@ public final class BookRunExport {
          */
         Book(String markdown, int figureNotes, int singleSourceQuestions, Weaknesses weaknesses,
              Map<String, String> headingsById, Map<String, String> headingsByTitle) {
+            this(markdown, figureNotes, singleSourceQuestions, weaknesses, headingsById, headingsByTitle,
+                    Collections.<AttributionChange>emptyList());
+        }
+
+        /** @param changes every sentence whose naming of a source the export changed, in the order of the book */
+        Book(String markdown, int figureNotes, int singleSourceQuestions, Weaknesses weaknesses,
+             Map<String, String> headingsById, Map<String, String> headingsByTitle, List<AttributionChange> changes) {
+            this.changes = Collections.unmodifiableList(new ArrayList<AttributionChange>(changes));
             this.markdown = markdown;
             this.figureNotes = figureNotes;
             this.singleSourceQuestions = singleSourceQuestions;
@@ -130,6 +139,15 @@ public final class BookRunExport {
             String heading = line.getSectionId().isEmpty() ? headingsByTitle.get(line.getSection())
                     : headingsById.get(line.getSectionId());
             return heading == null || heading.isEmpty() ? line.getSection() : heading;
+        }
+
+        /**
+         * Every sentence whose naming of a source the export changed ({@link AttributionStyle}), as written and as
+         * printed, in the order of the book: a site word or a role put as the source's name, a speaker marked as
+         * quoted, a spelling, a figure's bracket.
+         */
+        public List<AttributionChange> getAttributionChanges() {
+            return changes;
         }
 
         /** What the export put right in the text and what weaknesses of the text are left in the printed book. */
@@ -153,6 +171,48 @@ public final class BookRunExport {
         /** The answered questions the book lists as answered from one independent source only. */
         public int getSingleSourceQuestions() {
             return singleSourceQuestions;
+        }
+    }
+
+    /** One sentence whose naming of a source the export changed, with what the source list knows of its sources. */
+    public static final class AttributionChange {
+        private final String section;
+        private final String before;
+        private final String after;
+        private final List<String> kinds;
+        private final List<String> sources;
+
+        AttributionChange(String section, String before, String after, List<String> kinds, List<String> sources) {
+            this.section = section;
+            this.before = before;
+            this.after = after;
+            this.kinds = Collections.unmodifiableList(new ArrayList<String>(kinds));
+            this.sources = Collections.unmodifiableList(new ArrayList<String>(sources));
+        }
+
+        /** The number and heading of the section in the book: "1.2 Aufbau der Anlage". */
+        public String getSection() {
+            return section;
+        }
+
+        /** The sentence as the writer wrote it. */
+        public String getBefore() {
+            return before;
+        }
+
+        /** The sentence as the book prints it. */
+        public String getAfter() {
+            return after;
+        }
+
+        /** Which rules changed it. */
+        public List<String> getKinds() {
+            return kinds;
+        }
+
+        /** Per source the sentence cites: "[7] balkonkraftwerk.blog · eigener Name der Seite: Balkonkraftwerk · …". */
+        public List<String> getSources() {
+            return sources;
         }
     }
 
@@ -319,6 +379,7 @@ public final class BookRunExport {
         Map<String, String> headings = new LinkedHashMap<String, String>();
         int figureNotes = 0;
         Weaknesses weaknesses = new Weaknesses();
+        List<AttributionChange> changes = new ArrayList<AttributionChange>();
         StringBuilder contents = new StringBuilder();
         StringBuilder body = new StringBuilder();
         for (int c = 0; c < chapterTitles.size(); c++) {
@@ -375,6 +436,14 @@ public final class BookRunExport {
                         weaknesses.blended += german && TextShape.blended(sentence.getText()) ? 1 : 0;
                     }
                     styled.append(styled.length() == 0 ? "" : "\n\n").append(done);
+                }
+                for (AttributionStyle.Change change : style.changes()) {
+                    List<String> cited = new ArrayList<String>();
+                    for (Integer number : change.cited) {
+                        cited.add("[" + number + "] " + style.describe(number));
+                    }
+                    changes.add(new AttributionChange(label + " " + host.getTitle(), change.before, change.after,
+                            change.kinds, cited));
                 }
                 figureNotes += style.figureNotes();
                 weaknesses.sitesNamed += style.sitesNamed();
@@ -434,7 +503,8 @@ public final class BookRunExport {
         for (Map.Entry<String, String> entry : labelsByTitle.entrySet()) {
             printedByTitle.put(entry.getKey(), headings.get(entry.getValue()));
         }
-        return new Book(out.toString(), figureNotes, single.size(), weaknesses, printedById, printedByTitle);
+        return new Book(out.toString(), figureNotes, single.size(), weaknesses, printedById, printedByTitle,
+                changes);
     }
 
     // ------------------------------------------------------------------------------------------------ the frame

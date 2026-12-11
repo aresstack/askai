@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -1342,6 +1343,11 @@ public final class PlanSectionWriter {
         int calls = 0;
         int shapeBack = 0;
         int shapeFixed = 0;
+        // by kind of shape: what the draft held, what went back and what came of it (the run's report)
+        Map<String, Integer> shapes = new TreeMap<String, Integer>();
+        int shapeCalls = 0;
+        int shapeAsked = 0;
+        long shapeMillis = 0;
         for (int i = 0; i < sentences.size(); i++) {
             CitationValidator.Sentence sentence = sentences.get(i);
             if (sentence.getCited().isEmpty()) {
@@ -1349,6 +1355,8 @@ public final class PlanSectionWriter {
             }
             String old = sentence.getText();
             SentenceLookup.State before = stateOf(old, citations(cited, sentence.getCited()));
+            List<String> kinds = shapeKinds(shapeFindings(old, i == 0, options.german()));
+            add(shapes, kinds, "Funde");
             // a letter alone sends back only a judged sentence: an unjudged one (a check failed, or none) has nothing
             // a rewrite could be measured against, and an uncovered rewrite would replace it (the review of 22.11.)
             boolean letter = letterLabel(old) && rank(before) >= 0;
@@ -1358,11 +1366,17 @@ public final class PlanSectionWriter {
                     : Collections.<String>emptyList();
             boolean onlyShape = !(needsRewrite(before) || letter);
             if ((onlyShape && shape.isEmpty()) || !options.rewrite) {
+                add(shapes, kinds, "NichtZurueck");
                 continue;
             }
             back++;
             calls++;
             shapeBack += shape.isEmpty() ? 0 : 1;
+            add(shapes, kinds, "Zurueck");
+            // what the shape alone costs: the rewrite and the check of the new sentence
+            long shapeStart = onlyShape ? System.nanoTime() : 0;
+            int askedBefore = pairs[1];
+            shapeCalls += onlyShape ? 1 : 0;
             String answer = rewrite(prepared, sentence, cited, letter, shape, neighbour(current, i - 1),
                     neighbour(current, i + 1));
             String reason = answer == null ? "Neufassung fehlgeschlagen" : null;
@@ -1393,6 +1407,8 @@ public final class PlanSectionWriter {
             if (reason != null) {
                 outcomes.put(old, new Outcome(false, reason.startsWith("Neufassung") ? reason
                         : "Neufassung ungültig: " + reason));
+                add(shapes, kinds, "Verworfen" + refusal(reason));
+                shapeMillis += onlyShape ? (System.nanoTime() - shapeStart) / 1_000_000L : 0;
                 continue;
             }
             CitationValidator.Sentence again = CitationValidator.sentencesOf(fresh).get(0);
@@ -1411,11 +1427,18 @@ public final class PlanSectionWriter {
                 current.set(i, again.getText());
                 kept++;
                 shapeFixed += !shape.isEmpty() && !shapeLeft ? 1 : 0;
+                add(shapes, kinds, shapeLeft ? "BehaltenFormBleibt" : "Behoben");
                 outcomes.put(again.getText(), new Outcome(true, needsRewrite(after) || letterLabel(again.getText())
                         || shapeLeft ? "Neufassung behalten, besteht weiterhin nicht" : "Neufassung besteht"));
             } else {
-                outcomes.put(old, new Outcome(false, "Neufassung verworfen (" + (rank(after) >= 0
-                        && rank(after) >= rank(before) ? "Satzform bleibt" : describe(after)) + ")"));
+                boolean covered = rank(after) >= 0 && rank(after) >= rank(before);
+                add(shapes, kinds, covered ? "VerworfenFormBleibt" : "VerworfenDeckung");
+                outcomes.put(old, new Outcome(false, "Neufassung verworfen (" + (covered ? "Satzform bleibt"
+                        : describe(after)) + ")"));
+            }
+            if (onlyShape) {
+                shapeMillis += (System.nanoTime() - shapeStart) / 1_000_000L;
+                shapeAsked += pairs[1] - askedBefore;
             }
         }
         int added = 0;
@@ -1529,6 +1552,10 @@ public final class PlanSectionWriter {
         counts.put("ueberarbeitet", kept);
         counts.put("formZurueck", shapeBack);
         counts.put("formBehoben", shapeFixed);
+        counts.putAll(shapes);
+        counts.put("formNurAufrufe", shapeCalls);
+        counts.put("formNurPruefGefragt", shapeAsked);
+        counts.put("formNurMillis", (int) Math.min(Integer.MAX_VALUE, shapeMillis));
         counts.put("markiert", marks.size());
         counts.put("neuAufrufe", calls);
         counts.put("pruefPaare", pairs[0]);
@@ -1820,6 +1847,64 @@ public final class PlanSectionWriter {
             out.add(BLEND_FINDING);
         }
         return out;
+    }
+
+    /** The kinds of shape of a sentence by its findings, as the counts name them: "Wiederholt", "Rueckbezug". */
+    static List<String> shapeKinds(List<String> findings) {
+        List<String> out = new ArrayList<String>();
+        for (String finding : findings) {
+            out.add(RESTATE_FINDING.equals(finding) ? SHAPE_RESTATES : POINTS_BACK_FINDING.equals(finding)
+                    ? SHAPE_POINTS_BACK : SHAPE_BLENDED);
+        }
+        return out;
+    }
+
+    /** The kinds of shape the counts name, in the order of the report. */
+    public static final String SHAPE_RESTATES = "Wiederholt";
+    public static final String SHAPE_POINTS_BACK = "Rueckbezug";
+    public static final String SHAPE_BLENDED = "Verschmolzen";
+
+    /** The count of a kind of shape and what came of it: "formWiederholtZurueck". */
+    public static String shapeCount(String kind, String what) {
+        return "form" + kind + what;
+    }
+
+    private static void add(Map<String, Integer> shapes, List<String> kinds, String what) {
+        for (String kind : kinds) {
+            shapes.merge(shapeCount(kind, what), 1, Integer::sum);
+        }
+    }
+
+    /** Why a rewrite was not taken, as a count names it. */
+    static String refusal(String reason) {
+        if (reason.startsWith("Neufassung fehlgeschlagen")) {
+            return "Fehlgeschlagen";
+        }
+        if (reason.equals("verschiebt die Satzgrenzen")) {
+            return "Satzgrenzen";
+        }
+        if (reason.equals("ohne Satzzeichen am Ende")) {
+            return "Satzzeichen";
+        }
+        if (reason.equals("Satz im Text nicht gefunden")) {
+            return "NichtGefunden";
+        }
+        if (reason.equals("nennt eine Quelle mit einem Buchstaben")) {
+            return "Buchstabe";
+        }
+        if (reason.equals("wiederholt einen anderen Satz des Abschnitts")) {
+            return "Wiederholung";
+        }
+        if (reason.equals("unverändert")) {
+            return "Unveraendert";
+        }
+        if (reason.startsWith("zitiert")) {
+            return "Belege";
+        }
+        if (reason.endsWith("Sätze statt einem")) {
+            return "MehrereSaetze";
+        }
+        return "Ungueltig";
     }
 
     static boolean needsRewrite(SentenceLookup.State state) {

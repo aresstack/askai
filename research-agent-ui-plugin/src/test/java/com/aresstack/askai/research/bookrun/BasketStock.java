@@ -300,6 +300,8 @@ final class BasketStock implements BasketReader {
         }
         report.append(BookRunJob.closingReport(result, basket, settings, book));
         Files.write(new File(out, "bericht.txt").toPath(), report.toString().getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(out, "zuschreibungen.md").toPath(), BookRunJob.attributionChanges(title,
+                book.getAttributionChanges()).getBytes(StandardCharsets.UTF_8));
         return json;
     }
 

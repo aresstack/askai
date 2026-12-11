@@ -1932,6 +1932,14 @@ public class PlanSectionWriterTest {
         assertEquals(1, written.count("formZurueck"));
         assertEquals(1, written.count("formBehoben"));
         assertEquals(1, written.count("ueberarbeitet"));
+        // by kind, for the run's report: found, sent back, put right, and what the shape alone cost
+        String restates = PlanSectionWriter.SHAPE_RESTATES;
+        assertEquals(1, written.count(PlanSectionWriter.shapeCount(restates, "Funde")));
+        assertEquals(1, written.count(PlanSectionWriter.shapeCount(restates, "Zurueck")));
+        assertEquals(1, written.count(PlanSectionWriter.shapeCount(restates, "Behoben")));
+        assertEquals(0, written.count(PlanSectionWriter.shapeCount(PlanSectionWriter.SHAPE_POINTS_BACK, "Funde")));
+        assertEquals(1, written.count("formNurAufrufe"));
+        assertEquals("the new sentence was checked once", 1, written.count("formNurPruefGefragt"));
         assertTrue(written.getMarks().isEmpty());
         String prompt = writer.rewrites().get(0).get(1).getContent();
         assertTrue(prompt, prompt.contains("WHAT THE CHECK FOUND:\n- " + PlanSectionWriter.RESTATE_FINDING + "\n"));
@@ -1946,6 +1954,7 @@ public class PlanSectionWriterTest {
         assertEquals(1, kept.count("formZurueck"));
         assertEquals(0, kept.count("formBehoben"));
         assertEquals(0, kept.count("ueberarbeitet"));
+        assertEquals(1, kept.count(PlanSectionWriter.shapeCount(restates, "VerworfenFormBleibt")));
 
         // the first sentence of a section that refers back goes back; the same reference further in does not
         drafts.put("Überwachung", "Diese Regel senkt den Lärm in Wohnstraßen deutlich [1].");
@@ -1955,6 +1964,7 @@ public class PlanSectionWriterTest {
                 options().withAttributionTail(false), CLOCK, null).write(plan(watch()), watch());
         assertEquals(once, opened.getText());
         assertTrue(opening.rewrites().get(0).get(1).getContent().contains(PlanSectionWriter.POINTS_BACK_FINDING));
+        assertEquals(1, opened.count(PlanSectionWriter.shapeCount(PlanSectionWriter.SHAPE_POINTS_BACK, "Behoben")));
         drafts.put("Überwachung", once + " Dies zeigen Messungen in Wohnstraßen [1].");
         WrittenSection inside = new PlanSectionWriter(writer(drafts, rewrites), checker(said), lookup(),
                 new SentenceVerdicts(), null, options().withAttributionTail(false), CLOCK, null)
@@ -1997,6 +2007,8 @@ public class PlanSectionWriterTest {
         assertEquals(1, written.count("formZurueck"));
         assertEquals(0, written.count("formBehoben"));
         assertEquals(0, written.count("ueberarbeitet"));
+        assertEquals(1, written.count(PlanSectionWriter.shapeCount(PlanSectionWriter.SHAPE_RESTATES,
+                "VerworfenSatzzeichen")));
 
         // at the end of the section it would stand without its full stop
         drafts.put("Überwachung", next + " " + twice);
@@ -2005,6 +2017,8 @@ public class PlanSectionWriterTest {
                 .write(plan(watch()), watch());
         assertEquals(next + " " + twice, last.getText());
         assertEquals(0, last.count("ueberarbeitet"));
+        assertEquals(1, last.count(PlanSectionWriter.shapeCount(PlanSectionWriter.SHAPE_RESTATES,
+                "VerworfenSatzzeichen")));
     }
 
     /** A source the run names by its host where its site's own name is a word: the prompt gives the host. */

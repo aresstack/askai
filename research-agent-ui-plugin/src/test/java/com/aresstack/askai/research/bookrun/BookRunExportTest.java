@@ -1093,12 +1093,38 @@ public class BookRunExportTest {
         assertEquals(0, weaknesses.getBlended());
         assertEquals(0, weaknesses.getSpeakersLeft());
 
+        // every changed sentence, before and after, with what the source list knows of its source
+        List<BookRunExport.AttributionChange> changes = book.getAttributionChanges();
+        assertEquals(2, changes.size());
+        assertEquals("1.1 Wechselrichter", changes.get(0).getSection());
+        assertEquals(Collections.singletonList(AttributionStyle.SITE_TO_NAME), changes.get(0).getKinds());
+        assertEquals("Laut Balkonkraftwerk wird aus dem Gleichstrom Wechselstrom gemacht [2].",
+                changes.get(0).getBefore());
+        assertEquals("Laut balkonkraftwerk.blog wird aus dem Gleichstrom Wechselstrom gemacht [2].",
+                changes.get(0).getAfter());
+        assertEquals(1, changes.get(0).getSources().size());
+        assertTrue(changes.get(0).getSources().toString(), changes.get(0).getSources().get(0)
+                .startsWith("[2] balkonkraftwerk.blog · eigener Name der Seite: Balkonkraftwerk"));
+        assertEquals("2.1 Amortisation", changes.get(1).getSection());
+        assertEquals(Collections.singletonList(AttributionStyle.QUOTED), changes.get(1).getKinds());
+        String listed = BookRunJob.attributionChanges("Balkonkraftwerke", changes);
+        assertTrue(listed, listed.startsWith("# Geänderte Zuschreibungen: Balkonkraftwerke\n\n2 Sätze, in denen"));
+        assertTrue(listed, listed.contains("\n## 1.1 Wechselrichter\n\n- Quellwort durch Namen ersetzt\n  - vorher: "
+                + "Laut Balkonkraftwerk wird"));
+        assertTrue(BookRunJob.attributionChanges("X", Collections.<BookRunExport.AttributionChange>emptyList())
+                .contains("in keinem Satz"));
+
         // the report prints every kind, also with 0
         String report = BookRunJob.weaknessReport(sections, weaknesses);
         assertTrue(report, report.startsWith("\nTextschwächen\n- Sätze, die der Schreiber wegen ihrer Form neu "
                 + "fassen sollte"));
         assertTrue(report, report.contains("in einen Nachbarn eingefügt: 1\n"));
-        assertTrue(report, report.endsWith("Im Buch verbliebene Sätze mit zwei Satzbauplänen in einem: 0\n"));
+        assertTrue(report, report.contains("Im Buch verbliebene Sätze mit zwei Satzbauplänen in einem: 0\n"));
+        assertTrue(report, report.contains("\n- Eine Aussage je Quelle wiederholt: in den Entwürfen 0, zum Schreiber "
+                + "zurück 0, behoben 0, neu gefasst ohne die Form zu ändern 0, verworfen 0, nicht zurück (ungeprüft) 0, "
+                + "im Buch verblieben 0\n"));
+        assertTrue(report, report.endsWith("- Allein wegen der Form: 0 Neufassungen, 0 Fragen an die Satzprüfung, "
+                + "0.0 Minuten (Summe über parallel geschriebene Abschnitte)\n"));
     }
 
     /** A chapter of one short section keeps it; a first short section goes with the one after it. */
