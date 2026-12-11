@@ -81,6 +81,49 @@ public class PlannedQueryRerankerTest {
         assertFalse(ranking.fellBackToKeywords());
     }
 
+    /** Package C: a public body below the visit limit is read instead of a shop above it. */
+    @Test
+    public void theKindOrderComesBeforeTheVisitLimit() {
+        List<SearchResultCandidate> hits = new ArrayList<SearchResultCandidate>();
+        String[] urls = {"https://www.a.de/1", "https://www.b.de/products/2", "https://www.c.de/shop/3",
+                "https://www.d.de/4", "https://www.bundesnetzagentur.de/5"};
+        for (int i = 0; i < urls.length; i++) {
+            hits.add(new SearchResultCandidate("c-" + i, "s1", urls[i], urls[i], "Title " + i, "snippet", "",
+                    i + 1, "r1", "b1", 1.0, 1.0, Collections.<SearchResultSiteLink>emptyList()));
+        }
+        PlannedQueryReranker ranking = PlannedQueryReranker.keywords(new EngineOrderReranker(), 3)
+                .withKindOrder(new com.aresstack.askai.research.runtime.rerank.SourceKindOrder(
+                        new com.aresstack.askai.research.runtime.sourcerating.AddressKind(
+                                com.aresstack.askai.research.runtime.sourcerating.KnownDomains.none()), 1));
+        SearchResultRerankingResult result = ranking.rerank("q", hits, NEVER);
+        assertEquals(3, result.selected.size());
+        assertEquals("https://www.a.de/1", result.selected.get(0).candidate.resolvedTargetUrl);
+        assertEquals("https://www.bundesnetzagentur.de/5", result.selected.get(1).candidate.resolvedTargetUrl);
+        assertEquals("https://www.d.de/4", result.selected.get(2).candidate.resolvedTargetUrl);
+    }
+
+    /** Package C: what the mission prefers still moves after the order by kind. */
+    @Test
+    public void theMissionPreferenceHasTheLastWord() {
+        List<SearchResultCandidate> hits = new ArrayList<SearchResultCandidate>();
+        String[] urls = {"https://www.a.de/1", "https://www.bundesnetzagentur.de/2", "https://www.c.de/3",
+                "https://www.preferred.de/4"};
+        for (int i = 0; i < urls.length; i++) {
+            hits.add(new SearchResultCandidate("c-" + i, "s1", urls[i], urls[i], "Title " + i, "snippet", "",
+                    i + 1, "r1", "b1", 1.0, 1.0, Collections.<SearchResultSiteLink>emptyList()));
+        }
+        PlannedQueryReranker ranking = PlannedQueryReranker.keywords(new EngineOrderReranker(), 0)
+                .withKindOrder(new com.aresstack.askai.research.runtime.rerank.SourceKindOrder(
+                        new com.aresstack.askai.research.runtime.sourcerating.AddressKind(
+                                com.aresstack.askai.research.runtime.sourcerating.KnownDomains.none()), 1))
+                .withSourcePreference(new SourcePreferenceRanking(Collections.singletonList("preferred.de"),
+                        Collections.<String>emptyList(), 3));
+        SearchResultRerankingResult result = ranking.rerank("q", hits, NEVER);
+        // the order by kind put the authority second; the preferred host moves three places up, past it
+        assertEquals("https://www.preferred.de/4", result.selected.get(1).candidate.resolvedTargetUrl);
+        assertEquals("https://www.bundesnetzagentur.de/2", result.selected.get(2).candidate.resolvedTargetUrl);
+    }
+
     private static LinkedHashMap<String, String> docs() {
         LinkedHashMap<String, String> docs = new LinkedHashMap<String, String>();
         docs.put("a", "classloader isolation in java");
