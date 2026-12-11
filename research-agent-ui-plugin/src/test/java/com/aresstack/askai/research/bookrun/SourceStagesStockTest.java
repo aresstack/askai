@@ -81,7 +81,9 @@ import static org.junit.Assert.assertTrue;
  * environment and never logged), {@code url} (Ollama for the embeddings, http://127.0.0.1:11434), {@code einbettung}
  * (bge-m3), {@code kapazitaet} (8), {@code numCtx} (the run's {@code lauf.kontextTokens}), {@code timeoutSekunden}
  * (900), {@code arme} (comma list of arms that write a book: {@code jetzt}, {@code a5}, {@code heute},
- * {@code runden}, {@code rundenHosts}, see {@link #settings}; empty: none),
+ * {@code runden}, {@code rundenHosts}, {@code rundenHostsPlan}, see {@link #settings}; empty: none),
+ * {@code belegSpeicher} (false; true: a research call asked again with the same prompt gets the answer it got, so
+ * arms that differ only in the writer judge the same evidence and pay the check once),
  * {@code a5ErsteStufe} (true), {@code jeQuelle} (0: for every question, the nearest n passages of every source that the
  * current check does not read are judged as well, to {@code urteile-ungelesen-je-quelle.tsv}). Nothing of a stock goes
  * into the repository.
@@ -89,6 +91,9 @@ import static org.junit.Assert.assertTrue;
 public class SourceStagesStockTest {
 
     private static final String P = "askai.stock.stufen.";
+    /** The arms that write a book ({@link #settings}). */
+    static final List<String> ARMS = Arrays.asList("jetzt", "a5", "heute", "runden", "rundenHosts",
+            "rundenHostsPlan");
     /** Chunk of texts per embedding call, as the book run embeds. */
     private static final int CHUNK = 32;
     /** Normalised characters of a passage's opening that identify it in a writer prompt. */
@@ -155,6 +160,32 @@ public class SourceStagesStockTest {
         assertEquals("T", opening.getTitle());
     }
 
+    @Test
+    public void aResearchPromptAskedAgainGetsTheAnswerItGotAndAFailureIsAskedAgain() {
+        java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+        MainModelChat model = new MainModelChat() {
+            @Override
+            public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+                return asked.incrementAndGet() == 2
+                        ? MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE, "weg")
+                        : MainModelChatResult.ok("Antwort " + asked.get());
+            }
+
+            @Override
+            public String modelName() {
+                return "m";
+            }
+        };
+        Remembering remembering = new Remembering(model);
+        List<ChatMessage> prompt = Arrays.asList(ChatMessage.system("S"), ChatMessage.user("Frage"));
+        assertEquals("Antwort 1", remembering.complete(prompt, 0.0, 100).getText());
+        assertEquals("Antwort 1", remembering.complete(prompt, 0.0, 100).getText());
+        assertFalse("another bound is another prompt", remembering.complete(prompt, 0.0, 200).isOk());
+        assertEquals("a failure is not kept", "Antwort 3", remembering.complete(prompt, 0.0, 200).getText());
+        assertEquals(1, remembering.hits.get());
+        assertEquals(4, remembering.calls.get());
+    }
+
     // ----------------------------------------------------------------------------------------- the replay
 
     @Test
@@ -183,8 +214,8 @@ public class SourceStagesStockTest {
             }
         }
         for (String arm : arms) {
-            if (!Arrays.asList("jetzt", "a5", "heute", "runden", "rundenHosts").contains(arm)) {
-                throw new IllegalArgumentException("unknown arm " + arm + " (jetzt, a5, heute, runden, rundenHosts)");
+            if (!ARMS.contains(arm)) {
+                throw new IllegalArgumentException("unknown arm " + arm + " " + ARMS);
             }
         }
 
@@ -209,7 +240,9 @@ public class SourceStagesStockTest {
                 + " passages, target " + basket.getTargetWords() + " words (" + basket.getRequestedMinWords() + "-"
                 + basket.getRequestedMaxWords() + "), context " + numCtx + ", day of the run " + day);
 
-        MainModelChat research = new OpenAiStockChat(apiUrl, key, model, timeout);
+        boolean kept = Boolean.parseBoolean(System.getProperty(P + "belegSpeicher", "false"));
+        Remembering remembered = new Remembering(new OpenAiStockChat(apiUrl, key, model, timeout));
+        MainModelChat research = kept ? remembered : new OpenAiStockChat(apiUrl, key, model, timeout);
         Recording writer = new Recording(new OpenAiStockChat(apiUrl, key, model, timeout));
         MainModelChat check = new OpenAiStockChat(apiUrl, key, model, timeout);
         HttpEmbeddingPortAdapter embeddings = new HttpEmbeddingPortAdapter(new EmbeddingEndpointDescriptor(
@@ -567,6 +600,11 @@ public class SourceStagesStockTest {
                 }
             }
             writeReading(armDir, result, settings(basket, capacity, numCtx, arm));
+            writeSections(new File(armDir, "abschnitte.tsv"), result.getSections());
+            if (kept) {
+                say("[" + arm + "] research calls answered from memory so far: " + remembered.hits.get() + " of "
+                        + remembered.calls.get());
+            }
             say("[" + arm + "] " + result.getEvidenceTiers().describe() + "; "
                     + BookRun.readingsNote(result.getReadings().values()) + "; written to " + armDir.getAbsolutePath());
         }
@@ -580,16 +618,19 @@ public class SourceStagesStockTest {
      * rounds; {@code a5}: the same without the bound, as the run before that fix; {@code heute}: by nearness alone,
      * no rounds (the reading of 11.12.2026 before the host seats and the rounds: the window of 60 it had then moved 2
      * of 117 places or none); {@code runden}: by nearness with the rounds; {@code rundenHosts}: host seats and rounds,
-     * as the app runs since ({@link BookRunJob#settings}).
+     * as the app runs since ({@link BookRunJob#settings}), the writer's cut in the check's order
+     * ({@link PlanSectionWriter.Options#withReadingOrder}); {@code rundenHostsPlan}: the same with the writer's cut
+     * in the plan's order, as before 11.12.2026 evening.
      */
     static BookRun.Settings settings(WorkspaceBasket basket, int capacity, int numCtx, String arm) {
         StockQuestions.Options questions = StockQuestions.Options.defaults();
         if (numCtx >= BookRunJob.MIN_CONTEXT_TOKENS) {
             questions = questions.withContextTokens(numCtx);
         }
+        PlanSectionWriter.Options writer = PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage())
+                .withTopUp(false).withReadingOrder(!"rundenHostsPlan".equals(arm));
         BookRun.Settings settings = new BookRun.Settings(basket.getLanguage(), basket.getTargetWords(), 0, capacity,
-                SourceRater.Options.defaults(), questions, judgeOptions(numCtx, "a5".equals(arm)),
-                PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage()).withTopUp(false))
+                SourceRater.Options.defaults(), questions, judgeOptions(numCtx, "a5".equals(arm)), writer)
                 .withMissionLed(true).withEvidenceCalls(BookRunJob.EVIDENCE_CALLS)
                 .withRequestedWords(basket.getRequestedMinWords(), basket.getRequestedMaxWords());
         switch (arm) {
@@ -601,9 +642,10 @@ public class SourceStagesStockTest {
             case "runden":
                 return settings.withSourceTiers(false).withEvidenceRounds(EvidenceRounds.defaults());
             case "rundenHosts":
+            case "rundenHostsPlan":
                 return settings.withSourceTiers(true).withEvidenceRounds(EvidenceRounds.defaults());
             default:
-                throw new IllegalArgumentException("unknown arm " + arm + " (jetzt, a5, heute, runden, rundenHosts)");
+                throw new IllegalArgumentException("unknown arm " + arm + " " + ARMS);
         }
     }
 
@@ -896,6 +938,94 @@ public class SourceStagesStockTest {
 
     static void say(String line) {
         System.out.println("[stufen " + java.time.LocalTime.now().withNano(0) + "] " + line);
+    }
+
+    /**
+     * Per section what it held and what its writer was given ({@code PlanSectionWriter} counts), with its words:
+     * {@code abschnitte.tsv}.
+     */
+    static void writeSections(File file, List<WrittenSection> sections) throws IOException {
+        String[] names = {"belegt", "belegeAnSchreiber", "ersteStufe", "ersteStufeAnSchreiber", "fragenMitBeleg",
+                "fragenMitBelegAnSchreiber", "kernpunkte", "schreibAufrufe"};
+        try (PrintWriter out = writer(file)) {
+            out.println("abschnitt\tstatus\twoerter\t" + String.join("\t", names));
+            for (WrittenSection section : sections) {
+                StringBuilder line = new StringBuilder(section.getSectionId()).append('\t')
+                        .append(section.getStatus()).append('\t').append(section.getWords());
+                for (String name : names) {
+                    line.append('\t').append(section.getCounts().getOrDefault(name, 0));
+                }
+                out.println(line);
+            }
+        }
+    }
+
+    /**
+     * A chat that answers a prompt it was asked before with the answer it got then ({@code belegSpeicher}): arms
+     * that differ only in the writer judge the same evidence. Only answers that came back are kept.
+     */
+    static final class Remembering implements MainModelChat {
+        final MainModelChat base;
+        final Map<String, MainModelChatResult> answers = new java.util.concurrent.ConcurrentHashMap<String,
+                MainModelChatResult>();
+        final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger hits = new java.util.concurrent.atomic.AtomicInteger();
+
+        Remembering(MainModelChat base) {
+            this.base = base;
+        }
+
+        private static String key(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                  String schema) {
+            StringBuilder sb = new StringBuilder().append(temperature).append('|').append(maxOutputTokens)
+                    .append('|').append(schema).append('|');
+            for (ChatMessage message : messages) {
+                sb.append(message.getRole()).append('\u0001').append(message.getContent()).append('\u0002');
+            }
+            return sb.toString();
+        }
+
+        private MainModelChatResult remembered(String key, java.util.function.Supplier<MainModelChatResult> ask) {
+            calls.incrementAndGet();
+            MainModelChatResult known = answers.get(key);
+            if (known != null) {
+                hits.incrementAndGet();
+                return known;
+            }
+            MainModelChatResult result = ask.get();
+            if (result != null && result.isOk()) {
+                answers.put(key, result);
+            }
+            return result;
+        }
+
+        @Override
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return remembered(key(messages, temperature, maxOutputTokens, "-"),
+                    () -> base.complete(messages, temperature, maxOutputTokens));
+        }
+
+        @Override
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            return remembered(key(messages, temperature, maxOutputTokens, "json:" + schemaJson),
+                    () -> base.completeJson(messages, temperature, maxOutputTokens, schemaJson));
+        }
+
+        @Override
+        public int contextTokens() {
+            return base.contextTokens();
+        }
+
+        @Override
+        public String modelName() {
+            return base.modelName();
+        }
+
+        @Override
+        public void cancelInFlight() {
+            base.cancelInFlight();
+        }
     }
 
     /** A chat that keeps every prompt it sends, to see what the writer was offered. */
