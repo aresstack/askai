@@ -1618,14 +1618,17 @@ public final class PlanSectionWriter {
     /**
      * The sentence check's finding as this writer reads it: a claim the check says is stated as a fact is none when
      * its part of the sentence names its speaker ({@link VisibleAttribution}). In c10, 10 of the 28 sentences the check
-     * called facts opened with „Nach Angaben des Herstellers“, „Laut einem Hersteller“ or the like.
+     * called facts opened with „Nach Angaben des Herstellers“, „Laut einem Hersteller“ or the like. The passages a
+     * claim stated as a fact comes from ({@link SentenceLookup.State#getStatedAsFactBy()}) are those whose part names
+     * no speaker ({@link #unattributed}), so the mission report lists the sources that make the sentence count.
      */
     SentenceLookup.State stateOf(String sentence, List<BookSection.Citation> cited) {
         SentenceLookup.State state = lookup.of(sentence, cited);
-        if (!state.isStatedAsFact() || !unattributed(sentence, cited).isEmpty()) {
+        if (!state.isStatedAsFact()) {
             return state;
         }
-        return new SentenceLookup.State(state.getVerdict(), false, state.isForeignRuleUnmarked());
+        List<BookSection.Citation> open = unattributed(sentence, cited);
+        return new SentenceLookup.State(state.getVerdict(), !open.isEmpty(), state.isForeignRuleUnmarked(), open);
     }
 
     /**

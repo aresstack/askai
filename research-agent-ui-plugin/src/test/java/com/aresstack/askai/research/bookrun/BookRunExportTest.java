@@ -3,6 +3,7 @@ package com.aresstack.askai.research.bookrun;
 import com.aresstack.askai.research.domain.basket.SourceBasket;
 import com.aresstack.askai.research.domain.scope.ResearchFence;
 import com.aresstack.askai.research.knowledge.EmbeddingPort;
+import com.aresstack.askai.research.missionreport.MissionReport;
 import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRatingLog;
@@ -1351,5 +1352,52 @@ public class BookRunExportTest {
         assertEquals("the first book holds no percentage of one such source", 0, BookRunExport.book("",
                 wearablesOpening(MISSION), wearablesSections(), wearablesQuestions(), wearablesBasket(), "de", BERLIN,
                 "DE").getFigureNotes());
+    }
+
+    /**
+     * B4 of 11.12.2026: the mission report lists sentences as the sentence check judged them, with the markers of
+     * their section. The book says where a reader finds each: under the number and heading of its printed section,
+     * with the book's numbers for the sources, in the form the style gave it, or not at all.
+     */
+    @Test
+    public void theBookSaysWhereItPrintsEachSentenceOfTheWrittenSections() throws Exception {
+        BookRunExport.Book book = secondBook(Collections.<BookRun.QuestionLine>emptyList(), "de");
+        String text = book.getMarkdown();
+
+        MissionReport.BookPlace zones = book.placeOf("abschnitt-2-1", ZONES);
+        assertTrue(zones.isPrinted());
+        assertEquals("2.1 „Physische Gefährdungen“", zones.getSection());
+        assertEquals("its marker in the book's number", ZONES.replace("[1]", "[2]"), zones.getSentence());
+        assertTrue(text, text.contains(zones.getSentence()));
+
+        MissionReport.BookPlace canada = book.placeOf("abschnitt-2-1", CANADA);
+        assertEquals("the bracket the style put in", CANADA.replace(" [2].", " (Angabe von baumeister.de) [3]."),
+                canada.getSentence());
+        assertTrue(text, text.contains(canada.getSentence()));
+        MissionReport.BookPlace singapore = book.placeOf("abschnitt-2-2", SINGAPORE);
+        assertEquals("folded into its neighbour: under the neighbour's number and heading",
+                "2.1 „Physische Gefährdungen“", singapore.getSection());
+        assertEquals(SINGAPORE.replace(" [1].", " (Angabe von Matt Vanture) [4]."), singapore.getSentence());
+        assertEquals("1.1 „Sensorische Grundlagen“", book.placeOf("abschnitt-1-1", SALES).getSection());
+        assertEquals(Arrays.asList(1, 2, 3, 4, 0), Arrays.asList(book.numberOf("bsi"), book.numberOf("sichere-arbeit"),
+                book.numberOf("baumeister"), book.numberOf("linkedin"), book.numberOf("unbekannt")));
+        MissionReport.BookPlace unknown = book.placeOf("abschnitt-9-9", "Kein Satz dieses Buchs [1].");
+        assertTrue("not known: said, not guessed", unknown.isPrinted() && unknown.getSentence().isEmpty()
+                && unknown.getSection().isEmpty());
+
+        // a sentence the check left not covered is not printed; the next one is, under the numbers it has now
+        BookRunExport.Book without = secondBook(Collections.<BookRun.QuestionLine>emptyList(), "de", ZONES,
+                Collections.singletonList(new WrittenSection.Mark(WrittenSection.Mark.Kind.NICHT_GEDECKT, ZONES,
+                        "NICHT_GEDECKT", "", false)));
+        assertFalse(without.getMarkdown(), without.getMarkdown().contains("Das Verlassen dieser Zonen"));
+        MissionReport.BookPlace left = without.placeOf("abschnitt-2-1", ZONES);
+        assertFalse(left.isPrinted());
+        assertEquals("", left.getSentence());
+        assertEquals("where it would have stood", "2.1 „Physische Gefährdungen“", left.getSection());
+        assertEquals("its source is cited nowhere else", 0, without.numberOf("sichere-arbeit"));
+        assertEquals(CANADA.replace(" [2].", " (Angabe von baumeister.de) [2]."),
+                without.placeOf("abschnitt-2-1", CANADA).getSentence());
+        assertEquals("the book as before", text, secondBook(Collections.<BookRun.QuestionLine>emptyList(), "de")
+                .getMarkdown());
     }
 }

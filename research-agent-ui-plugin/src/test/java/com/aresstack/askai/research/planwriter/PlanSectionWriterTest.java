@@ -962,6 +962,56 @@ public class PlanSectionWriterTest {
         assertFalse("the mission report reads it through the writer", planWriter.sentenceLookup().of(named, cited)
                 .isStatedAsFact());
         assertEquals(Verdict.GEDECKT, planWriter.sentenceLookup().of(named, cited).getVerdict());
+        assertEquals("the stored verdict names the passage", Collections.singletonList("p3"),
+                citedPassageIds(SentenceLookup.of(verdicts).of(named, cited).getStatedAsFactBy()));
+        assertTrue("a claim whose speaker the sentence names makes it count for no passage", planWriter
+                .sentenceLookup().of(named, cited).getStatedAsFactBy().isEmpty());
+    }
+
+    /**
+     * B4 of 11.12.2026: the mission report lists every sentence it counts as a claim stated as a fact, with the
+     * sources the claim comes from. Those are the passages whose part of the sentence names no speaker, not every
+     * passage the check called a fact: here the maker's claim [2] shares the clause with the city's [1], so no
+     * speaker went in and the sentence counts for the maker's passage.
+     */
+    @Test
+    public void aSentenceCountedAsAFactNamesThePassagesWhoseClaimItStates() throws Exception {
+        String comma = "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1], und die Blitzer erkennen jedes Fahrzeug "
+                + "zuverlässig [2].";
+        Map<String, String> drafts = new LinkedHashMap<String, String>();
+        drafts.put("Überwachung", comma);
+        Map<String, String> rewrites = new LinkedHashMap<String, String>();
+        rewrites.put("Tempo 30", null);
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        said.put("Tempo 30", new String[]{"GEDECKT", "", "Die Passage sagt das.", "ALS_TATSACHE", null});
+        SentenceVerdicts verdicts = new SentenceVerdicts();
+        PlanSectionWriter planWriter = new PlanSectionWriter(writer(drafts, rewrites), checker(said), lookup(),
+                verdicts, null, options(), CLOCK, null);
+
+        WrittenSection shared = planWriter.write(plan(watch()), watch());
+
+        assertEquals(comma, shared.getText());
+        assertEquals(1, shared.count("alsTatsache"));
+        List<BookSection.Citation> cited = Arrays.asList(new BookSection.Citation(1, "p1", "stadt-a", P1),
+                new BookSection.Citation(2, "p3", "blitzer", P3));
+        SentenceLookup.State counted = planWriter.sentenceLookup().of(comma, cited);
+        assertTrue(counted.isStatedAsFact());
+        assertEquals("the maker's passage; the city's was not asked who speaks", Collections.singletonList("p3"),
+                citedPassageIds(counted.getStatedAsFactBy()));
+        assertEquals(2, counted.getStatedAsFactBy().get(0).getMarker());
+        assertEquals("the same passages as the speaker's tail would get",
+                citedPassageIds(planWriter.unattributed(comma, cited)), citedPassageIds(counted.getStatedAsFactBy()));
+        assertTrue("a sentence that counts for no claim lists no passage", planWriter.sentenceLookup().of(
+                "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1].", cited.subList(0, 1)).getStatedAsFactBy()
+                .isEmpty());
+    }
+
+    private static List<String> citedPassageIds(List<BookSection.Citation> citations) {
+        List<String> ids = new ArrayList<String>();
+        for (BookSection.Citation citation : citations) {
+            ids.add(citation.getPassageId());
+        }
+        return ids;
     }
 
     @Test

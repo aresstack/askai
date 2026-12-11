@@ -196,6 +196,132 @@ public class BookRunJobTest {
     }
 
     /**
+     * B4 of 11.12.2026: the report counted the sentences that state a claim of a maker, trader or association as a
+     * fact and named none of them. A run on the scripted model with one source rated a seller whose claims the check
+     * finds stated as a fact: {@code bericht.txt} lists each counted sentence under the count, with its source and
+     * where the book prints it, and {@code ergebnis.json} carries the same list under {@code buch.alsTatsache}.
+     */
+    @Test
+    public void theSentencesCountedAsAVendorsClaimStatedAsAFactAreListedInTheReportAndTheFigures() throws Exception {
+        ResearchProjectContext project = workspace();
+        BookRunJob job = new BookRunJob(null, null);
+        Heard heard = new Heard();
+        assertNull(job.start(project, "de", ScriptedBookRun.models(new VendorFacts("sparblog.example")), heard));
+        BookRunJob.Outcome outcome = heard.await();
+        assertEquals(outcome.getText(), BookRunJob.Outcome.Kind.FERTIG, outcome.getKind());
+
+        File out = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        String report = read(new File(out, "bericht.txt"));
+        String book = read(new File(out, "buch.md"));
+        JsonObject json = JsonParser.parseString(read(new File(out, "ergebnis.json"))).getAsJsonObject();
+        int counted = json.getAsJsonObject("bericht").getAsJsonObject("saetze").get("alsTatsache").getAsInt();
+        JsonArray facts = json.getAsJsonObject("buch").getAsJsonArray("alsTatsache");
+        assertTrue(report, counted > 0);
+        assertEquals("as many as the report counts", counted, facts.size());
+        int at = report.indexOf("als Tatsache wiedergegeben: " + counted + ". ");
+        assertTrue(report, at >= 0);
+        int block = report.indexOf("\n  Diese Sätze (wie geprüft; Fundstelle im Buch):\n", at);
+        assertEquals("directly under the count", report.indexOf('\n', at), block);
+        int printed = 0;
+        for (int i = 0; i < facts.size(); i++) {
+            JsonObject fact = facts.get(i).getAsJsonObject();
+            String sentence = fact.get("satz").getAsString();
+            assertTrue(fact.toString(), sentence.contains("[") && !fact.get("abschnittId").getAsString().isEmpty());
+            assertTrue(report, report.contains("\n  - „" + fact.get("abschnitt").getAsString() + "“: "
+                    + sentence.replaceAll("\\s*\\[\\d+]", "") + "\n"));
+            JsonArray sources = fact.getAsJsonArray("quellen");
+            assertEquals(fact.toString(), 1, sources.size());
+            JsonObject source = sources.get(0).getAsJsonObject();
+            assertEquals("HERSTELLER_HANDEL", source.get("quellenart").getAsString());
+            assertEquals("JA", source.get("eigeninteresse").getAsString());
+            assertTrue(source.toString(), source.get("adresse").getAsString().startsWith("https://sparblog.example/"));
+            assertTrue(source.toString(), source.get("marke").getAsInt() >= 1
+                    && !source.get("passageId").getAsString().isEmpty());
+            if (fact.get("gedruckt").getAsBoolean() && !fact.get("satzImBuch").getAsString().isEmpty()) {
+                printed++;
+                String shown = fact.get("satzImBuch").getAsString();
+                assertTrue(shown, book.contains(shown));
+                assertTrue(shown, shown.contains("[" + source.get("nummerImBuch").getAsInt() + "]"));
+                assertTrue(report, report.contains("\n    Quelle: [" + source.get("nummerImBuch").getAsInt() + "] "
+                        + source.get("adresse").getAsString() + " (HERSTELLER_HANDEL)\n    im Buch "
+                        + fact.get("abschnittImBuch").getAsString() + ": " + shown + "\n"));
+            }
+        }
+        assertTrue("the seller's sentences stand in the book: " + facts, printed > 0);
+        assertFalse("the mission report's own figures hold no sentence", json.getAsJsonObject("bericht").toString()
+                .contains(facts.get(0).getAsJsonObject().get("satz").getAsString()));
+    }
+
+    /**
+     * The scripted model of {@link BookRunTest} with the source of one host rated a maker or seller with a
+     * self-interest, whose claims the sentence check finds stated as a fact. A sentence with the speaker put in
+     * (", wie ein Anbieter angibt") it judges only partly covered, so the writer keeps the claim as it was written.
+     */
+    static final class VendorFacts implements MainModelChat {
+        private static final java.util.regex.Pattern LABELLED = java.util.regex.Pattern.compile(
+                "\\[(S\\d+)] „(.*?)“", java.util.regex.Pattern.DOTALL);
+        private final MainModelChat script = ScriptedBookRun.model();
+        private final String host;
+
+        VendorFacts(String host) {
+            this.host = host;
+        }
+
+        @Override
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return script.complete(messages, temperature, maxOutputTokens);
+        }
+
+        @Override
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            MainModelChatResult answer = script.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+            String system = messages.get(0).getContent();
+            String prompt = messages.get(messages.size() - 1).getContent();
+            if (!answer.isOk()) {
+                return answer;
+            }
+            if (system.startsWith("Du beschreibst Quellen") && prompt.contains(host)) {
+                JsonObject profile = JsonParser.parseString(answer.getText()).getAsJsonObject();
+                profile.addProperty("quellenart", "HERSTELLER_HANDEL");
+                profile.addProperty("eigeninteresse", "JA");
+                return MainModelChatResult.ok(profile.toString());
+            }
+            if (system.startsWith("Du prüfst Sätze") && prompt.contains("- zuschreibung:")) {
+                JsonObject verdict = JsonParser.parseString(answer.getText()).getAsJsonObject();
+                if (verdict.has("urteile")) {
+                    Map<String, String> sentences = new LinkedHashMap<String, String>();
+                    java.util.regex.Matcher label = LABELLED.matcher(prompt);
+                    while (label.find()) {
+                        sentences.put(label.group(1), label.group(2));
+                    }
+                    for (com.google.gson.JsonElement entry : verdict.getAsJsonArray("urteile")) {
+                        JsonObject one = entry.getAsJsonObject();
+                        asFact(one, sentences.getOrDefault(one.get("nr").getAsString(), ""));
+                    }
+                } else {
+                    int from = prompt.indexOf("Satz aus dem Buch:\n„");
+                    asFact(verdict, from < 0 ? "" : prompt.substring(from, prompt.indexOf('“', from)));
+                }
+                return MainModelChatResult.ok(verdict.toString());
+            }
+            return answer;
+        }
+
+        private static void asFact(JsonObject verdict, String sentence) {
+            verdict.addProperty("zuschreibung", "ALS_TATSACHE");
+            if (sentence.contains("wie ein Anbieter angibt")) {
+                verdict.addProperty("urteil", "TEILWEISE");
+            }
+        }
+
+        @Override
+        public String modelName() {
+            return script.modelName();
+        }
+    }
+
+    /**
      * The mission of the second real book asked for 20 to 30 pages; its report said "Verlangt: 9.000 Wörter". The
      * run states the range the scope asks for; the plan keeps its one target, the upper end of the range.
      */
@@ -330,6 +456,11 @@ public class BookRunJobTest {
             assertEquals(q.toString(), "KORB_ERSCHOEPFT", q.get("lesungEnde").getAsString());
             assertTrue(q.toString(), q.get("modellAufrufe").getAsInt() >= 1);
         }
+        assertEquals("one line for each sentence the report counts as a claim stated as a fact",
+                json.getAsJsonObject("bericht").getAsJsonObject("saetze").get("alsTatsache").getAsInt(),
+                json.getAsJsonObject("buch").getAsJsonArray("alsTatsache").size());
+        assertEquals(json.getAsJsonObject("buch").getAsJsonArray("alsTatsache").size() > 0,
+                report.contains("  Diese Sätze (wie geprüft; Fundstelle im Buch):\n"));
         assertEquals(1, run.get("kapazitaet").getAsInt());
         assertTrue("all three are on unless switched off", run.get("quellenrang").getAsBoolean()
                 && run.get("doppelteEntfernen").getAsBoolean() && run.get("veralteteAuslassen").getAsBoolean());

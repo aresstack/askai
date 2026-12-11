@@ -394,13 +394,102 @@ public class MissionCheckTest {
                     "ausreichend", "genügt"}) {
                 assertFalse(claim + " in\n" + text, lower.contains(claim));
             }
-            assertFalse("no sentence of the text in the report", text.contains("Lotsen gesichert"));
+            assertFalse("no sentence of the text in the report but those it lists as claims stated as a fact",
+                    text.contains("Lotsen gesichert"));
             String json = report.toJson().toString();
             for (String passage : new String[]{P1, P2, P4, P5, P6}) {
                 assertFalse("no passage text in the JSON", json.contains(passage.substring(0, 30)));
             }
             assertFalse("no sentence in the JSON", json.contains("Lieferwagen halten"));
         }
+    }
+
+    /**
+     * B4 of 11.12.2026: the report counted the sentences that state a claim of a maker, trader or association as a
+     * fact and named none of them. It lists each sentence it counts, as the sentence check judged it, with the source
+     * of the claim and, where a book was made of the text, where the book holds it. Its JSON still holds no sentence.
+     */
+    @Test
+    public void everySentenceCountedAsAClaimStatedAsAFactIsListedWithItsSource() throws Exception {
+        BookSection.Citation association = new BookSection.Citation(1, "p2", "s-verband", P2);
+        SentenceLookup plain = lookup();
+        SentenceLookup lookup = (sentence, cited) -> SentenceVerdict.plain(sentence).equals(SentenceVerdict.plain(S5))
+                ? new SentenceLookup.State(Verdict.GEDECKT, true, false, Collections.singletonList(association))
+                : plain.of(sentence, cited);
+        Map<String, MissionCheck.SourceInfo> sources = sources();
+        sources.put("s-verband", new MissionCheck.SourceInfo("VERBAND", "DE", "https://verband.example/radwege"));
+        MissionReport report = new MissionCheck(memory()).sections(sections()).sentences(lookup)
+                .placements(placements()).contradictions(contradictions()).sources(sources).requested(6000, 9000)
+                .report(TIME);
+
+        assertEquals(1, report.getStatedAsFact());
+        assertEquals("one line for each sentence counted", report.getStatedAsFact(),
+                report.getStatedAsFactLines().size());
+        MissionReport.FactLine line = report.getStatedAsFactLines().get(0);
+        assertEquals("s2", line.getSectionId());
+        assertEquals("Radwege", line.getSectionTitle());
+        assertEquals("as the check judged it, markers and all", S5, line.getSentence());
+        assertEquals(Verdict.GEDECKT, line.getVerdict());
+        assertEquals(1, line.getSources().size());
+        MissionReport.FactSource source = line.getSources().get(0);
+        assertEquals(Arrays.asList("1", "p2", "s-verband", "https://verband.example/radwege", "VERBAND"),
+                Arrays.asList(String.valueOf(source.getMarker()), source.getPassageId(), source.getSourceId(),
+                        source.getAddress(), source.getKind()));
+
+        String text = report.text(ZoneId.of("Europe/Berlin"));
+        assertTrue(text, text.contains("wo sie gelten: 1.\n  Diese Sätze (wie geprüft):\n  - „Radwege“: Geschützte "
+                + "Radwege trennen Rad- und Autoverkehr.\n    Quelle: https://verband.example/radwege (VERBAND)\n\n"
+                + "Themen des Konzepts (3)\n"));
+        String printed = report.text(ZoneId.of("Europe/Berlin"), places(MissionReport.BookPlace.printed(
+                "2.1 „Radwege“", "Geschützte Radwege trennen Rad- und Autoverkehr [4].")));
+        assertTrue(printed, printed.contains("wo sie gelten: 1.\n  Diese Sätze (wie geprüft; Fundstelle im Buch):\n"
+                + "  - „Radwege“: Geschützte Radwege trennen Rad- und Autoverkehr.\n"
+                + "    Quelle: [4] https://verband.example/radwege (VERBAND)\n"
+                + "    im Buch 2.1 „Radwege“: Geschützte Radwege trennen Rad- und Autoverkehr [4].\n\n"
+                + "Themen des Konzepts (3)\n"));
+        String left = report.text(ZoneId.of("Europe/Berlin"), places(MissionReport.BookPlace.notPrinted(
+                "2.1 „Radwege“")));
+        assertTrue(left, left.contains("(VERBAND)\n    nicht im Buch gedruckt (nicht gedeckt oder mit einem nicht "
+                + "gedeckten Satz entfernt)\n\n"));
+        String unfound = report.text(ZoneId.of("Europe/Berlin"), places(MissionReport.BookPlace.notFound(
+                "2.1 „Radwege“")));
+        assertTrue(unfound, unfound.contains("(VERBAND)\n    im Buch nicht wörtlich gefunden (Abschnitt 2.1 "
+                + "„Radwege“)\n\n"));
+        for (String each : new String[]{text, printed, left, unfound}) {
+            for (MissionReport.QuestionLine question : report.getQuestions()) {
+                each = each.replace(question.getQuestion().getText(), "");
+            }
+            for (String claim : new String[]{"erfüllt", "vollständig", "abgedeckt", "beantwortet", "alle ", "fertig",
+                    "ausreichend", "genügt"}) {
+                assertFalse(claim + " in\n" + each, each.toLowerCase(Locale.GERMANY).contains(claim));
+            }
+        }
+        assertFalse("no sentence in the JSON", report.toJson().toString().contains("Geschützte Radwege trennen Rad-"));
+
+        // a finding that does not say which passages the claim comes from: the sentence is listed all the same
+        MissionReport bare = report();
+        assertEquals(bare.getStatedAsFact(), bare.getStatedAsFactLines().size());
+        assertTrue(bare.getStatedAsFactLines().get(0).getSources().isEmpty());
+        assertTrue(bare.text(ZoneId.of("UTC")).contains("Autoverkehr.\n    Quelle: nicht angegeben\n"));
+        // none counted, none listed
+        MissionReport none = new MissionCheck(memory()).sections(sections()).report(TIME);
+        assertTrue(none.getStatedAsFactLines().isEmpty());
+        assertFalse(none.text(ZoneId.of("UTC")).contains("Diese Sätze"));
+    }
+
+    /** A book that holds every sentence at one place and gives the source of the association the number 4. */
+    private static MissionReport.BookPlaces places(MissionReport.BookPlace place) {
+        return new MissionReport.BookPlaces() {
+            @Override
+            public MissionReport.BookPlace placeOf(String sectionId, String sentence) {
+                return place;
+            }
+
+            @Override
+            public int numberOf(String sourceId) {
+                return "s-verband".equals(sourceId) ? 4 : 0;
+            }
+        };
     }
 
     /** Component 11's stored verdicts: per cited passage, combined as the sentence check combines them. */
@@ -427,6 +516,9 @@ public class MissionCheckTest {
         SentenceLookup.State both = lookup.of(sentence, Arrays.asList(first, second));
         assertEquals("other markers and spaces: the same sentence", Verdict.GEDECKT, both.getVerdict());
         assertTrue(both.isStatedAsFact());
+        assertEquals("the passage whose verdict says so", Collections.singletonList(first),
+                both.getStatedAsFactBy());
+        assertTrue(half.getStatedAsFactBy().isEmpty());
         assertEquals(Verdict.NICHT_GEDECKT, lookup.of(sentence, Collections.singletonList(second)).getVerdict());
         assertNull("another passage text is another check", lookup.of(sentence, Collections.singletonList(
                 new BookSection.Citation(1, "p4", "s-kanzlei", P4 + " Neu."))).getVerdict());
