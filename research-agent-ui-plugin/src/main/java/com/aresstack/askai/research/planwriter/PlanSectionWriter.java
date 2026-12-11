@@ -550,6 +550,8 @@ public final class PlanSectionWriter {
          * ({@link #spelled}), or its host where two sites of the pack share the name; set by {@link #prepare}.
          */
         String shown = "";
+        /** The length of the note on a speaker ({@link #interestNote}), which its passage's text makes room for. */
+        int interestChars;
 
         Entry(SectionPlan.Evidence evidence, boolean direct, PassageLookup.Passage passage, String text) {
             this.evidence = evidence;
@@ -838,6 +840,7 @@ public final class PlanSectionWriter {
             String interest = interestNote(entry.passage.getSourceKind(), entry.shown, german);
             if (!interest.isEmpty()) {
                 entry.notes.add(interest);
+                entry.interestChars = interest.length() + 2;
                 speakers = true;
             }
             String space = legalNote(entry.passage.getLegalSpace(), options.legalSpace, german);
@@ -921,7 +924,7 @@ public final class PlanSectionWriter {
         List<EvidencePassage> pack = new ArrayList<EvidencePassage>();
         for (Entry entry : entries) {
             pack.add(new EvidencePassage(entry.number, entry.passage.getSourceId(), "", entry.passage.getPassageId(),
-                    entry.text, String.join("; ", entry.notes)));
+                    roomForNote(entry, options.passageChars), String.join("; ", entry.notes)));
         }
         List<String> keyPoints = new ArrayList<String>();
         List<List<Integer>> binding = new ArrayList<List<Integer>>();
@@ -1197,6 +1200,20 @@ public final class PlanSectionWriter {
         }
         int space = t.lastIndexOf(' ', chars);
         return (space > chars / 2 ? t.substring(0, space) : t.substring(0, chars)) + " …";
+    }
+
+    /**
+     * The passage's text in the pack: a passage with a note on its speaker gives the note's length of its text (job
+     * B4, 11.12.2026). The context of {@value #CONTEXT_TOKENS} tokens holds a full pack with room for a few notes;
+     * a later part of ten seller passages, each with its note, came to 8,307 tokens with the note of version 6 and
+     * 8,491 with the short note of version 8. Taken from the passage, the note leaves the pack as long as one
+     * without notes.
+     */
+    static String roomForNote(Entry entry, int passageChars) {
+        if (entry.interestChars <= 0) {
+            return entry.text;
+        }
+        return cut(entry.passage.getText(), Math.max(passageChars / 2, passageChars - entry.interestChars));
     }
 
     // --------------------------------------------------------------------------------------------- writing
@@ -1921,11 +1938,11 @@ public final class PlanSectionWriter {
         return out;
     }
 
-    /** Whether the sentence goes back to the writer: not covered, a claim stated as a fact, a foreign rule unmarked. */
     /**
      * The text with the "so" taken out of ", so laut X" where X is exactly a name of a source whose marker stands right
-     * beside it: the group right after the name ("…, so laut Reduco [5] …") or, at the end of the sentence, the group
-     * right before the comma ("… [5], so laut Reduco."). The B2 runs of 11.12.2026 joined the example's two places
+     * beside it: the group right after the name ("…, so laut Reduco [5] …"), the group of the clause where the name
+     * stands between commas ("…, so laut Reduco, auch nachts leise [5].", the marker after the claim as the system
+     * rule asks) or, at the end of the sentence, the group right before the comma ("… [5], so laut Reduco."). The B2 runs of 11.12.2026 joined the example's two places
      * into this form, which {@link VisibleAttribution} never takes for an attribution ("so laut" reads as "so loud",
      * and ", so" wants the name right after it). Only a word goes and no name comes in: the frame left, „laut X“, is
      * one the writer already wrote for the source beside it, so it can attribute nothing the sentence does not name.
@@ -1960,6 +1977,18 @@ public final class PlanSectionWriter {
         if (open > name && group.find(open) && group.start() == open) {
             String said = text.substring(name, open).trim();
             if (!said.isEmpty() && named(said, group.group(1), names)) {
+                return true;
+            }
+        }
+        // the name between commas: the first group after it in the same sentence
+        int stop = text.indexOf(',', name);
+        if (stop > name) {
+            String said = text.substring(name, stop).trim();
+            Matcher mark = SENTENCE_MARK.matcher(text);
+            int end = mark.find(stop) ? mark.start() : text.length();
+            int first = text.indexOf('[', stop);
+            if (!said.isEmpty() && first > stop && first < end && group.find(first) && group.start() == first
+                    && named(said, group.group(1), names)) {
                 return true;
             }
         }
@@ -2293,8 +2322,9 @@ public final class PlanSectionWriter {
         sb.append("\nWrite this one sentence again, in ").append(bookLanguage).append(". Say only what the passages "
                 + "above state, and cite them as [n] with their numbers above. When a maker, a seller or an "
                 + "association claims something, name it as the speaker in this sentence")
-                .append(example == null || example.isEmpty() ? "" : ", " + example + "; several speakers each get "
-                        + "their own " + (german ? "„laut“ or „so“" : "\"according to\" or \"says\""))
+                .append(example == null || example.isEmpty() ? "" : ", " + example + "; the cited source is the "
+                        + "speaker also of what its text quotes from others; several speakers each get their own "
+                        + (german ? "„laut“ or „so“" : "\"according to\" or \"says\""))
                 .append("; say where a rule of another legal space holds. Never name a source by a letter such as ")
                 .append(german ? "„Quelle A“" : "\"source A\"")
                 .append(": name its kind or its site. Keep to the point of the old sentence; when the passages carry "

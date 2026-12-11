@@ -567,15 +567,11 @@ public class PlanSectionWriterTest {
     }
 
     /**
-     * Book run of 9.12.2026, section 1.3: "Nach Angaben des Herstellers Android … Nach Angaben des Herstellers
-     * Lora-Wan …" in seven sentences in a row. The note's example was „nach Angaben des Herstellers“; the writer copied
-     * it and put the name behind it, also for Google's documentation and for blogs.
-     */
-    /**
      * The notes of a pack of seller passages (job B4, 11.12.2026): with the long example in every note (version 8 at
      * first) the later part of ten seller passages came to 8,884 tokens of a context of 8,192, with the note of
      * version 6 to 8,307, while the brief leaves 250 tokens for such notes. The note shows only the two places with
-     * the name; what they mean the brief says once.
+     * the name, its passage's text makes room for it, and what the places mean the brief says once: the part holds
+     * the line and keeps room for lines of the writing memory.
      */
     @Test
     public void aPackOfSellerPassagesCarriesShortNotesAndTheSpeakerLineOnce() throws Exception {
@@ -589,9 +585,44 @@ public class PlanSectionWriterTest {
                 + "seller speaks: name it in every sentence that takes a claim from here: „… laut Solarhaendler-20 …“ "
                 + "or „…, so Solarhaendler-20.“)"));
         assertFalse("not the long form in each note", sellers.prompt.contains("after the verb ("));
-        // at most 50 tokens a note (the long form took 92) and 80 for the line; 539 when this was written
+        // the notes take their room from their passages' texts; the line (about 75 tokens) comes out of the 250
         assertTrue("notes and line: " + (sellers.tokens - plain.tokens) + " tokens",
-                sellers.tokens - plain.tokens <= passages * 50 + 80);
+                sellers.tokens - plain.tokens <= 100);
+        assertTrue("prompt and answer of the later part: " + sellers.tokens + " of "
+                + PlanSectionWriter.CONTEXT_TOKENS, sellers.tokens <= PlanSectionWriter.CONTEXT_TOKENS - 150);
+    }
+
+    /** A note on a speaker takes its length from its passage's text, so a full pack stays as long as one without. */
+    @Test
+    public void aSpeakersNoteTakesItsRoomFromItsPassage() {
+        PlanSectionWriter.Options options = options();
+        StringBuilder filler = new StringBuilder();
+        while (filler.length() < 2 * options.getPassageChars()) {
+            filler.append("Sensoren am Körper messen Lärm, Staub und Erschütterungen im laufenden Betrieb. ");
+        }
+        List<PassageLookup.Passage> passages = Arrays.asList(
+                new PassageLookup.Passage("d1", "quelle-1", "https://www.solarhaendler.de/ratgeber", filler.toString(),
+                        "HERSTELLER_HANDEL", ""),
+                new PassageLookup.Passage("d2", "quelle-2", "https://www.fachblatt.de/a", filler.toString(),
+                        "FACHPRESSE", ""),
+                new PassageLookup.Passage("d3", "quelle-3", "https://www.solarladen.de/b", "Kurz und klar [x].",
+                        "HERSTELLER_HANDEL", ""));
+        List<SectionPlan.Evidence> evidence = Arrays.asList(ev("d1", "quelle-1", "f2"), ev("d2", "quelle-2", "f2"),
+                ev("d3", "quelle-3", "f2"));
+        SectionPlan.Section section = section("abschnitt-1-1", "Sensorische Grundlagen", 300, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("f2", SENSORS, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        List<EvidencePassage> pack = PlanSectionWriter.prepare(section, "Technik", PassageLookup.of(passages), options)
+                .assignment.getPassages();
+        String note = pack.get(0).getNote().substring(PlanSectionWriter.NOTE_DIRECT.length());
+        assertTrue(note, note.contains("speaks"));
+        assertTrue(pack.get(0).getText().length() + " + " + note.length(),
+                pack.get(0).getText().length() + note.length() <= options.getPassageChars());
+        assertTrue(pack.get(0).getText().length() > options.getPassageChars() / 2);
+        assertEquals("no note, the whole cut", PlanSectionWriter.cut(filler.toString(), options.getPassageChars()),
+                pack.get(1).getText());
+        assertEquals("a short passage keeps its text", "Kurz und klar [x].", pack.get(2).getText());
     }
 
     /** Prompt and answer of the first call of a section's second part, from two full packs of the given kind. */
@@ -636,6 +667,11 @@ public class PlanSectionWriterTest {
         int tokens;
     }
 
+    /**
+     * Book run of 9.12.2026, section 1.3: "Nach Angaben des Herstellers Android … Nach Angaben des Herstellers
+     * Lora-Wan …" in seven sentences in a row. The note's example was „nach Angaben des Herstellers“; the writer copied
+     * it and put the name behind it, also for Google's documentation and for blogs.
+     */
     @Test
     public void theNoteNamesTheSourceAndOffersNoRoleWord() {
         PassageLookup stock = PassageLookup.of(Arrays.asList(
@@ -702,8 +738,9 @@ public class PlanSectionWriterTest {
                 PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "Android", true)).get(1).getContent();
         assertTrue(rewrite, rewrite.contains("When a maker, a seller or an association claims something, name it as "
                 + "the speaker in this sentence, after the verb („… laut Android …“) or at the very end („…, so "
-                + "Android.“), one of the two, never both together; several speakers each get their own „laut“ or "
-                + "„so“; say where a rule of another legal space holds."));
+                + "Android.“), one of the two, never both together; the cited source is the speaker also of what its "
+                + "text quotes from others; several speakers each get their own „laut“ or „so“; say where a rule of "
+                + "another legal space holds."));
         assertFalse(rewrite, rewrite.contains("Hersteller"));
         String plain = PlanSectionWriter.rewritePrompt("German", "Tempo 30", "Der Satz [1].",
                 Collections.singletonList("[1] x"), Collections.singletonList(pack.get(3))).get(1).getContent();
@@ -906,8 +943,8 @@ public class PlanSectionWriterTest {
                 + "together\n"));
         assertTrue(prompt, prompt.contains("name it as the speaker in this sentence, after the verb („… nach Angaben "
                 + "des Anbieters …“) or at the very end („…, so der Anbieter.“), one of the two, never both together; "
-                + "several speakers each get their own „laut“ or „so“; say where a rule of another legal space "
-                + "holds."));
+                + "the cited source is the speaker also of what its text quotes from others; several speakers each get "
+                + "their own „laut“ or „so“; say where a rule of another legal space holds."));
         assertFalse("no maker is offered: the kind also holds software firms and blogs", prompt.contains(
                 "Hersteller"));
         assertTrue("the sentence around it", prompt.contains("THE SENTENCE BEFORE IT: \"\"\"Tempo 30 senkt den Lärm in "
@@ -1264,8 +1301,9 @@ public class PlanSectionWriterTest {
                 + "verb („… laut Blitzer …“) or at the very end („…, so Blitzer.“), one of the two, never both "
                 + "together\n"));
         assertTrue(rewrite, rewrite.contains("name it as the speaker in this sentence, after the verb („… laut "
-                + "Blitzer …“) or at the very end („…, so Blitzer.“), one of the two, never both together; several "
-                + "speakers each get their own „laut“ or „so“; say where a rule of another legal space holds."));
+                + "Blitzer …“) or at the very end („…, so Blitzer.“), one of the two, never both together; the cited "
+                + "source is the speaker also of what its text quotes from others; several speakers each get their own "
+                + "„laut“ or „so“; say where a rule of another legal space holds."));
     }
 
     /** One speaker phrase for one marker group: an association's claim must not go to "a vendor". */
@@ -2206,6 +2244,12 @@ public class PlanSectionWriterTest {
                 "Der Ertrag steigt um ein Drittel [5], so laut Reduco.", names));
         assertEquals("a site's address as its name", "Der Ertrag steigt [5], laut reduco.de.",
                 PlanSectionWriter.withoutSoBeforeLaut("Der Ertrag steigt [5], so laut reduco.de.", names));
+        // the name between commas, the marker after the claim (the second review of job B4)
+        String between = "Der Lüfter läuft, so laut Reduco, auch nachts sehr leise [5].";
+        String cleaned = PlanSectionWriter.withoutSoBeforeLaut(between, names);
+        assertEquals("Der Lüfter läuft, laut Reduco, auch nachts sehr leise [5].", cleaned);
+        assertFalse(VisibleAttribution.attributes(between, 5, byMarker.get(5), "HERSTELLER_HANDEL"));
+        assertTrue(VisibleAttribution.attributes(cleaned, 5, byMarker.get(5), "HERSTELLER_HANDEL"));
         for (String same : new String[]{
                 // a body the cited page names is not its source
                 "Die Vergütung liegt bei 7,70 Cent, so laut Bundesnetzagentur [24].",
@@ -2221,17 +2265,14 @@ public class PlanSectionWriterTest {
                 "Die Anlage ist erlaubt [8], so laut Reduco.",
                 // not the end of the sentence
                 "Die Anlage ist erlaubt [5], so laut Reduco wohl auch künftig [12].",
-                "Ohne Komma so laut Reduco [5]."}) {
+                "Ohne Komma so laut Reduco [5].",
+                // between commas: another source's name, or the group in the next sentence
+                "Die Vergütung liegt, so laut Bundesnetzagentur, bei 7,70 Cent [24].",
+                "Der Lüfter läuft, so laut Reduco, auch nachts leise. Das Amt prüft das [5]."}) {
             assertEquals(same, PlanSectionWriter.withoutSoBeforeLaut(same, names));
         }
     }
 
-    /**
-     * The books of 11.12.2026 opened 41 to 61 % of their sentences with „Laut …“, the place the former example („laut
-     * Sturzwacht“) left open. The example now shows the speaker after the verb or at the end of the sentence; every
-     * form it shows must be one the code takes as the speaker for the marker, wherever the writer puts the marker,
-     * or the sentence check would count the claim as a fact and send the sentence back.
-     */
     /**
      * A bracket of digits that is no marker (an article number, an EAN) after „so laut“ (the review of job B4): the
      * number groups are read as markers are, up to three digits, so such a text stays as it is instead of failing the
@@ -2249,6 +2290,12 @@ public class PlanSectionWriterTest {
                 PlanSectionWriter.withoutSoBeforeLaut("Der Lüfter läuft leise [19], so laut Reduco.", names));
     }
 
+    /**
+     * The books of 11.12.2026 opened 41 to 61 % of their sentences with „Laut …“, the place the former example („laut
+     * Sturzwacht“) left open. The example now shows the speaker after the verb or at the end of the sentence; every
+     * form it shows must be one the code takes as the speaker for the marker, wherever the writer puts the marker,
+     * or the sentence check would count the claim as a fact and send the sentence back.
+     */
     @Test
     public void everyPlaceTheExampleShowsNamesTheSpeakerForTheMarker() {
         java.util.regex.Pattern quoted = java.util.regex.Pattern.compile("[„\"]([^“\"]+)[“\"]");
