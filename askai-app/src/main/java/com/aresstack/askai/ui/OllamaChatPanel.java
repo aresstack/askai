@@ -2683,15 +2683,26 @@ public final class OllamaChatPanel extends JPanel implements ChatSessionComponen
         warmComposerModel(modelWarmup, chatSubmissionRouter, applicationState, sessionId, name);
     }
 
-    /** Warms {@code name} for {@code tab} unless an agent owns that tab's composer; then frees what it held. */
+    /**
+     * Warms {@code name} for {@code tab} unless an agent owns that tab's composer; then frees what it held. One
+     * exception: a Questing tab without a running agent session (plugin disabled, session failed to start) sends
+     * to its composer model itself; once it has (see {@link #composerSends}), the warmup follows the composer again,
+     * so a model switch still unloads the previous model.
+     */
     static void warmComposerModel(ChatModelWarmup warmup,
                                   com.aresstack.askai.plugin.host.ChatSubmissionRouter router,
                                   ApplicationStateService state, ChatSessionId tab, String name) {
-        if (agentOwnsComposer(router, state, tab)) {
+        boolean routerActive = router != null && router.isActive();
+        if (agentOwnsComposer(router, state, tab) && (routerActive || warmup.activeModel() == null)) {
             warmup.release();
             return;
         }
         warmup.activate(name);
+    }
+
+    /** A prompt goes to the composer model itself: that model is this tab's model now (no-op when already). */
+    static void composerSends(ChatModelWarmup warmup, String modelName) {
+        warmup.activate(modelName);
     }
 
     /**
@@ -3792,6 +3803,7 @@ public final class OllamaChatPanel extends JPanel implements ChatSessionComponen
         // Only request thinking when the model supports it and a level other than "off" is chosen.
         ThinkingOption thinking = modelSupportsThinking && !"off".equals(reasoningEffort)
                 ? ThinkingOption.ofLevel(reasoningEffort) : ThinkingOption.defaultOption();
+        composerSends(modelWarmup, modelName);
         OllamaService.ChatRequest request = new OllamaService.ChatRequest(
                 modelName, model.getDefaultKeepAlive(), buildConversation(), thinking);
         chatTask = ollamaService.streamChat(request, new OllamaService.ChatListener() {
