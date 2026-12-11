@@ -581,6 +581,15 @@ public class EvidenceRoundsTest {
         assertEquals("F2 as read", Arrays.asList("c1", "c2"), only(ids, "c1", "c2"));
         assertEquals("F1's verdicts hold the first places, where its kept verdicts were recorded",
                 Arrays.asList("n1", "a1", "a2", "c1", "c2"), ids);
+
+        // F2 read first: F1's places are spread (its kept verdicts first, its new one after F2), and F2 keeps the
+        // order the check gave it, the copy of a repeated text last, although that is not the order of its passages
+        Object[] f2twice = question("F2", "Wie groß muss ein Gartenteich sein?", "c1:Antwort=gross", "c2",
+                "c3:Antwort=gross");
+        EvidenceRounds.Outcome third = EvidenceRounds.none().read(judge(new Script()), ordered(f2twice, f1now),
+                Collections.<EvidenceJudge.Question>emptySet(), 3, first.getVerdicts(), tierOf, null, null);
+        assertEquals("each question keeps its places; only F1's verdicts change places among them",
+                Arrays.asList("n1", "a1", "c1", "c2", "c1", "a2"), passageIds(third.getVerdicts()));
     }
 
     private static List<String> only(List<String> ids, String... keep) {
