@@ -435,7 +435,15 @@ public final class EvidenceBundleJudge {
      * {@link Options#getMaxAnswerTokens()}; at least one passage each. One bundle is one call.
      */
     List<List<Candidate>> bundles(EvidenceJudge.Question question, List<Candidate> ask) {
-        return bundles(question, ask, Math.max(1, options.getMaxAnswerTokens() / options.getAnswerTokensPerPassage()));
+        return bundles(question, ask, passagesPerAnswer());
+    }
+
+    /**
+     * The passages one answer holds: the bound on one answer ({@link Options#getMaxAnswerTokens()}) over the answer
+     * of one passage. {@link #judge} asks a bundle of more passages in as many calls as that bound needs.
+     */
+    public int passagesPerAnswer() {
+        return Math.max(1, options.getMaxAnswerTokens() / options.getAnswerTokensPerPassage());
     }
 
     /** The candidates split into bundles that fit the context and hold at most {@code perCall} passages each. */

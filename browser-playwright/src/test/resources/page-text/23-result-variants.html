@@ -1,0 +1,15 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Rechner</title></head><body>
+<main><h1>Selbst anschließen?</h1>
+<form>
+<p>Ist Ihre Anlage größer als 800 Watt?</p>
+<label><input type="radio" name="g" value="j"> Ja</label> <label><input type="radio" name="g" value="n"> Nein</label>
+<button type="button">Auswerten</button>
+<div class="ergebnis-ja" hidden><p>Sie müssen einen Elektriker mit dem Anschluss beauftragen.</p></div>
+<div class="ergebnis-nein" hidden><p>Sie dürfen die Anlage selbst anschließen und brauchen keinen Elektriker.</p></div>
+</form>
+<h3>Ihr Ergebnis</h3><div hidden><p>Nach Ihren Angaben lohnt sich die Anlage nach sieben Jahren.</p></div>
+<form><label>E-Mail <input name="m"></label><button type="submit">Absenden</button><div class="erfolg" style="display:none">Vielen Dank, Ihre Anfrage ist eingegangen und wird binnen 24 Stunden beantwortet.</div></form>
+<p>Die Auswertung ersetzt keine Beratung durch eine Fachkraft.</p>
+</main>
+<script type="application/json" id="expect">{"absent":["Elektriker","sieben Jahren","Vielen Dank"],"folds":0,"drops":0,"equalsInnerText":true}</script>
+</body></html>

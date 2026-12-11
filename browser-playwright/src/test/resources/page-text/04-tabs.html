@@ -1,0 +1,9 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Reiter</title></head><body>
+<main>
+<h1>Kosten im Vergleich</h1>
+<div role="tablist"><button role="tab" aria-selected="true" aria-controls="p1" id="t1">Kauf</button><button role="tab" aria-selected="false" aria-controls="p2" id="t2">Miete</button></div>
+<div role="tabpanel" id="p1" aria-labelledby="t1"><p>Beim Kauf zahlt man einmalig rund 600 Euro.</p></div>
+<div role="tabpanel" id="p2" aria-labelledby="t2" hidden><p>Bei der Miete fallen monatlich etwa 10 Euro an.</p></div>
+</main>
+<script type="application/json" id="expect">{"contains":["Beim Kauf zahlt man einmalig rund 600 Euro.","Bei der Miete fallen monatlich etwa 10 Euro an."],"once":["Beim Kauf zahlt man einmalig rund 600 Euro."],"folds":1,"drops":0}</script>
+</body></html>

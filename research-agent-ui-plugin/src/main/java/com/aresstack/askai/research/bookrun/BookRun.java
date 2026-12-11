@@ -9,6 +9,7 @@ import com.aresstack.askai.research.domain.scope.ResearchFence;
 import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
 import com.aresstack.askai.research.evidence.EvidenceJudge;
 import com.aresstack.askai.research.knowledge.EmbeddingPort;
+import com.aresstack.askai.research.knowledge.StatementlessText;
 import com.aresstack.askai.research.knowledge.TopicClusterer;
 import com.aresstack.askai.research.knowledge.VectorMath;
 import com.aresstack.askai.research.memory.EvidenceVerdict;
@@ -43,6 +44,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -53,6 +55,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Phase 4, from the basket to the book (Angelo 27.11.2026; later Writing4j). The input is the book idea (mission and
@@ -152,6 +156,7 @@ public final class BookRun {
         private boolean sourceTiers = true;
         private boolean duplicatesDropped = true;
         private boolean staleDropped = true;
+        private boolean statementlessDropped = true;
         private int requestedMinWords;
         private int requestedMaxWords;
         private KeptOutline kept;
@@ -253,6 +258,17 @@ public final class BookRun {
         }
 
         /**
+         * Whether a passage that says nothing ({@link StatementlessText}: navigation, a heading or a question alone, a
+         * table of contents, the page frame) is set aside when the basket is opened: it gives no source profile, no
+         * group, no candidate of the evidence check, and the run counts it by kind; on unless switched off.
+         */
+        public Settings withStatementlessDropped(boolean value) {
+            Settings copy = copy();
+            copy.statementlessDropped = value;
+            return copy;
+        }
+
+        /**
          * The length the mission asks for as a range ("20 bis 30 Seiten" are 6,000 to 9,000 words). The report
          * states it; the plan keeps the one target of the constructor. Without this call both bounds are that
          * target. A bound of 0 or less is taken from the other; the two are put in order.
@@ -289,6 +305,7 @@ public final class BookRun {
             copy.sourceTiers = sourceTiers;
             copy.duplicatesDropped = duplicatesDropped;
             copy.staleDropped = staleDropped;
+            copy.statementlessDropped = statementlessDropped;
             copy.requestedMinWords = requestedMinWords;
             copy.requestedMaxWords = requestedMaxWords;
             return copy;
@@ -318,6 +335,10 @@ public final class BookRun {
 
         public boolean isStaleDropped() {
             return staleDropped;
+        }
+
+        public boolean isStatementlessDropped() {
+            return statementlessDropped;
         }
 
         /** The calls of the evidence check a question demanded by the mission gets. */
@@ -550,6 +571,8 @@ public final class BookRun {
         String title = "";
         /** Whether the outline and questions are an earlier run's ({@link Settings#withKeptOutline}). */
         boolean kept;
+        /** Passages set aside as saying nothing, the kind by passage id ({@link Settings#withStatementlessDropped}). */
+        Map<String, String> statementless = Collections.emptyMap();
         private Map<String, String> sourceNames;
 
         Opening(ResearchFence fence, List<BasketPassage> passages, Map<String, String> setAside,
@@ -605,6 +628,14 @@ public final class BookRun {
         /** Passages outside the fence by their source's profile, not clustered: the reason by passage id. */
         public Map<String, String> getSetAside() {
             return setAside;
+        }
+
+        /**
+         * Passages of the basket that say nothing and were set aside before anything else: the kind
+         * ({@link StatementlessText.Kind#label()}) by passage id, in basket order.
+         */
+        public Map<String, String> getStatementless() {
+            return Collections.unmodifiableMap(statementless);
         }
 
         public Map<String, SourceRating> getProfiles() {
@@ -980,6 +1011,76 @@ public final class BookRun {
         return write(open(fence, basket, reader));
     }
 
+    /** The ordinal and piece of a stored passage id ({@code <capture>#p<ordinal>[~<piece>]@<version>}). */
+    private static final Pattern STORED_PASSAGE_ID = Pattern.compile("^(.*#p(\\d+))(?:~(\\d+))?(?:@.*)?$");
+
+    /**
+     * The passages of one source that say nothing, with their kind (package D). Stored passages were cut before the
+     * rules existed, so a question and its answer, or a long sentence cut to the embedding budget, may be separate
+     * passages. Every piece of a cut sentence stays (cutting judged the sentence as a whole), and the neighbour rules
+     * of cutting apply in the order of the source ({@link StatementlessText#keptByNeighbours}): a passage with a
+     * single question and its short answer stay; a question before a longer statement is its heading and is set
+     * aside, the statement stays on its own; the passages a statement ending in a colon announces stay.
+     */
+    static Map<String, StatementlessText.Kind> statementlessKinds(List<BasketReader.Passage> reads) {
+        int n = reads.size();
+        long[] ordinal = new long[n];
+        int[] piece = new int[n];
+        boolean ordered = true;
+        Set<String> cutSentences = new HashSet<String>();
+        for (int i = 0; i < n; i++) {
+            Matcher m = STORED_PASSAGE_ID.matcher(reads.get(i).getPassageId());
+            if (!m.matches()) {
+                ordered = false;
+                continue;
+            }
+            try {
+                ordinal[i] = Long.parseLong(m.group(2));
+            } catch (NumberFormatException tooLong) {
+                ordered = false;
+            }
+            piece[i] = m.group(3) == null ? 0 : Integer.parseInt(m.group(3));
+            if (m.group(3) != null) {
+                cutSentences.add(m.group(1));
+            }
+        }
+        List<Integer> order = new ArrayList<Integer>();
+        for (int i = 0; i < n; i++) {
+            order.add(i);
+        }
+        if (ordered) {
+            final long[] o = ordinal;
+            final int[] p = piece;
+            Collections.sort(order, (a, b) -> o[a] != o[b] ? Long.compare(o[a], o[b])
+                    : p[a] != p[b] ? Integer.compare(p[a], p[b]) : Integer.compare(a, b));
+        }
+        StatementlessText.Kind[] kind = new StatementlessText.Kind[n];
+        for (int i = 0; i < n; i++) {
+            Matcher m = STORED_PASSAGE_ID.matcher(reads.get(i).getPassageId());
+            boolean cut = m.matches() && cutSentences.contains(m.group(1));
+            kind[i] = cut ? StatementlessText.Kind.STATEMENT : StatementlessText.classify(reads.get(i).getText());
+        }
+        List<String> texts = new ArrayList<String>(n);
+        StatementlessText.Kind[] inOrder = new StatementlessText.Kind[n];
+        for (int k = 0; k < n; k++) {
+            texts.add(reads.get(order.get(k)).getText());
+            inOrder[k] = kind[order.get(k)];
+        }
+        boolean[] kept = StatementlessText.keptByNeighbours(texts, inOrder, null);
+        for (int k = 0; k < n; k++) {
+            if (kept[k]) {
+                kind[order.get(k)] = StatementlessText.Kind.STATEMENT;
+            }
+        }
+        Map<String, StatementlessText.Kind> out = new LinkedHashMap<String, StatementlessText.Kind>();
+        for (int i = 0; i < n; i++) {
+            if (kind[i] != StatementlessText.Kind.STATEMENT) {
+                out.put(reads.get(i).getPassageId(), kind[i]);
+            }
+        }
+        return out;
+    }
+
     // ------------------------------------------------------------------------------------------------- open
 
     /** Opening up the basket: profiles, groups, questions with their verdict against mission and fence. */
@@ -990,12 +1091,26 @@ public final class BookRun {
         List<BasketPassage> passages = new ArrayList<BasketPassage>();
         Map<String, List<BasketPassage>> bySource = new LinkedHashMap<String, List<BasketPassage>>();
         Set<String> seen = new LinkedHashSet<String>();
+        Map<String, String> statementless = new LinkedHashMap<String, String>();
         for (SourceBasket.SourceRef source : basket.getSources()) {
-            List<BasketPassage> list = new ArrayList<BasketPassage>();
+            List<BasketReader.Passage> reads = new ArrayList<BasketReader.Passage>();
             for (BasketReader.Passage read : reader.passages(source)) {
                 if (!read.getText().trim().isEmpty() && seen.add(read.getPassageId())) {
-                    list.add(new BasketPassage(read.getPassageId(), source, "", read.getHeading(), read.getText()));
+                    reads.add(read);
                 }
+            }
+            // package D: a passage that says nothing is set aside first, so it neither profiles its source (the
+            // profile reads the first passage) nor takes a seat among the nearest of a question
+            Map<String, StatementlessText.Kind> kinds = settings.statementlessDropped
+                    ? statementlessKinds(reads) : Collections.<String, StatementlessText.Kind>emptyMap();
+            List<BasketPassage> list = new ArrayList<BasketPassage>();
+            for (BasketReader.Passage read : reads) {
+                StatementlessText.Kind kind = kinds.get(read.getPassageId());
+                if (kind != null) {
+                    statementless.put(read.getPassageId(), kind.label());
+                    continue;
+                }
+                list.add(new BasketPassage(read.getPassageId(), source, "", read.getHeading(), read.getText()));
             }
             if (!list.isEmpty()) {
                 bySource.put(source.getSourceId(), list);
@@ -1025,7 +1140,8 @@ public final class BookRun {
         }
         profileStep.tasks.set(samples.size());
         finish(profileStep, began);
-        log.accept("book run: " + profiles.size() + " source profiles" + failedNote(profileStep));
+        log.accept("book run: " + profiles.size() + " source profiles" + failedNote(profileStep)
+                + (statementless.isEmpty() ? "" : ", " + statementless.size() + " passages without a statement set aside"));
 
         // 2 passages outside the fence set aside by the profile and the heading path; the rest is clustered
         Map<String, String> setAside = new LinkedHashMap<String, String>();
@@ -1039,7 +1155,9 @@ public final class BookRun {
             }
         }
         if (settings.missionLed) {
-            return openByMission(idea, passages, inside, setAside, profiles, steps, switches);
+            Opening byMission = openByMission(idea, passages, inside, setAside, profiles, steps, switches);
+            byMission.statementless = statementless;
+            return byMission;
         }
         Step groupStep = begin(steps, "gruppierung");
         began = clock.millis();
@@ -1130,7 +1248,9 @@ public final class BookRun {
         }
         log.accept("book run: " + list.size() + " questions (" + demanded.getQuestions().size()
                 + " demanded by the mission), " + pursued + " pursued" + failedNote(checkStep));
-        return new Opening(idea, inside, setAside, vectors, profiles, groups, list, steps, switches);
+        Opening byBasket = new Opening(idea, inside, setAside, vectors, profiles, groups, list, steps, switches);
+        byBasket.statementless = statementless;
+        return byBasket;
     }
 
     /**
@@ -1431,7 +1551,10 @@ public final class BookRun {
         }
         PlanSectionWriter writer = new PlanSectionWriter(new Metered(writerChat, writeStep, switches),
                 checkChat == null ? null : new Metered(checkChat, writeStep, switches), PassageLookup.of(lookup),
-                new SentenceVerdicts(), new WrittenSections(), settings.writer, clock, log);
+                new SentenceVerdicts(), new WrittenSections(),
+                // the writer's cut in the order of the evidence check, where the check reads by kind of source
+                settings.writer.withReadingOrder(settings.writer.isReadingOrder() && settings.missionLed
+                        && settings.sourceTiers), clock, log);
         // the stop is asked before every section; a stopped run gives no book
         writer.gate((section, number, total) -> {
             if (stopped()) {

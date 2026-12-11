@@ -531,7 +531,7 @@ public final class SectionWriter {
         List<SectionAssignment> parts = new ArrayList<SectionAssignment>();
         int per = a.getWordsPerCall();
         List<String> points = a.getKeyPoints();
-        int count = SectionAssignment.partCount(a.getSectionWords(), per, points.size());
+        int count = partsOf(a);
         int words = count == 1 ? Math.min(a.getSectionWords(), per)
                 : Math.min(per, (a.getSectionWords() + count - 1) / count);
         // a part rewrites at most its own word target of the old text (SectionAssignment raises it to the minimum)
@@ -662,15 +662,40 @@ public final class SectionWriter {
         return chosen;
     }
 
+    /** The key-point parts a section is written in ({@link SectionAssignment#partCount}). */
+    private static int partsOf(SectionAssignment a) {
+        return SectionAssignment.partCount(a.getSectionWords(), a.getWordsPerCall(), a.getKeyPoints().size());
+    }
+
     /**
      * The passages bound to the key points {@code from} to {@code to} (exclusive) of a bound assignment (component
      * 10): one passage of each key point in turn, each key point's in the order the binding gives (direct evidence
-     * first), a passage bound to two key points once, up to {@link SectionAssignment#getPassagesPerCall()} (0 = all).
-     * Returned in pack order.
+     * first), a passage bound to two key points once, up to {@link SectionAssignment#getPassagesPerCall()} (0 = all),
+     * and never fewer than one turn for every key point of the part. Returned in pack order.
      */
     static List<EvidencePassage> boundPassages(SectionAssignment a, int from, int to) {
-        List<List<Integer>> binding = a.getKeyPointPassages();
-        int cap = a.getPassagesPerCall();
+        Set<Integer> chosen = bound(a.getKeyPointPassages(), from, to, a.getPassagesPerCall(), null);
+        List<EvidencePassage> out = new ArrayList<EvidencePassage>();
+        for (Integer n : chosen) {
+            EvidencePassage passage = byNumber(a, n);
+            if (passage != null) {
+                out.add(passage);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The pack's numbers a bound part takes ({@link #boundPassages}). A part with more key points than the cap still
+     * gives each of them one turn: a key point without a passage is a question the writer is asked about with
+     * nothing to say it from.
+     *
+     * @param reach where given, gets for each key point of the part how many of its passages, in binding order, the
+     *              part went through (a passage another key point brought in counts as gone through)
+     */
+    private static Set<Integer> bound(List<List<Integer>> binding, int from, int to, int passagesPerCall,
+                                      int[] reach) {
+        int cap = passagesPerCall <= 0 ? 0 : Math.max(passagesPerCall, to - from);
         Set<Integer> chosen = new java.util.TreeSet<Integer>();
         boolean more = true;
         for (int round = 0; more && (cap <= 0 || chosen.size() < cap); round++) {
@@ -680,15 +705,47 @@ public final class SectionWriter {
                 if (round < numbers.size()) {
                     more = true;
                     chosen.add(numbers.get(round));
+                    if (reach != null) {
+                        reach[k] = round + 1;
+                    }
                 }
             }
         }
-        List<EvidencePassage> out = new ArrayList<EvidencePassage>();
-        for (Integer n : chosen) {
-            EvidencePassage passage = byNumber(a, n);
-            if (passage != null) {
-                out.add(passage);
-            }
+        return chosen;
+    }
+
+    /**
+     * For each key point of a bound assignment, how many of its passages, in the order its binding gives them, the
+     * part that writes it is given ({@link #parts}, {@link #boundPassages}); all zero for one that is not bound. So
+     * the plan can put the passages of a key point in the order they are to be read before the pack is cut.
+     */
+    public static int[] boundReach(SectionAssignment a) {
+        int[] reach = new int[a.getKeyPoints().size()];
+        if (!a.isBound()) {
+            return reach;
+        }
+        int count = partsOf(a);
+        int n = a.getKeyPoints().size();
+        for (int i = 0; i < count; i++) {
+            bound(a.getKeyPointPassages(), i * n / count, (i + 1) * n / count, a.getPassagesPerCall(), reach);
+        }
+        return reach;
+    }
+
+    /**
+     * The pack's numbers each part of a bound assignment is given ({@link #parts}), part by part in pack order; empty
+     * for one that is not bound. So a report can say how much of a section's pack its writer saw.
+     */
+    public static List<List<Integer>> boundNumbers(SectionAssignment a) {
+        List<List<Integer>> out = new ArrayList<List<Integer>>();
+        if (!a.isBound()) {
+            return out;
+        }
+        int count = partsOf(a);
+        int n = a.getKeyPoints().size();
+        for (int i = 0; i < count; i++) {
+            out.add(new ArrayList<Integer>(bound(a.getKeyPointPassages(), i * n / count, (i + 1) * n / count,
+                    a.getPassagesPerCall(), null)));
         }
         return out;
     }
