@@ -941,12 +941,13 @@ public class SourceStagesStockTest {
     }
 
     /**
-     * Per section what it held and what its writer was given ({@code PlanSectionWriter} counts), with its words:
-     * {@code abschnitte.tsv}.
+     * Per section what it held and what its writer was given ({@code PlanSectionWriter} counts), with its words and
+     * its sentences by the verdict of the sentence check: {@code abschnitte.tsv}.
      */
     static void writeSections(File file, List<WrittenSection> sections) throws IOException {
         String[] names = {"belegt", "belegeAnSchreiber", "ersteStufe", "ersteStufeAnSchreiber", "fragenMitBeleg",
-                "fragenMitBelegAnSchreiber", "kernpunkte", "schreibAufrufe"};
+                "fragenMitBelegAnSchreiber", "kernpunkte", "schreibAufrufe", "saetze", "mitBeleg", "gedeckt",
+                "teilweise", "nichtGedeckt", "ungeprueft", "ohneBeleg", "zitiertePassagen"};
         try (PrintWriter out = writer(file)) {
             out.println("abschnitt\tstatus\twoerter\t" + String.join("\t", names));
             for (WrittenSection section : sections) {
