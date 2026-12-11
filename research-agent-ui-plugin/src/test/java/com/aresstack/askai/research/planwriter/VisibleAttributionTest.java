@@ -268,6 +268,47 @@ public class VisibleAttributionTest {
         }
     }
 
+    /**
+     * The B4 runs of 11.12.2026: the sentence check counted six sentences as a maker's claim stated as a fact although
+     * they end with ", so" and the cited source's name before a group that cites the same passage again. That tag
+     * names the speaker of the sentence, also of the claims its earlier groups cite; only the source's own name lifts
+     * (a role word, another source's name or a tag before another passage's group stays a tag of its own part), and
+     * only from the last ";" on.
+     */
+    @Test
+    public void theSourcesNameAtTheEndBeforeItsOwnGroupNamesTheSpeakerOfTheSentence() {
+        String region = "Regional-Photovoltaik";
+        assertTrue(named("Viele Kommunen, insbesondere größere, bieten diese Mittel an, um den Ausbau erneuerbarer "
+                + "Energien zu unterstützen [4], so Regional-Photovoltaik [4].", 4, MAKER, region));
+        String between = "Ein zu geringer Eigenverbrauch führt dazu, dass ein Teil des erzeugten Solarstroms ungenutzt "
+                + "bleibt [3], wobei überschüssiger Strom bei Balkonkraftwerken meist unvergütet ins Netz fließt [2], so "
+                + "Regional-Photovoltaik [3].";
+        assertTrue(named(between, 3, MAKER, region));
+        assertFalse("the other source's claim keeps its own speaker", named(between, 2, MAKER, region));
+        assertTrue(named("Die finanzielle Unterstützung wird von einigen Kommunen, einzelnen Bundesländern sowie "
+                + "regionalen Energieversorgern [3] oder von vielen Städten, Gemeinden und einzelnen Bundesländern "
+                + "[5, 6] bereitgestellt, so Regional-Photovoltaik [6].", 6, MAKER, region));
+        assertTrue(named("Es gibt 500 W bifaziale Solarmodule von Solakon [2, 4] sowie von Solarway [2], so der "
+                + "Ratgeber Solarwissen [4].", 4, MAKER, "Ratgeber Solarwissen"));
+        assertTrue(named("Das Modul hält 25 Jahre [1] und liefert 800 Watt [1], so Sturzwacht weiter [1].", 1, MAKER,
+                "Sturzwacht"));
+        for (String other : new String[]{
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so Sturzwacht [2].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre, so der Hersteller [1].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre, so Solarix [1].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre, so Sturzwachter [1].",
+                "Das Modul liefert 800 Watt [1]; die Anlage hält 25 Jahre, so Sturzwacht [1].",
+                "Das Modul liefert 800 Watt [1], so Sturzwacht [1], und hält 25 Jahre [1].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre [1], so Sturzwacht und Solarix [1].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre [1], so ein Test von Sturzwacht [1].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre [1], so Sturzwacht.",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre [1] so Sturzwacht [1]."}) {
+            assertFalse(other, named(other, 1, MAKER, "Sturzwacht"));
+        }
+        assertFalse("only the cited source's name lifts", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre "
+                + "[1], so Sturzwacht [1].", 1, MAKER));
+    }
+
     @Test
     public void theSourcesSiteIsANameOfItsSpeaker() {
         Collection<String> names = VisibleAttribution.namesOf("https://www.verkehrstechnik-nord.example/kameras");
