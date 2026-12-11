@@ -114,6 +114,11 @@ public final class FollowUpEffect {
         final int minSources;
         final int goodTier;
         final int context;
+        /**
+         * Whether the run set aside passages that say nothing before anything else (package D,
+         * {@link BookRun.Settings#isStatementlessDropped()}); a result of a version before it read every passage.
+         */
+        boolean statementlessSetAside;
 
         /**
          * @param minDirect 0 when the run had no rounds (a version before them)
@@ -132,7 +137,15 @@ public final class FollowUpEffect {
         static ReadingRule of(BookRun.Settings settings, int context) {
             EvidenceRounds rounds = settings.getEvidenceRounds();
             return new ReadingRule(settings.getEvidenceCalls(), rounds.capOf(settings.getEvidenceCalls()),
-                    rounds.getMinDirect(), rounds.getMinSources(), rounds.getGoodTier(), context);
+                    rounds.getMinDirect(), rounds.getMinSources(), rounds.getGoodTier(), context)
+                    .withStatementlessSetAside(settings.isStatementlessDropped());
+        }
+
+        /** This rule with passages that say nothing set aside or read. */
+        ReadingRule withStatementlessSetAside(boolean value) {
+            ReadingRule copy = new ReadingRule(calls, cap, minDirect, minSources, goodTier, context);
+            copy.statementlessSetAside = value;
+            return copy;
         }
 
         /** The rule the block {@code lauf} of a result states; {@code null} when it states none. */
@@ -147,9 +160,12 @@ public final class FollowUpEffect {
             // (BookRunJob.settings); a result without the field leaves it unknown
             int context = !run.has("kontextTokens") ? 0 : number(run, "kontextTokens") >= BookRunJob.MIN_CONTEXT_TOKENS
                     ? number(run, "kontextTokens") : EvidenceBundleJudge.Options.DEFAULT_CONTEXT_TOKENS;
+            JsonElement statementless = run.get("ohneAussageAuslassen");
             return new ReadingRule(calls, r == null ? calls : number(r, "aufrufeHoechstens"),
                     r == null ? 0 : number(r, "direkteBelege"), r == null ? 0 : number(r, "quellen"),
-                    r == null ? 0 : number(r, "besteStufeHoechstens"), context);
+                    r == null ? 0 : number(r, "besteStufeHoechstens"), context)
+                    .withStatementlessSetAside(statementless != null && statementless.isJsonPrimitive()
+                            && statementless.getAsJsonPrimitive().isBoolean() && statementless.getAsBoolean());
         }
 
         /**
@@ -167,6 +183,12 @@ public final class FollowUpEffect {
             }
             if (before.context > 0 && context > 0 && before.context != context) {
                 out.add("Kontext " + context + " statt " + before.context + " Tokens");
+            }
+            // package D: a run that sets aside passages without a statement offers the check other passages, and
+            // a question's number of passages read changes without any new source
+            if (before.statementlessSetAside != statementlessSetAside) {
+                out.add(statementlessSetAside ? "Passagen ohne Aussage beiseitegelegt, der letzte Lauf las sie mit"
+                        : "Passagen ohne Aussage mitgelesen, der letzte Lauf legte sie beiseite");
             }
             return out;
         }

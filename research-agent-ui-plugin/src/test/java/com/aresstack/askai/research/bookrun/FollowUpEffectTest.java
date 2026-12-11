@@ -425,6 +425,15 @@ public class FollowUpEffectTest {
                         FollowUpEffect.ReadingRule.of(sameRun)));
         assertNull("a result that states no run says nothing of its reading",
                 FollowUpEffect.ReadingRule.of(new JsonObject()));
+        // package D: a run that sets aside passages without a statement reads other passages than one before it
+        assertEquals(Collections.singletonList("Passagen ohne Aussage beiseitegelegt, der letzte Lauf las sie mit"),
+                now.withStatementlessSetAside(true).differences(FollowUpEffect.ReadingRule.of(sameRun)));
+        JsonObject setAside = sameRun.deepCopy();
+        setAside.addProperty("ohneAussageAuslassen", true);
+        assertTrue(now.withStatementlessSetAside(true).differences(FollowUpEffect.ReadingRule.of(setAside))
+                .isEmpty());
+        assertEquals(Collections.singletonList("Passagen ohne Aussage mitgelesen, der letzte Lauf legte sie beiseite"),
+                now.differences(FollowUpEffect.ReadingRule.of(setAside)));
         // a model of unknown context (0) had bundles of the check's default size: another context is a difference
         JsonObject unknownContext = sameRun.deepCopy();
         unknownContext.addProperty("kontextTokens", 0);
