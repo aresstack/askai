@@ -212,128 +212,60 @@ public class VisibleAttributionTest {
     }
 
     /**
-     * The books of 11.12.2026: the writer is shown the speaker after the verb or at the end of the sentence. A frame
-     * after the subject and the verb of the one clause, or a tag that ends the sentence, speaks for every claim of
-     * that clause; a mark of a clause, "und", a conjunction of its own clause, a second frame or a contrast keep it to
-     * its own part.
+     * The books of 11.12.2026: the writer is shown the speaker after the verb or at the end of the sentence. That
+     * names the speaker of the claim in its own part, and the code reads no more: a frame behind a long front or a tag
+     * at the end does not reach the claims of other parts (whether it speaks for them is for the check's model to
+     * say). Four adversarial checks found no rule without a model that tells a verb going on with the same subject
+     * from a new clause well enough ("[1] und damit sinkt …", "[1] und gut 80 Prozent …", ", so profitieren
+     * Unternehmen"), and the code may only clear a mark, never set one.
      */
     @Test
-    public void aSpeakerAfterTheVerbOrAtTheEndSpeaksForTheWholeClause() {
+    public void aSpeakerAfterTheVerbOrAtTheEndNamesTheSpeakerOfItsOwnPart() {
+        assertTrue(named("Das Modul hält laut Sturzwacht 25 Jahre [1].", 1, MAKER, "Sturzwacht"));
+        assertTrue(named("Das Modul hält 25 Jahre, so Sturzwacht [1].", 1, MAKER, "Sturzwacht"));
+        assertTrue(named("Das Modul hält 25 Jahre [1], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
+        assertTrue(named("Die Zahl der Anlagen verdoppelt sich bis 2030, so der Verband [1].", 1, ASSOCIATION));
+        String atEnd = "Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so Sturzwacht.";
+        assertTrue(named(atEnd, 2, MAKER, "Sturzwacht"));
+        assertFalse("a tag at the end names the speaker of its own part only", named(atEnd, 1, MAKER, "Sturzwacht"));
         String afterVerb = "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht rund 800 Kilowattstunden [1] "
                 + "und senkt die Stromrechnung um 200 Euro [2].";
         assertTrue(named(afterVerb, 1, MAKER, "Sturzwacht"));
-        assertTrue("the frame after the verb carries the clause", named(afterVerb, 2, MAKER, "Sturzwacht"));
-        assertTrue(named("Die Anlage liefert nach Angaben des Verbands rund 600 Watt [1] und hält 20 Jahre [2].", 2,
-                ASSOCIATION));
-        assertFalse("a mark of a clause in the front", named("Ein Modul, das auf dem Balkon hängt, erzeugt laut "
-                + "Sturzwacht 800 Kilowattstunden [1] und senkt die Rechnung [2].", 2, MAKER, "Sturzwacht"));
-        assertFalse("\"und\" in the front", named("Die Anlage und der Speicher liefern laut Sturzwacht 800 Watt [1] "
-                + "und halten 20 Jahre [2].", 2, MAKER, "Sturzwacht"));
-        assertFalse("a conjunction of its own clause", named("Weil das Modul im Sommer mehr erzeugt laut Sturzwacht "
-                + "die Anlage 800 Watt [1] und hält 20 Jahre [2].", 2, MAKER, "Sturzwacht"));
-        assertFalse("the front ends in a noun, not the verb", named("Im vergangenen Jahr auf der Messe in Köln laut "
-                + "Hersteller erkannte die Kamera Fußgänger [1] und Radfahrer [2].", 2, MAKER, "Sturzwacht"));
-        assertFalse("more than ten words before the frame", named("Ein kleines Balkonkraftwerk mit zwei großen Modulen "
-                + "auf dem Geländer einer Wohnung im Süden erzeugt laut Sturzwacht 800 Watt [1] und hält 20 Jahre [2].",
-                2, MAKER, "Sturzwacht"));
-
-        String atEnd = "Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so Sturzwacht.";
-        assertTrue(named(atEnd, 2, MAKER, "Sturzwacht"));
-        assertTrue("the tag at the end carries the clause", named(atEnd, 1, MAKER, "Sturzwacht"));
-        assertTrue("markers after the tag", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre, so der "
-                + "Hersteller [2].", 1, MAKER, "Sturzwacht"));
-        assertTrue("another tag at the end", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], wie der "
-                + "Hersteller angibt.", 1, MAKER, "Sturzwacht"));
-        assertTrue("an association at the end", named("Die Zahl der Anlagen steigt [1] und verdoppelt sich bis 2030 "
-                + "[2], so der Verband.", 1, ASSOCIATION));
-        assertTrue("two names at the end", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so "
-                + "Sturzwacht und Solarix.", 1, MAKER, "Sturzwacht"));
-        assertTrue("two names at the end, the markers after them", named("Ein Modul liefert bis zu 800 Watt, so "
-                + "Sturzwacht und Solarix [1, 2].", 1, MAKER, "Sturzwacht"));
-        assertFalse("a new clause between the claim and the tag", named("Die Stadt misst weniger Lärm [1], und die "
-                + "Kamera erkennt jedes Fahrzeug [2], so der Hersteller.", 1, MAKER, "Sturzwacht"));
-        assertFalse("a contrast between the claim and the tag", named("Das Modul liefert 800 Watt [1], aber es hält "
-                + "nur 10 Jahre [2], so der Hersteller.", 1, MAKER, "Sturzwacht"));
-        assertFalse("a second frame in the sentence", named("Laut der Stadt sinkt der Lärm [1] und die Kamera erkennt "
-                + "jedes Fahrzeug [2], so der Hersteller.", 1, MAKER, "Sturzwacht"));
-        assertFalse("another speaker no frame of the source sees", named("Das Modul liefert 800 Watt [1] und hält "
-                + "laut Solarix 25 Jahre [2], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
-        assertFalse("a tag of another kind of source", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so "
-                + "der Verband.", 1, MAKER, "Sturzwacht"));
-        assertFalse("text after the tag", named("Das Modul liefert 800 Watt [1], so der Hersteller, und hält 25 Jahre "
-                + "[2].", 2, MAKER, "Sturzwacht"));
-
-        // the second check of 11.12.2026: what keeps a speaker at the end or after the verb in its own clause
-        for (String own : new String[]{
-                "Die Stadt misst weniger Lärm [1] und die Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
-                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre, so der Hersteller [2]).",
-                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre [2], so Sturzwacht).",
-                "Die Anlage kostet rund 600 Euro [1] – der Speicher hält 15 Jahre, so Sturzwacht [2].",
-                "Das Modul liefert 800 Watt [1]: Der Speicher hält 15 Jahre, so Sturzwacht [2].",
-                "Die Kamera erkennt Stürze in drei Sekunden [1], der Notruf geht automatisch an die Angehörigen, so "
-                        + "Sturzwacht [2]."}) {
-            assertFalse(own, named(own, 1, MAKER, "Sturzwacht"));
-        }
-        assertFalse("a frame inside a noun phrase", named("Viele Pflegeheime setzen inzwischen das laut Sturzwacht "
-                + "wartungsfreie System [1] ein und senken so die Zahl der Stürze um ein Drittel [2].", 2, MAKER,
+        assertFalse("behind a long front the frame names the speaker of its own part only", named(afterVerb, 2, MAKER,
                 "Sturzwacht"));
-        assertFalse("a frame inside a noun phrase", named("Die Stadt Köln testet seit März eine laut Hersteller 99 "
-                + "Prozent genaue Kamera [1] und senkt damit die Zahl der Unfälle um ein Fünftel [2].", 2, MAKER,
-                "Sturzwacht"));
-        assertFalse("a second statement after a comma", named("Ein Balkonkraftwerk mit zwei Modulen erzeugt laut "
-                + "Sturzwacht 800 Kilowattstunden [1], die Stadt Köln fördert jede Anlage mit 200 Euro [2].", 2, MAKER,
-                "Sturzwacht"));
-        assertTrue("a decimal comma is no mark of a clause", named("Ein Speicher mit 2,5 Kilowattstunden versorgt laut "
-                + "Sturzwacht einen Haushalt bis zum Abend [1] und hält 6000 Ladezyklen [2].", 2, MAKER, "Sturzwacht"));
-        assertTrue("a decimal comma is no mark of a clause", named("Der Speicher fasst 2,5 Kilowattstunden [1] und "
-                + "hält 6000 Ladezyklen [2], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
-        assertTrue("\"laut\" as \"loud\" is no speaker", named("Die Wärmepumpe ist nachts kaum laut [1] und senkt die "
-                + "Heizkosten um 30 Prozent [2], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
-
-        // the third check of 11.12.2026: after "[1] und" or a comma only a verb goes on in the same clause (or a list
-        // of nouns); an adjective or a number before the frame puts it inside a noun phrase
+        // what the checks of 11.12.2026 found a wider rule would have cleared
         for (String other : new String[]{
+                "Die Stadt misst weniger Lärm [1] und die Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
                 "Die Stadt misst weniger Lärm [1] und jede Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
-                "Die Stadt misst weniger Lärm [1] und ihre Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
-                "Die Stadt misst weniger Lärm [1] und Kameras erkennen jedes Fahrzeug [2], so der Hersteller.",
-                "Die Kamera erkennt Stürze in drei Sekunden [1] und Pflegekräfte sparen täglich eine Stunde [2], so "
-                        + "Sturzwacht.",
-                "Die Anlage kostet rund 600 Euro [1] und 80 Prozent der Käufer sind zufrieden [2], so Sturzwacht.",
-                "Die Anlage kostet rund 600 Euro [1] und trotzdem rechnet sie sich nach vier Jahren [2], so Sturzwacht.",
+                "Die Anlage kostet rund 600 Euro [1] und gut 80 Prozent der Käufer sind zufrieden [2], so Sturzwacht.",
+                "Die Kamera erkennt 99 Prozent der Fußgänger [1] und damit sinkt die Zahl der Unfälle um ein Drittel "
+                        + "[2], so der Hersteller.",
+                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre, so der Hersteller [2]).",
+                "Die Anlage kostet rund 600 Euro [1] – der Speicher hält 15 Jahre, so Sturzwacht [2].",
+                "Die Kamera erkennt Stürze in drei Sekunden [1], der Notruf geht automatisch an die Angehörigen, so "
+                        + "Sturzwacht [2].",
+                "Das Modul liefert 800 Watt [1] und hält laut Solarix 25 Jahre [2], so Sturzwacht.",
+                "Das Modul liefert 800 Watt [1] und hält gemäß Solarix 25 Jahre [2], so Sturzwacht.",
+                "Die Anlage spart 200 Euro im Jahr [1] und senkt die Stromkosten um ein Drittel [2], so profitieren "
+                        + "Unternehmen.",
                 "The module costs about 600 euros [1] and users save 200 euros a year [2], says Sturzwacht."}) {
             assertFalse(other, named(other, 1, MAKER, "Sturzwacht"));
         }
         for (String inside : new String[]{
-                "Die Stadt Köln testet seit März eine neue laut Hersteller 99 Prozent genaue Kamera [1] und senkt damit "
+                "Die Stadt Köln testet seit März eine laut Hersteller 99 Prozent genaue Kamera [1] und senkt damit "
                         + "die Zahl der Unfälle um ein Fünftel [2].",
-                "Die Stadt Köln testet seit März zwei laut Hersteller fehlerfreie Kameras [1] und senkt damit die Zahl "
-                        + "der Unfälle um ein Fünftel [2].",
-                "Viele Pflegeheime setzen inzwischen das neue laut Sturzwacht wartungsfreie System [1] ein und senken so "
+                "Viele Pflegeheime setzen inzwischen das laut Sturzwacht wartungsfreie System [1] ein und senken so "
                         + "die Zahl der Stürze um ein Drittel [2].",
-                "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht rund 800 Kilowattstunden [1] und viele "
-                        + "Haushalte sparen damit 200 Euro im Jahr [2]."}) {
+                "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht 800 Kilowattstunden [1], die Stadt Köln "
+                        + "fördert jede Anlage mit 200 Euro [2].",
+                "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht rund 800 Kilowattstunden [1] und damit "
+                        + "sparen viele Haushalte 200 Euro im Jahr [2].",
+                "Das Modell Solo 800 von Sturzwacht liefert laut Hersteller 800 Watt [1] und hält laut Stiftung "
+                        + "Warentest 25 Jahre [2].",
+                "Die Anlage spart 30 Prozent Strom [1], so können Unternehmen und Haushalte ihre Kosten um ein Drittel "
+                        + "senken [2]."}) {
             assertFalse(inside, named(inside, 2, MAKER, "Sturzwacht"));
         }
-        assertFalse(named("Viele Kommunen fördern inzwischen die kleinen nach Angaben des Verbands sicheren Anlagen [1] "
-                + "und senken so ihre Stromkosten [2].", 2, ASSOCIATION));
-        // what goes on in the clause: a list of verbs or nouns, a range or a time, the verb and its subject before
-        // the frame
-        assertTrue(named("Das Modul liefert 800 Watt [1], hält 25 Jahre [2] und kostet 400 Euro [3], so Sturzwacht.", 1,
-                MAKER, "Sturzwacht"));
-        assertTrue(named("Die Kamera erkennt Fußgänger [1], Radfahrer [2] und Rollstuhlfahrer [3], so der Hersteller.",
-                1, MAKER, "Sturzwacht"));
-        assertTrue(named("Die Anlage liefert 800 Watt [1] und spart 150–200 Euro im Jahr [2], so Sturzwacht.", 1, MAKER,
-                "Sturzwacht"));
-        assertTrue(named("Die Kamera erkennt Fußgänger in 0,2 Sekunden [1] und speichert Bilder bis 23:59 Uhr [2], so "
-                + "der Hersteller.", 1, MAKER, "Sturzwacht"));
-        assertTrue(named("Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht 600–800 Kilowattstunden im Jahr "
-                + "[1] und senkt die Rechnung um 200 Euro [2].", 2, MAKER, "Sturzwacht"));
-        assertTrue(named("Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht 800 Kilowattstunden [1], senkt "
-                + "die Rechnung um 200 Euro [2] und hält 25 Jahre [3].", 3, MAKER, "Sturzwacht"));
-        assertTrue(named("Seit dem Jahr 2024 erkennt die Kamera laut Hersteller auch Radfahrer [1] und warnt den Fahrer "
-                + "rechtzeitig [2].", 2, MAKER, "Sturzwacht"));
-        assertTrue(named("Im Sommer erzeugt die Anlage laut Sturzwacht rund 800 Kilowattstunden [1] und deckt den Bedarf "
-                + "eines Haushalts [2].", 2, MAKER, "Sturzwacht"));
     }
 
     @Test

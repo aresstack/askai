@@ -141,77 +141,32 @@ public class SpeakerNamesTest {
     }
 
     /**
-     * The books of 11.12.2026 show the writer the speaker at the end of the sentence (", so …"). Such a speaker is read
-     * as one in front: somebody the source quotes gets the bracket, before the marker group behind it or before the
-     * one in front of it; a role of a maker's own site becomes its name; the cited source itself, a word that is no
-     * name ("so dass") and somebody the passage does not give the word stay. A role word before a figure is a speaker
-     * as well ("Laut Hersteller 800 Watt …"); a norm with its number is none.
+     * The books of 11.12.2026 show the writer the speaker at the end of the sentence (", so …"). The style leaves such a
+     * speaker as written: "so" opens an example as often ("so Standort", "so Berlin", "so Verbände"), and four checks
+     * found no rule without a model that tells the two apart well enough to put a name or a bracket in. The site's own
+     * word after ", so" becomes the name the book gives it only at the end of the sentence, not before a list or a
+     * noun phrase.
      */
     @Test
-    public void aSpeakerAtTheEndOfTheSentenceIsReadAsOneInFront() {
+    public void aSpeakerAtTheEndOfTheSentenceStaysAsWritten() {
         AttributionStyle style = balcony(true);
-        assertEquals("Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung, so die HTW Berlin "
-                        + "(zitiert nach n-tv.de) [29].",
-                style.paragraph("Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung, so die "
-                        + "HTW Berlin [29]."));
-        assertEquals("Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung (zitiert nach "
-                        + "n-tv.de) [29], so die HTW Berlin.",
-                style.paragraph("Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung [29], so "
-                        + "die HTW Berlin."));
-        assertEquals(2, style.quotesCredited());
-        assertEquals("Ein Balkonkraftwerk ist wetterfest, so balkonkraftwerk.blog [7].",
-                style.paragraph("Ein Balkonkraftwerk ist wetterfest, so ein Anbieter [7]."));
-        assertEquals("Ein Mikrowechselrichter sitzt direkt am Modul [17], so Ecoflow.",
-                style.paragraph("Ein Mikrowechselrichter sitzt direkt am Modul [17], so der Hersteller."));
-        assertEquals(2, style.speakersNamed());
         for (String same : new String[]{
-                // the cited source itself
-                "Ein Balkonkraftwerk besteht vor allem aus Solarmodulen, so Regional-Photovoltaik [5].",
-                // no name behind "so"
-                "Der Wechselrichter begrenzt die Einspeisung, so dass das Netz geschützt ist [7].",
-                // two speakers: no one of them is read
-                "Ein Mikrowechselrichter ist wetterfest, so Ecoflow und Stern [17].",
-                // "so" before a list, a noun with its article, a tag in the middle of the sentence
-                "Den Ertrag bestimmen mehrere Faktoren, so Standort, Ausrichtung und Verschattung [29].",
-                "Ohne Speicher rechnet sich ein Balkonkraftwerk nach drei bis fünf Jahren, so die Faustregel [34].",
-                "Ein Balkonkraftwerk sollte nach Süden ausgerichtet sein, so die Empfehlung [17].",
-                "Der Wechselrichter begrenzt die Menge an Solarstrom, die ins Netz geht [1], so ein Anbieter, und ein "
-                        + "Mikrowechselrichter sitzt direkt am Modul [17].",
-                "Ein Mikrowechselrichter sitzt direkt am Modul [17], so der Hersteller, und der Wechselrichter wandelt "
-                        + "Gleichstrom in Wechselstrom um [1].",
-                // a norm with its number
-                "Der Anschluss muss gemäß DIN VDE 0100-551 erfolgen [5]."}) {
-            assertEquals(same, style.paragraph(same));
-        }
-        assertEquals(2, style.quotesCredited());
-        assertEquals(2, style.speakersNamed());
-        assertEquals("none of these is a speaker left as it was", 0, style.speakersLeft());
-        // the third check of 11.12.2026: a role word with a name behind it is that name, at the end as in front; a
-        // name that starts with a digit is no figure to put a name before; a site word before a list or a noun phrase
-        // stays
-        for (String same : new String[]{
-                "Ein Mikrowechselrichter ist wetterfest, so Hersteller Huawei [17].",
-                "Ein Mikrowechselrichter ist wetterfest, so der Hersteller Huawei [17].",
-                "Ein Mikrowechselrichter ist wetterfest [17], so Hersteller Huawei.",
-                "Laut Hersteller Huawei ist ein Mikrowechselrichter wetterfest [17]."}) {
-            assertEquals(same, style.paragraph(same));
-        }
-        assertEquals(4, style.speakersLeft());
-        for (String same : new String[]{
-                "Laut Hersteller 3M ist die Schutzbrille kratzfest [17].",
-                "Gemäß Anbieter 1&1 ist der Anschluss schnell [17].",
+                "Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung, so die HTW Berlin [29].",
+                "Ein Balkonkraftwerk ist wetterfest, so ein Anbieter [7].",
+                "Ein Mikrowechselrichter sitzt direkt am Modul [17], so der Hersteller.",
+                "Mehrere Faktoren bestimmen den Ertrag, so Standort [29].",
+                "Die neue Norm betrifft mehrere Akteure, so Verbände [5].",
                 "Mehrere Anlagen sind möglich, so Solaranlage, Balkonkraftwerk und Windrad [33].",
                 "Kleine Anlagen lohnen sich schneller, so das Balkonkraftwerk mit 800 Watt [7]."}) {
             assertEquals(same, style.paragraph(same));
         }
-        assertEquals(2, style.speakersNamed());
+        assertEquals(0, style.quotesCredited());
+        assertEquals(0, style.speakersNamed());
         assertEquals(0, style.sitesNamed());
-        style = balcony(true);
-        // somebody the passage does not give the word stays, and is counted
-        int left = style.speakersLeft();
-        String unknown = "Der Wechselrichter wandelt Gleichstrom in Wechselstrom um, so Fraunhofer [1].";
-        assertEquals(unknown, style.paragraph(unknown));
-        assertEquals(left + 1, style.speakersLeft());
+        assertEquals("In Berlin amortisiert sich eine Anlage meist in drei bis fünf Jahren, so solaranlage.blog [33].",
+                style.paragraph("In Berlin amortisiert sich eine Anlage meist in drei bis fünf Jahren, so Solaranlage "
+                        + "[33]."));
+        assertEquals(1, style.sitesNamed());
     }
 
     /**

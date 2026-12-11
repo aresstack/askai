@@ -596,6 +596,9 @@ public class BookDuplicatesTest {
         // "so" before a list names no speaker: its first item is content (the second check of 11.12.2026)
         assertKept("Viele Kommunen fördern Balkonkraftwerke mit Zuschüssen, so Freiburg, Stuttgart und Heidelberg [2].",
                 "Viele Kommunen fördern Balkonkraftwerke mit Zuschüssen, so Hannover, Bremen und Rostock [2].");
+        // one example after "so" is content where the other sentence ends with another one (the fourth check)
+        assertKept("Mehrere Städte zahlen einen Zuschuss für Balkonkraftwerke, so Freiburg [2].",
+                "Mehrere Städte erlassen die Anmeldegebühr für Balkonkraftwerke, so Hannover [2].");
         // two sentences of one source that both end with its name say different things: both stay
         assertKept("Die Modulleistung bestimmt, wie viel Solarstrom ein Balkonkraftwerk erzeugen kann, so "
                 + "Regional-Photovoltaik [2].", "Eine größere Modulfläche sorgt dafür, dass auch bei Bewölkung mehr "

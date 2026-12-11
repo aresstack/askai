@@ -95,33 +95,32 @@ public final class BookDuplicates {
     static final Pattern POINTS_BACK_INSIDE = TextShape.POINTS_BACK_PLAINLY;
     /**
      * Who speaks, as the writer names it: "Nach Angaben des Herstellers Hinte-Messe", "laut dem Verband
-     * Sicherearbeit", "der Hersteller Compdocs", "laut Compdocs", "according to the vendor Acme", and at the end of a
-     * sentence ", so Compdocs", ", so der Verband", ", says Acme" (the books of 11.12.2026: the writer is shown the
-     * speaker there). The words of saying and the role words are those of {@link AttributionStyle}; the name is the one
-     * word in capitals behind them. It is no content of the sentence.
+     * Sicherearbeit", "der Hersteller Compdocs", "laut Compdocs", "according to the vendor Acme". The words of saying
+     * and the role words are those of {@link AttributionStyle}; the name is the one word in capitals behind them. It is
+     * no content of the sentence.
      */
     static final Pattern SPEAKER;
+    /**
+     * A tag that ends the sentence, its markers taken out: ", so Regional-Photovoltaik.", ", so der Verband.", ",
+     * says the vendor." (the books of 11.12.2026: the writer is shown the speaker there). "so" also opens an example
+     * ("so Freiburg"), so its words are kept apart ({@link Seen#tag}) and count only where two sentences end
+     * differently.
+     */
+    static final Pattern END_TAG = Pattern.compile(",\\s*(?:so|says)\\s+((?:(?:der|die|das|ein|eine|einem|the)\\s+)?"
+            + "(?:(?:manufacturer|vendor|association)\\s+)?(?:\\p{Lu}[\\p{L}\\p{N}&'’-]*|[\\p{Ll}\\p{N}][\\p{L}\\p{N}-]*"
+            + "(?:\\.[\\p{L}\\p{N}-]+)+)(?:\\s+\\p{Lu}[\\p{L}\\p{N}&'’-]*){0,2}|(?:the\\s+)?(?:manufacturer|vendor"
+            + "|association))\\s*[.!?…]?[\"“”»]*\\s*$");
 
     static {
         String role = "(?:" + AttributionStyle.ROLE_GENITIVE + "|" + AttributionStyle.ROLE + ")(?![\\p{L}\\p{N}])";
         String name = "(?:\\s+\\p{Lu}[\\p{L}\\p{N}&'’]*(?:-[\\p{L}\\p{N}]+)*)";
         String article = "(?:\\s+(?:von|vom|des|der|dem|den|eines|einer|einem))?";
-        // a speaker at the end of the sentence, its markers taken out: up to three words in capitals or a site ("so
-        // Regional-Photovoltaik", "so balkonkraftwerk.blog"); with an article only a role word or a name in capitals
-        // ("so der Verband", "so die HTW Berlin"); never "so" before a list ("so Freiburg, Stuttgart und Heidelberg")
-        String word = "(?:\\p{Lu}[\\p{L}\\p{N}&'’]*(?:-[\\p{L}\\p{N}]+)*|[\\p{Ll}\\p{N}][\\p{L}\\p{N}-]*"
-                + "(?:\\.[\\p{L}\\p{N}-]+)+)";
-        String names = word + "(?:\\s+" + word + "){0,2}";
-        String tagEnd = "(?=\\s*[.!?…]?[\"“”»]*\\s*$)";
         SPEAKER = Pattern.compile("(?<![\\p{L}\\p{N}-])(?:"
                 + "(?:[Nn]ach|[Ll]aut)\\s+" + AttributionStyle.SAID + "(?![\\p{L}\\p{N}])" + article + "(?:\\s+" + role
                 + ")?" + name + "?"
                 + "|[Ll]aut(?![\\p{L}\\p{N}])" + article + "(?:\\s+" + role + ")?" + name + "?"
                 + "|" + role + name
-                + "|[Aa]ccording\\s+to(?:\\s+the)?(?:\\s+(?:manufacturer|vendor|association))?" + name + "?)"
-                + "|,\\s*so\\s+(?:(?:der|die|das|ein|eine)\\s+(?:" + role + "(?:\\s+" + names + ")?|(?=\\p{Lu}{2})"
-                + names + ")|" + names + ")" + tagEnd
-                + "|,\\s*says(?:\\s+the)?(?:\\s+(?:manufacturer|vendor|association))?(?:\\s+" + names + ")?" + tagEnd);
+                + "|[Aa]ccording\\s+to(?:\\s+the)?(?:\\s+(?:manufacturer|vendor|association))?" + name + "?)");
     }
 
     /** Words that carry no content of their own (articles, pronouns, prepositions, conjunctions, auxiliaries). */
@@ -366,20 +365,30 @@ public final class BookDuplicates {
     }
 
     static boolean same(Seen earlier, Seen later) {
+        // the words of a tag at the end count only where the two sentences end differently: the same speaker is no
+        // shared content, two examples ("so Freiburg", "so Hannover") are content of their own
+        Set<String> before = earlier.content;
+        Set<String> after = later.content;
+        if (!earlier.tag.equals(later.tag)) {
+            before = new LinkedHashSet<String>(earlier.content);
+            before.addAll(earlier.tag);
+            after = new LinkedHashSet<String>(later.content);
+            after.addAll(later.tag);
+        }
         if (Collections.disjoint(earlier.passages, later.passages) || (earlier.marked && !later.marked)
                 || earlier.uncovered || !earlier.numbers.containsAll(later.numbers)
-                || !earlier.limits.equals(later.limits) || opposite(earlier.content, later.content)) {
+                || !earlier.limits.equals(later.limits) || opposite(before, after)) {
             return false;
         }
-        int found = held(later.content, earlier.content);
-        if (found * 100 >= SHARE_PERCENT * later.content.size()) {
+        int found = held(after, before);
+        if (found * 100 >= SHARE_PERCENT * after.size()) {
             return true;
         }
         if (!later.numbers.containsAll(earlier.numbers)) {
             return false;
         }
         // from here on both hold the same numbers
-        if (found * 100 < SAME_NUMBERS_PERCENT * later.content.size()) {
+        if (found * 100 < SAME_NUMBERS_PERCENT * after.size()) {
             return false;
         }
         // from here on half of what the later sentence says stands in the earlier one
@@ -388,8 +397,8 @@ public final class BookDuplicates {
         }
         // the earlier sentence stands in the later one, which only adds a frame; a later sentence most of whose
         // words are its own says more than a frame does
-        return earlier.content.size() >= MIN_CONTENT_WORDS
-                && held(earlier.content, later.content) * 100 >= CONTAINED_PERCENT * earlier.content.size();
+        return before.size() >= MIN_CONTENT_WORDS
+                && held(before, after) * 100 >= CONTAINED_PERCENT * before.size();
     }
 
     /**
@@ -497,6 +506,8 @@ public final class BookDuplicates {
         final boolean uncovered;
         final Set<String> passages = new LinkedHashSet<String>();
         final Set<String> content = new LinkedHashSet<String>();
+        /** The content words of a tag that ends the sentence ({@link #END_TAG}), kept apart from {@link #content}. */
+        final Set<String> tag = new LinkedHashSet<String>();
         final Set<String> numbers = new LinkedHashSet<String>();
         /** Whether one of the numbers stands for itself ({@link #FIGURE}) or is written as a word. */
         final boolean figure;
@@ -522,8 +533,21 @@ public final class BookDuplicates {
                 numbers.add(number.group());
             }
             boolean own = FIGURE.matcher(plain).find();
+            Matcher end = END_TAG.matcher(plain);
+            if (end.find()) {
+                // numbers and words that deny or restrict count as before; only its content words stand apart
+                own |= words(end.group(1), tag, numbers, limits);
+                plain = plain.substring(0, end.start()) + " .";
+            }
             // who speaks is no content: two sentences of one source share its name before they say anything
             plain = SPEAKER.matcher(plain).replaceAll(" ");
+            own |= words(plain, content, numbers, limits);
+            this.figure = own;
+        }
+
+        /** Sorts the words of a text into content, numbers written as words and words that deny or restrict. */
+        private static boolean words(String plain, Set<String> content, Set<String> numbers, Set<String> limits) {
+            boolean own = false;
             for (String word : NOT_A_WORD.split(plain.toLowerCase(Locale.ROOT))) {
                 if (NUMBER_WORDS.contains(word)) {
                     numbers.add(word);
@@ -535,7 +559,7 @@ public final class BookDuplicates {
                     content.add(word);
                 }
             }
-            this.figure = own;
+            return own;
         }
     }
 }
