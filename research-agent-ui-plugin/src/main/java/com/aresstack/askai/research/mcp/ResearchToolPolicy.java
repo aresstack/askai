@@ -150,7 +150,8 @@ public final class ResearchToolPolicy {
 
     private static McpToolContribution sourceOverviewTool(final ResearchControlContext ctx) {
         return McpToolContribution.of("source_overview",
-                "Counts per source status and the ten newest source titles.",
+                "Counts per source status, the searches that found the sources (oldest first) and the ten "
+                        + "newest source titles.",
                 new McpToolHandler() {
                     public McpToolResult invoke(McpToolCall call) {
                         return McpToolResult.ok(SourceOverview.render(

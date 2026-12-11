@@ -27,4 +27,14 @@ public class PlanEventDetailTest {
                 "#RSX1# manual_search_completed request_id=R1 results=3 status=RESULTS").build();
         assertEquals("3 Treffer", ResearchAgentSession.planEventDetail(completed));
     }
+
+    /** A planned query that gave up checked pages for time says so in the plan's activity line. */
+    @Test
+    public void aPlannedQuerysLineSaysWhenCheckedPagesWereGivenUpForTime() {
+        ResearchBackendEvent completed = ResearchAgentEventMapper.mapMessage("p1",
+                "#RSX1# manual_search_completed request_id=R1 results=2 status=TIME_BUDGET_EXHAUSTED"
+                        + " challenge_pages_given_up=3").build();
+        assertEquals("2 Treffer · 3 Seiten mit Sicherheitsprüfung aus Zeitgründen aufgegeben",
+                ResearchAgentSession.planActivityLine(completed));
+    }
 }

@@ -850,6 +850,16 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /** The latest scoping assistant projection (search suggestions) for the composer accessory; transient. */
     private volatile com.aresstack.askai.research.backend.ScopingAssistantUpdate latestScopingProjection;
+    /**
+     * The orientation list: the searches the chat turn offered (offer_searches), kept apart from the projection.
+     * A post-search review only sees the material of its own search, so its suggestions narrow into that
+     * material; when its list replaced everything, an offered theme that had not run yet was gone for good (a
+     * live run never searched the fourth of four mission themes). The merge therefore puts the still-unrun
+     * entries of this list first. Only a later offer_searches replaces it; a review never changes it.
+     */
+    private volatile java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>
+            orientationOffer = java.util.Collections
+                    .<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>emptyList();
     /** File-backed research brief store, bound to this session's project dir (null in the clickdummy). */
     private com.aresstack.askai.research.store.FileResearchBriefStore researchBriefStore;
     /** USER-triggered web search service; wired to the productive backend transport at activate(). */
@@ -4609,10 +4619,70 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
     }
 
-    /** Whether a completed user web search already covered this exact query (normalized) — so it is not re-offered. */
+    /**
+     * Whether this query is done, so it is not offered again: a completed user web search already covered it (the
+     * same text, or the same search by {@link com.aresstack.askai.research.plan.SearchHygiene#key}), or the typed
+     * blacklist hits it. The session state, the composer accessory and the suggestion merge all ask this one test,
+     * so the query the composer shows is the one the session state names and the merge puts first.
+     */
     public boolean wasManuallySearched(String query) {
-        return query != null
-                && manualSearchedQueries.contains(query.trim().toLowerCase(java.util.Locale.ROOT));
+        return query != null && coveredQueryTest().test(query);
+    }
+
+    /**
+     * The "done" test of this moment, over a snapshot of the covered queries and the current typed blacklist. The
+     * covered set is a synchronized set that is written when a search completes; it is copied under its own lock
+     * because iterating it unlocked could fail mid-copy.
+     */
+    private java.util.function.Predicate<String> coveredQueryTest() {
+        java.util.List<String> executed;
+        synchronized (manualSearchedQueries) {
+            executed = new java.util.ArrayList<String>(manualSearchedQueries);
+        }
+        return coveredBy(executed,
+                com.aresstack.askai.research.domain.scope.TypedBlacklist.of(currentScopeDraft()));
+    }
+
+    /**
+     * A query is done when it equals an executed query (ignoring case), when it is the same search as one
+     * ({@link com.aresstack.askai.research.plan.SearchHygiene#key}: same words in any order, same {@code site:}), or
+     * when the typed blacklist hits it (its text, or a host entry its {@code site:} points at). It deliberately does not ask
+     * {@link com.aresstack.askai.research.plan.SearchHygiene#check}: that verdict reports a formal error (too long,
+     * too short) before a repeat, so a long query that already ran would never count as done.
+     */
+    static java.util.function.Predicate<String> coveredBy(java.util.Collection<String> executedQueries,
+            com.aresstack.askai.research.domain.scope.TypedBlacklist blacklist) {
+        final java.util.Set<String> exact = new java.util.HashSet<String>();
+        final java.util.Set<String> keys = new java.util.HashSet<String>();
+        if (executedQueries != null) {
+            for (String executed : executedQueries) {
+                if (executed == null || executed.trim().isEmpty()) {
+                    continue;
+                }
+                exact.add(executed.trim().toLowerCase(java.util.Locale.ROOT));
+                String key = com.aresstack.askai.research.plan.SearchHygiene.key(executed);
+                if (!key.isEmpty()) {
+                    keys.add(key);
+                }
+            }
+        }
+        final com.aresstack.askai.research.domain.scope.TypedBlacklist fence = blacklist == null
+                ? com.aresstack.askai.research.domain.scope.TypedBlacklist.empty() : blacklist;
+        return new java.util.function.Predicate<String>() {
+            public boolean test(String query) {
+                if (query == null || query.trim().isEmpty()) {
+                    return false;
+                }
+                if (exact.contains(query.trim().toLowerCase(java.util.Locale.ROOT))) {
+                    return true;
+                }
+                String key = com.aresstack.askai.research.plan.SearchHygiene.key(query);
+                if (!key.isEmpty() && keys.contains(key)) {
+                    return true;
+                }
+                return com.aresstack.askai.research.plan.SearchHygiene.blacklistHit(query, fence) != null;
+            }
+        };
     }
 
     /**
@@ -4673,6 +4743,27 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         } catch (RuntimeException noCount) {
             return 0;
         }
+    }
+
+    /**
+     * How many pages with a security check a "completed" manual-search event says were given up because the
+     * search's time ran out (0 when absent). The mapper already puts it into the event's text; the line for a
+     * search without sources is written here, so it needs the number itself.
+     */
+    static int challengePagesGivenUpForTime(ResearchBackendEvent event) {
+        String text = event.getPublicMessage() == null ? "" : event.getPublicMessage().trim();
+        String prefix = com.aresstack.askai.research.agentwire.ResearchAgentEventMapper.CHALLENGE_PAGES_GIVEN_UP
+                + "=";
+        for (String token : text.split(" ")) {
+            if (token.startsWith(prefix)) {
+                try {
+                    return Math.max(0, Integer.parseInt(token.substring(prefix.length())));
+                } catch (NumberFormatException noCount) {
+                    return 0;
+                }
+            }
+        }
+        return 0;
     }
 
     private void applyManualSearch(ResearchBackendEvent event) {
@@ -4755,7 +4846,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         } else if ("completed".equals(subKind) && acceptedCount(event) == 0) {
             // An honest search that accepted NO source is not a success: no green check, the query stays
             // offered, and the line's retry arrow repeats it (like a failure, but worded as "no hits").
-            String noHits = "Websuche ohne Ergebnisse: keine passende Quelle gefunden.";
+            // When the search's time ran out on pages behind a security check, the line says so — that is
+            // often the very reason nothing was found.
+            String givenUp = com.aresstack.askai.research.agentwire.ResearchAgentEventMapper
+                    .challengePagesGivenUpNote(challengePagesGivenUpForTime(event));
+            String noHits = "Websuche ohne Ergebnisse: keine passende Quelle gefunden."
+                    + (givenUp.isEmpty() ? "" : " " + givenUp + ".");
             sink.failToolActivity(activityId, noHits);
             sink.showProblem(publish("manual-search-empty-" + requestId), noHits);
             stopManualSearchBrowser();
@@ -5436,12 +5532,26 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
     }
 
-    private void restoreScopingProjection() {
-        if (latestScopingProjection != null) {
-            return;
+    /** Persists the orientation list next to the projection, so a restart keeps the offered themes in front. */
+    private void persistOrientationOffer(
+            java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion> orientation) {
+        com.aresstack.askai.research.store.FileScopingProjectionStore store = scopingProjectionStore();
+        if (store != null) {
+            store.saveOrientation(orientation);
         }
+    }
+
+    private void restoreScopingProjection() {
         com.aresstack.askai.research.store.FileScopingProjectionStore store = scopingProjectionStore();
         if (store == null) {
+            return;
+        }
+        if (orientationOffer.isEmpty()) {
+            // The orientation list outlives a restart like the tags: the first review after it must still put
+            // the offered themes that have not run yet in front of its own suggestions.
+            orientationOffer = store.loadOrientation();
+        }
+        if (latestScopingProjection != null) {
             return;
         }
         com.aresstack.askai.research.backend.ScopingAssistantUpdate restored = store.load();
@@ -7101,20 +7211,97 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * Gate 9 lifetime rule: with the action channel active the in-band suggestions field is
      * DELIBERATELY empty — so the turn's closing (suggestion-free) projection must not wipe the
      * tags offer_searches just set. An EMPTY incoming list keeps the offered tags (the rest of
-     * the projection updates normally); a NON-empty one is a real replacement and wins.
+     * the projection updates normally); a NON-empty one is a real replacement and wins. Either way
+     * the orientation entries that have not run yet stay in front (see the five-argument merge).
      */
     private com.aresstack.askai.research.backend.ScopingAssistantUpdate mergeOfferedTags(
             com.aresstack.askai.research.backend.ScopingAssistantUpdate incoming) {
         com.aresstack.askai.research.backend.ScopingAssistantUpdate merged = mergedProjection(
-                incoming, latestScopingProjection, offerAuthoredProjection);
+                incoming, latestScopingProjection, offerAuthoredProjection, orientationOffer, coveredQueryTest());
         if (incoming != null && !incoming.getSearchSuggestions().isEmpty()) {
             offerAuthoredProjection = false; // a real in-band replacement ends the offer's reign
         }
         return merged;
     }
 
-    /** The pure merge rule (see above) — static so the lifetime semantics stay test-pinned. */
+    /**
+     * The merge without an orientation list and without a "done" test: the lifetime rule above alone. Kept so
+     * that rule stays pinned on its own.
+     */
     static com.aresstack.askai.research.backend.ScopingAssistantUpdate mergedProjection(
+            com.aresstack.askai.research.backend.ScopingAssistantUpdate incoming,
+            com.aresstack.askai.research.backend.ScopingAssistantUpdate current,
+            boolean offerAuthored) {
+        return mergedProjection(incoming, current, offerAuthored,
+                java.util.Collections
+                        .<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>emptyList(),
+                new java.util.function.Predicate<String>() {
+                    public boolean test(String query) {
+                        return false;
+                    }
+                });
+    }
+
+    /**
+     * The pure merge rule — static so the semantics stay test-pinned. The list is the orientation entries that are
+     * not done, in their order, then the list the lifetime rule above yields, without done entries and without an
+     * entry that is the same search ({@link com.aresstack.askai.research.plan.SearchHygiene#key}) as one already
+     * taken; at most {@link #MAX_OFFERED_SEARCHES} entries, the priority is the position. The first entry is what
+     * runs next (the composer placeholder and the session state take it), so an offered theme runs before the
+     * review's narrower angles, and an empty incoming list no longer wipes offered themes that have not run.
+     *
+     * @param orientation the chat turn's offer (see {@link #orientationOffer}); may be empty
+     * @param done        whether a query already ran or is blocked (see {@link #coveredBy})
+     */
+    static com.aresstack.askai.research.backend.ScopingAssistantUpdate mergedProjection(
+            com.aresstack.askai.research.backend.ScopingAssistantUpdate incoming,
+            com.aresstack.askai.research.backend.ScopingAssistantUpdate current,
+            boolean offerAuthored,
+            java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion> orientation,
+            java.util.function.Predicate<String> done) {
+        com.aresstack.askai.research.backend.ScopingAssistantUpdate base =
+                lifetimeProjection(incoming, current, offerAuthored);
+        if (base == null) {
+            return null;
+        }
+        java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion> merged =
+                new java.util.ArrayList<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>();
+        java.util.Set<String> taken = new java.util.HashSet<String>();
+        if (orientation != null) {
+            for (com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion entry : orientation) {
+                takeUnlessDone(entry, merged, taken, done);
+            }
+        }
+        for (com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion entry
+                : base.getSearchSuggestions()) {
+            takeUnlessDone(entry, merged, taken, done);
+        }
+        return new com.aresstack.askai.research.backend.ScopingAssistantUpdate(base.getPhaseId(), merged,
+                base.getAdviceRecommendation(), base.getAdviceReason());
+    }
+
+    /** Appends {@code entry} renumbered, unless the list is full, it has no query, is done or repeats a search. */
+    private static void takeUnlessDone(
+            com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion entry,
+            java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion> merged,
+            java.util.Set<String> taken, java.util.function.Predicate<String> done) {
+        if (entry == null || merged.size() >= MAX_OFFERED_SEARCHES) {
+            return;
+        }
+        String query = entry.getQuery().trim();
+        if (query.isEmpty() || (done != null && done.test(query))) {
+            return;
+        }
+        String key = com.aresstack.askai.research.plan.SearchHygiene.key(query);
+        if (!taken.add(key.isEmpty() ? query.toLowerCase(java.util.Locale.ROOT) : key)) {
+            return;
+        }
+        merged.add(new com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion(
+                entry.getQuery(), entry.getPurpose(), merged.size() + 1));
+    }
+
+    /** The lifetime rule above: which projection's fields and list a new projection leaves standing. */
+    private static com.aresstack.askai.research.backend.ScopingAssistantUpdate lifetimeProjection(
             com.aresstack.askai.research.backend.ScopingAssistantUpdate incoming,
             com.aresstack.askai.research.backend.ScopingAssistantUpdate current,
             boolean offerAuthored) {
@@ -7136,6 +7323,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * The search-offer command (gate 8b): the model authored the suggestions, the HOST renders
      * them — the same yellow tags the in-band field used to feed, now set as the current scoping
      * projection (display state; a later projection replaces it, exactly like a model turn's).
+     * The offer also becomes the orientation list ({@link #orientationOffer}) that later reviews put first. A later
+     * offer replaces that list whole, without carrying over the old offer's unrun entries: a new offer is the
+     * chat's answer to the user's latest words, which may have dropped a theme on purpose.
      */
     String offerSearchesCommand(String suggestionsJson) {
         java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>
@@ -7145,9 +7335,13 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     + "[{\"query\":\"<topic> basics overview\","
                     + "\"purpose\":\"<core aspect>\"}]";
         }
+        orientationOffer = java.util.Collections.unmodifiableList(
+                new java.util.ArrayList<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>(
+                        suggestions));
         latestScopingProjection = new com.aresstack.askai.research.backend.ScopingAssistantUpdate(
                 state.getPhaseId(), suggestions, "", "");
         offerAuthoredProjection = true; // the closing empty projection must not wipe these tags
+        persistOrientationOffer(orientationOffer);
         persistScopingProjection(latestScopingProjection);
         technicalLog("offer_searches -> OFFERED " + suggestions.size() + " tags");
         fireStateChanged();

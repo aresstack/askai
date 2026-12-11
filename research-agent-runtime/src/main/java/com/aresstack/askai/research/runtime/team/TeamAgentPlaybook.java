@@ -541,7 +541,10 @@ public final class TeamAgentPlaybook {
     /**
      * The internal instruction for the source-review turn after a user web search: the agent has just been
      * given the newly accepted sources (see the research context) and should skim them and REFRESH its search
-     * suggestions to explore the gaps/next angles they reveal. Never echoed to the user as a message.
+     * suggestions. The material only covers this one search, so left alone the refresh narrowed into it and a part
+     * of the mission no search had touched never came back; the refresh therefore asks for the untouched areas
+     * first (the research context lists the searches so far) and for at most two angles from this material.
+     * Never echoed to the user as a message.
      */
     public static String sourceReviewInstruction() {
         return "A web search just finished and added new research sources (their content follows this "
@@ -566,8 +569,10 @@ public final class TeamAgentPlaybook {
                 + "phrase — it is fine to be a little human and surprised. But do NOT manufacture or inflate a "
                 + "correction that did not happen or was trivial; when there was nothing worth mentioning, say "
                 + "nothing about it. Support the user, do not pad or nag.\n"
-                + "Also REFRESH your search suggestions to cover the gaps and promising next angles the sources "
-                + "reveal — avoid repeating queries already covered. Respond with the JSON object only.";
+                + "Also REFRESH your search suggestions: first one query for each top-level concept area or "
+                + "mission part that none of the searches so far (see the research context) addressed, then at "
+                + "most two next angles from this material that stay inside the mission. Never repeat or reword a "
+                + "search that already ran. Respond with the JSON object only.";
     }
 
     /**
