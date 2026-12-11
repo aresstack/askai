@@ -401,6 +401,161 @@ public class EvidenceRoundsTest {
         assertEquals("one answer of one passage leaves nothing", 7, EvidenceRounds.withoutSmallRemainder(7, 1));
     }
 
+    // ------------------------------------------------------------------------------------------------- kept verdicts
+
+    /**
+     * Round 4 of 11.12.2026: the second book kept the outline, the check judged again and a question answered from 3
+     * sources lost all of them. With the verdicts of the last run a text keeps its verdict whatever the model would
+     * say now, and the model is asked only for the text without one; the rule counts the kept verdicts from the start.
+     */
+    @Test
+    public void aKeptVerdictStandsForItsTextAndOnlyTextsWithoutOneAreAsked() {
+        Object[] before = question("F1", "Wie tief muss ein Gartenteich sein?", "a1:Antwort", "a2:Antwort", "b1",
+                "b2");
+        EvidenceRounds.Outcome first = new EvidenceRounds(6, 3, 3, 3).read(judge(new Script()), ordered(before),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+        assertEquals(2, count(first.getVerdicts(), EvidenceVerdict.Kind.BELEGT));
+
+        Script doubting = new Script();
+        doubting.doubting = true;
+        Object[] now = question("F1", "Wie tief muss ein Gartenteich sein?", "n1", "a1:Antwort", "a2:Antwort", "b1",
+                "b2");
+        EvidenceRounds.Outcome second = new EvidenceRounds(6, 3, 3, 3).read(judge(doubting), ordered(now),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, first.getVerdicts(), tierOf, null, null);
+
+        assertEquals("the kept direct evidence stands", 2, count(second.getVerdicts(), EvidenceVerdict.Kind.BELEGT));
+        assertEquals("only the new text is asked", 1, doubting.callsOf("Wie tief muss ein Gartenteich sein?"));
+        EvidenceRounds.Reading reading = second.getReadings().get("F1");
+        assertEquals(4, reading.getKept());
+        assertEquals(1, reading.getFresh());
+        assertEquals("the first reading asked one text in one call", 1, reading.getCalls());
+        assertEquals(EvidenceRounds.End.KORB_ERSCHOEPFT, reading.getEnd());
+        assertEquals("5 Passagen in 1 Aufruf, 4 Urteile aus dem letzten Lauf, Korb erschöpft", reading.describe());
+        assertEquals(Arrays.asList("a1", "a2", "b1", "b2", "n1"), passageIds(second.getVerdicts()));
+        assertEquals("every verdict is recorded once", 5, identities(second.getVerdicts()));
+        EvidenceRounds.Totals totals = EvidenceRounds.totals(second.getReadings().values());
+        assertEquals(4, totals.getKept());
+        assertEquals(1, totals.getFresh());
+
+        // without them the same model loses the answer: what the kept verdicts guard against
+        Script control = new Script();
+        control.doubting = true;
+        EvidenceRounds.Outcome lost = new EvidenceRounds(6, 3, 3, 3).read(judge(control), ordered(now),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+        assertEquals(0, count(lost.getVerdicts(), EvidenceVerdict.Kind.BELEGT));
+        assertEquals(5, control.callsOf("Wie tief muss ein Gartenteich sein?"));
+        assertEquals(0, lost.getReadings().get("F1").getKept());
+        assertEquals(5, lost.getReadings().get("F1").getFresh());
+    }
+
+    /** Kept verdicts that meet the rule end the reading after the first reading, wherever their texts stand. */
+    @Test
+    public void theRuleCountsKeptVerdictsFromTheStart() {
+        Object[] before = question("F1", "Wie tief muss ein Gartenteich sein?", "a1:Antwort", "a2:Antwort",
+                "a3:Antwort");
+        EvidenceRounds.Outcome first = new EvidenceRounds(6, 3, 3, 3).read(judge(new Script()), ordered(before),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+        assertEquals(EvidenceRounds.End.REGEL_ERFUELLT, first.getReadings().get("F1").getEnd());
+
+        Script script = new Script();
+        Object[] now = question("F1", "Wie tief muss ein Gartenteich sein?", "n1", "n2", "n3", "a1:Antwort",
+                "a2:Antwort", "a3:Antwort");
+        EvidenceRounds.Outcome second = new EvidenceRounds(6, 3, 3, 3).read(judge(script), ordered(now),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, first.getVerdicts(), tierOf, null, null);
+
+        EvidenceRounds.Reading reading = second.getReadings().get("F1");
+        assertEquals("the kept texts stand far behind the first reading and still count",
+                EvidenceRounds.End.REGEL_ERFUELLT, reading.getEnd());
+        assertEquals(1, reading.getCalls());
+        assertEquals(1, script.callsOf("Wie tief muss ein Gartenteich sein?"));
+        assertEquals(0, second.getRounds());
+        assertEquals(3, count(second.getVerdicts(), EvidenceVerdict.Kind.BELEGT));
+    }
+
+    /**
+     * A kept verdict stands on the passage that carries its text now (another source may carry it after the first was
+     * taken out of the basket); one whose text is no candidate any more is not taken and not counted.
+     */
+    @Test
+    public void aKeptVerdictIsTakenOnThePassageThatCarriesItsTextNow() {
+        Object[] before = question("F1", "Wie tief muss ein Gartenteich sein?", "a1:Antwort=tief@alt",
+                "a2:Antwort=flach@weg");
+        EvidenceRounds.Outcome first = new EvidenceRounds(6, 1, 1, 3).read(judge(new Script()), ordered(before),
+                Collections.<EvidenceJudge.Question>emptySet(), 2, tierOf, null, null);
+        assertEquals(2, count(first.getVerdicts(), EvidenceVerdict.Kind.BELEGT));
+
+        Script doubting = new Script();
+        doubting.doubting = true;
+        Object[] now = question("F1", "Wie tief muss ein Gartenteich sein?", "x9:Antwort=tief@neu", "b1");
+        EvidenceRounds.Outcome second = new EvidenceRounds(6, 1, 1, 3).read(judge(doubting), ordered(now),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, first.getVerdicts(), tierOf, null, null);
+
+        List<EvidenceVerdict> direct = new ArrayList<EvidenceVerdict>();
+        for (EvidenceVerdict verdict : second.getVerdicts()) {
+            if (verdict.getKind() == EvidenceVerdict.Kind.BELEGT) {
+                direct.add(verdict);
+            }
+        }
+        assertEquals("the text of the passage that left the basket is not taken", 1, direct.size());
+        assertEquals("x9", direct.get(0).getPassageId());
+        assertEquals("s-neu", direct.get(0).getSourceId());
+        assertEquals("https://neu.example/teich", direct.get(0).getSourceUrl());
+        assertEquals("the quote of the kept verdict", first.getVerdicts().get(0).getQuote(), direct.get(0).getQuote());
+        assertEquals(1, second.getReadings().get("F1").getKept());
+        assertEquals("the kept verdict meets the rule of one text: the first reading holds only it, nothing is asked",
+                0, doubting.callsOf("Wie tief muss ein Gartenteich sein?"));
+        assertEquals(EvidenceRounds.End.REGEL_ERFUELLT, second.getReadings().get("F1").getEnd());
+        assertEquals(0, second.getReadings().get("F1").getCalls());
+    }
+
+    /**
+     * A kept FEHLER is no verdict: its text is asked again. A verdict of another question on the same text is not
+     * taken: a verdict holds for its question.
+     */
+    @Test
+    public void aKeptFailureIsAskedAgainAndAnotherQuestionsVerdictIsNotTaken() {
+        Script failing = new Script();
+        failing.failing.add("Wie tief muss ein Gartenteich sein?");
+        Object[] f1 = question("F1", "Wie tief muss ein Gartenteich sein?", "a1:Antwort");
+        Object[] f2 = question("F2", "Wie groß muss ein Gartenteich sein?", "a1:Antwort");
+        EvidenceRounds.Outcome first = new EvidenceRounds(6, 1, 1, 3).read(judge(failing), ordered(f1, f2),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+        assertEquals(Collections.singleton("F1"), first.getFailedQuestions());
+
+        Script script = new Script();
+        EvidenceRounds.Outcome second = new EvidenceRounds(6, 1, 1, 3).read(judge(script), ordered(f1),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, first.getVerdicts(), tierOf, null, null);
+        assertEquals("the failed text is asked again", 1, script.callsOf("Wie tief muss ein Gartenteich sein?"));
+        assertEquals(0, second.getReadings().get("F1").getKept());
+        assertEquals(1, count(second.getVerdicts(), EvidenceVerdict.Kind.BELEGT));
+        assertTrue(second.getFailedQuestions().isEmpty());
+    }
+
+    /**
+     * In the first reading a kept text rides along: it is recorded once, before the reading, and the calls of the
+     * reading are the calls of the texts asked.
+     */
+    @Test
+    public void aKeptTextInTheFirstReadingRidesAlongAndIsRecordedOnce() {
+        Object[] before = question("F1", "Welche Pflanzen reinigen das Wasser?", "a1:Antwort", "a2:Antwort");
+        EvidenceRounds.Outcome first = EvidenceRounds.none().read(judge(new Script()), ordered(before),
+                Collections.<EvidenceJudge.Question>emptySet(), 2, tierOf, null, null);
+
+        Script script = new Script();
+        Object[] now = question("F1", "Welche Pflanzen reinigen das Wasser?", "a1:Antwort", "n1", "a2:Antwort");
+        EvidenceRounds.Outcome second = EvidenceRounds.none().read(judge(script), ordered(now),
+                Collections.<EvidenceJudge.Question>emptySet(), 3, first.getVerdicts(), tierOf, null, null);
+
+        EvidenceRounds.Reading reading = second.getReadings().get("F1");
+        assertEquals("the same candidates as without kept verdicts", 3, reading.getPassages());
+        assertEquals("only n1 is asked, in one call", 1, reading.getCalls());
+        assertEquals(1, script.callsOf("Welche Pflanzen reinigen das Wasser?"));
+        assertEquals(Arrays.asList("a1", "a2", "n1"), passageIds(second.getVerdicts()));
+        assertEquals(3, identities(second.getVerdicts()));
+        assertEquals(2, reading.getKept());
+        assertEquals(1, reading.getFresh());
+    }
+
     /** Candidate ids {@code prefix1} to {@code prefixN}. */
     private static String[] numbered(String prefix, int n) {
         String[] ids = new String[n];
@@ -507,6 +662,8 @@ public class EvidenceRoundsTest {
     static final class Script implements MainModelChat {
         final Map<String, AtomicInteger> calls = new ConcurrentHashMap<String, AtomicInteger>();
         final Set<String> failing = Collections.synchronizedSet(new LinkedHashSet<String>());
+        /** A model that judges otherwise than the last time: it finds direct evidence nowhere. */
+        volatile boolean doubting;
 
         int callsOf(String question) {
             AtomicInteger count = calls.get(question);
@@ -532,7 +689,7 @@ public class EvidenceRoundsTest {
             Matcher block = BLOCK.matcher(prompt);
             while (block.find()) {
                 String text = block.group(2);
-                boolean answers = text.contains("Antwort");
+                boolean answers = text.contains("Antwort") && !doubting;
                 String first = text.substring(0, text.indexOf('.'));
                 JsonObject o = new JsonObject();
                 o.addProperty("nr", block.group(1));
