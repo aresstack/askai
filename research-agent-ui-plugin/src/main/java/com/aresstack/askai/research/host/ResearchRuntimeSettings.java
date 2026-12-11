@@ -496,6 +496,13 @@ public final class ResearchRuntimeSettings {
     public static final String KEY_PLAN_IDLE_CYCLES = "research.plan.idleCycles";
     public static final int DEFAULT_PLAN_IDLE_CYCLES = 2;
     /**
+     * The bound on deepening: once every concept node has its sources at a cycle boundary, a node the cycle check
+     * still finds thin gets at most this many further research cycles; then the plan ends and names it. 0 = the plan
+     * ends at the first boundary at which every node has its sources. The user's own searches never count.
+     */
+    public static final String KEY_PLAN_DEEPENING_CYCLES = "research.plan.deepeningCycles";
+    public static final int DEFAULT_PLAN_DEEPENING_CYCLES = 3;
+    /**
      * Repair plan step 1: when the scope names no length, the length the mission states ("20 bis 30 Seiten") becomes
      * the deliverable of the frozen concept, and Phase 3 reads it the same way from a concept frozen without one.
      * Default ON; off = the deliverable stays empty as before.
@@ -731,6 +738,8 @@ public final class ResearchRuntimeSettings {
                 loadNonNegativeInt(store, KEY_PLAN_PHASE_SOURCES, DEFAULT_PLAN_PHASE_SOURCES),
                 loadNonNegativeInt(store, KEY_PLAN_CYCLES, DEFAULT_PLAN_CYCLES))
                 .withIdleCycles(loadNonNegativeInt(store, KEY_PLAN_IDLE_CYCLES, DEFAULT_PLAN_IDLE_CYCLES))
+                .withDeepeningCycles(loadNonNegativeInt(store, KEY_PLAN_DEEPENING_CYCLES,
+                        DEFAULT_PLAN_DEEPENING_CYCLES))
                 .withPreferenceQueries(loadSourcePreferenceEnabled(store)
                         ? loadNonNegativeInt(store, KEY_SOURCE_PREFERENCE_QUERIES, DEFAULT_SOURCE_PREFERENCE_QUERIES)
                         : 0);

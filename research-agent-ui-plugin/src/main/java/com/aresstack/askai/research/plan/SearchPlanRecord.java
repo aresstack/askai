@@ -60,6 +60,7 @@ public final class SearchPlanRecord {
     private final List<String> order;
     private final List<String> priority;
     private final int cycle;
+    private final int sourcedSinceCycle;
 
     /** The first research cycle. */
     public SearchPlanRecord(String phase, int conceptRevision, String language, List<Node> nodes,
@@ -70,6 +71,16 @@ public final class SearchPlanRecord {
     /** @param cycle the research cycle the plan is in (1 = the plan built from the concept) */
     public SearchPlanRecord(String phase, int conceptRevision, String language, List<Node> nodes,
                             List<String> order, List<String> priority, int cycle) {
+        this(phase, conceptRevision, language, nodes, order, priority, cycle, 0);
+    }
+
+    /**
+     * @param sourcedSinceCycle the cycle at whose boundary every active node first had its sources; 0 = unset
+     *                          ({@link #getSourcedSinceCycle()})
+     */
+    public SearchPlanRecord(String phase, int conceptRevision, String language, List<Node> nodes,
+                            List<String> order, List<String> priority, int cycle, int sourcedSinceCycle) {
+        this.sourcedSinceCycle = Math.max(0, sourcedSinceCycle);
         this.cycle = Math.max(1, cycle);
         this.phase = phase == null ? "" : phase;
         this.conceptRevision = conceptRevision;
@@ -122,15 +133,33 @@ public final class SearchPlanRecord {
         return cycle;
     }
 
+    /**
+     * The research cycle at whose boundary every active node first had its sources, 0 when unset: before that
+     * boundary, or since a boundary at which a node lacked them (one added or activated). The plan's further
+     * research cycles since then ({@link #getCycle()} minus this) are bounded by the deepening setting
+     * ({@link SearchPlanCoverage.Caps#getDeepeningCycles()}); the user's own searches add no cycle, so they never
+     * count.
+     */
+    public int getSourcedSinceCycle() {
+        return sourcedSinceCycle;
+    }
+
+    /** The same record with {@link #getSourcedSinceCycle()} set to {@code sinceCycle} (0 clears it). */
+    public SearchPlanRecord withSourcedSinceCycle(int sinceCycle) {
+        return new SearchPlanRecord(phase, conceptRevision, language, nodes, order, priority, cycle, sinceCycle);
+    }
+
     public SearchPlanRecord withOrder(List<String> newOrder, List<String> newPriority) {
-        return new SearchPlanRecord(phase, conceptRevision, language, nodes, newOrder, newPriority, cycle);
+        return new SearchPlanRecord(phase, conceptRevision, language, nodes, newOrder, newPriority, cycle,
+                sourcedSinceCycle);
     }
 
     /** The next research cycle with the entries it added appended to the order. */
     public SearchPlanRecord nextCycle(List<String> addedIds) {
         List<String> newOrder = new ArrayList<String>(order);
         newOrder.addAll(addedIds);
-        return new SearchPlanRecord(phase, conceptRevision, language, nodes, newOrder, priority, cycle + 1);
+        return new SearchPlanRecord(phase, conceptRevision, language, nodes, newOrder, priority, cycle + 1,
+                sourcedSinceCycle);
     }
 
     // ---- JSON ------------------------------------------------------------------------------------------
@@ -156,6 +185,9 @@ public final class SearchPlanRecord {
         root.add("order", strings(order));
         root.add("priority", strings(priority));
         root.addProperty("cycle", cycle);
+        if (sourcedSinceCycle > 0) {
+            root.addProperty("sourcedSinceCycle", sourcedSinceCycle);
+        }
         return new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root) + "\n";
     }
 
@@ -173,7 +205,8 @@ public final class SearchPlanRecord {
         }
         return new SearchPlanRecord(root.get("phase").getAsString(), root.get("conceptRevision").getAsInt(),
                 root.get("language").getAsString(), nodes, strings(root.getAsJsonArray("order")),
-                strings(root.getAsJsonArray("priority")), root.has("cycle") ? root.get("cycle").getAsInt() : 1);
+                strings(root.getAsJsonArray("priority")), root.has("cycle") ? root.get("cycle").getAsInt() : 1,
+                root.has("sourcedSinceCycle") ? root.get("sourcedSinceCycle").getAsInt() : 0);
     }
 
     private static JsonArray strings(List<String> values) {

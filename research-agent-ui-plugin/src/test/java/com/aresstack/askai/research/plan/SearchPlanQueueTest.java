@@ -1402,7 +1402,7 @@ public class SearchPlanQueueTest {
         assertEquals(1, outcomes.size());
         assertEquals(2, outcomes.get(0).getUnsearched());
         assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains(" 2 searches the page workers suggested"
-                + " waited for a further research cycle and were not run."));
+                + " were kept for another research cycle and not run."));
     }
 
     @Test
@@ -2155,13 +2155,16 @@ public class SearchPlanQueueTest {
         assertEquals(1, coveredNotices.size());
         assertEquals(LIVE_HELD + 4 * 2, outcomes.get(0).getUnsearched());
         assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains(" " + (LIVE_HELD + 4 * 2)
-                + " searches the page workers suggested waited for a further research cycle and were not run."));
-        // the Sources phase is finished under a stopped plan only: the line names the stop first
-        assertEquals("Alle 5 Themen sind abgedeckt, 15 Quellen gelesen. Der Suchplan sucht weiter zu den offenen"
-                + " Punkten; wer jetzt abschließen will: /stop-search-plan, dann /finish-sources.",
+                + " searches the page workers suggested were kept for another research cycle and not run."));
+        // the Sources phase is finished under a stopped plan only: the line names the stop first; it claims no
+        // coverage, the evidence is checked at the end of the cycle
+        assertEquals("Alle 5 Themen haben Quellen, 15 Quellen gelesen. Ob die Belege je Thema reichen, prüft der"
+                + " Suchplan am Ende dieses Zyklus; danach sucht er nur zu Themen mit zu dünnen Belegen weiter oder"
+                + " endet. Wer jetzt abschließen will: /stop-search-plan, dann /finish-sources.",
                 SearchPlanQueue.allCoveredLine(true, 5, 15));
-        assertEquals("The theme is covered, 1 source read. The search plan goes on for the open points; to finish"
-                + " now: /stop-search-plan, then /finish-sources.", SearchPlanQueue.allCoveredLine(false, 1, 1));
+        assertEquals("The theme has sources, 1 source read. Whether the evidence is enough, the search plan checks at"
+                + " the end of this research cycle; then it searches on only if the evidence is thin, or ends. To"
+                + " finish now: /stop-search-plan, then /finish-sources.", SearchPlanQueue.allCoveredLine(false, 1, 1));
     }
 
     private SearchPlanEntry entryOf(String query) throws Exception {
