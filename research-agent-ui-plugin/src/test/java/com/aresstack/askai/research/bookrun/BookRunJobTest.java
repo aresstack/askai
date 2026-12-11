@@ -1105,6 +1105,8 @@ public class BookRunJobTest {
         int kept = after.getAsJsonObject("lauf").get("urteileAusLetztemLauf").getAsInt();
         assertTrue(kept > 0);
         assertTrue(heard.lines.toString(), heard.lines.contains(BookRunJob.keptVerdictsLine(kept)));
+        assertTrue(BookRunJob.keptVerdictsLine(1).startsWith("Zum letzten Lauf liegt 1 Urteil der Belegprüfung vor"));
+        assertTrue(BookRunJob.keptVerdictsLine(2).startsWith("Zum letzten Lauf liegen 2 Urteile der Belegprüfung vor"));
         assertEquals(kept, after.getAsJsonObject("lesung").get("urteileAusLetztemLauf").getAsInt());
         assertEquals(0, after.getAsJsonObject("lesung").get("neuGeleseneTexte").getAsInt());
         assertEquals("every question keeps its state", states(before), states(after));
@@ -1142,7 +1144,7 @@ public class BookRunJobTest {
         // a run drafted anew takes no verdicts and keeps its own
         Counting drafting = new Counting("slot research.evidence");
         Heard anew = finishedRun(project, bound(drafting, "m-0a1b2c"), true);
-        assertFalse(anew.lines.toString(), saidLine(anew, "Zum letzten Lauf liegen"));
+        assertFalse(anew.lines.toString(), saidLine(anew, "Zum letzten Lauf lie"));
         assertEquals(0, result(project).getAsJsonObject("lauf").get("urteileAusLetztemLauf").getAsInt());
         assertTrue(drafting.count(EVIDENCE_ROLE) > 0);
     }
@@ -2712,6 +2714,9 @@ public class BookRunJobTest {
         assertEquals("Kontext des Forschungsmodells: 512 Tokens laut seiner Bindung, zu klein zum Bemessen; Fragen und "
                 + "Belegprüfung bemessen ihre Aufrufe nach der Voreinstellung von 8.192 Tokens. " + rule,
                 BookRunJob.startLine(BookRunJob.settings(basket, tiny), tiny));
+        BookRunJob.Models one = new BookRunJob.Models(model, model, null, ScriptedBookRun.vectors(), 1, 1);
+        assertTrue(BookRunJob.startLine(BookRunJob.settings(basket, one), one).startsWith(
+                "Kontext des Forschungsmodells: 1 Token laut seiner Bindung, zu klein zum Bemessen; "));
 
         // a whole run says it before the outline
         Heard heard = finishedRun(folderWorkspace("workspace-start"), new Counting(), false);
