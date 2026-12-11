@@ -28,8 +28,9 @@ import java.util.Set;
  * finished run counts with the same rule ({@code BookRunJob}), so the number it names is the number the command
  * searches for.</p>
  *
- * <p>Questions are matched by their wording, never by their id: the outline of every run is drafted again, so the
- * same id may name another question in the next run.</p>
+ * <p>Questions are matched by their wording, never by their id alone: a run of unchanged mission and fence keeps the
+ * outline, the questions and their ids of the last one ({@link KeptOutline}), but a run that drafts its outline anew
+ * gives the same id to another question.</p>
  */
 public final class OpenQuestions {
 
@@ -62,7 +63,10 @@ public final class OpenQuestions {
             this.directSources = directSources;
         }
 
-        /** The id in the run that wrote the file ({@code F001}); only valid for that run. */
+        /**
+         * The id in the run that wrote the file ({@code F001}); the next run keeps it while it keeps the outline
+         * ({@link KeptOutline}), a run that drafts anew may give it to another question.
+         */
         public String getId() {
             return id;
         }

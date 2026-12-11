@@ -441,10 +441,41 @@ public class FollowUpSearchesTest {
         Files.write(file.toPath(), finished.getBytes(StandardCharsets.UTF_8));
         FollowUpSearches.Recorded done = FollowUpSearches.Recorded.read(file);
         assertTrue(done.isFinished());
+        assertEquals("", done.getAborted());
         JsonArray searches = JsonParser.parseString(finished).getAsJsonObject().getAsJsonArray("suchen");
         assertEquals("DONE", searches.get(0).getAsJsonObject().get("stand").getAsString());
         assertEquals(2, searches.get(0).getAsJsonObject().get("quellen").getAsInt());
         assertEquals("engine blocked", searches.get(1).getAsJsonObject().get("hinweis").getAsString());
+        assertEquals("only the number known, no ids", null, done.getSearches().get(0).getSourceIds());
+        assertEquals(2, done.getSearches().get(0).getSources());
+
+        // the sources by id, so the next book run can tell whether they reached its basket
+        results.put("nachrecherche-x-1", new FollowUpSearches.EntryResult("DONE", Arrays.asList("q-7", "q-9"), "",
+                "nachrecherche-x-1b"));
+        FollowUpSearches.Recorded withIds = FollowUpSearches.Recorded.read(write(file, recorded.finished(results, "",
+                3_000L)));
+        FollowUpSearches.RecordedSearch first = withIds.getSearches().get(0);
+        assertEquals("nachrecherche-x-1", first.getEntry());
+        assertEquals("F002", first.getQuestionId());
+        assertEquals("Welche Normen gelten für Exoskelette am Bau?", first.getQuestionText());
+        assertEquals("OHNE_BELEG", first.getKind());
+        assertEquals("DONE", first.getStatus());
+        assertEquals(2, first.getSources());
+        assertEquals(Arrays.asList("q-7", "q-9"), first.getSourceIds());
+        assertEquals("nachrecherche-x-1b", JsonParser.parseString(new String(Files.readAllBytes(file.toPath()),
+                StandardCharsets.UTF_8)).getAsJsonObject().getAsJsonArray("suchen").get(0).getAsJsonObject()
+                .get("liefAls").getAsString());
+        assertEquals("a search not ended has no number", -1, FollowUpSearches.Recorded.read(write(file,
+                json)).getSearches().get(0).getSources());
+
+        FollowUpSearches.Recorded given = FollowUpSearches.Recorded.read(write(file, recorded.finished(null,
+                "Cancelled by /stop-search-plan before it ran (/research-book-gaps)", 4_000L)));
+        assertEquals("Cancelled by /stop-search-plan before it ran (/research-book-gaps)", given.getAborted());
+    }
+
+    private static File write(File file, String json) throws IOException {
+        Files.write(file.toPath(), json.getBytes(StandardCharsets.UTF_8));
+        return file;
     }
 
     // ------------------------------------------------------------------------------------------- helpers

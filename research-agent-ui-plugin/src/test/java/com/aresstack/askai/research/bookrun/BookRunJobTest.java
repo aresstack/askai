@@ -176,8 +176,10 @@ public class BookRunJobTest {
                 gapLine("F006", "Wie genau?", BookRun.QuestionLine.State.BEANTWORTET, 4, 2));
 
         assertEquals("Nachrecherche: 1 Frage ohne direkten Beleg, 1 Frage aus nur einer Quelle. /research-book-gaps "
-                + "sucht Quellen dafür; du gibst die Funde frei, dann schreibt /start-book-run neu.",
-                BookRunJob.gapsLine(lines));
+                + "sucht Quellen dafür; du gibst die Funde frei, dann schreibt /start-book-run das Buch mit denselben "
+                + "Fragen erneut.", BookRunJob.gapsLine(lines));
+        assertFalse("the offer does not name the command that drafts the questions anew",
+                BookRunJob.gapsLine(lines).contains("/start-book-run neu"));
         assertEquals("nothing open, no offer", "", BookRunJob.gapsLine(Collections.singletonList(
                 gapLine("F001", "Wie genau?", BookRun.QuestionLine.State.BEANTWORTET, 4, 2))));
     }
@@ -380,7 +382,7 @@ public class BookRunJobTest {
         assertTrue(text, text.endsWith("ergebnis.json (Kennzahlen), zuschreibungen.md (geänderte Nennungen von "
                 + "Quellen).\nNachrecherche: 1 Frage ohne direkten Beleg, 3 Fragen aus nur einer Quelle. "
                 + "/research-book-gaps sucht Quellen dafür; du gibst die Funde frei, dann schreibt /start-book-run "
-                + "neu."));
+                + "das Buch mit denselben Fragen erneut."));
         OpenQuestions.Result open = OpenQuestions.read(project.getProjectDirectory());
         assertEquals(1, open.count(OpenQuestions.Kind.OHNE_BELEG));
         assertEquals(3, open.count(OpenQuestions.Kind.EINE_QUELLE));
@@ -773,6 +775,142 @@ public class BookRunJobTest {
         finishedRun(project, third, false);
         assertEquals(0, third.count(OUTLINE_ROLE));
         assertEquals(questions(before), questions(result(project)));
+    }
+
+    /**
+     * The follow-up research of a run as the session records it ({@code nachrecherche.json}, ended): keyword
+     * searches for the given questions of that run, each search accepting the sources the map names for its
+     * question (by wording; a question searched twice gets them on its first search).
+     */
+    private static void recordFollowUp(ResearchProjectContext project, List<OpenQuestions.Question> questions,
+                                       Map<String, List<String>> found) throws Exception {
+        File dir = project.getProjectDirectory();
+        OpenQuestions.Result open = OpenQuestions.read(dir);
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(questions,
+                WorkspaceBasket.read(project, "de").getMission(), ScriptedBookRun.TITLE,
+                Collections.<String>emptyList(), com.aresstack.askai.research.domain.scope.TypedBlacklist.empty(),
+                Collections.<String>emptyList());
+        List<String> entries = new ArrayList<String>();
+        Map<String, FollowUpSearches.EntryResult> results = new LinkedHashMap<String, FollowUpSearches.EntryResult>();
+        java.util.Set<String> given = new java.util.HashSet<String>();
+        for (FollowUpSearches.Search search : plan.getSearches()) {
+            String entry = "nachrecherche-1-" + (entries.size() + 1);
+            entries.add(entry);
+            String text = search.getQuestion().getText();
+            List<String> ids = given.add(text) && found.containsKey(text) ? found.get(text)
+                    : Collections.<String>emptyList();
+            results.put(entry, new FollowUpSearches.EntryResult("DONE", ids, "", ""));
+        }
+        File file = FollowUpSearches.recordFile(dir);
+        Files.write(file.toPath(), FollowUpSearches.record(open, plan, entries, open.getBasis(), null, 1_000L)
+                .getBytes(StandardCharsets.UTF_8));
+        Files.write(file.toPath(), FollowUpSearches.Recorded.read(file).finished(results, "", 2_000L)
+                .getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static OpenQuestions.Question open(OpenQuestions.Result open, String text) {
+        for (OpenQuestions.Question question : open.getQuestions()) {
+            if (question.getText().equals(text)) {
+                return question;
+            }
+        }
+        throw new AssertionError("no open question " + text);
+    }
+
+    /**
+     * The acceptance of the kept outline: the follow-up research searched for the question without evidence and
+     * two answered from one source; it found the funding source, a second source for one of the two, nothing that
+     * reached the basket for the other (one source not yet split into passages, one the user left out). The run
+     * after it keeps the questions, says per searched question what changed (answered now, from several sources
+     * now, unchanged) and which of the found sources reached its basket; the follow-up research after it works on
+     * the same ids.
+     */
+    @Test
+    public void theRunAfterAFollowUpResearchSaysPerSearchedQuestionWhatChanged() throws Exception {
+        ResearchProjectContext project = workspace();
+        finishedRun(project, new Counting(), false);
+        File dir = project.getProjectDirectory();
+        OpenQuestions.Result first = OpenQuestions.read(dir);
+        List<OpenQuestions.Question> single = new ArrayList<OpenQuestions.Question>();
+        for (OpenQuestions.Question question : first.getQuestions()) {
+            if (question.getKind() == OpenQuestions.Kind.EINE_QUELLE) {
+                single.add(question);
+            }
+        }
+        assertTrue("the first run answers questions from one source: " + single.size(), single.size() >= 2);
+        OpenQuestions.Question funding = open(first, ScriptedBookRun.UNANSWERED);
+        OpenQuestions.Question more = single.get(0);
+        OpenQuestions.Question same = single.get(1);
+        Map<String, List<String>> found = new LinkedHashMap<String, List<String>>();
+        found.put(funding.getText(), Arrays.asList("foerderung"));
+        found.put(more.getText(), Arrays.asList("zweite-quelle"));
+        found.put(same.getText(), Arrays.asList("noch-ohne-passagen", "ausgeschlossen"));
+        recordFollowUp(project, Arrays.asList(funding, more, same), found);
+        addFundingSource(project);
+        String mark = BookRunTest.Script.ANSWERS.get(more.getText()).get(0);
+        ScriptedBookRun.addSource(project, "zweite-quelle", "https://verbraucherzentrale.example/regenwasser",
+                "Regenwasser nutzen", "Ein zweiter Ratgeber hält fest, dass die Anlage " + mark + " verbunden wird "
+                        + "und " + mark + " gilt für jedes Haus.");
+        ScriptedBookRun.addSourceWithoutPassages(project, "noch-ohne-passagen", "https://neu.example/regen",
+                "Noch nicht zerlegt", "Ein Text, der noch nicht in Passagen zerlegt ist.");
+
+        Counting second = new Counting();
+        Heard heard = finishedRun(project, second, false);
+        String summary = heard.await().getText();
+
+        assertEquals(0, second.count(OUTLINE_ROLE));
+        assertTrue(summary, summary.contains("\nWirkung der Nachrecherche (3 gesuchte Fragen): 1 jetzt beantwortet, "
+                + "1 jetzt aus mehreren Quellen, 1 unverändert.\n"));
+        assertTrue(summary, summary.contains("\n- " + funding.getId() + " „" + funding.getText() + "“: vorher ohne "
+                + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle).\n"));
+        assertTrue(summary, summary.contains("\n- " + more.getId() + " „" + more.getText() + "“: vorher aus einer "
+                + "Quelle, jetzt aus 2 Quellen (1 Suche, 1 neue Quelle).\n"));
+        assertTrue(summary, summary.contains("\n- " + same.getId() + " „" + same.getText() + "“: unverändert aus "
+                + "einer Quelle (1 Suche, 2 neue Quellen).\n"));
+        assertTrue(summary, summary.contains("\nÜbrige Fragen: 0 von 4 haben Stand oder Zahl der Quellen geändert"));
+        assertTrue(summary, summary.contains("\nQuellen der Nachrecherche: 2 im Korb dieses Laufs, 1 noch ohne "
+                + "Passagen (fehlt in diesem Lauf; sie werden im Hintergrund zerlegt), 1 nicht im Korb (ausgeschlossen "
+                + "oder nicht freigegeben).\n"));
+        assertTrue("the block stands before the offer of the next follow-up research: " + summary,
+                summary.indexOf("Wirkung der Nachrecherche") < summary.indexOf("\nNachrecherche: "));
+        // still from one source: the ones searched in vain or not searched, and the funding question, answered now
+        assertTrue(summary, summary.contains("\nNachrecherche: " + single.size() + " Fragen aus nur einer Quelle. "));
+
+        JsonObject after = result(project);
+        JsonObject effect = after.getAsJsonObject(FollowUpEffect.KEY);
+        assertNotNull(effect);
+        assertEquals(1, effect.getAsJsonObject("aenderungen").get("BEANTWORTET").getAsInt());
+        assertEquals(1, effect.getAsJsonObject("aenderungen").get("MEHR_QUELLEN").getAsInt());
+        assertEquals(1, effect.getAsJsonObject("aenderungen").get("UNVERAENDERT").getAsInt());
+        JsonObject answered = effect.getAsJsonArray("fragen").get(0).getAsJsonObject();
+        assertEquals(funding.getId(), answered.get("id").getAsString());
+        assertEquals(funding.getId(), answered.get("idVorher").getAsString());
+        assertEquals("NACHRECHERCHE", answered.getAsJsonObject("vorher").get("stand").getAsString());
+        assertEquals("BEANTWORTET", answered.getAsJsonObject("jetzt").get("stand").getAsString());
+        assertEquals(2, effect.getAsJsonObject("quellen").get("imKorb").getAsInt());
+        String report = read(new File(dir, BookRunJob.FOLDER + "/bericht.txt"));
+        assertTrue(report, report.contains("\nWirkung der Nachrecherche (3 gesuchte Fragen): "));
+
+        // the gap line and the next follow-up research work on the kept ids: the questions still from one source
+        OpenQuestions.Result next = OpenQuestions.read(dir);
+        java.util.Set<String> left = new java.util.TreeSet<String>();
+        for (OpenQuestions.Question question : single) {
+            if (question != more) {
+                left.add(question.getId() + " " + question.getText());
+            }
+        }
+        left.add(funding.getId() + " " + funding.getText());
+        java.util.Set<String> nextIds = new java.util.TreeSet<String>();
+        for (OpenQuestions.Question question : next.getQuestions()) {
+            assertEquals(OpenQuestions.Kind.EINE_QUELLE, question.getKind());
+            nextIds.add(question.getId() + " " + question.getText());
+        }
+        assertEquals("the same questions under the same ids", left, nextIds);
+
+        // the record belongs to the result it was planned for: the run after this one has nothing to compare
+        Heard third = finishedRun(project, new Counting(), false);
+        assertFalse(third.await().getText(), third.await().getText().contains("Wirkung der Nachrecherche"));
+        assertNull(result(project).get(FollowUpEffect.KEY));
     }
 
     /** Only a question the earlier run could not check against the fence is checked again; the others keep theirs. */

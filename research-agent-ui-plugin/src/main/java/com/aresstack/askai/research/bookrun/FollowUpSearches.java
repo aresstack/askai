@@ -745,6 +745,42 @@ public final class FollowUpSearches {
             return out;
         }
 
+        /** Why the research was given up ({@code abgebrochen}); {@code ""} when its searches ended or still run. */
+        public String getAborted() {
+            return text(json, "abgebrochen");
+        }
+
+        /** The searches as stored, in their order, with what each came to once they ended. */
+        public List<RecordedSearch> getSearches() {
+            List<RecordedSearch> out = new ArrayList<RecordedSearch>();
+            for (com.google.gson.JsonElement element : json.getAsJsonArray("suchen")) {
+                if (!element.isJsonObject()) {
+                    continue;
+                }
+                JsonObject s = element.getAsJsonObject();
+                List<String> ids = null;
+                if (s.has("quellenIds") && s.get("quellenIds").isJsonArray()) {
+                    ids = new ArrayList<String>();
+                    for (com.google.gson.JsonElement id : s.getAsJsonArray("quellenIds")) {
+                        if (id.isJsonPrimitive() && !id.getAsString().trim().isEmpty()) {
+                            ids.add(id.getAsString().trim());
+                        }
+                    }
+                }
+                int sources = -1;
+                if (s.has("quellen") && s.get("quellen").isJsonPrimitive()) {
+                    try {
+                        sources = Math.max(0, s.get("quellen").getAsInt());
+                    } catch (NumberFormatException notANumber) {
+                        sources = -1;
+                    }
+                }
+                out.add(new RecordedSearch(text(s, "eintrag"), text(s, "frage"), text(s, "frageText"),
+                        text(s, "art"), text(s, "stand"), sources, ids));
+            }
+            return out;
+        }
+
         /** The searches as stored: per plan entry its question id, the question's wording and the kind. */
         public Map<String, String[]> getQuestions() {
             Map<String, String[]> out = new LinkedHashMap<String, String[]>();
@@ -789,12 +825,70 @@ public final class FollowUpSearches {
         }
     }
 
+    /** One search of a stored record, as {@link Recorded#getSearches()} reads it. Immutable. */
+    public static final class RecordedSearch {
+        private final String entry;
+        private final String questionId;
+        private final String questionText;
+        private final String kind;
+        private final String status;
+        private final int sources;
+        private final List<String> sourceIds;
+
+        RecordedSearch(String entry, String questionId, String questionText, String kind, String status, int sources,
+                       List<String> sourceIds) {
+            this.entry = entry;
+            this.questionId = questionId;
+            this.questionText = questionText;
+            this.kind = kind;
+            this.status = status;
+            this.sources = sources;
+            this.sourceIds = sourceIds == null ? null : java.util.Collections.unmodifiableList(
+                    new ArrayList<String>(sourceIds));
+        }
+
+        public String getEntry() {
+            return entry;
+        }
+
+        /** The id of the question in the run the research was planned for. */
+        public String getQuestionId() {
+            return questionId;
+        }
+
+        public String getQuestionText() {
+            return questionText;
+        }
+
+        /** {@link OpenQuestions.Kind} by name. */
+        public String getKind() {
+            return kind;
+        }
+
+        /** The state of its plan entry once the searches ended; {@code ""} before. */
+        public String getStatus() {
+            return status;
+        }
+
+        /** The sources it accepted; -1 while it has not ended. */
+        public int getSources() {
+            return sources;
+        }
+
+        /** The ids of the sources it accepted; {@code null} when the record does not name them. */
+        public List<String> getSourceIds() {
+            return sourceIds;
+        }
+    }
+
     /** What one plan entry of a follow-up search came to. */
     public static final class EntryResult {
         final String status;
         final int sources;
         final String note;
         final String ranAs;
+        /** The accepted sources by id; {@code null} when only their number is known. */
+        final List<String> sourceIds;
 
         public EntryResult(String status, int sources, String note) {
             this(status, sources, note, "");
@@ -809,11 +903,32 @@ public final class FollowUpSearches {
             this.sources = Math.max(0, sources);
             this.note = note == null ? "" : note;
             this.ranAs = ranAs == null ? "" : ranAs;
+            this.sourceIds = null;
+        }
+
+        /**
+         * @param sourceIds the sources the search accepted, by id: the next book run tells by them whether they
+         *                  reached its basket ({@link FollowUpEffect})
+         */
+        public EntryResult(String status, Collection<String> sourceIds, String note, String ranAs) {
+            this.status = status == null ? "" : status;
+            this.sourceIds = sourceIds == null ? java.util.Collections.<String>emptyList()
+                    : java.util.Collections.unmodifiableList(new ArrayList<String>(sourceIds));
+            this.sources = this.sourceIds.size();
+            this.note = note == null ? "" : note;
+            this.ranAs = ranAs == null ? "" : ranAs;
         }
 
         void into(JsonObject search) {
             search.addProperty("stand", status);
             search.addProperty("quellen", sources);
+            if (sourceIds != null) {
+                JsonArray ids = new JsonArray();
+                for (String id : sourceIds) {
+                    ids.add(id);
+                }
+                search.add("quellenIds", ids);
+            }
             if (!note.isEmpty()) {
                 search.addProperty("hinweis", note);
             }

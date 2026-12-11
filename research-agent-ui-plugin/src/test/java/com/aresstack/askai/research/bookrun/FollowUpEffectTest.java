@@ -1,0 +1,237 @@
+package com.aresstack.askai.research.bookrun;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * What the follow-up research of the last run changed per searched question: read only for the result it was
+ * planned for, each question's change between the last run and this one, matched by id and wording while the outline
+ * was kept and by wording after a new draft, and the text the summary and the report give.
+ */
+public class FollowUpEffectTest {
+
+    @Rule
+    public TemporaryFolder temp = new TemporaryFolder();
+
+    private static final String NORMS = "Welche Normen gelten für Zisternen?";
+    private static final String COSTS = "Was kostet eine Zisterne?";
+    private static final String PERMIT = "Wer genehmigt eine Zisterne?";
+    private static final String SIZE = "Wie groß muss eine Zisterne sein?";
+
+    private static JsonObject search(String entry, String id, String text, String kind, Integer sources,
+                                     String... ids) {
+        JsonObject s = new JsonObject();
+        s.addProperty("eintrag", entry);
+        s.addProperty("frage", id);
+        s.addProperty("frageText", text);
+        s.addProperty("art", kind);
+        if (sources != null) {
+            s.addProperty("stand", "DONE");
+            s.addProperty("quellen", sources);
+            JsonArray list = new JsonArray();
+            for (String source : ids) {
+                list.add(source);
+            }
+            s.add("quellenIds", list);
+        }
+        return s;
+    }
+
+    /** A run folder with the result of a run and the record of a follow-up research planned for it. */
+    private File folder(JsonObject... searches) throws IOException {
+        File ws = temp.newFolder();
+        JsonArray lines = new JsonArray();
+        lines.add(OpenQuestionsTest.line("F001", NORMS, "NACHRECHERCHE", 0, 0));
+        lines.add(OpenQuestionsTest.line("F002", COSTS, "BEANTWORTET", 2, 1));
+        lines.add(OpenQuestionsTest.line("F003", PERMIT, "BEANTWORTET", 1, 1));
+        lines.add(OpenQuestionsTest.line("F004", SIZE, "BEANTWORTET", 3, 2));
+        JsonObject result = new JsonObject();
+        result.addProperty("titel", "Zisternen");
+        result.add("fragen", lines);
+        OpenQuestionsTest.write(ws, result.toString());
+        File folder = OpenQuestions.file(ws).getParentFile();
+        writeRecord(folder, searches);
+        return folder;
+    }
+
+    private static void writeRecord(File folder, JsonObject... searches) throws IOException {
+        File result = new File(folder, OpenQuestions.FILE);
+        JsonObject record = new JsonObject();
+        record.addProperty("zeit", "2026-12-11T09:00:00Z");
+        record.addProperty("basis", result.lastModified() + ":" + result.length());
+        JsonArray list = new JsonArray();
+        for (JsonObject search : searches) {
+            list.add(search);
+        }
+        record.add("suchen", list);
+        record.addProperty("beendet", true);
+        Files.write(new File(folder, FollowUpSearches.RECORD).toPath(),
+                record.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static BookRun.QuestionLine line(String id, String text, BookRun.QuestionLine.State state, int direct,
+                                             int directSources) {
+        return new BookRun.QuestionLine(new BookRun.Question(id, text, BookRun.Question.Origin.PFLICHT, "", null),
+                state, "", "Grund " + id, direct, 0, 0, directSources);
+    }
+
+    @Test
+    public void onlyARecordPlannedForTheResultOfTheLastRunIsCompared() throws Exception {
+        File empty = temp.newFolder();
+        assertNull("no run", FollowUpEffect.read(empty));
+
+        File folder = folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"));
+        FollowUpEffect.Before before = FollowUpEffect.read(folder);
+        assertNotNull(before);
+        assertEquals(1, before.size());
+
+        new File(folder, FollowUpSearches.RECORD).delete();
+        assertNull("no follow-up research", FollowUpEffect.read(folder));
+
+        writeRecord(folder);
+        assertNull("a record without a search", FollowUpEffect.read(folder));
+
+        writeRecord(folder, search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"));
+        File record = new File(folder, FollowUpSearches.RECORD);
+        String given = new String(Files.readAllBytes(record.toPath()), StandardCharsets.UTF_8).replace(
+                "\"beendet\":true", "\"beendet\":true,\"abgebrochen\":\"Cancelled by /stop-search-plan\"");
+        Files.write(record.toPath(), given.getBytes(StandardCharsets.UTF_8));
+        assertNull("a research given up", FollowUpEffect.read(folder));
+
+        writeRecord(folder, search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"));
+        File result = new File(folder, OpenQuestions.FILE);
+        Files.write(result.toPath(), (new String(Files.readAllBytes(result.toPath()), StandardCharsets.UTF_8) + " ")
+                .getBytes(StandardCharsets.UTF_8));
+        assertNull("a newer result than the one it was planned for", FollowUpEffect.read(folder));
+    }
+
+    @Test
+    public void everyChangeOfASearchedQuestionHasItsName() {
+        FollowUpEffect.Line none = new FollowUpEffect.Line("F001", NORMS, "NACHRECHERCHE", 0, 0);
+        FollowUpEffect.Line one = new FollowUpEffect.Line("F002", COSTS, "BEANTWORTET", 2, 1);
+        FollowUpEffect.Searched without = new FollowUpEffect.Searched(none, OpenQuestions.Kind.OHNE_BELEG);
+        FollowUpEffect.Searched single = new FollowUpEffect.Searched(one, OpenQuestions.Kind.EINE_QUELLE);
+        BookRun.QuestionLine.State answered = BookRun.QuestionLine.State.BEANTWORTET;
+        String[][] cases = {
+                {"BEANTWORTET", "w", "BEANTWORTET", "2", "1"},
+                {"UNVERAENDERT", "w", "NACHRECHERCHE", "0", "0"},
+                {"UNVERAENDERT", "w", "NUR_HINWEISE", "0", "0"},
+                {"ANDERS", "w", "OFFEN", "1", "1"},
+                {"ANDERS", "w", "AUSSERHALB", "0", "0"},
+                {"ANDERS", "w", "PRUEFUNG_FEHLGESCHLAGEN", "0", "0"},
+                {"MEHR_QUELLEN", "s", "BEANTWORTET", "4", "3"},
+                {"UNVERAENDERT", "s", "BEANTWORTET", "2", "1"},
+                {"WENIGER", "s", "OFFEN", "1", "1"},
+                {"WENIGER", "s", "NACHRECHERCHE", "0", "0"},
+                {"ANDERS", "s", "PRUEFUNG_FEHLGESCHLAGEN", "0", "0"},
+                {"ANDERS", "s", "AUSSERHALB", "0", "0"}};
+        for (String[] c : cases) {
+            BookRun.QuestionLine now = line("F009", NORMS, BookRun.QuestionLine.State.valueOf(c[2]),
+                    Integer.parseInt(c[3]), Integer.parseInt(c[4]));
+            assertEquals(Arrays.toString(c), FollowUpEffect.Change.valueOf(c[0]),
+                    FollowUpEffect.Entry.change("w".equals(c[1]) ? without : single, now));
+        }
+        assertEquals(FollowUpEffect.Change.FEHLT, FollowUpEffect.Entry.change(without, null));
+        assertEquals("answered without direct evidence is no answer", FollowUpEffect.Change.UNVERAENDERT,
+                FollowUpEffect.Entry.change(without, line("F001", NORMS, answered, 0, 0)));
+    }
+
+    /** The kept outline: matched by id and wording; the summary names each change, the others and the sources. */
+    @Test
+    public void theTextNamesEverySearchedQuestionTheOthersAndWhereTheFoundSourcesAre() throws Exception {
+        File folder = folder(
+                search("e1", "F001", NORMS, "OHNE_BELEG", 2, "s1", "s2"),
+                search("e2", "F001", NORMS, "OHNE_BELEG", 1, "s2"),
+                search("e3", "F002", COSTS, "EINE_QUELLE", 1, "s3"),
+                search("e4", "F003", PERMIT, "EINE_QUELLE", 0));
+        FollowUpEffect effect = FollowUpEffect.read(folder).after(Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 2, 2),
+                line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 3, 2),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 3, 1)), true,
+                new HashSet<String>(Arrays.asList("s1", "alt")), new HashSet<String>(Collections.singletonList("s3")));
+
+        assertEquals("Wirkung der Nachrecherche (3 gesuchte Fragen): 1 jetzt beantwortet, 1 jetzt aus mehreren "
+                + "Quellen, 1 unverändert.\n"
+                + "- F001 „" + NORMS + "“: vorher ohne direkten Beleg, jetzt beantwortet aus 2 Quellen (2 Suchen, 2 "
+                + "neue Quellen).\n"
+                + "- F002 „" + COSTS + "“: vorher aus einer Quelle, jetzt aus 2 Quellen (1 Suche, 1 neue Quelle).\n"
+                + "- F003 „" + PERMIT + "“: unverändert aus einer Quelle (1 Suche, 0 neue Quellen).\n"
+                + "Übrige Fragen: 1 von 1 haben Stand oder Zahl der Quellen geändert (neue Quellen, neue Bewertung "
+                + "der Quellen und das neue Schreiben wirken auf alle Fragen).\n"
+                + "Quellen der Nachrecherche: 1 im Korb dieses Laufs, 1 noch ohne Passagen (fehlt in diesem Lauf; sie "
+                + "werden im Hintergrund zerlegt), 1 nicht im Korb (ausgeschlossen oder nicht freigegeben).",
+                effect.text(FollowUpEffect.CHAT_LINES));
+        assertEquals(1, effect.getChanged());
+        assertEquals(1, effect.getCompared());
+
+        String limited = effect.text(2);
+        assertTrue(limited, limited.contains("\n- F002 „"));
+        assertFalse(limited, limited.contains("\n- F003 „"));
+        assertTrue(limited, limited.contains("\n- … und 1 weitere in bericht.txt.\n"));
+
+        JsonObject json = effect.toJson();
+        assertEquals(3, json.getAsJsonArray("fragen").size());
+        JsonObject first = json.getAsJsonArray("fragen").get(0).getAsJsonObject();
+        assertEquals("BEANTWORTET", first.get("aenderung").getAsString());
+        assertEquals(2, first.get("suchen").getAsInt());
+        assertEquals(2, first.get("neueQuellen").getAsInt());
+        assertEquals(0, first.getAsJsonObject("vorher").get("belegt").getAsInt());
+        assertEquals(2, first.getAsJsonObject("jetzt").get("belegtQuellen").getAsInt());
+        assertEquals(1, json.getAsJsonObject("quellen").get("ohnePassagen").getAsInt());
+        assertTrue(json.get("gliederungAusLetztemLauf").getAsBoolean());
+    }
+
+    /**
+     * A new outline: the ids name other questions, so only the wording matches; a question no longer asked says so;
+     * searches still running and a record without source ids leave out what they cannot know.
+     */
+    @Test
+    public void afterANewOutlineOnlyTheWordingMatchesAndWhatIsNotKnownIsLeftOut() throws Exception {
+        JsonObject running = search("e1", "F001", NORMS, "OHNE_BELEG", null);
+        JsonObject withoutIds = search("e2", "F002", COSTS, "EINE_QUELLE", 2);
+        withoutIds.remove("quellenIds");
+        File folder = folder(running, withoutIds);
+        List<BookRun.QuestionLine> lines = new ArrayList<BookRun.QuestionLine>(Arrays.asList(
+                line("F001", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 2, 1),
+                line("F002", "Wie reinigt man eine Zisterne?", BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1)));
+        FollowUpEffect effect = FollowUpEffect.read(folder).after(lines, false, Collections.<String>emptySet(),
+                Collections.<String>emptySet());
+
+        assertEquals("Wirkung der Nachrecherche (2 gesuchte Fragen): 1 unverändert, 1 nicht mehr gefragt. Die "
+                + "Gliederung wurde neu entworfen: verglichen wird, was mit gleichem Wortlaut wieder gefragt ist.\n"
+                + "- F001 „" + NORMS + "“: vorher ohne direkten Beleg, in diesem Buch nicht mehr gefragt.\n"
+                + "- F001 „" + COSTS + "“: unverändert aus einer Quelle (1 Suche, 2 neue Quellen).\n"
+                + "Übrige Fragen: 0 von 1 haben Stand oder Zahl der Quellen geändert (neue Quellen, neue Bewertung "
+                + "der Quellen und das neue Schreiben wirken auf alle Fragen).",
+                effect.text(FollowUpEffect.CHAT_LINES));
+        assertNull("no source ids, no sources block", effect.toJson().get("quellen"));
+
+        // kept, but the id names another wording: matched by the wording, never by the id alone
+        FollowUpEffect kept = FollowUpEffect.read(folder).after(lines, true, Collections.<String>emptySet(),
+                Collections.<String>emptySet());
+        assertEquals(FollowUpEffect.Change.FEHLT, kept.getEntries().get(0).getChange());
+        assertEquals("F001", kept.getEntries().get(1).getId());
+        assertEquals(FollowUpEffect.Change.UNVERAENDERT, kept.getEntries().get(1).getChange());
+    }
+}

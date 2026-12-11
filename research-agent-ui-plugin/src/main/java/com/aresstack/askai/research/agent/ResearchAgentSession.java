@@ -4300,8 +4300,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 for (java.util.Map.Entry<String,
                         java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chain : chains.entrySet()) {
                     com.aresstack.askai.research.plan.SearchPlanEntry entry = standing(chain.getValue());
+                    // by id: the next book run tells by them whether the found sources reached its basket
                     results.put(chain.getKey(), new com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult(
-                            entry.getStatus().name(), sources(chain.getValue()).size(), entry.getNote(),
+                            entry.getStatus().name(), sources(chain.getValue()), entry.getNote(),
                             entry.getId().equals(chain.getKey()) ? "" : entry.getId()));
                 }
                 try {
@@ -4387,8 +4388,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     + "danach geht /start-book-run wie zuvor.");
         } else {
             text.append("\nNächste Schritte: Prüfe die neuen Quellen im Reiter „Sources“ und schließe aus, was nicht "
-                    + "passt. Dann /finish-sources und /approve. Danach schreibt /start-book-run das Buch neu und nimmt "
-                    + "die neuen Quellen mit, sobald sie im Hintergrund in Passagen zerlegt sind.");
+                    + "passt. Dann /finish-sources und /approve. Danach schreibt /start-book-run das Buch mit "
+                    + "denselben Fragen erneut und nimmt die neuen Quellen mit, sobald sie im Hintergrund in Passagen zerlegt sind.");
         }
         return text.toString();
     }

@@ -264,7 +264,15 @@ public class BookGapResearchSessionTest {
                 assertFalse("no seed query ran: " + entry.getQuery(), true);
             }
         }
-        assertTrue(FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx))).isFinished());
+        FollowUpSearches.Recorded ended = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx)));
+        assertTrue(ended.isFinished());
+        // the found source by id, so the next book run can tell whether it reached its basket
+        java.util.Set<String> foundIds = new java.util.LinkedHashSet<String>();
+        for (FollowUpSearches.RecordedSearch search : ended.getSearches()) {
+            assertNotNull("every ended search names its sources: " + search.getEntry(), search.getSourceIds());
+            foundIds.addAll(search.getSourceIds());
+        }
+        assertEquals(java.util.Collections.singleton(sourceId), foundIds);
         assertEquals("nothing approved by itself", "research/running", phase(fx));
         // asked again for the same run, the questions that name the subject take their key words alone ...
         int before = infoCount(fx);

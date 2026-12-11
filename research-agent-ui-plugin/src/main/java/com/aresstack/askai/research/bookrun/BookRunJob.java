@@ -648,6 +648,8 @@ public final class BookRunJob {
             }
             settings = settings.withKeptOutline(kept);
             run.kept = kept != null;
+            // what the last run and its follow-up research left: read before this run writes over the result
+            FollowUpEffect.Before followUp = followUp(folder);
             BookRun bookRun = new BookRun(run.research, run.writer, run.check, models.embeddings, settings, clock,
                     log, pause).watch(new BookRun.Listener() {
                 public void stepStarted(String step) {
@@ -667,8 +669,8 @@ public final class BookRunJob {
             BookRun.Result result = bookRun.run(basket.getFence(), basket.getBasket(), basket.getReader());
             // a stop that came after the last section still holds: a stopped run writes nothing
             outcome = run.stopped ? stopped(run)
-                    : store(report(result, basket, settings, models, run.repeated.get(), run.calmed.get()),
-                    folder);
+                    : store(report(result, basket, settings, models, run.repeated.get(), run.calmed.get(),
+                    followUp), folder);
         } catch (WorkspaceBasket.NotReadyException notReady) {
             outcome = new Outcome(Outcome.Kind.FEHLGESCHLAGEN, "Buchlauf abgebrochen, bevor er begann: "
                     + notReady.getMessage(), null);
@@ -806,6 +808,20 @@ public final class BookRunJob {
         }
         say(run, listener, keptLine(earlier));
         return earlier;
+    }
+
+    /**
+     * The state the last run and its follow-up research left ({@link FollowUpEffect#read}); {@code null} when there
+     * is nothing to compare or it cannot be read (that costs the run nothing, only the comparison).
+     */
+    private FollowUpEffect.Before followUp(File folder) {
+        try {
+            return FollowUpEffect.read(folder);
+        } catch (IOException | RuntimeException unreadable) {
+            log.accept("book run: the follow-up research of the last run cannot be compared: "
+                    + unreadable.getMessage());
+            return null;
+        }
     }
 
     /** The line that says a run takes the outline of the last one, and how to have it drafted anew. */
@@ -1184,6 +1200,8 @@ public final class BookRunJob {
         String figures = "";
         /** The line that offers the follow-up research for the questions left open; empty when none is. */
         String gaps = "";
+        /** What the follow-up research of the last run changed per question ({@link FollowUpEffect}); or empty. */
+        String effect = "";
     }
 
     /** A folder that could not be written, with the files of the run that were already moved into place. */
@@ -1235,6 +1253,7 @@ public final class BookRunJob {
             File book = new File(folder, BOOK);
             // the follow-up research reads this folder only: its offer only when the run's files landed here
             return new Outcome(Outcome.Kind.FERTIG, head + "Buch: " + book.getAbsolutePath() + tail
+                    + (report.effect.isEmpty() ? "" : "\n" + report.effect)
                     + (report.gaps.isEmpty() ? "" : "\n" + report.gaps), book);
         } catch (StoreFailure first) {
             log.accept("book run: " + folder + " could not be written: " + first.getCause());
@@ -1305,8 +1324,11 @@ public final class BookRunJob {
      *                 ({@link Run})
      */
     private static Report report(BookRun.Result result, WorkspaceBasket basket, BookRun.Settings settings,
-                                 Models models, int repeated, int calmed) {
+                                 Models models, int repeated, int calmed, FollowUpEffect.Before followUp) {
         Report out = new Report();
+        // what the follow-up research of the last run changed for the questions it searched for
+        FollowUpEffect effect = followUp == null ? null : followUp.after(result.getQuestionLines(),
+                result.getOpening().isKept(), basket);
         String title = basket.getTitle().isEmpty() ? result.getOpening().getTitle() : basket.getTitle();
         if (title.isEmpty()) {
             title = "Buch";
@@ -1416,6 +1438,9 @@ public final class BookRunJob {
                     .append(line.getSection().isEmpty() ? "" : " → " + book.headingOf(line))
                     .append(line.getReason().isEmpty() ? "" : " (" + line.getReason() + ")").append('\n');
         }
+        if (effect != null) {
+            report.append('\n').append(effect.text(Integer.MAX_VALUE)).append('\n');
+        }
         // the settings of the run and what it did to the evidence and to the written text
         report.append(closingReport(result, basket.getBasket(), settings, book));
         out.files.put(REPORT, report.toString());
@@ -1516,6 +1541,9 @@ public final class BookRunJob {
         if (keep != null) {
             json.add(KeptOutline.KEY, keep.toJson());
         }
+        if (effect != null) {
+            json.add(FollowUpEffect.KEY, effect.toJson());
+        }
         json.add("schritte", steps);
         json.addProperty("aufrufe", calls);
         json.addProperty("fehlgeschlageneAufrufe", failedCalls);
@@ -1568,6 +1596,7 @@ public final class BookRunJob {
         out.written = written;
         out.figures = text.toString();
         out.gaps = gapsLine(result.getQuestionLines());
+        out.effect = effect == null ? "" : effect.text(FollowUpEffect.CHAT_LINES);
         return out;
     }
 
@@ -1601,7 +1630,7 @@ public final class BookRunJob {
                     .append(" aus nur einer Quelle");
         }
         return text.append(". /research-book-gaps sucht Quellen dafür; du gibst die Funde frei, dann schreibt "
-                + "/start-book-run neu.").toString();
+                + "/start-book-run das Buch mit denselben Fragen erneut.").toString();
     }
 
     /** "5 beantwortet, 1 nur mit Hinweisen, 0 offen, 1 mit Nachrecherchebedarf", then what else occurs. */
