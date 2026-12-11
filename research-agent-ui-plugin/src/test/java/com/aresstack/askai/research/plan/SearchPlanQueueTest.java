@@ -1276,6 +1276,13 @@ public class SearchPlanQueueTest {
         assertTrue(notes.toString(), notes.get(1).startsWith("search \"Classloader Isolation Plugin\" added"));
         assertTrue(notes.toString(), notes.get(2).startsWith("search \"Classloader Delegation Parent\" held"));
         assertEquals(1, queue.workerSearchesHeld());
+        int guard = 0;
+        while (queue.isRunning() && guard++ < 10) {
+            port.complete(false);
+        }
+        assertTrue(port.searched.toString(), port.searched.containsAll(Arrays.asList("Classloader Metaspace",
+                "Classloader Isolation Plugin")));
+        assertFalse(port.searched.toString(), port.searched.contains("Classloader Delegation Parent"));
     }
 
     @Test
@@ -1725,6 +1732,172 @@ public class SearchPlanQueueTest {
         assertTrue(searched.toString(), searched.contains("Classloader Java"));
         assertFalse(searched.toString(), searched.contains("Classloader Metaspace"));
         assertFalse(searched.toString(), searched.contains("Metaspace Classloader"));
+    }
+
+    /**
+     * Runs the plan until the second base query, the one that gives every node its sources, is running; only base
+     * queries bring sources. Returns the base query that ended first.
+     */
+    private String runUntilTheLastNodesSourcesAreComing(SearchPlanQueue queue) throws Exception {
+        String first = null;
+        int guard = 0;
+        while (guard++ < 12) {
+            String running = port.searched.get(port.searched.size() - 1);
+            boolean base = running.equals("Alpha Query") || running.equals("Beta Query");
+            if (base && first != null) {
+                return first;
+            }
+            sources.next = base ? Arrays.asList(running + "-s1", running + "-s2", running + "-s3")
+                    : Collections.<String>emptyList();
+            port.complete(false);
+            sources.next = Collections.<String>emptyList();
+            first = base ? running : first;
+        }
+        throw new AssertionError("no second base query: " + port.searched);
+    }
+
+    private void twoNodesWithThreeVariantsEach() throws Exception {
+        Map<String, List<String>> queries = new HashMap<String, List<String>>();
+        queries.put("a", Arrays.asList("Alpha Query", "Alpha Normen", "Alpha Kosten", "Alpha Studie"));
+        queries.put("b", Arrays.asList("Beta Query", "Beta Normen", "Beta Kosten", "Beta Studie"));
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")), queries);
+    }
+
+    @Test
+    public void aFollowUpSearchThatStartsWhenEveryNodeHasItsSourcesIsNoSignThatThePlanGoesOn() throws Exception {
+        twoNodesWithThreeVariantsEach();
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        runUntilTheLastNodesSourcesAreComing(queue);
+        queue.addPriority("research", "Funkortung Helm Baustelle");
+        sources.next = Arrays.asList("last-s1", "last-s2", "last-s3");
+        port.complete(false); // every node has its sources; the follow-up search goes first
+        sources.next = Collections.<String>emptyList();
+        assertEquals("Funkortung Helm Baustelle", port.searched.get(port.searched.size() - 1));
+        assertTrue(coveredNotices.isEmpty());
+        port.complete(false); // a node's search starts: now the plan goes on
+        assertEquals(1, coveredNotices.size());
+    }
+
+    @Test
+    public void aUsersSearchThatStartsWhenEveryNodeHasItsSourcesIsNoSignThatThePlanGoesOn() throws Exception {
+        twoNodesWithThreeVariantsEach();
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        String first = runUntilTheLastNodesSourcesAreComing(queue);
+        assertNotNull(queue.rerun(entryOf(first).getId())); // right after the base query, ahead of the variants
+        sources.next = Arrays.asList("last-s1", "last-s2", "last-s3");
+        port.complete(false);
+        sources.next = Collections.<String>emptyList();
+        assertEquals(first, port.searched.get(port.searched.size() - 1));
+        assertTrue(coveredNotices.isEmpty());
+        port.complete(false);
+        assertEquals(1, coveredNotices.size());
+    }
+
+    @Test
+    public void aReopenedPlanThatEndedCoveredDoesNotTellItAgain() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        queue(caps(3, 4, 60)).run();
+        sources.next = Arrays.asList("s1", "s2", "s3");
+        port.complete(false);
+        sources.next = Arrays.asList("s4", "s5", "s6");
+        port.complete(false);
+        sources.next = Collections.<String>emptyList();
+        assertEquals(SearchPlanQueue.Reason.COVERED, outcomes.get(0).getReason());
+        // the app is opened again; the user searches node a's base query again, a worker of it suggests more
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.setTeam(team(4));
+        assertNotNull(queue.rerun(entryOf("Alpha Query").getId()));
+        queue.run();
+        queue.onTeamQuery("req-3", "Alpha Kosten Vergleich", "");
+        port.complete(false);
+        assertEquals("Alpha Kosten Vergleich", port.searched.get(3));
+        assertTrue("the plan's end line already said it", coveredNotices.isEmpty());
+    }
+
+    @Test
+    public void theUsersOwnSearchesOfANodeAreNoPageWorkersBudget() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 2, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        queue.add("a", "Alpha Nutzer Eins");
+        queue.add("a", "Alpha Nutzer Zwei");
+        queue.onTeamQuery("req-1", "Alpha Kosten Vergleich", "");
+        assertTrue(entryOf("Alpha Query").getTeamNotes().toString(),
+                entryOf("Alpha Query").getTeamNotes().get(0).startsWith("search \"Alpha Kosten Vergleich\" added"));
+        int guard = 0;
+        while (queue.isRunning() && guard++ < 10) {
+            port.complete(false);
+        }
+        assertTrue("the user's searches ran first or not, the worker's runs: " + port.searched,
+                port.searched.containsAll(Arrays.asList("Alpha Nutzer Eins", "Alpha Nutzer Zwei",
+                        "Alpha Kosten Vergleich")));
+        assertEquals(0, queue.workerSearchesHeld());
+    }
+
+    @Test
+    public void aWorkerOfTheUsersSearchTakesTheNodesBudgetAsIfTheUserHadNotSearched() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 2, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        port.complete(false);
+        queue.add("a", "Alpha Nutzer Frage");
+        port.complete(false);
+        assertEquals("Alpha Nutzer Frage", port.searched.get(2));
+        queue.onTeamQuery("req-3", "Alpha Kosten Vergleich", "");
+        assertTrue(entryOf("Alpha Nutzer Frage").getTeamNotes().toString(), entryOf("Alpha Nutzer Frage")
+                .getTeamNotes().get(0).startsWith("search \"Alpha Kosten Vergleich\" added"));
+        port.complete(false);
+        assertEquals("Alpha Kosten Vergleich", port.searched.get(3));
+    }
+
+    @Test
+    public void aQuestionHeldTwiceOrQueuedAgainIsNamedOnceOrNotAtAll() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 1, 0, 3), replanner);
+        queue.setTeam(team(4));
+        queue.run();
+        queue.onTeamQuery("req-1", "Alpha Kosten Vergleich", "");
+        port.complete(false);
+        port.complete(false);
+        replanner.answer = answer("a", "Alpha Eins");
+        replanner.deliver();
+        assertEquals("Alpha Eins", port.searched.get(2));
+        // cycle 2: the planner did not take the held question up; a worker suggests it again and it is held again
+        queue.onTeamQuery("req-3", "Alpha Kosten Vergleich", "");
+        assertEquals(1, queue.workerSearchesHeld());
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertEquals(Collections.singletonList("Alpha Kosten Vergleich"), outcome.getUnsearchedQueries());
+        // "Search everything again" queues it: it waits to run and is no unrun suggestion any more
+        queue.stop();
+        current().onSearchEvent("req-3", "failed", "CANCELLED", false);
+        queue.searchAgain();
+        assertEquals(0, queue.outcome().getUnsearched());
+        assertEquals(0, queue.workerSearchesHeld());
+    }
+
+    @Test
+    public void theHeldSearchesOfARemovedNodeWaitForNothing() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 1, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        port.complete(false);
+        queue.onTeamQuery("req-2", "Beta Kosten Vergleich", "");
+        assertEquals(1, queue.workerSearchesHeld());
+        // the concept drops node b
+        build(Collections.singletonList(node("a", "A", "Alpha Query")), Collections.<String, List<String>>emptyMap());
+        assertEquals(0, queue.workerSearchesHeld());
+        assertEquals(0, queue.outcome().getUnsearched());
     }
 
     private static SearchPlanEntry lastInOrder(SearchPlanQueue queue) throws Exception {
