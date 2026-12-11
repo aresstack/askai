@@ -113,9 +113,11 @@ public class StatementlessTextTest {
     public void aHeadingAloneIsSetAside() {
         kind(Kind.HEADING, "Anmeldung im Register");
         kind(Kind.HEADING, "3. Anlage anmelden");
-        kind(Kind.HEADING, "12. März 2026\nRedaktion Beispiel");
-        kind(Kind.HEADING, "Preis ab 49,00 €");
-        kind(Kind.HEADING, "Schritt 2: Daten eintragen:");
+        kind(Kind.HEADING, "Häufige Fragen und Antworten");
+        kind(Kind.HEADING, "§ 4 Meldepflicht");
+        kind(Kind.HEADING, "Kapitel 2 Technik");
+        kind(Kind.HEADING, "TECHNISCHE DATEN");
+        kind(Kind.HEADING, "Ratgeber Balkon | Beispielseite");
     }
 
     @Test
@@ -123,6 +125,79 @@ public class StatementlessTextTest {
         kind(Kind.NO_WORDS, "- 7 -");
         kind(Kind.NO_WORDS, "4.");
         kind(Kind.NO_WORDS, "");
+    }
+
+    @Test
+    public void aShortFactWithoutFullStopStays() {
+        kind(Kind.STATEMENT, "Die Garantie beträgt 10 Jahre");
+        kind(Kind.STATEMENT, "Seit 1. Januar 2023 gilt der Nullsteuersatz");
+        kind(Kind.STATEMENT, "Die Anlage kostet 500 Euro");
+        kind(Kind.STATEMENT, "Die Frist beträgt einen Monat");
+        kind(Kind.STATEMENT, "Zuständig ist der Netzbetreiber");
+        kind(Kind.STATEMENT, "Kein Elektriker nötig");
+        kind(Kind.STATEMENT, "Maximal sind 800 W.");
+        kind(Kind.STATEMENT, "Die Stadt hat 3,7 Millionen Einwohner.[2]");
+        kind(Kind.STATEMENT, "Preis ab 49,00 €");
+        kind(Kind.STATEMENT, "Schritt 2: Daten eintragen:");
+    }
+
+    @Test
+    public void aKeyWithItsValueStays() {
+        kind(Kind.STATEMENT, "Gebühr: 25 Euro");
+        kind(Kind.STATEMENT, "Einspeisevergütung 2024: 8,03 ct/kWh");
+        kind(Kind.STATEMENT, "Zuständigkeit: Netzbetreiber");
+        kind(Kind.STATEMENT, "Einwohner: 3,7 Millionen");
+        kind(Kind.STATEMENT, "Leistung: 800 W\nGewicht: 22 kg");
+    }
+
+    @Test
+    public void twoShortLinesAreNoHeading() {
+        kind(Kind.STATEMENT, "12. März 2026\nRedaktion Beispiel");
+        kind(Kind.STATEMENT, "Registration is free of charge\nNo approval from the grid operator is needed");
+        kind(Kind.STATEMENT, "Kein Elektriker nötig\nKeine Genehmigung erforderlich");
+        kind(Kind.STATEMENT, "Der Betreiber ist verpflichtet, die Anlage im\nMarktstammdatenregister einzutragen");
+    }
+
+    @Test
+    public void questionsWithShortAnswersStay() {
+        kind(Kind.STATEMENT, "Is it free?\nYes, completely free\nDo I need an electrician?\nNo, not for plug-in devices");
+        kind(Kind.STATEMENT, "Wer ist zuständig?\nDer örtliche Netzbetreiber\nWo melde ich die Anlage?\nIm Register");
+        kind(Kind.STATEMENT, "Ist die Anmeldung kostenpflichtig? Nein, sie ist kostenlos");
+        kind(Kind.STATEMENT, "Bis wann?\nInnerhalb eines Monats");
+    }
+
+    @Test
+    public void aShortListOfNounsIsNoMenu() {
+        kind(Kind.STATEMENT, "Lieferumfang\nZwei Solarmodule\nEin Mikrowechselrichter");
+        kind(Kind.STATEMENT, "Bayern\nHessen\nSachsen");
+    }
+
+    @Test
+    public void pricesSpecsTimesAndDatesAreNoTableOfContents() {
+        kind(Kind.STATEMENT, "Preise\n1.299 € Komplettset mit zwei Modulen\n2.499 € Set mit Speicher\n3.199 € Set mit Montage");
+        kind(Kind.STATEMENT, "3.5 GHz Prozessor\n16 GB Arbeitsspeicher\n1.2 kg Gewicht");
+        kind(Kind.STATEMENT, "10.30 Uhr Begrüßung\n11.00 Uhr Vortrag zur Meldepflicht\n12.30 Uhr Mittagspause");
+        kind(Kind.STATEMENT, "01.03.24 Antrag eingereicht\n15.04.24 Bescheid erhalten\n02.05.24 Anlage in Betrieb");
+    }
+
+    @Test
+    public void longTextsAreJudgedQuickly() {
+        StringBuilder places = new StringBuilder("Einsatzgebiet");
+        for (int i = 0; places.length() < StatementlessText.MAX_JUDGED_CHARS - 20; i++) {
+            places.append(i == 0 ? "\n" : ", ").append("Ort-").append(i);
+        }
+        StringBuilder dots = new StringBuilder();
+        while (dots.length() < StatementlessText.MAX_JUDGED_CHARS - 20) {
+            dots.append("etwa z. b. die ");
+        }
+        long start = System.nanoTime();
+        for (int i = 0; i < 50; i++) {
+            StatementlessText.classify(places.toString());
+            StatementlessText.classify(dots.toString());
+        }
+        long millis = (System.nanoTime() - start) / 1_000_000L;
+        assertTrue("100 judgements of near-limit texts took " + millis + " ms", millis < 5_000L);
+        assertEquals(Kind.STATEMENT, StatementlessText.classify(places + places.toString()));
     }
 
     @Test

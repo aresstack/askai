@@ -20,10 +20,13 @@ import java.util.regex.Pattern;
  *       statement.</li>
  *   <li>Only a text without any statement unit is checked for a positive kind of non-statement: {@link Kind#QUESTIONS},
  *       {@link Kind#CONTENTS}, {@link Kind#MENU}, {@link Kind#FRAME}, {@link Kind#HEADING} or {@link Kind#NO_WORDS}.
- *       A text that fits none of them stays a statement (a short fact list without full stops does).</li>
+ *       A text that fits none of them stays a statement (a short fact list without full stops does, and so does
+ *       any line with a number, a "key: value" pair or a word that reads like a verb or an adjective).</li>
  * </ol>
  *
- * <p>A dropped statement costs more than a kept leftover, so every threshold leans to keeping.</p>
+ * <p>A dropped statement costs more than a kept leftover, so every threshold leans to keeping. A text longer than
+ * {@value #MAX_JUDGED_CHARS} characters is always a statement: navigation, headings and question lists are short,
+ * and the rules stay cheap.</p>
  */
 public final class StatementlessText {
 
@@ -71,8 +74,16 @@ public final class StatementlessText {
     static final int MENU_LINES = 3;
     /** ... of at most this many words on average ... */
     static final double MENU_MEAN_WORDS = 2.5;
-    /** ... and none longer than this. */
-    static final int MENU_MAX_WORDS = 6;
+    /** ... and none longer than this ... */
+    static final int MENU_MAX_WORDS = 4;
+    /** ... and either one entry of the site frame (home, contact, imprint) or at least this many bare entries. */
+    static final int MENU_BARE_LINES = 6;
+    /** A page frame: the copyright line among lines of at most this many words. */
+    static final int FRAME_WORDS = 6;
+    /** A longer text is a statement without further checks. */
+    static final int MAX_JUDGED_CHARS = 4000;
+    /** Contents lines are short: a longer line is never one (it also bounds the cost of the line patterns). */
+    private static final int CONTENTS_LINE_CHARS = 300;
 
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}][\\p{L}\\p{N}'’\\-.]*");
     private static final Pattern LETTER = Pattern.compile("\\p{L}");
@@ -86,12 +97,18 @@ public final class StatementlessText {
     private static final Pattern SECTION_MARK_LINE = Pattern.compile(
             "(?iu)^(?:§+|art\\.|artikel|abschnitt|kapitel|teil|anlage|anhang|chapter|section|part)\\s*"
                     + "[0-9ivxlc]+[a-z]?(?:$|[\\s.:)\\-–].*)");
-    /** A multi-level section number with a title: "2.1 Anmeldung", "3.4.1. Fristen". */
-    private static final Pattern MULTI_LEVEL_LINE = Pattern.compile("^\\d{1,2}(?:\\.\\d{1,3}){1,4}\\.?(?:$|\\s+\\D.*)");
+    /**
+     * A multi-level section number with a title: "2.1 Anmeldung", "3.4.1. Fristen". No group with a leading zero
+     * or more than two digits (a date "01.03.24", a price "1.299 €") and no unit after it ("3.5 GHz", "10.30 Uhr").
+     */
+    private static final Pattern MULTI_LEVEL_LINE = Pattern.compile("(?iu)^[1-9]\\d?(?:\\.(?:0|[1-9]\\d?)){1,3}\\.?"
+            + "(?:$|\\s+(?!(?:uhr|h|min|sek|s|ghz|mhz|hz|gb|mb|tb|kb|kg|g|t|km|m|cm|mm|m²|qm|kw|kwh|kwp|wp|w|mw|mwh|v|kv|"
+            + "a|ah|mah|va|%|€|\\$|eur|euro|ct|cent|prozent|mio|mrd|millionen|milliarden|jahre|jahren|monate|monaten|"
+            + "tage|tagen|stunden|minuten|liter|l)(?![\\p{L}]))\\D.*)");
     /** A single-level number with a title: "1 Einleitung", "2. Anmeldung" (only counts beside a contents head). */
     private static final Pattern NUMBERED_LINE = Pattern.compile("^\\d{1,2}\\.?\\s+\\D.*");
     /** A title that ends in a page number after dot leaders ("Anmeldung ........ 12"); table cells do not count. */
-    private static final Pattern PAGE_NUMBER_LINE = Pattern.compile("\\p{L}.*?(?:\\.{4,}|(?:\\.\\s){3,}|…+)\\s*\\d{1,4}$");
+    private static final Pattern PAGE_NUMBER_END = Pattern.compile("(?:\\.{4,}|(?:\\.\\s){3,}|…+)\\s*\\d{1,4}$");
     /** The head of a table of contents. */
     private static final Pattern CONTENTS_HEAD = Pattern.compile(
             "(?iu)^(?:inhalt|inhalte|inhaltsverzeichnis|inhaltsübersicht|inhaltsangabe|gliederung|übersicht|"
@@ -103,17 +120,39 @@ public final class StatementlessText {
             "(?iu)(?:,|\\b(?:und|oder|sowie|bzw|als|wie|der|die|das|des|dem|den|ein|eine|einer|zu|zum|zur|für|mit|von|"
                     + "and|or|the|of|to|for|with))$");
     private static final Pattern YEAR = Pattern.compile("\\b(?:19|20)\\d{2}\\b");
+    /** The numbering in front of a heading: "3.", "2.1", "§ 4", "Art. 5", "Kapitel 2". */
+    private static final Pattern LEADING_NUMBER = Pattern.compile(
+            "(?iu)^(?:(?:§+|art\\.|artikel|abschnitt|kapitel|teil|anlage|anhang|chapter|section|part)\\s*)?"
+                    + "(?:\\d{1,3}[a-z]?(?:\\.\\d{1,3})*\\.?|[ivxlc]+\\.)\\s+");
+    /** A number with a unit right before the dot ("800 W.", "5 kg."): the dot ends the sentence, it is no initial. */
+    private static final Pattern NUMBER_UNIT_END = Pattern.compile("(?iu)\\d[\\d.,]*\\s?(?:\\p{L}{1,4}|m²|%|€)$");
+    /**
+     * Entries of a site frame: a menu that holds one of them is navigation. General words of web sites only
+     * (German and English), no subject.
+     */
+    private static final Pattern CHROME_ENTRY = Pattern.compile(
+            "(?iu)^(?:startseite|home|homepage|kontakt|kontaktformular|impressum|datenschutz|datenschutzerklärung|"
+                    + "datenschutzhinweise|agb|nutzungsbedingungen|barrierefreiheit|erklärung zur barrierefreiheit|"
+                    + "sitemap|login|log in|logout|einloggen|anmelden|abmelden|registrieren|mein konto|konto|suche|"
+                    + "menü|menu|hauptmenü|navigation|newsletter|karriere|jobs|presse|über uns|wir über uns|hilfe|"
+                    + "service|faq|cookie-einstellungen|cookies|cookie-richtlinie|nach oben|zurück|weiter|mehr|"
+                    + "mehr erfahren|mehr lesen|weiterlesen|alle anzeigen|teilen|drucken|merken|warenkorb|merkliste|"
+                    + "shop|rss|facebook|twitter|x|instagram|youtube|linkedin|xing|whatsapp|mastodon|tiktok|"
+                    + "privacy|privacy policy|imprint|contact|contact us|about|about us|terms|terms of use|careers|"
+                    + "search|sign in|sign up|log out|cart|share|print|back|next|read more|more)$");
     /** The end of an ordinal or a section number: one or two digits, or a dotted number. */
     private static final Pattern ORDINAL_END = Pattern.compile("(?:^|[^\\d.,])(?:\\d{1,2}|\\d{1,3}(?:\\.\\d{1,3})+)$");
-    /** A mark of a title rather than a clause. */
-    private static final Pattern TITLE_MARK = Pattern.compile("[:?|–—·/•»]");
     /** Articles, prepositions, conjunctions and pronouns (German and English): they say nothing about a clause. */
     private static final java.util.Set<String> FUNCTION_WORDS = new java.util.HashSet<String>(java.util.Arrays.asList(
             "der", "die", "das", "des", "dem", "den", "ein", "eine", "einer", "eines", "einem", "einen", "und", "oder",
             "sowie", "für", "von", "vom", "zu", "zum", "zur", "mit", "bei", "beim", "im", "in", "ins", "an", "am", "auf",
             "aus", "nach", "über", "unter", "vor", "als", "wie", "mein", "meine", "meinen", "meiner", "dein", "deine",
             "deinen", "ihr", "ihre", "ihren", "ihrem", "unser", "unsere", "sie", "du", "ich", "wir", "the", "a", "an",
-            "of", "and", "or", "for", "to", "with", "on", "at", "by", "from", "vs", "your", "our", "my"));
+            "of", "and", "or", "for", "to", "with", "on", "at", "by", "from", "vs", "your", "our", "my", "ab", "bis",
+            "um", "ohne", "gegen", "durch", "pro", "je", "per", "innerhalb", "außerhalb", "seit", "während", "zwischen",
+            "neben", "hinter", "dieser", "diese", "dieses", "diesem", "diesen", "jeder", "jede", "jedes", "alle",
+            "kein", "keine", "keinen", "keiner", "ihres", "seine", "sein", "seinen", "unseren", "euer", "eure",
+            "in", "into", "this", "that", "these", "those", "all", "any", "no", "its", "their", "his", "her"));
     /** A number with a unit of measure or money. */
     private static final Pattern MEASURE = Pattern.compile(
             "(?iu)\\d[\\d.,]*\\s?(?:%|€|\\$|w|wp|kw|kwp|kwh|mw|mwh|gw|va|kva|v|kv|a|ma|ah|hz|m|m²|qm|cm|mm|km|kg|g|t|"
@@ -125,20 +164,21 @@ public final class StatementlessText {
 
     /** The kind of {@code text}; {@link Kind#STATEMENT} for anything that holds a statement unit. */
     public static Kind classify(String text) {
+        if (text != null && text.length() > MAX_JUDGED_CHARS) {
+            return Kind.STATEMENT;
+        }
         List<String> lines = lines(text);
         if (letters(String.join("", lines)) < 2) {
             return Kind.NO_WORDS;
         }
-        List<String> units = new ArrayList<String>();
-        for (String line : lines) {
-            units.addAll(units(line));
-        }
         // a sentence may run over several lines (a PDF breaks its lines): judge the units of the joined lines
+        List<String> units = new ArrayList<String>();
         for (String logical : logicalLines(lines)) {
             for (String unit : units(logical)) {
                 if (isStatementUnit(unit)) {
                     return Kind.STATEMENT;
                 }
+                units.add(unit);
             }
         }
         if (isQuestions(units)) {
@@ -226,23 +266,20 @@ public final class StatementlessText {
     }
 
     /**
-     * Questions without their answers: at least one question, and everything beside the questions is a label (a
-     * heading, a button); a single question stands alone. Anything that could be an answer keeps the text: a unit
-     * with a full stop, a number, or a second line after a lone question.
+     * Questions without their answers: at least one question, and nothing after a question but further questions.
+     * Whatever follows a question may be its answer ("Wer ist zuständig? Der Netzbetreiber"), so it keeps the text,
+     * however short it is. Before the first question only labels may stand (a heading, "Häufige Fragen").
      */
     private static boolean isQuestions(List<String> units) {
         int questions = 0;
-        int labels = 0;
         for (String unit : units) {
             if (unit.endsWith("?")) {
                 questions++;
-            } else if (isLabel(unit)) {
-                labels++;
-            } else {
+            } else if (questions > 0 || !isLabel(unit)) {
                 return false;
             }
         }
-        return questions >= 2 || questions == 1 && labels == 0;
+        return questions >= 1;
     }
 
     /**
@@ -260,13 +297,14 @@ public final class StatementlessText {
         int tailWords = 0;
         for (String line : lines) {
             boolean contents = true;
+            boolean shortLine = line.length() <= CONTENTS_LINE_CHARS && words(line) <= CONTENTS_TITLE_WORDS;
             if (CONTENTS_HEAD.matcher(line).matches()) {
                 head = true;
-            } else if (PAGE_NUMBER_LINE.matcher(line).find() && words(line) <= CONTENTS_TITLE_WORDS) {
+            } else if (shortLine && LETTER.matcher(line).find() && PAGE_NUMBER_END.matcher(line).find()) {
                 pages++;
-            } else if (isStrongContentsLine(line)) {
+            } else if (shortLine && isStrongContentsLine(line)) {
                 strong++;
-            } else if (NUMBERED_LINE.matcher(line).matches() && words(line) <= HEADING_WORDS + 1
+            } else if (shortLine && NUMBERED_LINE.matcher(line).matches() && words(line) <= HEADING_WORDS + 1
                     && !endsInMark(line)) {
                 numbered++;
             } else {
@@ -294,7 +332,7 @@ public final class StatementlessText {
         for (String line : lines) {
             if (FRAME_LINE.matcher(line).find()) {
                 frame = true;
-            } else if (words(line) > MENU_MAX_WORDS) {
+            } else if (words(line) > FRAME_WORDS) {
                 return false;
             }
         }
@@ -304,6 +342,9 @@ public final class StatementlessText {
     /**
      * Many very short lines that are no list of facts: few words each, no line ends in a mark or runs on into the
      * next (a comma or a joining word at its end), at most one line with a number, most lines start with a capital.
+     * A short list of nouns can be a list of facts ("Lieferumfang / Zwei Solarmodule / Ein Wechselrichter"), so the
+     * shape alone is not enough: one entry must belong to a site frame ("Startseite", "Kontakt", "Impressum"), or
+     * at least {@value #MENU_BARE_LINES} entries without any number or word in lower case.
      */
     private static boolean isMenu(List<String> lines) {
         if (lines.size() < MENU_LINES) {
@@ -312,6 +353,8 @@ public final class StatementlessText {
         int total = 0;
         int withNumber = 0;
         int capital = 0;
+        boolean chrome = false;
+        boolean bare = true;
         for (String line : lines) {
             int words = words(line);
             if (words > MENU_MAX_WORDS || endsInMark(line) || RUNS_ON.matcher(line).find()) {
@@ -320,12 +363,16 @@ public final class StatementlessText {
             total += words;
             if (DIGIT.matcher(line).find()) {
                 withNumber++;
+                bare = false;
             }
             if (!Character.isLowerCase(line.codePointAt(0))) {
                 capital++;
             }
+            chrome |= CHROME_ENTRY.matcher(line.replaceAll("[›»>|•·]+", " ").trim()).matches();
+            bare &= contentWords(line) == 0;
         }
-        return total <= MENU_MEAN_WORDS * lines.size() && withNumber <= 1 && capital * 4 >= lines.size() * 3;
+        boolean shape = total <= MENU_MEAN_WORDS * lines.size() && withNumber <= 1 && capital * 4 >= lines.size() * 3;
+        return shape && (chrome || bare && lines.size() >= MENU_BARE_LINES);
     }
 
     /**
@@ -345,40 +392,51 @@ public final class StatementlessText {
     }
 
     /**
-     * One heading line, or a heading with a subheading, a date or a byline: one or two lines of at most
-     * {@value #HEADING_WORDS} words each that start with a capital or a number, end in no full stop and do not run
-     * on. One number does not make a heading a statement ("3. Anlage anmelden", "ab 48,00 €", "28. Okt. 2026"); a
-     * calculation or two measured values do.
+     * One heading line on its own: one line of at most {@value #HEADING_WORDS} words that starts with a capital or a
+     * number, ends in no sentence mark and does not run on, and holds nothing a fact needs. Any number after the
+     * numbering of the heading keeps the line (a price, a date, a measured value: "Preis ab 49,00 €"), and so does a
+     * "key: value" pair ("Zuständigkeit: Netzbetreiber") and a clause ({@link #readsLikeClause}). Two lines are never
+     * a heading here: a heading with its line of text, or two short facts, may say something.
      */
     private static boolean isHeadingOnly(List<String> lines) {
-        if (lines.isEmpty() || lines.size() > 2 || lines.size() == 2 && lines.get(0).endsWith("?")) {
-            return false; // a question with a line after it may be answered there
+        if (lines.size() != 1) {
+            return false;
         }
-        for (String line : lines) {
-            int words = words(line);
-            if (words > HEADING_WORDS || RUNS_ON.matcher(line).find() || holdsFigures(line)
-                    || Character.isLowerCase(line.codePointAt(0))) {
-                return false; // a line in lower case is part of something larger (a table cell, a list item)
-            }
-            char last = line.charAt(line.length() - 1);
-            if ((last == '.' || last == '!' || last == ';') && !endsInAbbreviation(line)) {
-                return false;
-            }
+        String line = lines.get(0);
+        if (words(line) > HEADING_WORDS || RUNS_ON.matcher(line).find() || Character.isLowerCase(line.codePointAt(0))) {
+            return false; // a line in lower case is part of something larger (a table cell, a list item)
         }
-        return lines.size() == 2 || !readsLikeClause(lines.get(0));
+        char last = line.charAt(line.length() - 1);
+        if ((last == '.' || last == '!' || last == ';' || last == '?') && !endsInAbbreviation(line)) {
+            return false;
+        }
+        String title = LEADING_NUMBER.matcher(line).replaceFirst("");
+        if (DIGIT.matcher(title).find() || holdsFigures(line)) {
+            return false;
+        }
+        int colon = title.indexOf(':');
+        if (colon >= 0 && colon < title.length() - 1 && LETTER.matcher(title.substring(colon + 1)).find()) {
+            return false; // "Zuständigkeit: Netzbetreiber" is a pair of key and value
+        }
+        return !readsLikeClause(title);
     }
 
     /**
-     * A heading that reads like a clause ("Die Registrierung selbst bleibt Pflicht"): at least four words, at least
-     * two words after the first in lower case that are no article, preposition or conjunction (a verb, an adverb, an
-     * adjective), and no mark of a title (colon, question mark, bar, dash, slash, a leading number, all capitals).
-     * Such a line may say something on its own, so it stays.
+     * A line that reads like a clause ("Die Registrierung bleibt Pflicht", "Kein Elektriker nötig"): at least three
+     * words, at least one of them after the first in lower case and no article, preposition, conjunction or pronoun
+     * (a verb, an adverb, an adjective). A bar ({@code |}) marks a page title. Such a line may say something on its
+     * own, so it stays. German nouns are written with a capital, so a line of nouns ("Anmeldung im Register",
+     * "Häufige Fragen und Antworten") is no clause.
      */
     private static boolean readsLikeClause(String line) {
-        if (TITLE_MARK.matcher(line).find() || Character.isDigit(line.codePointAt(0))
-                || line.equals(line.toUpperCase(Locale.ROOT))) {
+        if (line.indexOf('|') >= 0 || line.equals(line.toUpperCase(Locale.ROOT))) {
             return false;
         }
+        return words(line) >= 3 && contentWords(line) >= 1;
+    }
+
+    /** Words after the first in lower case that are no article, preposition, conjunction or pronoun. */
+    private static int contentWords(String line) {
         Matcher m = WORD.matcher(line);
         int words = 0;
         int content = 0;
@@ -389,7 +447,7 @@ public final class StatementlessText {
                 content++;
             }
         }
-        return words >= 4 && content >= 2;
+        return content;
     }
 
     /** A calculation or two measured values ("2 Module à 430 Wp = 860 Wp"): figures, not a heading. */
@@ -452,9 +510,13 @@ public final class StatementlessText {
         if (!trimmed.endsWith(".")) {
             return false;
         }
-        String head = trimmed.substring(0, trimmed.length() - 1);
+        // only the end decides: a bounded tail keeps the check cheap on long lines
+        String head = trimmed.substring(Math.max(0, trimmed.length() - 25), trimmed.length() - 1);
         if (ORDINAL_END.matcher(head).find()) {
             return true; // "1." "am 3." "3.1." an ordinal or a section number, not "seit 2024." or "bei 800."
+        }
+        if (NUMBER_UNIT_END.matcher(head).find()) {
+            return false; // "maximal 800 W." ends a sentence
         }
         return ABBREVIATION.matcher(head).find();
     }

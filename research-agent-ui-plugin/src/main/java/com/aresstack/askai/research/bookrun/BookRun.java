@@ -43,6 +43,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -52,6 +53,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Phase 4, from the basket to the book (Angelo 27.11.2026; later Writing4j). The input is the book idea (mission and
@@ -975,6 +978,79 @@ public final class BookRun {
         return write(open(fence, basket, reader));
     }
 
+    /** The ordinal and piece of a stored passage id ({@code <capture>#p<ordinal>[~<piece>]@<version>}). */
+    private static final Pattern STORED_PASSAGE_ID = Pattern.compile("^(.*#p(\\d+))(?:~(\\d+))?(?:@.*)?$");
+
+    /**
+     * The passages of one source that say nothing, with their kind (package D). Stored passages were cut before the
+     * rules existed, so a question and its answer, or a long sentence cut to the embedding budget, may be separate
+     * passages. Three things keep such a passage: every piece of a cut sentence stays (cutting judged the sentence
+     * as a whole); a question stays when the passage after it in the source can answer it (anything but a further
+     * question or navigation, contents, frame or nothing), and that answer stays too, however short it is.
+     */
+    static Map<String, StatementlessText.Kind> statementlessKinds(List<BasketReader.Passage> reads) {
+        int n = reads.size();
+        long[] ordinal = new long[n];
+        int[] piece = new int[n];
+        boolean ordered = true;
+        Set<String> cutSentences = new HashSet<String>();
+        for (int i = 0; i < n; i++) {
+            Matcher m = STORED_PASSAGE_ID.matcher(reads.get(i).getPassageId());
+            if (!m.matches()) {
+                ordered = false;
+                continue;
+            }
+            try {
+                ordinal[i] = Long.parseLong(m.group(2));
+            } catch (NumberFormatException tooLong) {
+                ordered = false;
+            }
+            piece[i] = m.group(3) == null ? 0 : Integer.parseInt(m.group(3));
+            if (m.group(3) != null) {
+                cutSentences.add(m.group(1));
+            }
+        }
+        List<Integer> order = new ArrayList<Integer>();
+        for (int i = 0; i < n; i++) {
+            order.add(i);
+        }
+        if (ordered) {
+            final long[] o = ordinal;
+            final int[] p = piece;
+            Collections.sort(order, (a, b) -> o[a] != o[b] ? Long.compare(o[a], o[b])
+                    : p[a] != p[b] ? Integer.compare(p[a], p[b]) : Integer.compare(a, b));
+        }
+        StatementlessText.Kind[] kind = new StatementlessText.Kind[n];
+        for (int i = 0; i < n; i++) {
+            Matcher m = STORED_PASSAGE_ID.matcher(reads.get(i).getPassageId());
+            boolean cut = m.matches() && cutSentences.contains(m.group(1));
+            kind[i] = cut ? StatementlessText.Kind.STATEMENT : StatementlessText.classify(reads.get(i).getText());
+        }
+        boolean[] answer = new boolean[n];
+        for (int k = 0; k < n; k++) {
+            int i = order.get(k);
+            if (answer[i]) {
+                kind[i] = StatementlessText.Kind.STATEMENT;
+                continue;
+            }
+            if (kind[i] == StatementlessText.Kind.QUESTIONS && k + 1 < n && canAnswer(kind[order.get(k + 1)])) {
+                kind[i] = StatementlessText.Kind.STATEMENT;
+                answer[order.get(k + 1)] = true;
+            }
+        }
+        Map<String, StatementlessText.Kind> out = new LinkedHashMap<String, StatementlessText.Kind>();
+        for (int i = 0; i < n; i++) {
+            if (kind[i] != StatementlessText.Kind.STATEMENT) {
+                out.put(reads.get(i).getPassageId(), kind[i]);
+            }
+        }
+        return out;
+    }
+
+    private static boolean canAnswer(StatementlessText.Kind next) {
+        return next == StatementlessText.Kind.STATEMENT || next == StatementlessText.Kind.HEADING;
+    }
+
     // ------------------------------------------------------------------------------------------------- open
 
     /** Opening up the basket: profiles, groups, questions with their verdict against mission and fence. */
@@ -987,19 +1063,24 @@ public final class BookRun {
         Set<String> seen = new LinkedHashSet<String>();
         Map<String, String> statementless = new LinkedHashMap<String, String>();
         for (SourceBasket.SourceRef source : basket.getSources()) {
-            List<BasketPassage> list = new ArrayList<BasketPassage>();
+            List<BasketReader.Passage> reads = new ArrayList<BasketReader.Passage>();
             for (BasketReader.Passage read : reader.passages(source)) {
                 if (!read.getText().trim().isEmpty() && seen.add(read.getPassageId())) {
-                    // package D: a passage that says nothing is set aside first, so it neither profiles its source
-                    // (the profile reads the first passage) nor takes a seat among the nearest of a question
-                    StatementlessText.Kind kind = settings.statementlessDropped
-                            ? StatementlessText.classify(read.getText()) : StatementlessText.Kind.STATEMENT;
-                    if (kind != StatementlessText.Kind.STATEMENT) {
-                        statementless.put(read.getPassageId(), kind.label());
-                        continue;
-                    }
-                    list.add(new BasketPassage(read.getPassageId(), source, "", read.getHeading(), read.getText()));
+                    reads.add(read);
                 }
+            }
+            // package D: a passage that says nothing is set aside first, so it neither profiles its source (the
+            // profile reads the first passage) nor takes a seat among the nearest of a question
+            Map<String, StatementlessText.Kind> kinds = settings.statementlessDropped
+                    ? statementlessKinds(reads) : Collections.<String, StatementlessText.Kind>emptyMap();
+            List<BasketPassage> list = new ArrayList<BasketPassage>();
+            for (BasketReader.Passage read : reads) {
+                StatementlessText.Kind kind = kinds.get(read.getPassageId());
+                if (kind != null) {
+                    statementless.put(read.getPassageId(), kind.label());
+                    continue;
+                }
+                list.add(new BasketPassage(read.getPassageId(), source, "", read.getHeading(), read.getText()));
             }
             if (!list.isEmpty()) {
                 bySource.put(source.getSourceId(), list);

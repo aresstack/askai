@@ -101,6 +101,15 @@ public class VisitedCaptureSourceCaptureAdapterTest {
     }
 
     @Test
+    public void aLeadBeforeAParagraphThatSaysNothingStaysApartFromIt() {
+        String text = "Unsere Leistungen\n\nDie Beratung ist kostenlos\n\nStartseite\nLeistungen\nKontakt\nImpressum";
+        List<SourceCapture.StructuralBlock> blocks = VisitedCaptureSourceCaptureAdapter.paragraphBlocks(text);
+        assertEquals(2, blocks.size());
+        assertEquals("Unsere Leistungen\nDie Beratung ist kostenlos", blocks.get(0).getText());
+        assertEquals("Startseite\nLeistungen\nKontakt\nImpressum", blocks.get(1).getText());
+    }
+
+    @Test
     public void blankTextYieldsNoBlocks() {
         assertTrue(VisitedCaptureSourceCaptureAdapter.paragraphBlocks("   \n\n  ").isEmpty());
     }

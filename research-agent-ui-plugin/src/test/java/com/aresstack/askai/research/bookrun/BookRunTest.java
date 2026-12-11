@@ -2,6 +2,7 @@ package com.aresstack.askai.research.bookrun;
 
 import com.aresstack.askai.research.domain.basket.BasketReader;
 import com.aresstack.askai.research.knowledge.EmbeddingPort;
+import com.aresstack.askai.research.knowledge.StatementlessText;
 import com.aresstack.askai.research.memory.EvidenceVerdict;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.planwriter.WrittenSection;
@@ -273,14 +274,17 @@ public class BookRunTest {
             stock = BasketStock.korb(in);
         }
         final String first = stock.basket.getSources().get(0).getSourceId();
-        // the first source opens with its navigation and a lone question, as a page read without its fold-outs does
+        // the first source opens with its navigation and ends with questions whose answers the page folded away
         BasketReader withNoise = source -> {
             List<BasketReader.Passage> list = new ArrayList<BasketReader.Passage>();
             if (source.getSourceId().equals(first)) {
                 list.add(new BasketReader.Passage("nav-1", "", "Startseite\nThemen\nService\nKontakt"));
-                list.add(new BasketReader.Passage("frage-1", "", "Muss ich die Anlage melden?"));
             }
             list.addAll(stock.passages(source));
+            if (source.getSourceId().equals(first)) {
+                list.add(new BasketReader.Passage("frage-1", "", "Muss ich die Anlage melden?"));
+                list.add(new BasketReader.Passage("frage-2", "", "Was kostet die Meldung?"));
+            }
             return list;
         };
         Script script = new Script();
@@ -290,12 +294,13 @@ public class BookRunTest {
         Map<String, String> expected = new LinkedHashMap<String, String>();
         expected.put("nav-1", "Navigation");
         expected.put("frage-1", "nur Fragen");
+        expected.put("frage-2", "nur Fragen");
         assertEquals(expected, opening.getStatementless());
         for (BookRun.BasketPassage passage : opening.getPassages()) {
             assertFalse(passage.getPassageId(), expected.containsKey(passage.getPassageId()));
         }
-        assertEquals("\nPassagen ohne Aussage\n- 2 Passagen sagen nichts, was ein Buch belegen kann, und wurden vor "
-                + "dem Lauf beiseitegelegt: 1 Navigation, 1 nur Fragen.\n",
+        assertEquals("\nPassagen ohne Aussage\n- 3 Passagen sagen nichts, was ein Buch belegen kann, und wurden vor "
+                + "dem Lauf beiseitegelegt: 1 Navigation, 2 nur Fragen.\n",
                 BookRunJob.statementlessReport(opening.getStatementless()));
 
         BookRun.Opening kept = new BookRun(script, script, null, new WordVectors(),
@@ -303,6 +308,30 @@ public class BookRunTest {
                 .open(stock.fence, stock.basket, withNoise);
         assertTrue(kept.getStatementless().isEmpty());
         assertEquals("", BookRunJob.statementlessReport(kept.getStatementless()));
+    }
+
+    @Test
+    public void aStoredQuestionWithItsAnswerAndThePiecesOfACutSentenceStay() {
+        List<BasketReader.Passage> reads = new ArrayList<BasketReader.Passage>();
+        // stored before package D: a question and its short answer apart, out of order in the store
+        reads.add(new BasketReader.Passage("cap-9#p12@seg-v2-fp", "", "Häufige Fragen"));
+        reads.add(new BasketReader.Passage("cap-9#p4@seg-v2-fp", "", "Bis wann muss ich die Anlage melden?"));
+        reads.add(new BasketReader.Passage("cap-9#p5@seg-v2-fp", "", "Innerhalb eines Monats nach Inbetriebnahme"));
+        // a long sentence cut to the budget: its second piece alone looks like a list of entries
+        reads.add(new BasketReader.Passage("cap-9#p7@seg-v2-fp", "", "Folgende Unterlagen brauchen Sie für den Antrag:"
+                + " Kopie Personalausweis"));
+        reads.add(new BasketReader.Passage("cap-9#p7~001@seg-v2-fp", "", "Kopie Meldebescheinigung\nKontakt\nLageplan"));
+        // questions without answers: one before a further question, one before navigation
+        reads.add(new BasketReader.Passage("cap-9#p8@seg-v2-fp", "", "Wer prüft die Daten?"));
+        reads.add(new BasketReader.Passage("cap-9#p9@seg-v2-fp", "", "Was kostet die Meldung?"));
+        reads.add(new BasketReader.Passage("cap-9#p10@seg-v2-fp", "", "Startseite\nKontakt\nImpressum"));
+
+        Map<String, StatementlessText.Kind> expected = new LinkedHashMap<String, StatementlessText.Kind>();
+        expected.put("cap-9#p12@seg-v2-fp", StatementlessText.Kind.HEADING);
+        expected.put("cap-9#p8@seg-v2-fp", StatementlessText.Kind.QUESTIONS);
+        expected.put("cap-9#p9@seg-v2-fp", StatementlessText.Kind.QUESTIONS);
+        expected.put("cap-9#p10@seg-v2-fp", StatementlessText.Kind.MENU);
+        assertEquals(expected, BookRun.statementlessKinds(reads));
     }
 
     @Test

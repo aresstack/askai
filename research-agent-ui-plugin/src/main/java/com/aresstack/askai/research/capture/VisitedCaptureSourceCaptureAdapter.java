@@ -36,7 +36,8 @@ public final class VisitedCaptureSourceCaptureAdapter {
      * lead-in ending in a colon, see {@link StatementlessText#isLead}) is put in front of the paragraph that follows,
      * separated by a line break, so a question stays with its answer and a heading with its text instead of each
      * becoming a passage of its own. A run of more than {@value #MAX_LEADS} leads (a list of short items, a menu)
-     * becomes one block of its own.</p>
+     * becomes one block of its own, and so do leads before a paragraph that says nothing itself (a menu, a table of
+     * contents): a short line that says something must not be judged, and set aside, together with it.</p>
      */
     static List<SourceCapture.StructuralBlock> paragraphBlocks(String text) {
         List<SourceCapture.StructuralBlock> blocks = new ArrayList<SourceCapture.StructuralBlock>();
@@ -64,7 +65,10 @@ public final class VisitedCaptureSourceCaptureAdapter {
         return blocks;
     }
 
-    /** Joins each run of up to {@value #MAX_LEADS} lead paragraphs with the paragraph after it (order kept). */
+    /**
+     * Joins each run of up to {@value #MAX_LEADS} lead paragraphs with the paragraph after it (order kept), when
+     * that paragraph says something itself.
+     */
     static List<String> withLeads(List<String> paragraphs) {
         List<String> joined = new ArrayList<String>();
         List<String> run = new ArrayList<String>();
@@ -73,7 +77,7 @@ public final class VisitedCaptureSourceCaptureAdapter {
                 run.add(paragraph);
                 continue;
             }
-            if (run.size() > MAX_LEADS) {
+            if (run.size() > MAX_LEADS || !run.isEmpty() && StatementlessText.isStatementless(paragraph)) {
                 joined.add(String.join("\n", run));
                 joined.add(paragraph);
             } else if (!run.isEmpty()) {
