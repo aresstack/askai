@@ -158,6 +158,28 @@ public class SourceRatingLogTest {
         assertEquals("2024-03", kept.getDate());
     }
 
+    /** A line written before the rater's window may hold the year of an event the page is about. */
+    @Test
+    public void aDateBefore1900OrAfterTheRatingIsDroppedWhenTheLogIsRead() throws IOException {
+        SourceRatingLog log = new SourceRatingLog(folder.getRoot().toPath());
+        SourceRating customs = new SourceRating("source-49", "https://museum.example/pfundzoll", "museum.example",
+                "Zollbücher", SourceRating.Kind.SONSTIGE, SourceRating.Jurisdiction.ANDERE, "1371",
+                SourceRating.SelfInterest.NEIN, "Museum", "Grund.", null, "gemma", "2026-12-11T14:00:00Z",
+                SourceRating.Status.OK, "", "source-49", Arrays.asList("{}"));
+        SourceRating dated = new SourceRating("source-15", "https://museum.example/2024/03/kalenderblatt",
+                "museum.example", "Kalenderblatt", SourceRating.Kind.SONSTIGE, SourceRating.Jurisdiction.ANDERE,
+                "1367-11-19", SourceRating.SelfInterest.NEIN, "Museum", "Grund.", null, "gemma",
+                "2026-12-11T14:00:00Z", SourceRating.Status.OK, "", "source-15", Arrays.asList("{}"));
+        log.append(Arrays.asList(customs, dated, failed("source-2", "firma.com")));
+
+        List<SourceRating> read = log.readAll();
+        assertEquals("", read.get(0).getDate());
+        assertEquals("the address shows a month", "2024-03", read.get(1).getDate());
+        assertEquals("", read.get(2).getDate());
+        assertEquals("2024-03", SourceRatingLog.parse(SourceRatingLog.line(ok("source-1", "dguv.de",
+                SourceRating.Kind.BEHOERDE_UNFALLVERSICHERUNG))).getDate());
+    }
+
     @Test
     public void noLogYetIsEmpty() throws IOException {
         SourceRatingLog log = new SourceRatingLog(folder.getRoot().toPath());

@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  * without a model call. The writer names the speaker in every sentence that takes a claim from a source with an
  * interest of its own, as it is asked to; the book run of 9.12.2026 showed what that reads like: "Nach Angaben des
  * Herstellers Android …" seven sentences in a row, a role word before the name also where the source makes nothing,
- * and a nameless "nach Angaben des Herstellers" beside it. Four rules for a German book, each only where it is
+ * and a nameless "nach Angaben des Herstellers" beside it. Three rules for a German book, each only where it is
  * sure:
  * <ul>
  * <li>a role word before a name of a source the sentence cites goes: "des Herstellers Compdocs" becomes "von
@@ -33,12 +33,14 @@ import java.util.regex.Pattern;
  * would stand for the wrong word) and the sentence does not use the name as a word of its own ("nach Angaben von
  * Betriebsrat hat der Betriebsrat" would make the works council the speaker);</li>
  * <li>a name taken from the address is written as the publisher writes it, when the letters are the same ("Hrtime"
- * becomes "HRTime");</li>
- * <li>where consecutive sentences open with the same speaker, every second opener becomes "Demnach". The verb stays in
- * second place; a sentence that does not go on with its verb right after the opener (a comma, an apposition, a second
- * speaker) is left as it is.</li>
+ * becomes "HRTime").</li>
  * </ul>
- * A fifth rule holds in a German and in an English book ({@link #withFigureNote}): a percentage that rests on one
+ * No rule takes a name out. A former fourth rule put "Demnach" in place of every second opener of the same speaker;
+ * the books of 11.12.2026 printed a maker's claim behind it as if the author drew the conclusion ("Demnach steigert
+ * eine höhere Modulleistung den Jahresertrag"), a percentage in such a sentence kept neither the name nor a bracket,
+ * and the sentence check and the report never saw the sentence that way. The writer now puts the speaker after the
+ * verb or at the end of the sentence.
+ * A fourth rule holds in a German and in an English book ({@link #withFigureNote}): a percentage that rests on one
  * source which is not of the first tier ({@link SourceTiers}) says whose figure it is, in a fixed bracket before the
  * marker: "um 40 % senkte (Angabe von baumeister.de) [8]". The book of 10.12.2026 printed its only two figures of
  * effect, 40 % from a magazine and 41 % from a post on a network, as plain facts; the rule labels such a figure, it
@@ -201,15 +203,6 @@ final class AttributionStyle {
      */
     private static final String NO_RELATIVE_CLAUSE = "(?!(?:\\s+\\p{Ll}[\\p{L}\\d-]*)*,\\s+(?:der|dessen|dem|den)\\s)";
 
-    /**
-     * A sentence that opens with its speaker and goes on with the verb: "Nach Angaben von Android liefert", "Laut
-     * Univio werden", "Laut der Hinte-Messe können". Group 1 is the opener, 2 the speaker, 3 the word after it. A bare
-     * "Nach …" is no opener ("Nach Feierabend ruht die Baustelle").
-     */
-    private static final Pattern OPENER = Pattern.compile("^((?:Nach\\s+" + SAID + "|Laut(?:\\s+" + SAID + ")?)"
-            + "(?:\\s+(?:von|vom|des|der|dem|den|eines|einer|einem))?\\s+"
-            + "((?:\\p{Lu}[\\p{L}\\d&.'’-]*|&)(?:\\s(?:\\p{Lu}[\\p{L}\\d&.'’-]*|&)){0,5}))\\s(\\p{Ll}\\p{L}+)(?=\\s)");
-
     /** Small words that may follow a speaker and are no verb: the speaker's phrase goes on. */
     private static final Set<String> NO_VERB = new HashSet<String>(Arrays.asList("von", "vom", "in", "im", "an", "am",
             "den", "dem", "der", "des", "die", "das", "ein", "eine", "einen", "einem", "einer", "eines", "kein",
@@ -260,6 +253,11 @@ final class AttributionStyle {
             + "|[Ll]aut|[Gg]emäß)(?:\\s+(?:von|vom))?)\\s+(?:(?:dem|der|den|des|einem|einer|eines|eine|ein)\\s+)?"
             + "(?:\\p{Ll}[\\p{L}-]*(?:e|en|er|es|em)\\s+)?(?!" + SAID + "(?![\\p{L}]))(" + NAME_PHRASE + ")"
             + "((?:\\s+(?:eines|einer|des|der)\\s+(?:\\p{Ll}[\\p{L}-]*\\s+)?\\p{Lu}[\\p{L}\\d-]*)?)");
+    /**
+     * The end of a sentence after a speaker, also after "weiter" ("so X weiter"): marker groups, the full stop, closing
+     * quotation marks and brackets, in any order.
+     */
+    private static final String SENTENCE_END = "(?=(?:\\s+weiter)?(?:\\s*(?:\\[[^\\]]*\\]|[.!?…\"“”»’)]))*+\\s*$)";
     /** A speaker as the subject of a verb of saying that opens what it says: "Die Verbraucherzentrale gibt an, dass". */
     private static final Pattern SUBJECT = Pattern.compile("^(?:(?:Die|Der|Das)\\s+)?(" + NAME_PHRASE + ")"
             + OPENS_WHAT_IT_SAYS + ")");
@@ -278,9 +276,14 @@ final class AttributionStyle {
     private static final Pattern COLON_QUOTE = Pattern.compile(":\\s*[„\"»“‚]");
     /**
      * The words a writer puts for the cited source itself when it leaves out its name: "laut einer Quelle", "laut einer
-     * Website" (the run of 11.12.2026: "laut einer Quelle … [14]"). One source cited, its name takes their place.
+     * Website" (the run of 11.12.2026: "laut einer Quelle … [14]"), and the words for a part of it the writer was
+     * given: "laut der Passage … [10]", "laut der Beschreibung … [9]", "laut den Beschreibungen" (the Hanse books of
+     * 11.12.2026). One source cited, its name takes their place.
      */
-    private static final Pattern GENERIC = Pattern.compile("Quelle|Webseite|Website|Internetseite|Onlinequelle");
+    private static final Pattern GENERIC = Pattern.compile("(?:Quelle|Webseite|Website|Internetseite|Onlinequelle"
+            + "|Seite|Passage|Beschreibung)(?:n|en)?|Texte?s?");
+    /** Whose part it is, behind the word: "laut der Beschreibung von Planet Wissen", "laut einer Quelle bei X". */
+    private static final Pattern OWNER_BEHIND = Pattern.compile("\\s+(?:von|vom|bei|aus)\\s");
     /** The ending of a role word, taken off before the passages are asked for it. */
     private static final Pattern ROLE_ENDING = Pattern.compile("(?:es|s|n|en)$");
     /** What marks a quotation in a passage. */
@@ -292,6 +295,8 @@ final class AttributionStyle {
 
     private final Map<Integer, Source> sources;
     private final boolean german;
+    /** The book's title: a word of it as a speaker is what the book is about, not a source ({@link #subject}). */
+    private String title = "";
     private int figureNotes;
     private int sitesNamed;
     private int speakersNamed;
@@ -315,6 +320,18 @@ final class AttributionStyle {
     AttributionStyle(Map<Integer, Source> sources, boolean german) {
         this.sources = new LinkedHashMap<Integer, Source>(sources);
         this.german = german;
+    }
+
+    /**
+     * The book's title. A speaker that is a word of it ("laut der Hanse" in "Die Geschichte der Hanse") is what the
+     * book is about: it is read against the passages of its own marker group even where the sentence cites a source
+     * of that name further on, so it is quoted or counted ({@link #speakersLeft}), never passed over. The style puts
+     * no name in its place: in a book on a law or a court the title word is a speaker the source quotes or a statute
+     * ("gemäß der DSGVO", "laut dem Bundesarbeitsgericht").
+     */
+    AttributionStyle subject(String title) {
+        this.title = title == null ? "" : title.trim();
+        return this;
     }
 
     /** The brackets {@link #withFigureNote} has put into the paragraphs this style was given so far. */
@@ -372,7 +389,6 @@ final class AttributionStyle {
     static final String QUOTED = "zitiert nach";
     static final String SPELLING = "Schreibweise";
     static final String FIGURE_NOTE = "Angabe von";
-    static final String THEREFORE = "Demnach";
     static final String OTHER = "Benennung";
 
     private final List<Change> changes = new ArrayList<Change>();
@@ -396,8 +412,6 @@ final class AttributionStyle {
         }
         StringBuilder out = new StringBuilder();
         int at = 0;
-        String speaker = null;
-        int run = 0;
         for (BookRunExport.Span span : spans) {
             out.append(paragraph, at, span.start);
             String sentence = paragraph.substring(span.start, span.end);
@@ -416,7 +430,6 @@ final class AttributionStyle {
                 }
                 sentence = spelled;
             }
-            // before "Demnach" takes the place of an opener: a sentence that opens with its source names it
             sentence = withFigureNote(sentence);
             if (sitesNamed > sites) {
                 kinds.add(0, SITE_TO_NAME);
@@ -429,19 +442,6 @@ final class AttributionStyle {
             }
             if (figureNotes > notes) {
                 kinds.add(FIGURE_NOTE);
-            }
-            Matcher opener = OPENER.matcher(sentence);
-            if (german && opener.find() && verb(opener.group(3))) {
-                String key = letters(opener.group(2));
-                run = key.equals(speaker) ? run + 1 : 1;
-                speaker = key;
-                if (run % 2 == 0) {
-                    sentence = "Demnach" + sentence.substring(opener.end(1));
-                    kinds.add(THEREFORE);
-                }
-            } else {
-                speaker = null;
-                run = 0;
             }
             if (!sentence.equals(written)) {
                 if (kinds.isEmpty()) {
@@ -456,7 +456,7 @@ final class AttributionStyle {
     }
 
     /**
-     * The fifth rule on one sentence: when it holds a percentage in digits, all its markers name one and the same
+     * The fourth rule on one sentence: when it holds a percentage in digits, all its markers name one and the same
      * source, that source is not of the first tier and the sentence does not name it as its speaker (by its site, its
      * publisher or the name the bracket would give it, {@link #namesAsSpeaker}), the bracket "(Angabe von …)", in English "(as stated by …)", is set before
      * the first marker that follows the percentage, else before the last marker. A source of which neither publisher
@@ -607,9 +607,10 @@ final class AttributionStyle {
             }
             text = one.appendTail(out).toString();
         }
-        for (Source source : its) {
-            if (!source.renamed.isEmpty()) {
-                text = siteNamed(text, source);
+        for (Integer number : cited) {
+            Source source = sources.get(number);
+            if (source != null && !source.renamed.isEmpty()) {
+                text = siteNamed(text, source, number);
             }
         }
         if (owners == 1 && !own.shown().isEmpty() && !uses(text, own)) {
@@ -631,7 +632,7 @@ final class AttributionStyle {
      * "betriebsrat.com gibt zudem an", ", so Solaranlage" becomes ", so solaranlage.blog". The word as a word ("ein
      * Balkonkraftwerk besteht aus …", "der Betriebsrat hat ein Recht") stays: only a speaker's place changes.
      */
-    private String siteNamed(String sentence, Source source) {
+    private String siteNamed(String sentence, Source source, int number) {
         String name = "(?iu:" + Pattern.quote(source.name) + ")(?:s|es)?" + NO_HOST_AFTER;
         String to = Matcher.quoteReplacement(source.renamed);
         // the subject of a verb of saying only where what it says follows: "Das Balkonkraftwerk gibt 800 Watt an das
@@ -656,18 +657,68 @@ final class AttributionStyle {
                         + "|der\\s+|eines\\s+|einer\\s+)" + name + alone, "$1 von " + to},
                 {NO_WORD_BEFORE + "(?:" + others + ")\\s+" + name + says, to},
                 {"^" + name + says, to},
-                {"(,\\s*so)\\s+(?:der|die|das)\\s+" + name + alone, "$1 " + to},
-                {"(,\\s*so)\\s+" + name + bare, "$1 " + to}};
+                // a speaker at the end of the sentence only: "so" before a list or a noun phrase names nobody ("so
+                // Photovoltaik, Solarthermie und Wärmepumpen", "so das Balkonkraftwerk mit 800 Watt")
+                {"(,\\s*so)\\s+(?:der|die|das)\\s+" + name + alone + SENTENCE_END, "$1 " + to},
+                {"(,\\s*so)\\s+" + name + bare + SENTENCE_END, "$1 " + to}};
         for (String[] rule : rules) {
             Matcher m = Pattern.compile(rule[0]).matcher(text);
             StringBuffer out = new StringBuffer();
             while (m.find()) {
+                // only the speaker of the source's own claim: "Laut der Hanse … [11], wobei laut der Hanse … [24]"
+                // names hanse.org [24] in its second place only
+                if (!groupHolds(text, m.start(), m.end(), number)) {
+                    continue;
+                }
                 sitesNamed++;
                 m.appendReplacement(out, rule[1]);
             }
             text = m.appendTail(out).toString();
         }
         return text;
+    }
+
+    /** The frame of a next speaker in the sentence: "laut", "gemäß", "nach Angaben". */
+    private static final Pattern NEXT_SPEAKER = Pattern.compile(NO_WORD_BEFORE + "(?:[Ll]aut|[Gg]emäß|[Nn]ach\\s+"
+            + SAID + ")\\s");
+
+    /**
+     * Whether the marker groups of a speaker's claim cite the source with this number: the groups behind the speaker
+     * up to the next speaker ("Laut der Hanse … [11], wobei laut der Hanse … [24]" names hanse.org [24] in its second
+     * place only; "Laut Betriebsrat muss der Arbeitgeber, wie es § 87 BetrVG vorsieht [3], … abstimmen [34]" in its
+     * first), or the last one before it where none follows (", so der Hersteller." after its group).
+     */
+    private static boolean groupHolds(String sentence, int start, int end, int number) {
+        Matcher next = NEXT_SPEAKER.matcher(sentence);
+        int limit = next.find(end) ? next.start() : sentence.length();
+        Matcher group = GROUP.matcher(sentence);
+        boolean behind = false;
+        int from = end;
+        while (from <= sentence.length() && group.find(from) && group.start() < limit) {
+            behind = true;
+            if (holdsNumber(group.group(1), number)) {
+                return true;
+            }
+            from = group.end();
+        }
+        if (behind || group.find(end)) {
+            return false;
+        }
+        String found = null;
+        Matcher before = GROUP.matcher(sentence.substring(0, start));
+        while (before.find()) {
+            found = before.group(1);
+        }
+        return found != null && holdsNumber(found, number);
+    }
+
+    private static boolean holdsNumber(String group, int number) {
+        for (String part : group.split(", ")) {
+            if (part.equals(String.valueOf(number))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -743,7 +794,8 @@ final class AttributionStyle {
                 return name;
             }
             boolean of = frame.matches("(?s).*(?:" + SAID + ")$");
-            return frame + (of ? " von " : " ") + name;
+            // "nach Angaben vom Umweltbundesamt" takes a name as "nach Angaben von Tagesschau"
+            return frame.replaceAll("\\svom$", " von") + (of ? " von " : " ") + name;
         }
     }
 
@@ -813,9 +865,6 @@ final class AttributionStyle {
         String text = sentence;
         for (int k = found.size() - 1; k >= 0; k--) {
             Speaker speaker = found.get(k);
-            if (namesAny(speaker.said, all)) {
-                continue;
-            }
             Matcher group = GROUP.matcher(text);
             if (!group.find(speaker.end)) {
                 continue;
@@ -829,14 +878,27 @@ final class AttributionStyle {
                     its.add(one);
                 }
             }
+            // the source of its own claim stays; the word the book is about stays a speaker to look at even where the
+            // sentence cites a source of that name further on ("Laut der Hanse … [11], … [24]" with hanse.org [24]);
+            // another speaker that names a source the sentence cites elsewhere stays ({@link #subject})
+            if (namesAny(speaker.said, its)) {
+                continue;
+            }
+            boolean subject = !speaker.role && aboutSubject(speaker.said);
+            if (!subject && namesAny(speaker.said, all)) {
+                continue;
+            }
             if (unknown || its.size() != 1) {
                 speakersLeft += speaker.role ? 0 : 1;
                 continue;
             }
             Source source = its.get(0);
             String outside = text.substring(0, speaker.start) + " " + text.substring(speaker.end);
-            if (GENERIC.matcher(speaker.said).matches() && !source.shown().isEmpty() && !usesName(outside, source)) {
-                // "laut einer Quelle [14]": the source the marker names, by its name
+            if (GENERIC.matcher(speaker.said).matches() && !source.shown().isEmpty() && !usesName(outside, source)
+                    && !speaker.attribute && !OWNER_BEHIND.matcher(text).region(speaker.end, text.length())
+                    .lookingAt()) {
+                // "laut einer Quelle [14]", "laut der Passage [10]": the source the marker names, by its name; a word
+                // with its owner behind it ("laut der Beschreibung des Verbands", "… von X") stays
                 text = text.substring(0, speaker.start) + speaker.replacement(source.shown())
                         + text.substring(speaker.end);
                 speakersNamed++;
@@ -848,12 +910,29 @@ final class AttributionStyle {
                 continue;
             }
             String first = speaker.said.split("\\s+")[0];
+            if (ARTICLE.matcher(first).matches()) {
+                // an article in capitals opens a title or a heading, not a name ("Laut DIE HANSE: Die Anfänge")
+                speakersLeft++;
+                continue;
+            }
             if (!speaker.role && statute(first, passages + "\n" + text)) {
                 // a law or a rule is no speaker: "laut BetrVG", "gemäß der DSGVO"
                 continue;
             }
             if (!speaker.role && itself(first, passages, source)) {
                 // the source by its short name or as "das Unternehmen" on its own page: nobody it quotes
+                continue;
+            }
+            Source other = speaker.frame.isEmpty() ? null : otherSource(speaker.said, source);
+            if (other != null && !speaker.attribute && !holds(passages, first) && !colonAfter(text, speaker.end)
+                    && !usesName(outside, source)) {
+                // another source of the book after "laut" or "nach Angaben", for a claim of a source whose passages
+                // do not name it ("laut Sofatutor … [2]" of unserevorfahren.de): the source that says it, by its name.
+                // Never the subject of a verb of saying: "Das Umweltbundesamt empfiehlt … [12]" quoted by a news site
+                // must not become the news site's advice
+                text = text.substring(0, speaker.start) + speaker.replacement(source.shown())
+                        + text.substring(speaker.end);
+                speakersNamed++;
                 continue;
             }
             // a role the passage itself gives the word: quoted. On a site with an interest of its own only a role with
@@ -886,6 +965,47 @@ final class AttributionStyle {
             }
         }
         return text;
+    }
+
+    /** An article, in any case: the first word of a heading taken for a speaker. */
+    private static final Pattern ARTICLE = Pattern.compile("(?iu:der|die|das|dem|den|des|ein|eine|einem|einen|einer"
+            + "|eines)");
+
+    /** Whether the first word of a speaker is a word of the book's title ({@link #subject(String)}). */
+    private boolean aboutSubject(String said) {
+        String word = said.split("\\s+")[0].replaceAll("[^\\p{L}\\d-]", "");
+        return word.length() >= 4 && SourceNames.ofSubject(word, title);
+    }
+
+    /**
+     * Another source of the book that the words of a speaker name as a whole, by its site, its publisher or the name
+     * the book gives it; {@code null} for none.
+     */
+    private Source otherSource(String said, Source cited) {
+        String whole = letters(said);
+        if (whole.length() < 4) {
+            return null;
+        }
+        for (Source source : sources.values()) {
+            if (source == cited) {
+                continue;
+            }
+            for (String name : source.spokenNames()) {
+                if (whole.equals(letters(name))) {
+                    return source;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Whether a colon follows the speaker: it introduces what a heading or a quotation says. */
+    private static boolean colonAfter(String text, int end) {
+        int at = end;
+        while (at < text.length() && Character.isWhitespace(text.charAt(at))) {
+            at++;
+        }
+        return at < text.length() && text.charAt(at) == ':';
     }
 
     /** Whether the words of a speaker name one of the sources, by any of its names, as a whole or as a part. */
@@ -960,14 +1080,23 @@ final class AttributionStyle {
             String it = "(?iu:" + Pattern.quote(clean) + ")(?:s|es|n|en)?" + NO_WORD_AFTER;
             // ", so die Verbraucherzentrale", "Wie die Verbraucherzentrale betont,", "der Verbraucherzentrale zufolge",
             // "Nach Berechnungen der Verbraucherzentrale", "Die Verbraucherzentrale rechnet vor, dass"
-            Pattern frames = Pattern.compile("(?:,\\s*so|(?:^|[.!?]\\s+)[Ww]ie)\\s+(?:(?:der|die|das)\\s+)?" + it
+            // a verb a thing has too speaks only with its particle at the end of its clause: "gibt … an", "teilt …
+            // mit", "weist … hin"; not "Die Hanse gab ihren Mitgliedern Schutz an den Küsten", "Das Balkonkraftwerk
+            // gibt 800 Watt an das Hausnetz ab". "Wie X" takes a verb of saying: "Wie der Hersteller mitteilt,"
+            String says = "(?:rechnet|warnt|warnte|rät|riet|empfiehlt|empfahl|betont|betonte|erklärt|erklärte"
+                    + "|kritisiert|kritisierte|fordert|forderte|schätzt|schätzte|hält|sieht|sagt|sagte|schreibt"
+                    + "|schrieb|berichtet|berichtete|meldet|meldete)(?![\\p{L}])";
+            String particle = "(?:gibt|gab|teilt|teilte|weist|wies)\\s+(?:[^.!?;]{0,120}?\\s)?(?:an|mit|hin)"
+                    + "(?=\\s*(?:[,.;:!?]|$))";
+            Pattern frames = Pattern.compile(",\\s*so\\s+(?:(?:der|die|das)\\s+)?" + it
+                    + "|(?:^|[.!?]\\s+)[Ww]ie\\s+(?:(?:der|die|das)\\s+)?" + it + "(?:\\s+[^.!?;,]{0,60}?)?\\s+(?:"
+                    + says + "|(?:mitteilt|mitteilte|angibt|angab|hinweist|hinwies|ausführt|ausführte|feststellt"
+                    + "|feststellte|hervorhebt|hervorhob|darlegt|darlegte|vorrechnet|vorrechnete)(?![\\p{L}]))"
                     + "|" + NO_WORD_BEFORE + it + "\\s+zufolge"
                     + "|" + NO_WORD_BEFORE + "[Nn]ach\\s+" + SAID + "\\s+(?:(?:der|des|von|vom)\\s+)?" + it
                     + "|(?:^|[.!?]\\s+)(?:(?:Auch|Zudem|Ebenso)\\s+)?(?:Die|Der|Das|die|der|das)\\s+" + it
                     // what hangs on the word before its verb: "Der Verband der Elektrotechnik … (VDE) empfiehlt"
-                    + "(?:[^.!?;]{0,100}?)?\\s+(?:" + ADVERB + "\\s+)?(?:rechnet|warnt|warnte|rät|riet|empfiehlt|empfahl|betont|betonte"
-                    + "|erklärt|erklärte|teilt|teilte|kritisiert|kritisierte|fordert|forderte|schätzt|schätzte|weist"
-                    + "|hält|sieht|gibt|gab|sagt|sagte|schreibt|schrieb|berichtet|berichtete)(?![\\p{L}])");
+                    + "(?:[^.!?;]{0,100}?)?\\s+(?:" + ADVERB + "\\s+)?(?:" + says + "|" + particle + ")");
             if (frames.matcher(passages).find()) {
                 return true;
             }

@@ -14,6 +14,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -421,7 +422,7 @@ public final class BookRunExport {
                     }
                 }
                 // the rules of style of a German book; in any language, whose figure a percentage of one source is
-                AttributionStyle style = new AttributionStyle(speakers, german);
+                AttributionStyle style = new AttributionStyle(speakers, german).subject(opening.getTitle());
                 StringBuilder styled = new StringBuilder();
                 boolean first = true;
                 for (String paragraph : PARAGRAPHS.split(joined.toString())) {
@@ -473,8 +474,9 @@ public final class BookRunExport {
         if (chapterTitles.isEmpty()) {
             out.append(german ? "Kein Abschnitt wurde geschrieben.\n\n" : "No section was written.\n\n");
         } else {
-            out.append(frame(opening, basket, numbers.size(), day, elsewhere(numbers, profiles, legalSpace, german),
-                    unanswered, !single.isEmpty(), german)).append("\n\n");
+            out.append(frame(opening, basket, numbers.size(), day, elsewhere(numbers, profiles,
+                    stating(body.toString(), written, texts, numbers), legalSpace, german), unanswered,
+                    !single.isEmpty(), german)).append("\n\n");
             out.append(german ? "## Inhalt\n\n" : "## Contents\n\n").append(contents).append('\n').append(body);
         }
 
@@ -565,6 +567,104 @@ public final class BookRunExport {
         return text.toString();
     }
 
+    /** A zu-infinitive at the end of its clause: "anzumelden", "zu sichern", "zu regeln". */
+    private static final String INFINITIVE = "(?:zu\\s+\\p{Ll}{2,}(?:en|ern|eln)|\\p{Ll}{2,}zu\\p{Ll}{2,}(?:en|ern|eln))"
+            + "(?=\\s*(?:[.,;:!?\\[(–]|$))";
+
+    /**
+     * A sentence that states a duty, a leave, a ban or a limit that holds now: a modal verb of duty or leave in the
+     * present ("muss", "dürfen"; also a practical "müssen … berücksichtigen", which no pattern tells apart from a duty,
+     * and a line kept too often only says what it said before); a duty, a leave or a ban in the present ("ist
+     * verpflichtet", "sind verboten", "ist keine Genehmigung erforderlich", "ist Pflicht"); "ist … anzumelden", "hat
+     * … zu sichern" with the infinitive at the end of its clause, not "hat zu den größten Städten gehört"; "gilt eine
+     * Meldepflicht", "besteht die Pflicht", "die Kennzeichnungspflicht gilt"; "schreibt … vor"; a limit value (not a
+     * peak: "ihren Höchstwert"); a paragraph or an article of a law ("§ 3 ASchG", "§ 96 Abs. 1 Z 3 ArbVG", "Art. 6
+     * Abs. 1 lit. f DSGVO"); in English "must", "shall", "is legally required to", "is not allowed", "exposure limit".
+     * A rule of the past is none: the Hanse book of 11.12.2026 cited four sources of another legal space only with
+     * what the statutes of the time forbade ("mussten", "verboten die Heirat", "Stapelverbot"). No exclusion for an
+     * epistemic "muss … gewesen sein": it would also clear "müssen fünf Jahre in Österreich gelebt haben".
+     */
+    static final Pattern STATES_NORM = Pattern.compile("(?<![\\p{L}\\d])(?iu:muss|muß|müssen|darf|dürfen)(?![\\p{L}\\d])"
+            + "|(?<![\\p{L}\\d])(?iu:ist|sind|wird|werden)(?![\\p{L}\\d])[^.;:!?]{0,60}?(?<![\\p{L}\\d])"
+            + "(?:verpflichtet|vorgeschrieben|verboten|untersagt|erlaubt|zulässig|unzulässig|\\p{Ll}+pflichtig)"
+            + "(?![\\p{L}\\d])"
+            // a predicative within the clause: no comma between ("Es ist wichtig, die Anlage zu prüfen" is none)
+            + "|(?<![\\p{L}\\d])(?iu:ist|sind|wird|werden)(?![\\p{L}\\d])[^.,;:!?]{0,60}?(?<![\\p{L}\\d])"
+            + "(?:gestattet|berechtigt|befugt|erforderlich|notwendig|[Pp]flicht)(?![\\p{L}\\d])"
+            + "|(?<![\\p{L}\\d])(?iu:ist|sind)(?![\\p{L}\\d])[^.,;:!?]{0,60}?(?<![\\p{L}\\d])" + INFINITIVE
+            + "|(?<![\\p{L}\\d])(?iu:hat|haben)(?![\\p{L}\\d])[^.;:!?]{0,80}?(?<![\\p{L}\\d])"
+            + "(?:zu\\s+sein(?=\\s*(?:[.,;:!?\\[(–]|$))|" + INFINITIVE + ")"
+            + "|(?<![\\p{L}\\d])(?iu:besteht|bestehen|gilt|gelten)(?![\\p{L}\\d])[^.;:!?]{0,40}?"
+            + "(?iu:\\p{L}*pflicht(?:en|ung(?:en)?)?)(?![\\p{L}\\d])"
+            + "|(?<![\\p{L}\\d])\\p{L}+pflicht(?:en)?\\s+(?:gilt|gelten|besteht|bestehen)(?![\\p{L}\\d])"
+            + "|(?<![\\p{L}\\d])(?:schreibt|schreiben)(?![\\p{L}\\d])[^.;:!?]{0,80}?\\svor(?![\\p{L}\\d])"
+            + "|(?<![\\p{L}\\d])(?:Verboten|Untersagt|Erlaubt|Zulässig|Unzulässig|Vorgeschrieben|Gestattet)"
+            + "\\s+(?:ist|sind)(?![\\p{L}\\d])"
+            + "|(?<![\\p{L}\\d])(?iu:verpflichtet|verpflichten)\\s+(?:den|die|das|dem|alle|jeden|jede|\\p{Lu}\\p{Ll}+)"
+            + "(?![\\p{L}\\d])"
+            + "|(?iu:grenzwert|(?:zulässig|erlaubt)\\p{L}*\\s+höchstwert)"
+            + "|(?:§§?|Art\\.|Artikel|Article)\\s*\\d+[a-z]?(?:\\s+(?:(?:Abs\\.|Absatz|S\\.|Satz|Nr\\.|Z|Ziff\\.)"
+            + "\\s*\\d+[a-z]?|lit\\.\\s*[a-z]))*\\s+(?:der\\s+|des\\s+)?\\p{Lu}\\p{L}*\\p{Lu}"
+            // not "have to": "historians have to rely on later copies"
+            + "|(?<![\\p{L}\\d])(?iu:must|shall|may\\s+not"
+            + "|(?:is|are)\\s+(?:\\p{L}+ly\\s+|also\\s+)?(?:required|obliged|obligated)\\s+to"
+            + "|(?:is|are)\\s+(?:prohibited|forbidden|mandatory|not\\s+(?:permitted|allowed))"
+            + "|(?:occupational\\s+)?exposure\\s+limits?|limit\\s+values?)(?![\\p{L}\\d])");
+
+    /**
+     * The numbers of the cited sources that state a rule of their legal space in the book: a printed sentence that
+     * cites them states a duty, a leave or a limit ({@link #STATES_NORM}), or the sentence check left a sentence that
+     * cites them marked as a rule of another legal space without its place
+     * ({@link WrittenSection.Mark.Kind#RECHTSRAUM_OFFEN}).
+     *
+     * @param body    the book's sections as printed, markers in the book's numbers
+     * @param written the written sections, for their marks
+     * @param texts   the printed text of each section by its id, before the book's numbers
+     * @param numbers the cited sources with the numbers of the book
+     */
+    static Set<Integer> stating(String body, List<WrittenSection> written, Map<String, String> texts,
+                                Map<String, Integer> numbers) {
+        Set<Integer> out = new TreeSet<Integer>();
+        for (String paragraph : PARAGRAPHS.split(body == null ? "" : body)) {
+            if (paragraph.trim().startsWith("#")) {
+                continue;
+            }
+            for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(paragraph)) {
+                if (!STATES_NORM.matcher(sentence.getText()).find()) {
+                    continue;
+                }
+                Matcher group = BOOK_MARKER.matcher(sentence.getText());
+                while (group.find()) {
+                    for (String part : group.group(1).split(", ")) {
+                        if (!"?".equals(part)) {
+                            out.add(Integer.valueOf(part));
+                        }
+                    }
+                }
+            }
+        }
+        for (WrittenSection section : written) {
+            String text = texts.get(section.getSectionId());
+            for (WrittenSection.Mark mark : section.getMarks()) {
+                if (mark.getKind() != WrittenSection.Mark.Kind.RECHTSRAUM_OFFEN || text == null
+                        || mark.getSentence().isEmpty() || !text.contains(mark.getSentence())) {
+                    continue;
+                }
+                Matcher marker = MARKER.matcher(mark.getSentence());
+                while (marker.find()) {
+                    for (String part : marker.group(1).split("[,;]")) {
+                        WrittenSection.Citation citation = section.getCitations().get(Integer.valueOf(part.trim()));
+                        Integer number = citation == null ? null : numbers.get(citation.getSourceId());
+                        if (number != null) {
+                            out.add(number);
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
     /**
      * One sentence on the cited sources that speak for another legal space than the book's, by the numbers the book
      * cites them with: "Die Quelle [2] bezieht sich auf Österreich; was sie zu Pflichten und Grenzwerten sagt, gilt
@@ -581,6 +681,18 @@ public final class BookRunExport {
      */
     static String elsewhere(Map<String, Integer> numbers, Map<String, SourceRating> profiles, String legalSpace,
                             boolean german) {
+        return elsewhere(numbers, profiles, new HashSet<Integer>(numbers.values()), legalSpace, german);
+    }
+
+    /**
+     * {@link #elsewhere(Map, Map, String, boolean)} for the sources that state a rule of their legal space in the
+     * book only ({@link #stating}): a source of another legal space that gives history or technical facts holds
+     * nothing "there" (the Hanse book of 11.12.2026 said so of four sources on the statutes of the time).
+     *
+     * @param stating the numbers of the sources a printed sentence of which states a rule
+     */
+    static String elsewhere(Map<String, Integer> numbers, Map<String, SourceRating> profiles, Set<Integer> stating,
+                            String legalSpace, boolean german) {
         String own = legalSpace == null ? "" : legalSpace.trim().toUpperCase(Locale.ROOT);
         Map<String, List<Integer>> bySpace = new LinkedHashMap<String, List<Integer>>();
         for (String space : COUNTRIES) {
@@ -591,7 +703,7 @@ public final class BookRunExport {
             SourceRating profile = profiles == null ? null : profiles.get(entry.getKey());
             String space = profile == null || !profile.isOk() || profile.getJurisdiction() == null ? ""
                     : profile.getJurisdiction().name();
-            if (bySpace.containsKey(space) && !space.equals(own)) {
+            if (bySpace.containsKey(space) && !space.equals(own) && stating.contains(entry.getValue())) {
                 bySpace.get(space).add(entry.getValue());
                 count++;
             }

@@ -589,7 +589,7 @@ public final class BookRun {
                         publishers.put(profile.getKey(), profile.getValue().getPublisher());
                     }
                 }
-                sourceNames = Collections.unmodifiableMap(SourceNames.of(passages, publishers));
+                sourceNames = Collections.unmodifiableMap(SourceNames.of(passages, publishers, title));
             }
             return sourceNames;
         }

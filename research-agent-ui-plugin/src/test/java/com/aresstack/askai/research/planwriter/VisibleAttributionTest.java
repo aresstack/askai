@@ -211,6 +211,63 @@ public class VisibleAttributionTest {
                 + "Hersteller erkannte die Kamera Fußgänger [1] und Radfahrer [2].", 2, MAKER));
     }
 
+    /**
+     * The books of 11.12.2026: the writer is shown the speaker after the verb or at the end of the sentence. That
+     * names the speaker of the claim in its own part, and the code reads no more: a frame behind a long front or a tag
+     * at the end does not reach the claims of other parts (whether it speaks for them is for the check's model to
+     * say). Four adversarial checks found no rule without a model that tells a verb going on with the same subject
+     * from a new clause well enough ("[1] und damit sinkt …", "[1] und gut 80 Prozent …", ", so profitieren
+     * Unternehmen"), and the code may only clear a mark, never set one.
+     */
+    @Test
+    public void aSpeakerAfterTheVerbOrAtTheEndNamesTheSpeakerOfItsOwnPart() {
+        assertTrue(named("Das Modul hält laut Sturzwacht 25 Jahre [1].", 1, MAKER, "Sturzwacht"));
+        assertTrue(named("Das Modul hält 25 Jahre, so Sturzwacht [1].", 1, MAKER, "Sturzwacht"));
+        assertTrue(named("Das Modul hält 25 Jahre [1], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
+        assertTrue(named("Die Zahl der Anlagen verdoppelt sich bis 2030, so der Verband [1].", 1, ASSOCIATION));
+        String atEnd = "Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so Sturzwacht.";
+        assertTrue(named(atEnd, 2, MAKER, "Sturzwacht"));
+        assertFalse("a tag at the end names the speaker of its own part only", named(atEnd, 1, MAKER, "Sturzwacht"));
+        String afterVerb = "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht rund 800 Kilowattstunden [1] "
+                + "und senkt die Stromrechnung um 200 Euro [2].";
+        assertTrue(named(afterVerb, 1, MAKER, "Sturzwacht"));
+        assertFalse("behind a long front the frame names the speaker of its own part only", named(afterVerb, 2, MAKER,
+                "Sturzwacht"));
+        // what the checks of 11.12.2026 found a wider rule would have cleared
+        for (String other : new String[]{
+                "Die Stadt misst weniger Lärm [1] und die Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
+                "Die Stadt misst weniger Lärm [1] und jede Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
+                "Die Anlage kostet rund 600 Euro [1] und gut 80 Prozent der Käufer sind zufrieden [2], so Sturzwacht.",
+                "Die Kamera erkennt 99 Prozent der Fußgänger [1] und damit sinkt die Zahl der Unfälle um ein Drittel "
+                        + "[2], so der Hersteller.",
+                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre, so der Hersteller [2]).",
+                "Die Anlage kostet rund 600 Euro [1] – der Speicher hält 15 Jahre, so Sturzwacht [2].",
+                "Die Kamera erkennt Stürze in drei Sekunden [1], der Notruf geht automatisch an die Angehörigen, so "
+                        + "Sturzwacht [2].",
+                "Das Modul liefert 800 Watt [1] und hält laut Solarix 25 Jahre [2], so Sturzwacht.",
+                "Das Modul liefert 800 Watt [1] und hält gemäß Solarix 25 Jahre [2], so Sturzwacht.",
+                "Die Anlage spart 200 Euro im Jahr [1] und senkt die Stromkosten um ein Drittel [2], so profitieren "
+                        + "Unternehmen.",
+                "The module costs about 600 euros [1] and users save 200 euros a year [2], says Sturzwacht."}) {
+            assertFalse(other, named(other, 1, MAKER, "Sturzwacht"));
+        }
+        for (String inside : new String[]{
+                "Die Stadt Köln testet seit März eine laut Hersteller 99 Prozent genaue Kamera [1] und senkt damit "
+                        + "die Zahl der Unfälle um ein Fünftel [2].",
+                "Viele Pflegeheime setzen inzwischen das laut Sturzwacht wartungsfreie System [1] ein und senken so "
+                        + "die Zahl der Stürze um ein Drittel [2].",
+                "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht 800 Kilowattstunden [1], die Stadt Köln "
+                        + "fördert jede Anlage mit 200 Euro [2].",
+                "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht rund 800 Kilowattstunden [1] und damit "
+                        + "sparen viele Haushalte 200 Euro im Jahr [2].",
+                "Das Modell Solo 800 von Sturzwacht liefert laut Hersteller 800 Watt [1] und hält laut Stiftung "
+                        + "Warentest 25 Jahre [2].",
+                "Die Anlage spart 30 Prozent Strom [1], so können Unternehmen und Haushalte ihre Kosten um ein Drittel "
+                        + "senken [2]."}) {
+            assertFalse(inside, named(inside, 2, MAKER, "Sturzwacht"));
+        }
+    }
+
     @Test
     public void theSourcesSiteIsANameOfItsSpeaker() {
         Collection<String> names = VisibleAttribution.namesOf("https://www.verkehrstechnik-nord.example/kameras");

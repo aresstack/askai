@@ -19,6 +19,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -763,7 +764,8 @@ public class BookRunExportTest {
      * The book of 10.12.2026 opened with the mission as it was typed ("Der Auftrag lautete: „Erstelle das Konzept für
      * ein … Praxisbuch „Wearables auf Baustellen …“ …“") and every chapter with a line that said the contents list
      * again ("Dieses Kapitel behandelt in 4 Abschnitten: …"). Neither is printed; the frame keeps the run's figures
-     * and says once which cited source comes from another legal space.
+     * and says once which cited source comes from another legal space. The Austrian source [1] stands there because
+     * a sentence of 3.1 cites it with a present "müssen" ({@link BookRunExport#STATES_NORM} counts every one).
      */
     @Test
     public void theBookSaysWhatItIsWithoutTheMissionAndWithoutALineUnderEachChapter() throws Exception {
@@ -892,6 +894,130 @@ public class BookRunExportTest {
         assertEquals("", BookRunExport.elsewhere(numbers, null, "DE", true));
     }
 
+    /**
+     * The Hanse book of 11.12.2026 sent four sources abroad ("beziehen sich auf einen anderen Rechtsraum; was sie zu
+     * Pflichten und Grenzwerten sagen, gilt dort") that it cited only with history. A sentence states a rule when it
+     * says a duty, a leave, a ban or a limit that holds now, or names a paragraph of a law.
+     */
+    @Test
+    public void aSentenceStatesARuleWhenItSaysADutyOrALimitThatHoldsNow() {
+        for (String rule : new String[]{
+                "Bei der Anschaffung müssen Unternehmen die Kosten der Integration berücksichtigen [1].",
+                "Der Arbeitgeber darf die Daten nur für diesen Zweck verwenden [1].",
+                "Ein Mietvertrag muß die Anlage nicht erwähnen [2].",
+                "Die Anlage ist beim Netzbetreiber nicht mehr anmeldepflichtig [2].",
+                "Das Tragen von Ortungsgeräten ist ohne Einwilligung des Betriebsrats untersagt [3].",
+                "Nach der Verordnung sind Geräte bis 800 Watt erlaubt [2].",
+                "Der Arbeitgeber hat den Betriebsrat rechtzeitig zu unterrichten [5].",
+                "Der Betreiber hat die Anlage dem Netzbetreiber anzumelden, bevor er sie anschließt [4].",
+                "Für Wechselrichter gilt eine Meldepflicht im Marktstammdatenregister [2].",
+                "Der Grenzwert für Lärm liegt bei 85 dB(A) [1].",
+                "Der zulässige Höchstwert beträgt 800 Watt [2].",
+                "Die Verarbeitung richtet sich nach § 26 BDSG [4].",
+                "Er muss nach Art. 6 Abs. 1 DSGVO eine Rechtsgrundlage haben [4].",
+                "Nach § 3 ASchG sind Gefahren zu ermitteln [2].",
+                "Employers must inform the works council [1].",
+                "Such devices are not permitted on site [1].",
+                // the review of B3: the usual forms of a duty, a leave or a limit
+                "Die Anlage ist vor der Inbetriebnahme beim Netzbetreiber anzumelden [7].",
+                "Für Anlagen bis 800 Watt ist keine Genehmigung erforderlich [7].",
+                "Die Verarbeitung ist nur mit Einwilligung gestattet [3].",
+                "Eine Anmeldung im Marktstammdatenregister ist Pflicht [2].",
+                "Für Arbeitgeber besteht die Pflicht, eine Gefährdungsbeurteilung zu erstellen [2].",
+                "Für Betreiber gelten Pflichten zur Dokumentation [2].",
+                "Es besteht eine gesetzliche Verpflichtung zur Unterweisung [2].",
+                "Die Kennzeichnungspflicht gilt seit Januar 2025 [2].",
+                "Der Betreiber hat die Anlage gegen Herabfallen zu sichern [2].",
+                "Erlaubt sind Steckersolargeräte bis 800 Watt [7].",
+                "Verboten ist hingegen die heimliche Ortung der Beschäftigten [2].",
+                "Das ArbeitnehmerInnenschutzgesetz verpflichtet Arbeitgeber, Gefahren zu ermitteln [2].",
+                "Der Notausgang hat jederzeit frei zugänglich zu sein [2].",
+                "Der Arbeitgeber hat die Beschäftigten zu unterweisen (etwa bei neuen Geräten) [2].",
+                "Betroffene haben das Recht, die Arbeitsleistung zu verweigern [2].",
+                "Das ASchG schreibt eine Unterweisung vor [2].",
+                "Antragsteller müssen mindestens fünf Jahre in Österreich gelebt haben [2].",
+                "Der Expositionsgrenzwert liegt bei 85 dB(A) [1].",
+                "Kontrollmaßnahmen bedürfen nach § 96 Abs. 1 Z 3 ArbVG der Zustimmung des Betriebsrates [2].",
+                "Gesundheitsdaten gelten nach Art. 5 lit. c DSG als besonders schützenswert [9].",
+                "Die Verarbeitung stützt sich auf Art. 6 Abs. 1 lit. f DSGVO [4].",
+                "Nach Artikel 9 DSGVO ist das verboten [4].",
+                "Employers are legally required to carry out a risk assessment [11].",
+                "Employers are obliged to provide protective equipment [11].",
+                "The occupational exposure limit for noise is 85 dB(A) [11].",
+                "Workers are not allowed to remove the device [11]."}) {
+            assertTrue(rule, BookRunExport.STATES_NORM.matcher(rule).find());
+        }
+        for (String none : new String[]{
+                // the Hanse book: the statutes of the time, the history of a league, a peak
+                "Die Kaufleute mussten sich an die Beschlüsse des Hansetags halten [23].",
+                "Die Statuten der Bergenfahrer verboten den Kaufleuten die Heirat mit Einheimischen [27].",
+                "Ein Stapelrecht zwang durchreisende Händler, ihre Waren anzubieten [37].",
+                "Lübeck hat zu den wichtigsten Städten der Hanse gehört [49].",
+                "Die Hanse erreichte im 14. Jahrhundert ihren Höchstwert an Mitgliedsstädten [23].",
+                "Die Städte durften eigene Münzen prägen [27].",
+                "Das Verlassen dieser Zonen oder das Betreten gefährlicher Gebiete löst eine Warnung aus [1].",
+                "Die Hanse hat den Handel im Ostseeraum über Jahrhunderte geprägt [49].",
+                "Der Hansetag in Lübeck beschloss 1418 eine neue Ordnung [23].",
+                "Die Hanse verpflichtete ihre Mitglieder zur Treue [23].",
+                "Die Städte hatten sich verpflichtet, Schiffe zu stellen [23].",
+                "Verboten war der Handel mit den Feinden des Bundes [23].",
+                // a comma ends the predicative; "have to" is commentary as often as a duty
+                "Es ist wichtig, die Anlage regelmäßig zu prüfen [3].",
+                "Historians have to rely on later copies of the statutes [11]."}) {
+            assertFalse(none, BookRunExport.STATES_NORM.matcher(none).find());
+        }
+    }
+
+    /** Only the sources of another legal space that the book cites with a rule are sent there. */
+    @Test
+    public void aSourceOfAnotherLegalSpaceIsSentThereOnlyWhenTheBookCitesItWithARule() throws Exception {
+        Map<String, SourceRating> profiles = profiles(
+                rating("sichere-arbeit", SICHERE_ARBEIT, "FACHPRESSE", "AT", "NEIN", "Sichere Arbeit", "2025"),
+                rating("gpa", "https://www.gpa.at/themen/arbeit", "VERBAND", "AT", "NEIN", "GPA", "2024"),
+                rating("niosh", "https://www.cdc.gov/niosh/topics", "BEHOERDE_UNFALLVERSICHERUNG", "ANDERE", "NEIN",
+                        "NIOSH", "2024"));
+        Map<String, Integer> numbers = new LinkedHashMap<String, Integer>();
+        numbers.put("sichere-arbeit", 2);
+        numbers.put("gpa", 7);
+        numbers.put("niosh", 11);
+
+        assertEquals("Die Quelle [7] bezieht sich auf Österreich; was sie zu Pflichten und Grenzwerten sagt, gilt "
+                + "dort.", BookRunExport.elsewhere(numbers, profiles, new HashSet<Integer>(Arrays.asList(7, 1)),
+                "DE", true));
+        assertEquals("no source states a rule", "", BookRunExport.elsewhere(numbers, profiles,
+                Collections.<Integer>emptySet(), "DE", true));
+        assertEquals("all state one: as before", BookRunExport.elsewhere(numbers, profiles, "DE", true),
+                BookRunExport.elsewhere(numbers, profiles, new HashSet<Integer>(numbers.values()), "DE", true));
+    }
+
+    /**
+     * The book of 10.12.2026 cited its Austrian source [2] with a warning of a device: no line on Austria. Had the
+     * sentence said a duty, or had the sentence check marked it as a rule of another legal space without its place,
+     * the line stands.
+     */
+    @Test
+    public void theLineOnAnotherLegalSpaceStandsWhenTheSourceStatesARuleThere() throws Exception {
+        String frame = "Die Quelle [2] bezieht sich auf Österreich; was sie zu Pflichten und Grenzwerten sagt, gilt "
+                + "dort.";
+        assertFalse(secondBook(Collections.<BookRun.QuestionLine>emptyList(), "de").getMarkdown().contains(frame));
+
+        String duty = "Arbeitgeber müssen Beschäftigte vor dem Betreten solcher Zonen unterweisen [1].";
+        String withDuty = secondBook(Collections.<BookRun.QuestionLine>emptyList(), "de", duty, null).getMarkdown();
+        assertTrue(withDuty, withDuty.contains("steht unter „Quellen“. " + frame + "\n\n## Inhalt"));
+        assertTrue(withDuty, withDuty.contains(duty.replace("[1]", "[2]")));
+
+        String marked = "Für solche Zonen gibt es eigene Regeln der Unfallversicherung [1].";
+        String withMark = secondBook(Collections.<BookRun.QuestionLine>emptyList(), "de", marked,
+                Collections.singletonList(new WrittenSection.Mark(WrittenSection.Mark.Kind.RECHTSRAUM_OFFEN, marked,
+                        "GEDECKT", "Regel eines anderen Rechtsraums ohne Ort", false))).getMarkdown();
+        assertTrue(withMark, withMark.contains(frame));
+        // a mark on a sentence the book does not print keeps nothing
+        String gone = secondBook(Collections.<BookRun.QuestionLine>emptyList(), "de", ZONES,
+                Collections.singletonList(new WrittenSection.Mark(WrittenSection.Mark.Kind.RECHTSRAUM_OFFEN,
+                        "Ein Satz, der nicht im Buch steht [1].", "GEDECKT", "", false))).getMarkdown();
+        assertFalse(gone, gone.contains(frame));
+    }
+
     // ------------------------------------------------------------------- the book of 10.12.2026 (or2)
 
     private static final String LINKEDIN = "https://de.linkedin.com/posts/matt-vanture_iot-isnt-just-a-flashy-"
@@ -922,6 +1048,15 @@ public class BookRunExportTest {
      * report counts; the run's own profiles are not in its folder.
      */
     private BookRunExport.Book secondBook(List<BookRun.QuestionLine> lines, String language) throws Exception {
+        return secondBook(lines, language, ZONES, null);
+    }
+
+    /**
+     * @param zones the sentence of the Austrian source [2] in section 2.1 (here cited as [1] of its section)
+     * @param marks the marks of section 2.1
+     */
+    private BookRunExport.Book secondBook(List<BookRun.QuestionLine> lines, String language, String zones,
+                                          List<WrittenSection.Mark> marks) throws Exception {
         SourceBasket basket = new SourceBasket(Arrays.asList(
                 new SourceBasket.SourceRef("bsi", BSI, "Sicherheit von Wearables mit medizinischen "
                         + "Teilfunktionalitäte (SiWamed)", "r1"),
@@ -951,7 +1086,7 @@ public class BookRunExportTest {
                 section("abschnitt-1-1", "Technologien und Sensortypen", "Sensorische Grundlagen", SALES, null,
                         cite(1, "bsi")),
                 section("abschnitt-2-1", "Arbeitsschutz-Gefährdungen und praktische Wirksamkeit", "Physische "
-                        + "Gefährdungen", ZONES + " " + CANADA, null, cite(1, "sichere-arbeit"),
+                        + "Gefährdungen", zones + " " + CANADA, marks, cite(1, "sichere-arbeit"),
                         cite(2, "baumeister")),
                 section("abschnitt-2-2", "Arbeitsschutz-Gefährdungen und praktische Wirksamkeit", "Biometrische "
                         + "Überwachung", SINGAPORE, null, cite(1, "linkedin")));
@@ -997,8 +1132,9 @@ public class BookRunExportTest {
         assertEquals(3, book.getSingleSourceQuestions());
         assertFalse("four sources, two sources: not listed", text.contains("Funktechnologien")
                 || text.contains("Sicherheitsverhalten"));
-        assertTrue(text, text.contains("gilt dort. Welche Fragen das Buch aus nur einer Quelle beantwortet, steht am "
-                + "Ende unter „Offene Fragen“.\n\n## Inhalt"));
+        // the Austrian source [2] says no duty, limit or rule in the book, so the opening does not send it abroad
+        assertTrue(text, text.contains("steht unter „Quellen“. Welche Fragen das Buch aus nur einer Quelle "
+                + "beantwortet, steht am Ende unter „Offene Fragen“.\n\n## Inhalt"));
 
         // beside open questions: the second block follows the first, the missing sections come last
         List<BookRun.QuestionLine> lines = new ArrayList<BookRun.QuestionLine>(wearablesQuestions());
@@ -1192,8 +1328,7 @@ public class BookRunExportTest {
         assertTrue(text, text.startsWith("# Wearables auf Baustellen: Sicherheit, Sensorik und Datenschutz\n\n"
                 + "Dieses Buch ist aus 4 ausgewerteten Quellen entstanden; 4 davon zitiert es. Stand der Auswertung: "
                 + "09.12.2026. Die Ziffern in eckigen Klammern nennen die Quelle einer Aussage; das Verzeichnis "
-                + "steht unter „Quellen“. Die Quelle [2] bezieht sich auf Österreich; was sie zu Pflichten und "
-                + "Grenzwerten sagt, gilt dort.\n\n## Inhalt\n\n"));
+                + "steht unter „Quellen“.\n\n## Inhalt\n\n"));
         assertTrue(text, text.contains("### 1.1 Sensorische Grundlagen\n\n" + SALES + "\n\n"));
         assertTrue(text, text.contains("### 2.1 Physische Gefährdungen\n\n" + ZONES.replace("[1]", "[2]") + " Die "
                 + "praktische Wirksamkeit solcher Maßnahmen lässt sich an einem Beispiel aus Kanada zeigen, wo der "

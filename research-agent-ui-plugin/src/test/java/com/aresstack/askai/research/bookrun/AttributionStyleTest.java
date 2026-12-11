@@ -85,33 +85,30 @@ public class AttributionStyleTest {
         String styled = style().paragraph(ONE_THREE);
 
         assertEquals("Nach Angaben von Android liefert ein Beschleunigungsmesser Daten über die Beschleunigung des "
-                + "Geräts entlang der drei Sensorachsen [6]. Demnach umfassen diese Messungen sowohl die physische "
-                + "Beschleunigung, welche eine Änderung der Geschwindigkeit darstellt, als auch die Schwerkraft [6]. "
-                + "Nach Angaben von Android werden die gemessenen Werte in den Feldern „x“, „y“ und „z“ von "
-                + "„sensors_event_t.acceleration“ gemeldet [6]. Demnach führt ein Ereignis wie das Berühren des "
-                + "Bodens mit dem Fuß zu einer starken Beschleunigungsschwankung, welche durch den Zeitstempel des "
-                + "Ereignisses „sensors_event_t.timestamp“ erfasst wird [6]. Laut Angaben von Lora-Wan können "
-                + "Beschleunigungssensoren auffällige Bewegungsmuster erkennen [13]. Demnach hängt die Frage, ob "
-                + "diese Muster tatsächlich auf einen Sturz hindeuten, von Faktoren wie dem Trageort, den "
-                + "allgemeinen Arbeitsbewegungen und dem verwendeten Erkennungsverfahren ab [13]. Nach Angaben von "
-                + "Lora-Wan sollte eine Meldung nach der Detektion lediglich als „mögliches Sturzereignis“ bezeichnet "
-                + "werden, solange der Unfall nicht bestätigt wurde [13].", styled);
+                + "Geräts entlang der drei Sensorachsen [6]. Nach Angaben von Android umfassen diese Messungen sowohl "
+                + "die physische Beschleunigung, welche eine Änderung der Geschwindigkeit darstellt, als auch die "
+                + "Schwerkraft [6]. Nach Angaben von Android werden die gemessenen Werte in den Feldern „x“, „y“ und "
+                + "„z“ von „sensors_event_t.acceleration“ gemeldet [6]. Nach Angaben von Android führt ein Ereignis "
+                + "wie das Berühren des Bodens mit dem Fuß zu einer starken Beschleunigungsschwankung, welche durch "
+                + "den Zeitstempel des Ereignisses „sensors_event_t.timestamp“ erfasst wird [6]. Laut Angaben von "
+                + "Lora-Wan können Beschleunigungssensoren auffällige Bewegungsmuster erkennen [13]. Nach Angaben von "
+                + "Lora-Wan hängt die Frage, ob diese Muster tatsächlich auf einen Sturz hindeuten, von Faktoren wie "
+                + "dem Trageort, den allgemeinen Arbeitsbewegungen und dem verwendeten Erkennungsverfahren ab [13]. "
+                + "Nach Angaben von Lora-Wan sollte eine Meldung nach der Detektion lediglich als „mögliches "
+                + "Sturzereignis“ bezeichnet werden, solange der Unfall nicht bestätigt wurde [13].", styled);
 
         assertFalse(styled, styled.contains("Hersteller"));
         assertFalse(styled, styled.contains("Anbieter"));
         List<String> sentences = AttributionStyle.sentences(styled);
         assertEquals(7, sentences.size());
-        int named = 0;
         for (String sentence : sentences) {
-            // the verb stays in second place: an opener or "Demnach" stands before it, never the verb itself
-            assertTrue(sentence, sentence.matches("(?s)(?:(?:Nach|Laut) Angaben von (?:Android|Lora-Wan)|Demnach) "
+            // every sentence keeps the name of its speaker, and the verb stays in second place
+            assertTrue(sentence, sentence.matches("(?s)(?:Nach|Laut) Angaben von (?:Android|Lora-Wan) "
                     + "(?:liefert|umfassen|werden|führt|können|hängt|sollte) .*"));
-            named += sentence.startsWith("Demnach") ? 0 : 1;
         }
-        assertEquals("at most four openers with a name", 4, named);
         assertEquals("every sentence keeps its marker", 7, styled.split("\\[(?:6|13)]", -1).length - 1);
 
-        // a sentence that does not go on with its verb is left as it is, and no run counts across it
+        // a sentence that does not go on with its verb is left as it is
         String apposition = "Nach Angaben von Android, dem Betriebssystem von Google, liefert ein Beschleunigungsmesser "
                 + "Daten über die Beschleunigung des Geräts entlang der drei Sensorachsen [6]. Nach Angaben von "
                 + "Android, dem Betriebssystem von Google, umfassen diese Messungen auch die Schwerkraft [6]. Nach "
@@ -191,22 +188,24 @@ public class AttributionStyleTest {
         assertEquals("Android", source(ANDROID_URL, "Google (Android Open Source Project)", true).shown());
     }
 
-    /** Sections 1.5 and 4.1: the second of two sentences with the same opener reads "Demnach". */
+    /**
+     * Sections 1.5 and 4.1: two sentences in a row with the same opener keep both names. A former rule put "Demnach"
+     * in place of the second; the books of 11.12.2026 printed a maker's claim behind it as the author's conclusion,
+     * and a figure in it with neither the name nor a bracket, which the sentence check and the report never saw.
+     */
     @Test
-    public void everySecondOpenerOfTheSameSpeakerBecomesDemnach() {
+    public void aRunOfOpenersOfTheSameSpeakerKeepsEveryName() {
         AttributionStyle style = style();
-        assertEquals("Laut Univio werden die gesammelten Daten auf einer Datenplattform gespeichert und "
-                + "verarbeitet, was häufig in der Cloud geschieht [7]. Demnach ermöglichen diese Plattformen die "
-                + "Datenanalyse, die Erstellung von Berichten sowie die Visualisierung von Informationen [7]. Nach "
-                + "Angaben der Datenplattform nutzen Anwendungen und Software die verarbeiteten Daten, um fundierte "
-                + "Entscheidungen zu treffen und wertvolle Erkenntnisse zu generieren [7].", style.paragraph("Laut "
-                + "Univio werden die gesammelten Daten auf einer Datenplattform gespeichert und verarbeitet, was "
-                + "häufig in der Cloud geschieht [7]. Laut Univio ermöglichen diese Plattformen die Datenanalyse, "
+        String run = "Laut Univio werden die gesammelten Daten auf einer Datenplattform gespeichert und verarbeitet, "
+                + "was häufig in der Cloud geschieht [7]. Laut Univio ermöglichen diese Plattformen die Datenanalyse, "
                 + "die Erstellung von Berichten sowie die Visualisierung von Informationen [7]. Nach Angaben der "
                 + "Datenplattform nutzen Anwendungen und Software die verarbeiteten Daten, um fundierte "
-                + "Entscheidungen zu treffen und wertvolle Erkenntnisse zu generieren [7]."));
+                + "Entscheidungen zu treffen und wertvolle Erkenntnisse zu generieren [7].";
+        assertEquals(run, style.paragraph(run));
+        String figure = "Laut Univio sinkt mit der Plattform die Zahl der Unfälle auf der Baustelle [7]. Laut Univio "
+                + "sinkt die Zahl der Stürze um 40 % [7].";
+        assertEquals("the figure keeps the name of whose figure it is", figure, style.paragraph(figure));
 
-        // another opener in between ends the run: both stay named
         String apart = "Laut Univio werden die gesammelten Daten auf einer Datenplattform gespeichert [7]. Durch die "
                 + "Vernetzung der Geräte ist eine Echtzeit-Datenverarbeitung möglich [1]. Laut Univio ermöglichen "
                 + "diese Plattformen die Datenanalyse [7].";
@@ -218,7 +217,7 @@ public class AttributionStyleTest {
         // "nach" of time is no speaker
         String time = "Nach Feierabend werden die Geräte geladen [7]. Nach Feierabend werden die Daten übertragen [7].";
         assertEquals(time, style.paragraph(time));
-        // a paragraph is the bound: the first sentence of the next one keeps its speaker
+        // the first sentence of a paragraph keeps its speaker
         assertEquals("Laut Univio ermöglichen diese Plattformen die Datenanalyse [7].", style.paragraph("Laut Univio "
                 + "ermöglichen diese Plattformen die Datenanalyse [7]."));
     }

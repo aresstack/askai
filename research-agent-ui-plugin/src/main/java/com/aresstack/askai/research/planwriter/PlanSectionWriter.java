@@ -107,9 +107,13 @@ public final class PlanSectionWriter {
      * once ({@link TextShape}: one statement strung together once per source, a first sentence that points back, two
      * constructions run into one) and is replaced only by one without it; the brief asks for each statement once and
      * a first sentence that stands on its own; a source the run names by its host gets that name
-     * ({@link PassageLookup.Passage#getSourceName}).
+     * ({@link PassageLookup.Passage#getSourceName}). 7 (the books of 11.12.2026): the example of an attribution shows
+     * where the speaker goes, after the verb or at the end („laut Sturzwacht“, „…, so Sturzwacht“), in the passage
+     * note, the rewrite's finding and its instruction, because the writer opened 41 to 61 % of the sentences with
+     * „Laut …“, up to ten in a row; the brief asks for no sentence about the text itself and for no speaker as a
+     * sentence's first words.
      */
-    public static final int VERSION = 6;
+    public static final int VERSION = 7;
 
     static final double REWRITE_TEMPERATURE = 0.3;
     static final int CONTEXT_TOKENS = 8192;
@@ -1007,6 +1011,11 @@ public final class PlanSectionWriter {
                 + "them together, like [1, 3], instead of repeating it for each source. The first sentence of the "
                 + "section must stand on its own: name what it is about instead of pointing back (\"Dies\", "
                 + "\"dieser\").");
+        // the books of 11.12.2026: "Dieser Abschnitt behandelt die Rechte …", "Es stellt sich die Frage, ob …", and
+        // up to ten sentences in a row that open with "Laut …"
+        sb.append(" Write about the subject, not about the text (no \"Dieser Abschnitt behandelt …\", no \"Es stellt "
+                + "sich die Frage, ob …\"). Put a speaker's name inside the sentence or at its end, never as its first "
+                + "words.");
         if (contradiction) {
             sb.append(" Some passages contradict each other: present both views, each with its source.");
         }
@@ -1030,31 +1039,42 @@ public final class PlanSectionWriter {
     static String interestNote(String sourceKind, String shown, boolean german) {
         if ("HERSTELLER_HANDEL".equals(sourceKind)) {
             return "a maker or seller speaks: name it as the speaker in every sentence that takes a claim from here, "
-                    + "e.g. " + speakerExample(sourceKind, shown, german);
+                    + speakerExample(sourceKind, shown, german);
         }
         if ("VERBAND".equals(sourceKind)) {
             return "an association speaks: name it as the speaker in every sentence that takes a claim from here, "
-                    + "e.g. " + speakerExample(sourceKind, shown, german);
+                    + speakerExample(sourceKind, shown, german);
         }
         return "";
     }
 
     /**
      * The example of an attribution the prompt shows for a source with an interest of its own: the source by the name
-     * the pack shows, „laut Sturzwacht“. The book run of 9.12.2026 copied the former example, „nach Angaben des
-     * Herstellers“, word for word into most sentences and put the name behind it ("des Herstellers Android"), also for
+     * the pack shows, and where it goes in the sentence: after the verb („laut Sturzwacht“) or at the end („…, so
+     * Sturzwacht“). The writer copies the example: the book run of 9.12.2026 copied the former „nach Angaben des
+     * Herstellers“ word for word into most sentences and put the name behind it ("des Herstellers Android"), also for
      * sources that make nothing (a software firm's documentation, a blog), so no word for the role is offered where
-     * the source has a name. One without a site has only its kind: a vendor, an association.
+     * the source has a name; the books of 11.12.2026 put „laut Sturzwacht“, shown without a place, in front of 41 to
+     * 61 % of the sentences, up to ten in a row. Both places are frames {@link VisibleAttribution} takes for the marker
+     * that follows, the end also as a tag right after the marker. The example has no marker: the parts renumber their
+     * passages, and a "[n]" would reach the book. One without a site has only its kind: a vendor, an association.
      */
     static String speakerExample(String sourceKind, String shown, boolean german) {
         String name = shown == null ? "" : shown.trim();
+        String inside;
+        String end;
         if (!name.isEmpty()) {
-            return german ? "„laut " + name + "“" : "\"according to " + name + "\"";
+            inside = german ? "laut " + name : "according to " + name;
+            end = german ? "so " + name : "says " + name;
+        } else if ("VERBAND".equals(sourceKind)) {
+            inside = german ? "nach Angaben des Verbands" : "according to the association";
+            end = german ? "so der Verband" : "says the association";
+        } else {
+            inside = german ? "nach Angaben des Anbieters" : "according to the vendor";
+            end = german ? "so der Anbieter" : "says the vendor";
         }
-        if ("VERBAND".equals(sourceKind)) {
-            return german ? "„nach Angaben des Verbands“" : "\"according to the association\"";
-        }
-        return german ? "„nach Angaben des Anbieters“" : "\"according to the vendor\"";
+        return german ? "after the verb („" + inside + "“) or at the end („…, " + end + "“)"
+                : "in the middle (\"…, " + inside + ", …\") or at the end (\"…, " + end + "\")";
     }
 
     /**
@@ -2065,12 +2085,12 @@ public final class PlanSectionWriter {
         String site = sourceName == null || sourceName.trim().isEmpty() ? "" : " (" + sourceName.trim() + ")";
         if ("HERSTELLER_HANDEL".equals(sourceKind)) {
             return "its source is a maker or seller" + site + ", and the sentence states its claim as a fact: name "
-                    + "the maker or seller as the speaker in this sentence, e.g. "
+                    + "the maker or seller as the speaker in this sentence, "
                     + speakerExample(sourceKind, sourceName, german);
         }
         if ("VERBAND".equals(sourceKind)) {
             return "its source is an association" + site + ", and the sentence states its claim as a fact: name the "
-                    + "association as the speaker in this sentence, e.g. "
+                    + "association as the speaker in this sentence, "
                     + speakerExample(sourceKind, sourceName, german);
         }
         return "its source has an interest of its own (a maker, a seller or an association)" + site + ", and the "
@@ -2127,7 +2147,7 @@ public final class PlanSectionWriter {
         sb.append("\nWrite this one sentence again, in ").append(bookLanguage).append(". Say only what the passages "
                 + "above state, and cite them as [n] with their numbers above. When a maker, a seller or an "
                 + "association claims something, name it as the speaker in this sentence")
-                .append(example == null || example.isEmpty() ? "" : ", e.g. " + example)
+                .append(example == null || example.isEmpty() ? "" : ", " + example)
                 .append("; say where a rule of another legal space holds. Never name a source by a letter such as ")
                 .append(german ? "„Quelle A“" : "\"source A\"")
                 .append(": name its kind or its site. Keep to the point of the old sentence; when the passages carry "
