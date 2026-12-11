@@ -378,6 +378,25 @@ public class BookRunTest {
     }
 
     @Test
+    public void anAnnouncedQuestionKeepsItsShortAnswerAndAnAnnouncedListKeepsAllItsStoredEntries() {
+        List<BasketReader.Passage> reads = new ArrayList<BasketReader.Passage>();
+        reads.add(new BasketReader.Passage("cap-8#p1@seg-v2-fp", "",
+                "Hier beantworten wir die Fragen, die uns am häufigsten erreichen:"));
+        reads.add(new BasketReader.Passage("cap-8#p2@seg-v2-fp", "", "Darf der Mieter die Wallbox selbst bestellen?"));
+        reads.add(new BasketReader.Passage("cap-8#p3@seg-v2-fp", "", "Ja"));
+        reads.add(new BasketReader.Passage("cap-8#p4@seg-v2-fp", "", "Zum Termin bringen Sie bitte diese Unterlagen mit:"));
+        reads.add(new BasketReader.Passage("cap-8#p5@seg-v2-fp", "", "Personalausweis"));
+        reads.add(new BasketReader.Passage("cap-8#p6@seg-v2-fp", "", "Meldebescheinigung"));
+        reads.add(new BasketReader.Passage("cap-8#p7@seg-v2-fp", "", "Letzter Steuerbescheid"));
+        reads.add(new BasketReader.Passage("cap-8#p8@seg-v2-fp", "",
+                "Der Termin dauert etwa zwanzig Minuten und kostet nichts."));
+        reads.add(new BasketReader.Passage("cap-8#p9@seg-v2-fp", "", "Weitere Themen"));
+        Map<String, StatementlessText.Kind> expected = new LinkedHashMap<String, StatementlessText.Kind>();
+        expected.put("cap-8#p9@seg-v2-fp", StatementlessText.Kind.HEADING);
+        assertEquals("only the heading after the statement is set aside", expected, BookRun.statementlessKinds(reads));
+    }
+
+    @Test
     public void aFailedEvidenceCheckIsAFailedCheckOnItsQuestionNotMissingEvidenceAndTheRunGoesOn() throws Exception {
         BasketStock stock;
         try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {

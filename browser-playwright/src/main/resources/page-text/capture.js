@@ -299,13 +299,18 @@
       && reason !== 'links' ? null : reason;
   };
   // Kept out of sight: an element taken out of the flow (positioned absolute or fixed, as skip links and labels for
-  // screen readers are) whose box is at most one pixel or lies before the page's left or top edge. A box moved by a
-  // carousel is no such place: only the element itself placed there. The position is read first, which spares the
-  // box of every link in the flow.
+  // screen readers are) whose own layout box is at most one pixel, or is placed before the left or top edge of the
+  // page, or far before the edge of the box it is placed in (left: -9999px). Layout offsets leave transforms out, so
+  // a slide that a carousel moved aside is no such place. The position is read first, which spares every link in
+  // the flow.
   const outOfSight = (el, cs) => {
-    if (!cs || (cs.position !== 'absolute' && cs.position !== 'fixed')) { return false; }
-    const r = el.getBoundingClientRect();
-    return (r.width <= 1 && r.height <= 1) || r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0;
+    if (!cs || (cs.position !== 'absolute' && cs.position !== 'fixed') || typeof el.offsetWidth !== 'number') {
+      return false;
+    }
+    if (el.offsetWidth <= 1 && el.offsetHeight <= 1) { return true; }
+    const box = el.offsetParent;
+    const edge = !box || box === body || box === document.documentElement ? 0 : -1000;
+    return el.offsetLeft + el.offsetWidth <= edge || el.offsetTop + el.offsetHeight <= edge;
   };
   const chromeReason = el => {
     const tag = tagOf(el);
@@ -457,17 +462,32 @@
   // The name of a left-out list: a short line right before a left-out link list or menu, with nothing after it in
   // its box but left-out parts ("Rechtliches" over the legal links of a footer), names a list that is no longer
   // there. Lists are taken from the last, so the names of several lists in one box go together.
-  const shownBox = n => shownHere(n) && shownChars(n) > 0;
+  // A name is a block of its own (no part of running text) and looks like a title: a section heading, or words that
+  // all start with a capital or are signs ("Rechtliches", "Informationen & Hilfe"), without a digit, an @ or the
+  // end of a sentence. A short fact ("Di–So 10–17 Uhr", "Bescheinigung gilt unbegrenzt") is no name. A block that
+  // holds a folded answer or anything else the rules found is no name either.
+  const blank = n => SKIP.has(tagOf(n)) || norm(n.textContent).length === 0;
+  const holdsUnit = p => { for (const el of units.keys()) { if (p.contains(el)) { return true; } } return false; };
   const namesList = p => {
-    if (units.has(p) || holdsMainContent(p) || p.querySelector('input,select,textarea')) { return false; }
+    if (holdsMainContent(p) || inlineish(p) || p.querySelector('input,select,textarea') || !shownHere(p)) {
+      return false;
+    }
+    for (const t of p.parentElement ? p.parentElement.childNodes : []) {
+      if (t.nodeType === 3 && t.data.trim()) { return false; }
+    }
     const text = String(p.innerText || '').trim();
-    const words = text.split(/\s+/).filter(w => w).length;
-    return words >= 1 && words <= 6 && text.length <= 60 && !text.includes('\n') && !/[.!?…](\s|$)/.test(text)
-      && !/\d{3}|@/.test(text);
+    const words = text.split(/\s+/).filter(w => w);
+    if (words.length < 1 || words.length > 6 || text.length > 60 || text.includes('\n') || /[.!?…](\s|$)|\d|@/.test(text)) {
+      return false;
+    }
+    const titled = /^H[2-6]$/.test(tagOf(p)) || roleOf(p) === 'heading'
+      || words.every(w => /^[\p{Lu}]/u.test(w) || !/\p{L}/u.test(w));
+    return titled && !holdsUnit(p);
   };
+  // after the name in its box: left-out parts only (empty boxes and scripts aside; a hidden answer is no such part)
   const restLeftOut = p => {
     for (let n = p.nextElementSibling; n; n = n.nextElementSibling) {
-      if (SKIP.has(tagOf(n)) || !shownBox(n)) { continue; }
+      if (blank(n)) { continue; }
       const u = units.get(n);
       if (!u || u.kind !== 'drop') { return false; }
     }
@@ -477,8 +497,15 @@
     && (e[1].reason === 'links' || e[1].reason === 'navigation')).map(e => e[0]);
   for (let k = leftOutLists.length - 1; k >= 0; k--) {
     let p = leftOutLists[k].previousElementSibling;
-    while (p && (SKIP.has(tagOf(p)) || !shownBox(p))) { p = p.previousElementSibling; }
-    if (p && namesList(p) && restLeftOut(p)) { units.set(p, { kind: 'drop', reason: 'label' }); }
+    while (p && blank(p)) { p = p.previousElementSibling; }
+    if (p && !units.has(p) && namesList(p) && restLeftOut(p)) { units.set(p, { kind: 'drop', reason: 'label' }); }
+  }
+  // A part inside an element that draws its own shadow tree stays as innerText reads it: composing that element from
+  // its children would lose the text of its tree.
+  for (const el of listOf(units.keys())) {
+    for (let p = el.parentElement; p && p !== body; p = p.parentElement) {
+      if (p.shadowRoot) { units.delete(el); break; }
+    }
   }
   // When the left-out parts would be most of the page, the page is no page with chrome around it: keep it whole.
   let dropTotal = 0;
@@ -525,39 +552,56 @@
   };
   // FAQ data the text does not hold yet. A question the page shows as a line of its own (an accordion that renders
   // its answer only while it is open) gets its answer right after it, behind the sign of its toggle on the next line
-  // ("+"); a question the page shows nowhere goes after the page text with its answer, as one paragraph. Texts are
-  // compared without spaces, because FAQ data often glues list items ("Solarmodule" + "Es kommt").
+  // ("+"), when the page shows that question as often as the data answers it (two sections that ask the same, each
+  // marked up: the answers go in order); otherwise the place is not sure, and question and answer go after the page
+  // text as one paragraph. An answer is in the text when it stands there word for word; a long answer also when it
+  // stands there apart from spaces, because FAQ data often glues list items ("Solarmodule" + "Es kommt"). Digits
+  // stay apart ("1,5" is no "15").
   const mergeFaqData = text => {
     const pairs = faqData();
     if (pairs.length === 0) { return { text: text, count: 0, chars: 0 }; }
-    const squash = s => norm(s).replace(/ /g, '');
-    const have = squash(text);
+    const squash = s => norm(s).replace(/(?<!\d) | (?!\d)/g, '');
+    const words = ' ' + norm(text) + ' ';
+    const squashed = squash(text);
+    const shown = (q, a) => {
+      const n = norm(a);
+      // a short answer is checked with its question, a longer one alone
+      if (words.includes(' ' + (n.length < MIN_FOLD_CHARS ? norm(q) + ' ' + n : n) + ' ')) { return true; }
+      return n.length >= 60 && squashed.includes(squash(a));
+    };
     const lines = text.split('\n');
     const keys = lines.map(norm);
+    const added = new Set();
+    const open = [];
+    for (const [q, a] of pairs) {
+      const key = norm(q) + '|' + norm(a);
+      if (norm(a).length < MIN_ANSWER_CHARS || added.has(key) || shown(q, a)) { continue; }
+      added.add(key);
+      open.push([q, a]);
+    }
+    if (open.length === 0) { return { text: text, count: 0, chars: 0 }; }
+    const asked = new Map();
+    open.forEach(([q]) => { const nq = norm(q); asked.set(nq, (asked.get(nq) || 0) + 1); });
+    const where = new Map();
+    keys.forEach((k, i) => { if (asked.has(k)) { if (!where.has(k)) { where.set(k, []); } where.get(k).push(i); } });
     const questionLines = new Set();
     const answersAfter = new Map();
-    const added = new Set();
     const extra = [];
-    let count = 0, chars = 0;
-    for (const [q, a] of pairs) {
-      const nq = norm(q), n = norm(a);
-      if (n.length < MIN_ANSWER_CHARS || added.has(nq + '|' + n)) { continue; }
-      // a short answer is checked with its question, a longer one alone
-      if (have.includes(n.length < MIN_FOLD_CHARS ? squash(q) + squash(a) : squash(a))) { continue; }
-      added.add(nq + '|' + n);
-      count++;
-      // the last line that is the question (a list of the questions at the top comes first)
-      let at = -1;
-      for (let i = keys.length - 1; nq && i >= 0; i--) {
-        if (keys[i] === nq && !questionLines.has(i)) { at = i; break; }
-      }
-      if (at < 0) { extra.push(q + '\n' + a); chars += q.length + a.length + 3; continue; }
-      questionLines.add(at);
-      const end = at + 1 < lines.length && keys[at + 1] === '' && lines[at + 1].trim() !== '' ? at + 1 : at;
+    const taken = new Map();
+    let chars = 0;
+    for (const [q, a] of open) {
+      const nq = norm(q);
+      const at = where.get(nq) || [];
+      if (nq === '' || at.length !== asked.get(nq)) { extra.push(q + '\n' + a); chars += q.length + a.length + 3; continue; }
+      const i = at[taken.get(nq) || 0];
+      taken.set(nq, (taken.get(nq) || 0) + 1);
+      questionLines.add(i);
+      const end = i + 1 < lines.length && keys[i + 1] === '' && lines[i + 1].trim() !== '' ? i + 1 : i;
       if (!answersAfter.has(end)) { answersAfter.set(end, []); }
       answersAfter.get(end).push(a);
       chars += a.length + 2;
     }
+    const count = open.length;
     if (count === 0) { return { text: text, count: 0, chars: 0 }; }
     // the question with its answer is a paragraph of its own
     const out = [];
@@ -721,8 +765,8 @@
       const u = units.get(n);
       if (u) {
         if (u.at) { continue; }
-        // a left-out part ends the line, except a link or heading out of sight, which breaks no more than innerText
-        if (u.kind === 'drop') { items.push(Math.max(u.reason === 'unseen' ? 0 : 1, breaksOf(n))); continue; }
+        // a left-out part ends the line; a link or heading out of sight leaves the sentence around it whole
+        if (u.kind === 'drop') { if (u.reason !== 'unseen') { items.push(Math.max(1, breaksOf(n))); } continue; }
         if (u.kind === 'fold') { items.push({ force: 1 }); items.push({ fold: u }); items.push(2); continue; }
         // a closed details: its summary stays on the line after the text before it in a list item or a cell
         items.push(tightBefore(n) ? 1 : 2); items.push(u.text); items.push(2);
@@ -752,10 +796,15 @@
     let s = it;
     let pre = false;
     if (typeof it === 'object' && it.fold) {
-      // a named fold whose name is already the line before it: the answer alone
+      // a named fold whose name is already the line before it ("4.1 Was kostet die Prüfung?" in the header around
+      // its button): the answer alone. The line must end with the whole name and hold at most two words more, so a
+      // sentence that merely ends with the same word ("... im Jahr") keeps the name of the tab "Jahr".
       const u = it.fold;
-      const last = out.slice(out.lastIndexOf('\n') + 1);
-      s = u.label && norm(last).endsWith(norm(u.label)) ? u.answer : u.text;
+      const last = norm(out.slice(out.lastIndexOf('\n') + 1));
+      const name = norm(u.label);
+      const named = name !== '' && (' ' + last).endsWith(' ' + name)
+        && last.split(' ').length - name.split(' ').length <= 2;
+      s = named ? u.answer : u.text;
     } else if (typeof it === 'object') {
       if (it.pre === undefined) {
         if (it.lines) { pending = started ? Math.min(2, pending + it.lines) : 0; } else { force = it.force; }

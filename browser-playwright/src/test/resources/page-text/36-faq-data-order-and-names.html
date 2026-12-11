@@ -1,0 +1,30 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>FAQ-Daten in Reihenfolge</title>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
+{"@type":"Question","name":"Wie hoch ist die Grundgebühr?","acceptedAnswer":{"@type":"Answer","text":"Die Grundgebühr beträgt 8 Euro im Monat."}},
+{"@type":"Question","name":"Wie hoch ist die Grundgebühr?","acceptedAnswer":{"@type":"Answer","text":"Die Grundgebühr beträgt 15 Euro im Monat."}},
+{"@type":"Question","name":"Gibt es eine Ermäßigung für Kinder?","acceptedAnswer":{"@type":"Answer","text":"Ja."}},
+{"@type":"Question","name":"Wie groß ist der Tank?","acceptedAnswer":{"@type":"Answer","text":"Der Tank des großen Geräts fasst 15 Liter und reicht damit für eine ganze Woche Betrieb."}},
+{"@type":"Question","name":"Wo gibt es das Gerät?","acceptedAnswer":{"@type":"Answer","text":"Im Fachhandel."}}]}</script>
+</head><body>
+<main>
+<h1>Tarife und Geräte</h1>
+<p>Der Tank des kleinen Geräts fasst 1,5 Liter und reicht damit für eine ganze Woche Betrieb.</p>
+<h2>Privatkunden</h2>
+<div class="acc"><div class="acc-item"><div class="q">Wie hoch ist die Grundgebühr?</div><div class="sign">+</div></div></div>
+<h2>Gewerbekunden</h2>
+<div class="acc"><div class="acc-item"><div class="q">Wie hoch ist die Grundgebühr?</div><div class="sign">+</div></div></div>
+<h2>Weitere Fragen</h2>
+<div class="acc">
+ <div class="acc-item"><div class="q">Gibt es eine Ermäßigung für Kinder?</div><div class="sign">+</div></div>
+ <div class="acc-item"><div class="q">Jahreskarte: Was kostet sie?</div><div class="sign">+</div></div>
+ <div class="acc-item"><div class="q">Wo gibt es das Gerät?</div><div class="sign">+</div></div>
+</div>
+<h2>Übersicht</h2>
+<p>Die Liste der Händler steht unten. Wo gibt es das Gerät?</p>
+<h2>Preise</h2>
+<div role="tablist"><button role="tab" aria-selected="true" aria-controls="t1">Privat</button> <button role="tab" aria-selected="false" aria-controls="t2">Gewerbe</button></div>
+<div id="t1" role="tabpanel"><p>Privatkunden zahlen den Grundpreis. Eigene Preise gibt es für das Kleingewerbe.</p></div>
+<div id="t2" role="tabpanel" hidden><p>Der Grundpreis beträgt 15 Euro im Monat.</p></div>
+</main>
+<script type="application/json" id="expect">{"contains":["Privatkunden\n\nWie hoch ist die Grundgebühr?\n+\nDie Grundgebühr beträgt 8 Euro im Monat.","Gewerbekunden\n\nWie hoch ist die Grundgebühr?\n+\nDie Grundgebühr beträgt 15 Euro im Monat.","Gibt es eine Ermäßigung für Kinder?\n+\nJa.","Der Tank des großen Geräts fasst 15 Liter","Gewerbe\nDer Grundpreis beträgt 15 Euro im Monat.","Wo gibt es das Gerät?\n+\nIm Fachhandel."],"once":["Die Grundgebühr beträgt 8 Euro im Monat.","Die Grundgebühr beträgt 15 Euro im Monat."],"folds":6,"drops":0}</script>
+</body></html>

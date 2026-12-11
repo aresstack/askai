@@ -336,23 +336,65 @@ public class StatementlessTextTest {
 
     @Test
     public void aSingleQuestionPairsWithAShortAnswerButNotWithALongStatementAQuestionNavigationOrTheFrame() {
-        assertTrue(StatementlessText.pairsWithQuestion(Kind.CONTENTS, "1 Zweck\n2 Geltung\n3 Fristen"));
-        assertTrue(StatementlessText.pairsWithQuestion(Kind.NO_WORDS, "01.07.2026"));
-        assertTrue(StatementlessText.pairsWithQuestion(Kind.HEADING, "Beim Netzbetreiber"));
+        String q = "Muss ich das Gerät anmelden?";
+        String longStatement = "Jede Anlage muss binnen eines Monats nach der "
+                + "Inbetriebnahme im Register gemeldet werden, auch wenn sie nur wenig Strom erzeugt.";
+        assertTrue(StatementlessText.pairsWithQuestion(q, Kind.CONTENTS, "1 Zweck\n2 Geltung\n3 Fristen"));
+        assertTrue(StatementlessText.pairsWithQuestion(q, Kind.NO_WORDS, "01.07.2026"));
+        assertTrue(StatementlessText.pairsWithQuestion(q, Kind.HEADING, "Beim Netzbetreiber"));
         assertTrue("a short statement means nothing without its question",
-                StatementlessText.pairsWithQuestion(Kind.STATEMENT, "Nicht erforderlich"));
+                StatementlessText.pairsWithQuestion(q, Kind.STATEMENT, "Nicht erforderlich"));
         assertFalse("a longer statement stays on its own, the question alone is its heading",
-                StatementlessText.pairsWithQuestion(Kind.STATEMENT, "Jede Anlage muss binnen eines Monats nach der "
-                        + "Inbetriebnahme im Register gemeldet werden, auch wenn sie nur wenig Strom erzeugt."));
-        assertFalse(StatementlessText.pairsWithQuestion(Kind.MENU, "Startseite\nKontakt\nImpressum"));
-        assertFalse(StatementlessText.pairsWithQuestion(Kind.QUESTIONS, "Wer prüft das?\nWas kostet das?"));
-        assertFalse(StatementlessText.pairsWithQuestion(Kind.FRAME, "© 2026 Beispiel GmbH"));
+                StatementlessText.pairsWithQuestion(q, Kind.STATEMENT, longStatement));
+        assertTrue("a figure in a line of the question's own is said nowhere else",
+                StatementlessText.pairsWithQuestion("Förderstopp seit März 2026:\nWas bedeutet das für Anträge?",
+                        Kind.STATEMENT, longStatement));
+        assertFalse("a figure inside the question itself is part of a heading",
+                StatementlessText.pairsWithQuestion("Muss ein Gerät mit 800 Watt angemeldet werden?",
+                        Kind.STATEMENT, longStatement));
+        assertFalse(StatementlessText.pairsWithQuestion(q, Kind.MENU, "Startseite\nKontakt\nImpressum"));
+        assertFalse(StatementlessText.pairsWithQuestion(q, Kind.QUESTIONS, "Wer prüft das?\nWas kostet das?"));
+        assertFalse(StatementlessText.pairsWithQuestion(q, Kind.FRAME, "© 2026 Beispiel GmbH"));
         assertEquals(1, StatementlessText.questions("Häufige Fragen\nWas kostet die Meldung?"));
         assertEquals(2, StatementlessText.questions("Was kostet die Meldung?\nWer meldet an?"));
         assertEquals("a question with its options is one", 1,
                 StatementlessText.questions("Wer zahlt den Zähler? Der Mieter oder der Vermieter?"));
+        assertEquals("also with the options on a line of their own", 1,
+                StatementlessText.questions("Wer trägt die Kosten der Reparatur?\nDer Mieter oder der Vermieter?"));
+        assertEquals("a long second question with an or is a question", 2,
+                StatementlessText.questions("Wer prüft die Daten?\nKann ich die Meldung selbst online abgeben oder "
+                        + "brauche ich dafür einen Fachbetrieb?"));
         assertEquals("two questions on one line are two", 2,
                 StatementlessText.questions("Wer prüft die Daten? Was kostet die Meldung?"));
+    }
+
+    @Test
+    public void theNeighbourRulesKeepAnAnswerAndAnAnnouncedListAlsoOverSeveralTexts() {
+        java.util.List<String> texts = java.util.Arrays.asList(
+                "Hier beantworten wir die Fragen, die uns am häufigsten erreichen:",
+                "Darf der Mieter die Wallbox selbst bestellen?",
+                "Ja",
+                "Bitte bringen Sie zum Termin diese Unterlagen mit:",
+                "Personalausweis",
+                "Meldebescheinigung",
+                "Letzter Steuerbescheid",
+                "Startseite\nKontakt\nImpressum",
+                "Datenblatt");
+        Kind[] kinds = new Kind[texts.size()];
+        for (int i = 0; i < kinds.length; i++) {
+            kinds[i] = StatementlessText.classify(texts.get(i));
+        }
+        assertEquals(Kind.QUESTIONS, kinds[1]);
+        assertEquals(Kind.MENU, kinds[7]);
+        boolean[] kept = StatementlessText.keptByNeighbours(texts, kinds, null);
+        assertTrue("the announced question", kept[1]);
+        assertTrue("its short answer, also after an announcement", kept[2]);
+        assertTrue("every entry of an announced list", kept[4] && kept[5] && kept[6]);
+        assertFalse("navigation ends the list", kept[7]);
+        assertFalse("nothing after the navigation", kept[8]);
+        boolean[] none = StatementlessText.keptByNeighbours(texts, kinds, new boolean[texts.size()]);
+        assertFalse("a text that may not announce keeps no list", none[4]);
+        assertTrue("the answer rule needs no announcement", none[1] && none[2]);
     }
 
     @Test
@@ -369,6 +411,8 @@ public class StatementlessTextTest {
         assertTrue(StatementlessText.announces("Mitzubringen sind folgende Unterlagen:"));
         assertFalse("a heading with a colon announces nothing", StatementlessText.announces("Inhalt:"));
         assertFalse(StatementlessText.announces("Die Meldung ist kostenlos."));
+        assertTrue("a no-break space after the colon is a space",
+                StatementlessText.announces("Mitzubringen sind folgende Unterlagen:\u00a0"));
         assertTrue(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.QUESTIONS));
         assertTrue(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.CONTENTS));
         assertFalse(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.MENU));

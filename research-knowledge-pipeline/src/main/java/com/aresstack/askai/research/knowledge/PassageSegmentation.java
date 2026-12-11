@@ -63,10 +63,9 @@ public final class PassageSegmentation {
      * Package D (11 Dec 2026): a paragraph block that says nothing ({@link StatementlessText}: navigation, a heading
      * or question on its own, a table of contents, the page frame) becomes no passage; its sentences are still
      * recorded. The WHOLE block is judged once, with its line breaks, before it is cut: a question keeps the answer
-     * on its next line, and every piece of one block shares its verdict. A block with a single question and the block
-     * after it both stay when that block is a short answer ({@link StatementlessText#pairsWithQuestion}): a capture
-     * stored before package D has its question and its short answer in blocks of their own. A block after a statement
-     * ending in a colon stays unless it is navigation or the frame ({@link StatementlessText#announces}). The system
+     * on its next line, and every piece of one block shares its verdict. The neighbour rules
+     * ({@link StatementlessText#keptByNeighbours}, the same the book run applies to stored passages) keep a block with a
+     * single question and its short answer, and the blocks a paragraph ending in a colon announces. The system
      * property
      * {@value #KEEP_STATEMENTLESS_PROPERTY}{@code =true} turns this off. The segmentation version stays: stored
      * passages are not cut again (that would embed every workspace anew); the book run sets such stored passages
@@ -189,31 +188,24 @@ public final class PassageSegmentation {
 
     /**
      * Which blocks say nothing (package D): a paragraph block of any kind but {@link StatementlessText.Kind#STATEMENT},
-     * except a block with a single question when the block after it can answer it; that answer stays too.
+     * except what the neighbour rules keep ({@link StatementlessText#keptByNeighbours}: a single question with its
+     * short answer, the blocks a paragraph ending in a colon announces).
      */
     static boolean[] statementlessBlocks(List<SourceCapture.StructuralBlock> blocks) {
         int n = blocks.size();
         StatementlessText.Kind[] kind = new StatementlessText.Kind[n];
-        boolean[] drop = new boolean[n];
+        boolean[] paragraph = new boolean[n];
+        List<String> texts = new ArrayList<String>(n);
         for (int i = 0; i < n; i++) {
             SourceCapture.StructuralBlock block = blocks.get(i);
-            kind[i] = block.getKind() == SourceCapture.BlockKind.PARAGRAPH
-                    ? StatementlessText.classify(block.getText()) : StatementlessText.Kind.STATEMENT;
-            drop[i] = kind[i] != StatementlessText.Kind.STATEMENT;
+            paragraph[i] = block.getKind() == SourceCapture.BlockKind.PARAGRAPH;
+            kind[i] = paragraph[i] ? StatementlessText.classify(block.getText()) : StatementlessText.Kind.STATEMENT;
+            texts.add(block.getText());
         }
-        for (int i = 0; i + 1 < n; i++) {
-            if (kind[i] == StatementlessText.Kind.QUESTIONS && StatementlessText.pairsWithQuestion(kind[i + 1],
-                    blocks.get(i + 1).getText())
-                    && StatementlessText.questions(blocks.get(i).getText()) == 1) {
-                drop[i] = false;
-                drop[i + 1] = false;
-            }
-            // a statement ending in a colon announces the list after it ("Prüfen Sie in dieser Reihenfolge:")
-            if (kind[i] == StatementlessText.Kind.STATEMENT && StatementlessText.canFollowAnnouncement(kind[i + 1])
-                    && blocks.get(i).getKind() == SourceCapture.BlockKind.PARAGRAPH
-                    && StatementlessText.announces(blocks.get(i).getText())) {
-                drop[i + 1] = false;
-            }
+        boolean[] kept = StatementlessText.keptByNeighbours(texts, kind, paragraph);
+        boolean[] drop = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            drop[i] = kind[i] != StatementlessText.Kind.STATEMENT && !kept[i];
         }
         return drop;
     }

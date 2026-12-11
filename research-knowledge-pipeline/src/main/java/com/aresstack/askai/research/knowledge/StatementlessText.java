@@ -72,6 +72,10 @@ public final class StatementlessText {
     static final int HEADING_WORDS = 8;
     /** A lead line that joins the following block has at most this many words. */
     static final int LEAD_WORDS = 15;
+    /** A statement ending in a colon keeps at most this many texts after it (the entries of the list it announces). */
+    static final int ANNOUNCED_TEXTS = 12;
+    /** The options of a question on a line of their own ("Der Mieter oder der Vermieter?") have at most this many words. */
+    static final int OPTION_WORDS = 8;
     /** A menu: at least this many lines ... */
     static final int MENU_LINES = 3;
     /** ... of at most this many words on average ... */
@@ -240,7 +244,8 @@ public final class StatementlessText {
      * or a list of titles, so it stays ({@link #canFollowAnnouncement}).
      */
     public static boolean announces(String text) {
-        String trimmed = text == null ? "" : text.trim();
+        // a no-break space after the colon is a space too
+        String trimmed = text == null ? "" : text.replaceAll("^[\\s\u00a0\u202f\u2007]+|[\\s\u00a0\u202f\u2007]+$", "");
         return trimmed.endsWith(":") && classify(trimmed) == Kind.STATEMENT;
     }
 
@@ -250,36 +255,88 @@ public final class StatementlessText {
     }
 
     /**
-     * Whether a text of kind {@code next}, right after a text with a single question, is a short answer that keeps
-     * the question with it: anything that says nothing on its own except a further question, navigation or the page
-     * frame. A short answer ("Nicht erforderlich"), a date alone ("01.07.2026") or a list that the shape rules read as
-     * contents may be the answer, so both texts stay; so may a short statement ("Ja, das ist Pflicht.", at most
-     * {@value #LEAD_WORDS} words) that means nothing without its question. A longer statement stays anyway, and the
-     * question alone would only repeat the question (the passages that crowd the top ranks), so it does not pair.
-     * Navigation needs two entries of the site frame, so a list of nouns as an answer is no navigation.
+     * Whether a text of kind {@code next}, right after the text {@code question} with a single question, is a short
+     * answer that keeps the question with it: anything that says nothing on its own except a further question,
+     * navigation or the page frame. A short answer ("Nicht erforderlich"), a date alone ("01.07.2026") or a list that
+     * the shape rules read as contents may be the answer, so both texts stay; so may a short statement ("Ja, das ist
+     * Pflicht.", at most {@value #LEAD_WORDS} words) that means nothing without its question. A longer statement stays
+     * anyway, and the question alone is its heading (hand-labelled in the census of book 1: 120 such questions, all
+     * headings), so it does not pair, unless the question carries a figure in a line of its own ("Förderstopp seit
+     * März 2026:" above the question), which nothing else may say. Navigation needs two entries of the site frame, so
+     * a list of nouns as an answer is no navigation.
      */
-    public static boolean pairsWithQuestion(Kind next, String nextText) {
+    public static boolean pairsWithQuestion(String question, Kind next, String nextText) {
         if (next == null || next == Kind.QUESTIONS || next == Kind.MENU || next == Kind.FRAME) {
             return false;
         }
-        return next != Kind.STATEMENT || words(nextText == null ? "" : nextText) <= LEAD_WORDS;
+        if (next != Kind.STATEMENT || words(nextText == null ? "" : nextText) <= LEAD_WORDS) {
+            return true;
+        }
+        for (String line : lines(question)) {
+            if (!line.endsWith("?") && DIGIT.matcher(line).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The neighbour rules over the texts of one source in reading order (package D, the same for blocks being cut and
+     * for stored passages): which texts stay although their kind is not {@link Kind#STATEMENT}. A text with a single
+     * question and the text after it stay when that text answers it ({@link #pairsWithQuestion}). A statement ending
+     * in a colon ({@link #announces}) keeps the text after it unless that is navigation or the frame
+     * ({@link #canFollowAnnouncement}): the list it announces. A list that a stored capture holds as one line per text
+     * stays whole: after a first entry of one line, the next texts of one line and of the same kind stay too, up to
+     * the next statement and at most {@value #ANNOUNCED_TEXTS} in all.
+     *
+     * @param texts       the texts in reading order
+     * @param kinds       their kinds ({@link #classify}, or {@link Kind#STATEMENT} where the caller knows better)
+     * @param mayAnnounce which texts may announce ({@code null}: all)
+     */
+    public static boolean[] keptByNeighbours(List<String> texts, Kind[] kinds, boolean[] mayAnnounce) {
+        int n = texts.size();
+        boolean[] keep = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            if (kinds[i] == Kind.QUESTIONS && i + 1 < n && questions(texts.get(i)) == 1
+                    && pairsWithQuestion(texts.get(i), kinds[i + 1], texts.get(i + 1))) {
+                keep[i] = true;
+                keep[i + 1] = true;
+            }
+            if (kinds[i] == Kind.STATEMENT && (mayAnnounce == null || mayAnnounce[i]) && i + 1 < n
+                    && announces(texts.get(i))) {
+                for (int j = i + 1; j < n && j <= i + ANNOUNCED_TEXTS && kinds[j] != Kind.STATEMENT
+                        && canFollowAnnouncement(kinds[j]); j++) {
+                    if (j > i + 1 && (kinds[j] != kinds[j - 1] || lines(texts.get(j)).size() != 1
+                            || lines(texts.get(j - 1)).size() != 1)) {
+                        break;
+                    }
+                    keep[j] = true;
+                }
+            }
+        }
+        return keep;
     }
 
     /**
      * The number of questions in {@code text}. A question unit counts, except one that only gives the options of the
-     * question before it on the same line ("Wer zahlt den Zähler? Der Mieter oder der Vermieter?" is one question;
-     * "Wer prüft die Daten? Was kostet die Meldung?" are two).
+     * question before it: on the same line, or on a line of its own with at most {@value #OPTION_WORDS} words ("Wer
+     * zahlt den Zähler? Der Mieter oder der Vermieter?" is one question, also over two lines; "Wer prüft die Daten?
+     * Was kostet die Meldung?" are two).
      */
     public static int questions(String text) {
         int n = 0;
+        boolean asked = false;
         for (String logical : logicalLines(lines(text))) {
-            boolean asked = false;
+            boolean askedOnLine = false;
             for (String unit : units(logical)) {
                 if (unit.endsWith("?")) {
-                    if (!asked || !ALTERNATIVES.matcher(unit).find()) {
+                    boolean options = asked && ALTERNATIVES.matcher(unit).find()
+                            && (askedOnLine || words(unit) <= OPTION_WORDS);
+                    if (!options) {
                         n++;
                     }
                     asked = true;
+                    askedOnLine = true;
                 }
             }
         }
