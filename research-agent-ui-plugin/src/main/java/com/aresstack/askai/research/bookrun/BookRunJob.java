@@ -13,6 +13,7 @@ import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.inference.ResearchModelSlots;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRater;
+import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
@@ -1385,6 +1386,22 @@ public final class BookRunJob {
             tiers.addProperty("rang" + tier + "Prozent", result.getEvidenceTiers().percent(tier));
         }
         figures.add("belegeNachQuellenrang", tiers);
+        // every cited source as the run rated it: the run keeps its ratings only in memory, and without them the
+        // sentences of the book cannot be told apart by the kind of source they cite
+        JsonArray sources = new JsonArray();
+        Map<String, SourceRating> profiles = result.getOpening().getProfiles();
+        for (String id : cited) {
+            SourceRating profile = profiles.get(id);
+            boolean rated = profile != null && profile.isOk() && profile.getKind() != null;
+            JsonObject source = new JsonObject();
+            source.addProperty("quelleId", id);
+            source.addProperty("adresse", profile == null ? "" : profile.getAddress());
+            source.addProperty("quellenart", rated ? profile.getKind().name() : "");
+            source.addProperty("eigeninteresse", rated && profile.needsAttribution());
+            source.addProperty("rang", SourceTiers.tierOf(profile));
+            sources.add(source);
+        }
+        figures.add("quellen", sources);
         json.add("buch", figures);
         JsonObject covered = new JsonObject();
         for (Map.Entry<BookRun.QuestionLine.State, Integer> state : states.entrySet()) {
