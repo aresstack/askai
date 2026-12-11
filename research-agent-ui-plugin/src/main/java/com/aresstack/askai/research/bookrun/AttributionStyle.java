@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  * without a model call. The writer names the speaker in every sentence that takes a claim from a source with an
  * interest of its own, as it is asked to; the book run of 9.12.2026 showed what that reads like: "Nach Angaben des
  * Herstellers Android …" seven sentences in a row, a role word before the name also where the source makes nothing,
- * and a nameless "nach Angaben des Herstellers" beside it. Four rules for a German book, each only where it is
+ * and a nameless "nach Angaben des Herstellers" beside it. Three rules for a German book, each only where it is
  * sure:
  * <ul>
  * <li>a role word before a name of a source the sentence cites goes: "des Herstellers Compdocs" becomes "von
@@ -33,12 +33,14 @@ import java.util.regex.Pattern;
  * would stand for the wrong word) and the sentence does not use the name as a word of its own ("nach Angaben von
  * Betriebsrat hat der Betriebsrat" would make the works council the speaker);</li>
  * <li>a name taken from the address is written as the publisher writes it, when the letters are the same ("Hrtime"
- * becomes "HRTime");</li>
- * <li>where consecutive sentences open with the same speaker, every second opener becomes "Demnach". The verb stays in
- * second place; a sentence that does not go on with its verb right after the opener (a comma, an apposition, a second
- * speaker) is left as it is.</li>
+ * becomes "HRTime").</li>
  * </ul>
- * A fifth rule holds in a German and in an English book ({@link #withFigureNote}): a percentage that rests on one
+ * No rule takes a name out. A former fourth rule put "Demnach" in place of every second opener of the same speaker;
+ * the books of 11.12.2026 printed a maker's claim behind it as if the author drew the conclusion ("Demnach steigert
+ * eine höhere Modulleistung den Jahresertrag"), a percentage in such a sentence kept neither the name nor a bracket,
+ * and the sentence check and the report never saw the sentence that way. The writer now puts the speaker after the
+ * verb or at the end of the sentence.
+ * A fourth rule holds in a German and in an English book ({@link #withFigureNote}): a percentage that rests on one
  * source which is not of the first tier ({@link SourceTiers}) says whose figure it is, in a fixed bracket before the
  * marker: "um 40 % senkte (Angabe von baumeister.de) [8]". The book of 10.12.2026 printed its only two figures of
  * effect, 40 % from a magazine and 41 % from a post on a network, as plain facts; the rule labels such a figure, it
@@ -200,15 +202,6 @@ final class AttributionStyle {
      * pronoun ("nennt den Spielrotationsvektor als einen Wert, der …"), then the role word may go.
      */
     private static final String NO_RELATIVE_CLAUSE = "(?!(?:\\s+\\p{Ll}[\\p{L}\\d-]*)*,\\s+(?:der|dessen|dem|den)\\s)";
-
-    /**
-     * A sentence that opens with its speaker and goes on with the verb: "Nach Angaben von Android liefert", "Laut
-     * Univio werden", "Laut der Hinte-Messe können". Group 1 is the opener, 2 the speaker, 3 the word after it. A bare
-     * "Nach …" is no opener ("Nach Feierabend ruht die Baustelle").
-     */
-    private static final Pattern OPENER = Pattern.compile("^((?:Nach\\s+" + SAID + "|Laut(?:\\s+" + SAID + ")?)"
-            + "(?:\\s+(?:von|vom|des|der|dem|den|eines|einer|einem))?\\s+"
-            + "((?:\\p{Lu}[\\p{L}\\d&.'’-]*|&)(?:\\s(?:\\p{Lu}[\\p{L}\\d&.'’-]*|&)){0,5}))\\s(\\p{Ll}\\p{L}+)(?=\\s)");
 
     /** Small words that may follow a speaker and are no verb: the speaker's phrase goes on. */
     private static final Set<String> NO_VERB = new HashSet<String>(Arrays.asList("von", "vom", "in", "im", "an", "am",
@@ -372,7 +365,6 @@ final class AttributionStyle {
     static final String QUOTED = "zitiert nach";
     static final String SPELLING = "Schreibweise";
     static final String FIGURE_NOTE = "Angabe von";
-    static final String THEREFORE = "Demnach";
     static final String OTHER = "Benennung";
 
     private final List<Change> changes = new ArrayList<Change>();
@@ -396,8 +388,6 @@ final class AttributionStyle {
         }
         StringBuilder out = new StringBuilder();
         int at = 0;
-        String speaker = null;
-        int run = 0;
         for (BookRunExport.Span span : spans) {
             out.append(paragraph, at, span.start);
             String sentence = paragraph.substring(span.start, span.end);
@@ -416,7 +406,6 @@ final class AttributionStyle {
                 }
                 sentence = spelled;
             }
-            // before "Demnach" takes the place of an opener: a sentence that opens with its source names it
             sentence = withFigureNote(sentence);
             if (sitesNamed > sites) {
                 kinds.add(0, SITE_TO_NAME);
@@ -429,19 +418,6 @@ final class AttributionStyle {
             }
             if (figureNotes > notes) {
                 kinds.add(FIGURE_NOTE);
-            }
-            Matcher opener = OPENER.matcher(sentence);
-            if (german && opener.find() && verb(opener.group(3))) {
-                String key = letters(opener.group(2));
-                run = key.equals(speaker) ? run + 1 : 1;
-                speaker = key;
-                if (run % 2 == 0) {
-                    sentence = "Demnach" + sentence.substring(opener.end(1));
-                    kinds.add(THEREFORE);
-                }
-            } else {
-                speaker = null;
-                run = 0;
             }
             if (!sentence.equals(written)) {
                 if (kinds.isEmpty()) {
@@ -456,7 +432,7 @@ final class AttributionStyle {
     }
 
     /**
-     * The fifth rule on one sentence: when it holds a percentage in digits, all its markers name one and the same
+     * The fourth rule on one sentence: when it holds a percentage in digits, all its markers name one and the same
      * source, that source is not of the first tier and the sentence does not name it as its speaker (by its site, its
      * publisher or the name the bracket would give it, {@link #namesAsSpeaker}), the bracket "(Angabe von …)", in English "(as stated by …)", is set before
      * the first marker that follows the percentage, else before the last marker. A source of which neither publisher
