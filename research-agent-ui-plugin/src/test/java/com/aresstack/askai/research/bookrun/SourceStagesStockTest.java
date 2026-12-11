@@ -64,7 +64,9 @@ import static org.junit.Assert.assertTrue;
  * <li>passages the fence sets aside;</li>
  * <li>passages among the candidates the evidence check reads per question, for each bound of the check
  * ({@code arme}: {@code jetzt} = the answer bound of the app, {@code a5} = no answer bound, as the run before that
- * fix); the nearness rank and cosine of every passage of a first-tier source go to a file;</li>
+ * fix); the nearness rank and cosine of every passage of a first-tier source go to a file, and so does the whole
+ * reading of the current bound in its order ({@code lesemenge-jetzt.tsv}: with the verdicts of the {@code jetzt} arm
+ * it gives what the first n passages read would have found, for any n up to that reading);</li>
  * <li>verdicts of the evidence check: with {@code a5ErsteStufe=true} the first-tier candidates the unbounded check
  * read are judged on their own, with the current bound of one answer (the verdict on the passage, without the cut-off
  * answers of the unbounded bundles; the full unbounded check is the costly one); a written arm judges all;</li>
@@ -258,7 +260,10 @@ public class SourceStagesStockTest {
         Map<String, Map<String, Integer>> sourceNow = new LinkedHashMap<String, Map<String, Integer>>();
         Map<String, Map<String, Integer>> sourceA5 = new LinkedHashMap<String, Map<String, Integer>>();
         try (PrintWriter ranks = writer(new File(out, "rang-erste-stufe.tsv"));
-             PrintWriter questions = writer(new File(out, "fragen-kandidaten.tsv"))) {
+             PrintWriter questions = writer(new File(out, "fragen-kandidaten.tsv"));
+             PrintWriter reading = writer(new File(out, "lesemenge-jetzt.tsv"))) {
+            reading.println("frage\tposition\trang\tpassage\tquelle\tstufeBewertung\tstufeAdresse\tcosinus"
+                    + "\tgleicherTextFrueher");
             ranks.println("frage\tpassage\tquelle\tstufeBewertung\tstufeAdresse\trang\tcosinus\tgelesenJetzt"
                     + "\tgelesenA5\tbesterCosinusDerFrage\tgleicherTextFrueher");
             questions.println("frage\tpool\tgelesenJetzt\tgelesenA5\tkeptJetzt\tkeptA5\terstePool\terstJetzt"
@@ -293,6 +298,21 @@ public class SourceStagesStockTest {
                         c -> raterTier.get(c.getPassage().getSourceId()), keptA5), BookRunJob.EVIDENCE_CALLS);
                 readNow.put(question.getId(), now);
                 readA5.put(question.getId(), a5);
+                // the reading of the current check in its order, with each passage's nearness rank: every curve over
+                // "the first n read" comes from this and the verdicts of the written arm
+                Map<String, Integer> rankOf = new LinkedHashMap<String, Integer>();
+                for (int rank = 0; rank < candidates.size(); rank++) {
+                    rankOf.put(candidates.get(rank).getPassage().getPassageId(), rank);
+                }
+                Set<String> textsBefore = new LinkedHashSet<String>();
+                for (int position = 0; position < now.size(); position++) {
+                    EvidenceJudge.Passage read = now.get(position).getPassage();
+                    boolean repeated = !textsBefore.add(PassageText.key(read.getText()));
+                    reading.println(question.getId() + "\t" + position + "\t" + rankOf.get(read.getPassageId()) + "\t"
+                            + read.getPassageId() + "\t" + read.getSourceId() + "\t" + raterTier.get(read.getSourceId())
+                            + "\t" + addressTier.get(read.getSourceId()) + "\t"
+                            + String.format(Locale.ROOT, "%.4f", cosine.get(read.getPassageId())) + "\t" + repeated);
+                }
                 Set<String> nowIds = ids(now);
                 Set<String> a5Ids = ids(a5);
                 Map<String, String> firstOfText = new LinkedHashMap<String, String>();
