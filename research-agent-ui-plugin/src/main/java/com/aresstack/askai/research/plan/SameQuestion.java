@@ -132,18 +132,40 @@ public final class SameQuestion {
      * {@code null} when it asks something new.
      */
     public static String earlierAsking(String query, Collection<SearchPlanEntry> entries) {
-        Set<String> subject = subjectWords(entries);
-        Set<String> wanted = terms(query);
-        wanted.removeAll(subject);
-        if (wanted.isEmpty()) {
-            return null;
-        }
         List<SearchPlanEntry> earlier = new ArrayList<SearchPlanEntry>();
         for (SearchPlanEntry entry : entries) {
             SearchPlanEntry.Status status = entry.getStatus();
             if (status != SearchPlanEntry.Status.SKIPPED) {
                 earlier.add(entry);
             }
+        }
+        return firstAsking(query, entries, earlier);
+    }
+
+    /**
+     * The earliest page worker search of the same node that waits for the next research cycle
+     * ({@link SearchPlanQueue#WORKER_HELD}) and that {@code query} asks the same as, or {@code null}: the next cycle's
+     * planner reads each waiting question of a node once. A held search of another node or one an earlier cycle's
+     * planner already had does not count: it may never run for this node.
+     */
+    public static String earlierHeld(String query, Collection<SearchPlanEntry> entries, String nodeId, int cycle) {
+        Set<String> ran = SearchPlanProgress.ranQueries(entries);
+        List<SearchPlanEntry> held = new ArrayList<SearchPlanEntry>();
+        for (SearchPlanEntry entry : entries) {
+            if (SearchPlanProgress.waits(entry, cycle, ran) && entry.getNodeId().equals(nodeId)) {
+                held.add(entry);
+            }
+        }
+        return firstAsking(query, entries, held);
+    }
+
+    private static String firstAsking(String query, Collection<SearchPlanEntry> entries,
+                                      List<SearchPlanEntry> earlier) {
+        Set<String> subject = subjectWords(entries);
+        Set<String> wanted = terms(query);
+        wanted.removeAll(subject);
+        if (wanted.isEmpty()) {
+            return null;
         }
         Collections.sort(earlier, new Comparator<SearchPlanEntry>() {
             public int compare(SearchPlanEntry a, SearchPlanEntry b) {

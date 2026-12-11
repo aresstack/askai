@@ -1610,8 +1610,16 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /** The gate message: the uncovered nodes and the planned queries that never ran ({@code null} when all is well). */
     static String gateCoverageText(java.util.List<String> uncovered, int pendingQueries) {
+        return gateCoverageText(uncovered, pendingQueries, 0);
+    }
+
+    /**
+     * The gate message: the uncovered nodes, the planned queries that never ran and the page workers' suggestions
+     * that waited for a further research cycle and never ran ({@code null} when all is well).
+     */
+    static String gateCoverageText(java.util.List<String> uncovered, int pendingQueries, int unsearched) {
         boolean gaps = uncovered != null && !uncovered.isEmpty();
-        if (!gaps && pendingQueries <= 0) {
+        if (!gaps && pendingQueries <= 0 && unsearched <= 0) {
             return null;
         }
         StringBuilder text = new StringBuilder();
@@ -1626,6 +1634,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         if (pendingQueries > 0) {
             text.append(pendingQueries == 1 ? "1 planned query has" : pendingQueries + " planned queries have")
                     .append(" not run (the search plan was stopped). ");
+        }
+        if (unsearched > 0) {
+            text.append(unsearched == 1 ? "1 search the page workers suggested" : unsearched
+                    + " searches the page workers suggested").append(" waited for a further research cycle and")
+                    .append(unsearched == 1 ? " was" : " were").append(" not run. ");
         }
         return text.append("Request changes to search for them, or approve the sources as they are.").toString();
     }
@@ -1966,6 +1979,23 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         });
                     }
 
+                    public void allNodesCovered(final int nodes, final int sources) {
+                        technicalLog("search-plan every node has its sources: " + nodes + " nodes, " + sources
+                                + " sources");
+                        uiExecutor.execute(new Runnable() {
+                            public void run() {
+                                if (sink != null) {
+                                    String id = "search-plan-covered-" + System.currentTimeMillis();
+                                    sink.appendInfoMessage(id, com.aresstack.askai.research.plan.SearchPlanQueue
+                                            .allCoveredLine(playbook.isGerman(), nodes, sources));
+                                    journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds
+                                            .RESEARCH);
+                                    persistJournalNow();
+                                }
+                            }
+                        });
+                    }
+
                     public void entryEnded(final com.aresstack.askai.research.plan.SearchPlanEntry entry) {
                         if (com.aresstack.askai.research.drafting.GapResearch.isGapEntry(entry)
                                 && !entry.getAcceptedSourceIds().isEmpty()) {
@@ -2126,7 +2156,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
                 final String text;
                 try {
-                    text = gateCoverageText(queue.outcome().getUncovered(), pendingPlanEntries(queue));
+                    com.aresstack.askai.research.plan.SearchPlanQueue.Outcome ended = queue.outcome();
+                    text = gateCoverageText(ended.getUncovered(), pendingPlanEntries(queue), ended.getUnsearched());
                 } catch (Exception unreadable) {
                     System.err.println("[search-plan] coverage not read: " + unreadable.getMessage());
                     return;

@@ -8,4 +8,8 @@ public final class ResearchAgentSessionGateAccess {
     public static String gate(java.util.List<String> uncovered) {
         return ResearchAgentSession.gateCoverageText(uncovered);
     }
+
+    public static String gate(java.util.List<String> uncovered, int pendingQueries, int unsearched) {
+        return ResearchAgentSession.gateCoverageText(uncovered, pendingQueries, unsearched);
+    }
 }
