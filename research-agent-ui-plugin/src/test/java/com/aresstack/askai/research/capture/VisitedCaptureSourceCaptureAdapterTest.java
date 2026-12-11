@@ -73,6 +73,34 @@ public class VisitedCaptureSourceCaptureAdapterTest {
     }
 
     @Test
+    public void aHeadingOrQuestionJoinsTheParagraphAfterIt() {
+        String text = "Anmeldung\n\nMuss ich die Anlage melden?\n\nJa, innerhalb eines Monats beim Register.\n\n"
+                + "Die Meldung ist kostenlos.";
+        List<SourceCapture.StructuralBlock> blocks = VisitedCaptureSourceCaptureAdapter.paragraphBlocks(text);
+        assertEquals(2, blocks.size());
+        assertEquals("Anmeldung\nMuss ich die Anlage melden?\nJa, innerhalb eines Monats beim Register.",
+                blocks.get(0).getText());
+        assertEquals("Die Meldung ist kostenlos.", blocks.get(1).getText());
+    }
+
+    @Test
+    public void aLongRunOfShortLinesStaysABlockOfItsOwn() {
+        String text = "Module\n\nWechselrichter\n\nKabel\n\nDas Set wird vormontiert geliefert.";
+        List<SourceCapture.StructuralBlock> blocks = VisitedCaptureSourceCaptureAdapter.paragraphBlocks(text);
+        assertEquals(2, blocks.size());
+        assertEquals("Module\nWechselrichter\nKabel", blocks.get(0).getText());
+        assertEquals("Das Set wird vormontiert geliefert.", blocks.get(1).getText());
+    }
+
+    @Test
+    public void aTrailingLeadIsKept() {
+        String text = "Die Meldung ist kostenlos.\n\nWeitere Fragen";
+        List<SourceCapture.StructuralBlock> blocks = VisitedCaptureSourceCaptureAdapter.paragraphBlocks(text);
+        assertEquals(2, blocks.size());
+        assertEquals("Weitere Fragen", blocks.get(1).getText());
+    }
+
+    @Test
     public void blankTextYieldsNoBlocks() {
         assertTrue(VisitedCaptureSourceCaptureAdapter.paragraphBlocks("   \n\n  ").isEmpty());
     }

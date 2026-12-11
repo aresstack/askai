@@ -121,6 +121,36 @@ public class PageScriptGateTest {
         assertTrue("page scripts must not click/focus/submit: " + violations, violations.isEmpty());
     }
 
+    /**
+     * Page scripts kept as resources (the page-text capture) are read-only too: no interaction, no change to the
+     * document, no navigation and no request of their own.
+     */
+    @Test
+    public void noResourcePageScriptInteractsOrChangesThePage() throws IOException {
+        Pattern forbidden = Pattern.compile("\\.(click|focus|submit|dispatchEvent|setAttribute|removeAttribute"
+                + "|appendChild|removeChild|insertBefore|replaceWith|remove|scrollIntoView|open)\\s*\\("
+                + "|\\.(innerHTML|outerHTML|textContent|innerText|value|checked|hidden)\\s*=[^=]"
+                + "|\\blocation\\b|\\bfetch\\s*\\(|XMLHttpRequest|sendBeacon");
+        Path root = Paths.get("src/main/resources/page-text");
+        assertTrue("run from the browser-playwright module: " + root.toAbsolutePath(), Files.isDirectory(root));
+        List<Path> scripts = new ArrayList<Path>();
+        try (Stream<Path> walk = Files.walk(root)) {
+            walk.filter(path -> path.toString().endsWith(".js")).forEach(scripts::add);
+        }
+        assertTrue("the page-text capture script is a resource", !scripts.isEmpty());
+        List<String> violations = new ArrayList<String>();
+        for (Path script : scripts) {
+            List<String> lines = Files.readAllLines(script, StandardCharsets.UTF_8);
+            for (int i = 0; i < lines.size(); i++) {
+                String code = lines.get(i).replaceAll("^\\s*//.*$", "");
+                if (forbidden.matcher(code).find()) {
+                    violations.add(script.getFileName() + ":" + (i + 1) + ": " + lines.get(i).trim());
+                }
+            }
+        }
+        assertTrue("resource page scripts must stay read-only: " + violations, violations.isEmpty());
+    }
+
     private static List<Path> mainSources() throws IOException {
         Path root = Paths.get("src/main/java/com/aresstack/askai/browser/playwright");
         assertTrue("run from the browser-playwright module: " + root.toAbsolutePath(), Files.isDirectory(root));

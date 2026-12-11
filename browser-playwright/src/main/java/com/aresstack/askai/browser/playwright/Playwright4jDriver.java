@@ -424,7 +424,7 @@ final class Playwright4jDriver implements PlaywrightDriver {
             if (viewedDocument != null && viewedDocument.url.equals(page.url())) {
                 return viewedDocument;
             }
-            return state();
+            return state(true);
         } catch (PlaywrightException ex) {
             throw asBrowserException("Reading the current page failed", ex);
         }
@@ -481,7 +481,7 @@ final class Playwright4jDriver implements PlaywrightDriver {
             return viewedDocument;
         }
         viewedDocument = null;
-        return state();
+        return state(true);
     }
 
     static boolean isPdf(String contentType) {
@@ -2049,11 +2049,39 @@ final class Playwright4jDriver implements PlaywrightDriver {
         return options;
     }
 
-    /** RENDERED state via the DOM: url after redirects, title, body innerText, anchors with absolute hrefs. */
+    /** RENDERED state of a search tab: url after redirects, title, body innerText, anchors with absolute hrefs. */
     private PlaywrightPageState state() {
+        return state(false);
+    }
+
+    /**
+     * RENDERED state via the DOM: url after redirects, title, text, anchors with absolute hrefs. A READ page
+     * ({@code pageText}) takes its text from {@link PageTextCapture} (fold-out answers read from the document, navigation
+     * and link lists left out, plain innerText as the fallback); a search tab keeps the plain body innerText.
+     */
+    private PlaywrightPageState state(boolean pageText) {
         String url = page.url();
         String title = page.title();
-        String text = page.innerText("body");
+        String text;
+        if (pageText) {
+            final Page target = page;
+            PageTextCapture.Result captured = PageTextCapture.capture(new PageTextCapture.PageReads() {
+                public Object read(String script) {
+                    return readPage(target, script);
+                }
+
+                public String innerText() {
+                    return target.innerText("body");
+                }
+            });
+            String line = captured.logLine(url);
+            if (!line.isEmpty()) {
+                System.err.println(line);
+            }
+            text = captured.text;
+        } else {
+            text = page.innerText("body");
+        }
         List<PlaywrightPageState.Anchor> anchors = new ArrayList<PlaywrightPageState.Anchor>();
         Object raw = readPage(page,
                 "() => Array.from(document.querySelectorAll('a[href]'))"

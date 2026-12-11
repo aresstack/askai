@@ -59,6 +59,15 @@ public final class PassageSegmentation {
         STRUCTURE_ONLY
     }
 
+    /**
+     * Package D (11 Dec 2026): a piece of a paragraph that says nothing ({@link StatementlessText}: navigation, a
+     * heading or question on its own, a table of contents, the page frame) becomes no passage; its sentences are
+     * still recorded. The system property {@value #KEEP_STATEMENTLESS_PROPERTY}{@code =true} turns this off. The
+     * segmentation version stays: stored passages are not cut again (that would embed every workspace anew);
+     * the book run sets such stored passages aside by the same rules.
+     */
+    public static final String KEEP_STATEMENTLESS_PROPERTY = "askai.passages.keepStatementless";
+    private final boolean dropsStatementless = !Boolean.getBoolean(KEEP_STATEMENTLESS_PROPERTY);
     private final SentenceSegmentationPort sentenceSegmentation;
     private final EmbeddingPort embeddings;
     private final String segmentationVersion;
@@ -144,6 +153,10 @@ public final class PassageSegmentation {
             }
             for (List<Sentence> semantic : splitSemantically(blockSentences, block)) {
                 for (Piece piece : fitToBudget(semantic)) {
+                    if (dropsStatementless && block.getKind() == SourceCapture.BlockKind.PARAGRAPH
+                            && StatementlessText.isStatementless(piece.judged)) {
+                        continue; // package D: navigation, a lone heading or question, contents: no passage
+                    }
                     EmbeddingPort.EmbeddingVector vector = embeddings.embedDocuments(
                             java.util.Collections.singletonList(piece.text)).get(0);
                     // Deterministic, version-aware passage id from its fachliche identity (capture + position +
@@ -171,12 +184,19 @@ public final class PassageSegmentation {
         final int part;
         final List<String> sentenceIds;
         final String text;
+        /** The text whose kind decides whether the piece is a passage: the whole sentence for a cut sentence. */
+        final String judged;
 
         Piece(int firstOrdinal, int part, List<String> sentenceIds, String text) {
+            this(firstOrdinal, part, sentenceIds, text, text);
+        }
+
+        Piece(int firstOrdinal, int part, List<String> sentenceIds, String text, String judged) {
             this.firstOrdinal = firstOrdinal;
             this.part = part;
             this.sentenceIds = sentenceIds;
             this.text = text;
+            this.judged = judged;
         }
     }
 
@@ -201,7 +221,7 @@ public final class PassageSegmentation {
                 int part = 0;
                 for (String chunk : cut(sentenceText, maxEmbeddingChars)) {
                     pieces.add(new Piece(sentence.getOrdinal(), part++,
-                            java.util.Collections.singletonList(sentence.getSentenceId()), chunk));
+                            java.util.Collections.singletonList(sentence.getSentenceId()), chunk, sentenceText));
                 }
                 continue;
             }

@@ -876,6 +876,15 @@ public class PlaywrightBrowserSessionTest {
     }
 
     @Test
+    public void aDocumentKeepsFiveTimesTheTextOfAPage() {
+        BrowserLimits limits = new BrowserLimits(1024, 40_000, 100, 1000);
+        assertEquals(40_000, PlaywrightBrowserSession.textCap(limits, false));
+        assertEquals(200_000, PlaywrightBrowserSession.textCap(limits, true));
+        assertEquals(Integer.MAX_VALUE, PlaywrightBrowserSession.textCap(
+                new BrowserLimits(1024, Integer.MAX_VALUE, 100, 1000), true));
+    }
+
+    @Test
     public void blocksPrivateTargetBeforeNavigation() throws Exception {
         FakeDriver driver = new FakeDriver();
         PlaywrightBrowserSession s = session(driver, UrlSafetyPolicy.strict(),

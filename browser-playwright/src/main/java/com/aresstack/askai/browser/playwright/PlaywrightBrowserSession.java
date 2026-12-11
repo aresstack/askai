@@ -1011,13 +1011,27 @@ final class PlaywrightBrowserSession implements BrowserSession, EngineGroupSessi
         }
     }
 
+    /**
+     * A document (a PDF) may hold this many times the text of a page (package D, 11 Dec 2026): a law or a guideline
+     * of 30 pages runs to 80,000 characters and more, and the cut at the page limit kept only the first third to
+     * half of each (its table of contents included), while no web page of the workspaces reached the page limit.
+     */
+    static final int DOCUMENT_TEXT_FACTOR = 5;
+
+    /** The most text a snapshot keeps: the page limit, or {@value #DOCUMENT_TEXT_FACTOR} times it for a document. */
+    static int textCap(BrowserLimits limits, boolean document) {
+        long cap = document ? (long) limits.getMaxTextChars() * DOCUMENT_TEXT_FACTOR : limits.getMaxTextChars();
+        return (int) Math.min(Integer.MAX_VALUE, cap);
+    }
+
     /** The post-redirect gate: the FINAL url must pass the policy or the page is abandoned. */
     private BrowserPageSnapshot checkedSnapshot(PlaywrightPageState state) throws BrowserException {
         requireAllowedFinalUrl(state.url);
         String text = state.text;
         boolean truncated = false;
-        if (text.length() > limits.getMaxTextChars()) {
-            text = text.substring(0, limits.getMaxTextChars());
+        int cap = textCap(limits, state.isDocument());
+        if (text.length() > cap) {
+            text = text.substring(0, cap);
             truncated = true;
         }
         List<BrowserLink> links = new ArrayList<BrowserLink>();

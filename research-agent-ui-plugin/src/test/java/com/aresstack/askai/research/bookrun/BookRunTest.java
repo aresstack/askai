@@ -267,6 +267,45 @@ public class BookRunTest {
     }
 
     @Test
+    public void passagesThatSayNothingAreSetAsideBeforeTheProfilesAndCountedByKind() throws Exception {
+        final BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        final String first = stock.basket.getSources().get(0).getSourceId();
+        // the first source opens with its navigation and a lone question, as a page read without its fold-outs does
+        BasketReader withNoise = source -> {
+            List<BasketReader.Passage> list = new ArrayList<BasketReader.Passage>();
+            if (source.getSourceId().equals(first)) {
+                list.add(new BasketReader.Passage("nav-1", "", "Startseite\nThemen\nService\nKontakt"));
+                list.add(new BasketReader.Passage("frage-1", "", "Muss ich die Anlage melden?"));
+            }
+            list.addAll(stock.passages(source));
+            return list;
+        };
+        Script script = new Script();
+        BookRun.Opening opening = new BookRun(script, script, null, new WordVectors(),
+                BookRun.Settings.of("de", 0), CLOCK, null).open(stock.fence, stock.basket, withNoise);
+
+        Map<String, String> expected = new LinkedHashMap<String, String>();
+        expected.put("nav-1", "Navigation");
+        expected.put("frage-1", "nur Fragen");
+        assertEquals(expected, opening.getStatementless());
+        for (BookRun.BasketPassage passage : opening.getPassages()) {
+            assertFalse(passage.getPassageId(), expected.containsKey(passage.getPassageId()));
+        }
+        assertEquals("\nPassagen ohne Aussage\n- 2 Passagen sagen nichts, was ein Buch belegen kann, und wurden vor "
+                + "dem Lauf beiseitegelegt: 1 Navigation, 1 nur Fragen.\n",
+                BookRunJob.statementlessReport(opening.getStatementless()));
+
+        BookRun.Opening kept = new BookRun(script, script, null, new WordVectors(),
+                BookRun.Settings.of("de", 0).withStatementlessDropped(false), CLOCK, null)
+                .open(stock.fence, stock.basket, withNoise);
+        assertTrue(kept.getStatementless().isEmpty());
+        assertEquals("", BookRunJob.statementlessReport(kept.getStatementless()));
+    }
+
+    @Test
     public void aFailedEvidenceCheckIsAFailedCheckOnItsQuestionNotMissingEvidenceAndTheRunGoesOn() throws Exception {
         BasketStock stock;
         try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
