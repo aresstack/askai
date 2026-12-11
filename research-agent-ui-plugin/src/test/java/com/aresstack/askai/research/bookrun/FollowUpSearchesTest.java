@@ -406,6 +406,75 @@ public class FollowUpSearchesTest {
                         + "über die Nutzung von Regenwasser."), none).toString());
     }
 
+    /**
+     * A11 of round 4: the record keeps the sources the workspace held when the research began, and once it ended the
+     * new sources none of its searches counted, so the next book run counts what the basket gained by it.
+     */
+    @Test
+    public void theRecordKeepsTheSourcesBeforeTheResearchAndTheFurtherOnesAfterIt() throws IOException {
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0));
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), MISSION,
+                SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+        File file = FollowUpSearches.recordFile(open.getFile().getParentFile().getParentFile());
+
+        FollowUpSearches.Recorded older = FollowUpSearches.Recorded.read(write(file, FollowUpSearches.record(open,
+                plan, Arrays.asList("nachrecherche-x-1"), open.getBasis(), null, 1_000L)));
+        assertNull("an older record does not say", older.getSourcesBefore());
+        assertNull(older.getFurtherSources());
+        assertNull("not given at the end either", FollowUpSearches.Recorded.read(write(file, older.finished(null, "",
+                2_000L))).getFurtherSources());
+
+        FollowUpSearches.Recorded recorded = FollowUpSearches.Recorded.read(write(file, FollowUpSearches.record(open,
+                plan, Arrays.asList("nachrecherche-x-1"), open.getBasis(), null, 1_000L,
+                Arrays.asList("q-2", " q-1 ", "", null))));
+        assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList("q-1", "q-2")), recorded.getSourcesBefore());
+        assertNull("not ended", recorded.getFurtherSources());
+        FollowUpSearches.Recorded done = FollowUpSearches.Recorded.read(write(file, recorded.finished(null, "",
+                2_000L, Arrays.asList("q-9"))));
+        assertEquals(Collections.singleton("q-9"), done.getFurtherSources());
+        assertEquals("kept at the end", 2, done.getSourcesBefore().size());
+        assertTrue(done.isFinished());
+        assertEquals(Collections.emptySet(), FollowUpSearches.Recorded.read(write(file, recorded.finished(null, "",
+                2_000L, Collections.<String>emptyList()))).getFurtherSources());
+    }
+
+    /**
+     * What the searches brought in, counted when the research ends: a source of a search's request that became
+     * evidence after the search ended joins that search; a new source of no request of the research (found over a
+     * link) is a further one; a source the workspace held before is neither.
+     */
+    @Test
+    public void theAdditionsOfAnEndedResearchTakeLateSourcesOfItsRequestsAndTheFurtherNewOnes() {
+        Map<String, java.util.Set<String>> accepted = new LinkedHashMap<String, java.util.Set<String>>();
+        accepted.put("e1", new java.util.LinkedHashSet<String>(Arrays.asList("q-5")));
+        accepted.put("e2", new java.util.LinkedHashSet<String>());
+        Map<String, java.util.Set<String>> requests = new LinkedHashMap<String, java.util.Set<String>>();
+        requests.put("e1", new java.util.LinkedHashSet<String>(Arrays.asList("r1", "r1b")));
+        requests.put("e2", new java.util.LinkedHashSet<String>(Arrays.asList("r2")));
+        Map<String, String> evidence = new LinkedHashMap<String, String>();
+        evidence.put("q-1", "r0");     // there before the research
+        evidence.put("q-5", "r1");     // accepted when its search ended
+        evidence.put("q-6", "r1b");    // of the retry's request, evidence only after it ended
+        evidence.put("q-7", "r2");     // of e2's request, evidence only after it ended
+        evidence.put("q-8", "");       // new, found over a link
+        evidence.put("q-9", "r-other"); // new, from a search outside the research
+
+        FollowUpSearches.Additions added = FollowUpSearches.Additions.of(accepted, requests, evidence,
+                Arrays.asList("q-1", "q-2"));
+        assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList("q-5", "q-6")), added.getBySearch().get("e1"));
+        assertEquals(Collections.singleton("q-7"), added.getBySearch().get("e2"));
+        assertEquals(new java.util.TreeSet<String>(Arrays.asList("q-8", "q-9")), added.getFurther());
+
+        FollowUpSearches.Additions unknown = FollowUpSearches.Additions.of(accepted, requests, evidence, null);
+        assertEquals("without the sources before, its requests still count", 2,
+                unknown.getBySearch().get("e1").size());
+        assertTrue("but nothing is a further new one", unknown.getFurther().isEmpty());
+        assertEquals("an old source of a request stays out", Collections.<String>emptySet(),
+                FollowUpSearches.Additions.of(accepted, requests, Collections.singletonMap("q-1", "r2"),
+                        Arrays.asList("q-1")).getBySearch().get("e2"));
+    }
+
     @Test
     public void theRecordKeepsEveryEntryWithItsQuestionAndWhatItBroughtIn() throws IOException {
         OpenQuestions.Result open = open(

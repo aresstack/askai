@@ -955,7 +955,7 @@ public class BookRunJobTest {
         // the found sources carry the new evidence; the basket grew, so the check read a little more
         assertTrue(summary, summary.contains("\n- " + funding.getId() + " „" + funding.getText() + "“: vorher ohne "
                 + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle; neuer direkter Beleg aus 1 "
-                + "Quelle der Nachrecherche; gelesen vorher "));
+                + "Quelle der Nachrecherche, aus der Suche zu dieser Frage; gelesen vorher "));
         assertTrue(summary, summary.contains("\n- " + more.getId() + " „" + more.getText() + "“: vorher aus einer "
                 + "Quelle, jetzt aus 2 Quellen (1 Suche, 1 neue Quelle; neuer direkter Beleg aus 1 Quelle der "
                 + "Nachrecherche"));
@@ -1045,7 +1045,7 @@ public class BookRunJobTest {
                 + "kommen, nicht von der Nachrecherche.\n"));
         assertTrue(summary, summary.contains("\n- " + funding.getId() + " „" + funding.getText() + "“: vorher ohne "
                 + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle; neuer direkter Beleg aus 1 "
-                + "Quelle der Nachrecherche; gelesen vorher 5, jetzt "));
+                + "Quelle der Nachrecherche, aus der Suche zu dieser Frage; gelesen vorher 5, jetzt "));
         assertTrue("nothing else changed, so no causes are listed: " + summary, summary.contains(
                 "\nÜbrige Fragen: 0 von 6 haben ihren Stand geändert, keine die Zahl ihrer Quellen.\n"));
         JsonObject effect = result(project).getAsJsonObject(FollowUpEffect.KEY);

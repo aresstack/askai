@@ -36,6 +36,7 @@ import static com.aresstack.askai.research.host.ProductiveBookJourneyTest.phase;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -211,7 +212,12 @@ public class BookGapResearchSessionTest {
         // the searches run, and only they: the seed plan's pending queries wait
         SearchPlanQueue queue = fx.session.searchPlanQueue();
         assertTrue(queue.isBoundedRun());
+        java.util.Set<String> held = record.getSourcesBefore();
+        assertNotNull("the record keeps the sources the workspace held when it began", held);
+        assertFalse(held.isEmpty());
         String sourceId = null;
+        String firstRequest = null;
+        boolean lateAdded = false;
         long deadline = System.currentTimeMillis() + 30000L;
         while (System.currentTimeMillis() < deadline) {
             boolean left = false;
@@ -232,6 +238,25 @@ public class BookGapResearchSessionTest {
                                         .fullText(text.toString()).checksum("sum-new").capturedAt(2L)
                                         .searchQuery(entry.getQuery()).searchRequestId(entry.getRequestId())
                                         .build());
+                        firstRequest = entry.getRequestId();
+                    } else if (!lateAdded) {
+                        // A11 of round 4: after the first search ended, a page of its request is fetched in full,
+                        // and a page comes in over a link with no request of the research
+                        lateAdded = true;
+                        StringBuilder text = new StringBuilder();
+                        while (text.length() < 2000) {
+                            text.append("Der Speicher einer Regenwasseranlage fasst einige Kubikmeter. ");
+                        }
+                        fx.resources.getProjectContext().getFileSourceRepository().put(
+                                ResearchSourceRecord.builder("src-nachrecherche-spaet").title("Speicher")
+                                        .url("https://example.org/speicher").status(SourceStatus.NEW)
+                                        .fullText(text.toString()).checksum("sum-late").capturedAt(3L)
+                                        .searchRequestId(firstRequest).build());
+                        fx.resources.getProjectContext().getFileSourceRepository().put(
+                                ResearchSourceRecord.builder("src-ueber-link").title("Pumpe")
+                                        .url("https://example.org/pumpe").status(SourceStatus.NEW)
+                                        .fullText(text.toString().replace("Speicher", "Pumpe"))
+                                        .checksum("sum-link").capturedAt(4L).build());
                     }
                     queue.onSearchEvent(entry.getRequestId(), "completed", "", false);
                     left = true;
@@ -246,7 +271,9 @@ public class BookGapResearchSessionTest {
             Thread.sleep(20L);
         }
         String done = awaitInfoStarting(fx, "Nachrecherche beendet: ");
-        assertTrue(done, done.contains("1 neue Quelle für 1 von " + open.getQuestions().size() + " Fragen."));
+        assertTrue("the late page joins its search: " + done, done.contains("2 neue Quellen für 1 von "
+                + open.getQuestions().size() + " Fragen; dazu 1 weitere neue Quelle, die keine dieser Suchen selbst "
+                + "gezählt hat (seit Beginn der Nachrecherche neu, etwa über einen Link gefunden)."));
         synchronized (fx.host.infos) {
             int at = fx.host.infos.indexOf(first);
             assertTrue("first the start, then the plan, then the summary: " + fx.host.infos,
@@ -274,7 +301,10 @@ public class BookGapResearchSessionTest {
             assertNotNull("every ended search names its sources: " + search.getEntry(), search.getSourceIds());
             foundIds.addAll(search.getSourceIds());
         }
-        assertEquals(java.util.Collections.singleton(sourceId), foundIds);
+        assertEquals(new java.util.LinkedHashSet<String>(java.util.Arrays.asList(sourceId,
+                "src-nachrecherche-spaet")), foundIds);
+        assertEquals(java.util.Collections.singleton("src-ueber-link"), ended.getFurtherSources());
+        assertEquals("the sources before stay", held, ended.getSourcesBefore());
         assertEquals("nothing approved by itself", "research/running", phase(fx));
         // asked again for the same run, the questions that name the subject take their key words alone ...
         int before = infoCount(fx);
@@ -394,6 +424,63 @@ public class BookGapResearchSessionTest {
         assertTrue(done, done.contains("Der Korb ist unverändert. Schließe die Quellenphase wieder ab "
                 + "(/finish-sources, /approve); danach geht /start-book-run wie zuvor."));
         assertEquals("the Sources were open again, and stay so", "research/running", phase(fx));
+    }
+
+    /**
+     * A7 of round 4: after a follow-up research, /finish-sources said in English that nodes had "no covering sources
+     * yet" and that "planned queries have not run (the search plan was stopped). Request changes to search for them",
+     * under the German summary that had just said "/finish-sources und /approve". The gate now says in German what
+     * the plan measures and what "Request changes" would start; once another search ran since, the plan's own
+     * message holds again.
+     */
+    @Test
+    public void theGateAfterAFollowUpResearchSaysWhatThePlanMeasuresAndWhatRequestChangesStarts() throws Exception {
+        Fx fx = sessionWithApprovedSources();
+        writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0, 0));
+        fx.session.setBookGapPlannerChat(null);
+        assertHandled(slash(fx, "/research-book-gaps"));
+        awaitPlanned(fx);
+        endSearchesUntil(fx, "completed", "", "Nachrecherche beendet: ");
+        SearchPlanQueue queue = fx.session.searchPlanQueue();
+        long waited = System.currentTimeMillis() + 10000L;
+        while (queue.isRunning() && System.currentTimeMillis() < waited) {
+            Thread.sleep(10L);
+        }
+        int pending = 0;
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            pending += entry.getStatus() == SearchPlanEntry.Status.PENDING ? 1 : 0;
+        }
+        assertTrue("the seed plan's queries wait: the fixture has some", pending > 0);
+        int before = infoCount(fx);
+
+        assertHandled(fx.session.executeCommand("finish-sources", ""));
+        String gate = awaitInfoStarting(fx, "Nach der Nachrecherche: ", before);
+        assertTrue(gate, gate.contains(pending + (pending == 1 ? " Suche des früheren Suchplans lief nie; „Request "
+                + "changes“ setzt den Suchplan mit ihr fort. " : " Suchen des früheren Suchplans liefen nie; „Request "
+                + "changes“ setzt den Suchplan mit ihnen fort. ")));
+        assertTrue(gate, gate.endsWith("Was die Nachrecherche brachte, nennt ihre Zusammenfassung; passen die neuen "
+                + "Quellen, gib sie mit /approve frei."));
+        if (!queue.outcome().getUncovered().isEmpty()) {
+            assertTrue(gate, gate.contains("Er zählt nur Quellen aus den geplanten Suchen eines Themas; die Suchen der "
+                    + "Nachrecherche gehören zu keinem Thema und zählen dort nicht."));
+        }
+        Thread.sleep(200L);
+        assertFalse("not the plan's English line beside it: " + fx.host.infos,
+                anyInfoStarting(fx, "1 node", before) || anyInfoStarting(fx, pending + " planned", before)
+                        || anyInfoStarting(fx, "1 planned", before));
+
+        // another search since the research began: the plan's own message
+        FollowUpSearches.Recorded record = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx)));
+        java.io.File result = OpenQuestions.file(projectDir(fx));
+        String basis = result.lastModified() + ":" + result.length();
+        assertNotNull(com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(record, basis,
+                queue.entriesInOrder(), queue.outcome(), pending));
+        queue.addPriority("priority-later", com.aresstack.askai.research.state.oo.ResearchStateIds.RESEARCH,
+                "Zisterne Genehmigung Gemeinde Satzung", "Changes requested: Satzung");
+        assertNull(com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(record, basis,
+                queue.entriesInOrder(), queue.outcome(), pending + 1));
+        assertNull("a newer book run", com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(
+                record, basis + "0", queue.entriesInOrder(), queue.outcome(), pending));
     }
 
     /**

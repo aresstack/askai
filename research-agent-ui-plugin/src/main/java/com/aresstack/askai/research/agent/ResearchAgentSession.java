@@ -1709,6 +1709,87 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 : "Approve the sources, or request changes naming the searches you want run.").toString();
     }
 
+    /**
+     * The gate message right after an ended follow-up research of the book run ({@code null} when the last research
+     * was another one, {@code ""} when there is nothing to say). A7 of round 4: after /research-book-gaps and
+     * /finish-sources the gate said in English "4 nodes have no covering sources yet … 82 planned queries have not run
+     * (the search plan was stopped). Request changes to search for them", under the German summary that had just said
+     * "/finish-sources und /approve"; all four chapters were answered from 18 to 35 sources. The plan's coverage counts
+     * only the sources of a node's own planned searches, the follow-up's searches belong to no node, and its bounded
+     * run leaves the older plan's pending searches standing.
+     */
+    private String bookGapGate(com.aresstack.askai.research.plan.SearchPlanQueue queue) throws Exception {
+        com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        if (resources == null || resources.getProjectContext() == null) {
+            return null;
+        }
+        java.io.File projectDir = resources.getProjectContext().getProjectDirectory();
+        com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record = readBookGapRecord(projectDir);
+        if (record == null) {
+            return null;
+        }
+        java.io.File result = new java.io.File(new java.io.File(projectDir,
+                com.aresstack.askai.research.bookrun.BookRunJob.FOLDER),
+                com.aresstack.askai.research.bookrun.OpenQuestions.FILE);
+        String basis = result.isFile() ? result.lastModified() + ":" + result.length() : "";
+        return bookGapGateText(record, basis, queue.entriesInOrder(), queue.outcome(), pendingPlanEntries(queue));
+    }
+
+    /**
+     * The gate message after an ended follow-up research, in German like the research's own summary.
+     *
+     * @param basis   the mark of the last book run's result now ({@code ""} when there is none)
+     * @param entries the plan's entries
+     * @return {@code null} when the record is not of an ended follow-up research for that result, or when a search
+     * outside it was planned or brought a source since it began; {@code ""} when there is nothing to say
+     */
+    static String bookGapGateText(com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
+                                  String basis,
+                                  java.util.Collection<com.aresstack.askai.research.plan.SearchPlanEntry> entries,
+                                  com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome, int pending) {
+        if (record == null || !record.isFinished() || !record.getAborted().isEmpty() || basis == null
+                || basis.isEmpty() || !basis.equals(record.getBasis())) {
+            return null;
+        }
+        long began;
+        try {
+            began = java.time.Instant.parse(record.getTime()).toEpochMilli();
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries) {
+            if (!entry.getId().startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.BOOK_GAP_PREFIX)
+                    && (entry.getCreatedAtMillis() >= began || entry.getLastSourceAtMillis() >= began)) {
+                return null; // another search since: the plan's own message holds
+            }
+        }
+        java.util.List<String> uncovered = outcome == null ? java.util.Collections.<String>emptyList()
+                : outcome.getUncovered();
+        int unsearched = outcome == null ? 0 : outcome.getUnsearchedQueries().size();
+        if (uncovered.isEmpty() && pending <= 0 && unsearched <= 0) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder("Nach der Nachrecherche: ");
+        if (!uncovered.isEmpty()) {
+            text.append("Der Suchplan hält ").append(uncovered.size() == 1 ? "1 Thema" : uncovered.size() + " Themen")
+                    .append(" für nicht abgedeckt (").append(String.join(", ", uncovered)).append("). Er zählt nur "
+                    + "Quellen aus den geplanten Suchen eines Themas; die Suchen der Nachrecherche gehören zu keinem "
+                    + "Thema und zählen dort nicht. ");
+        }
+        if (pending > 0) {
+            text.append(pending == 1 ? "1 Suche des früheren Suchplans lief nie" : pending + " Suchen des früheren "
+                    + "Suchplans liefen nie").append("; „Request changes“ setzt den Suchplan mit ")
+                    .append(pending == 1 ? "ihr" : "ihnen").append(" fort. ");
+        }
+        if (unsearched > 0) {
+            text.append(unsearched == 1 ? "1 weitere Suche, die die Seitenleser vorschlugen, liegt"
+                    : unsearched + " weitere Suchen, die die Seitenleser vorschlugen, liegen")
+                    .append(" für eine weitere Runde bereit. ");
+        }
+        return text.append("Was die Nachrecherche brachte, nennt ihre Zusammenfassung; passen die neuen Quellen, gib "
+                + "sie mit /approve frei.").toString();
+    }
+
     /** The gate line naming the uncovered nodes, or {@code null} when every node is covered (plan PR 14). */
     static String gateCoverageText(java.util.List<String> uncovered) {
         return gateCoverageText(uncovered, 0);
@@ -2370,7 +2451,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
                 final String text;
                 try {
-                    text = gateCoverageText(queue.outcome(), pendingPlanEntries(queue));
+                    String afterGaps = bookGapGate(queue);
+                    text = afterGaps != null ? (afterGaps.isEmpty() ? null : afterGaps)
+                            : gateCoverageText(queue.outcome(), pendingPlanEntries(queue));
                 } catch (Exception unreadable) {
                     System.err.println("[search-plan] coverage not read: " + unreadable.getMessage());
                     return;
@@ -4249,7 +4332,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
         try {
             writeBookGapFile(projectDir, com.aresstack.askai.research.bookrun.FollowUpSearches.record(open, plan, ids,
-                    open.getBasis(), null, System.currentTimeMillis()));
+                    open.getBasis(), null, System.currentTimeMillis(), bookGapSourceIds()));
         } catch (java.io.IOException failed) {
             // without its record the searches would run without a summary and come back after a restart unasked
             technicalLog("book gaps -> record not written: " + failed.getMessage());
@@ -4387,7 +4470,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         + "/research-book-gaps setzt sie fort.";
             } else {
                 // all ended; a bounded run that ended with searches pending was held back by its source limit
-                text = bookGapSummary(record, chains, keepsOutline(projectDir));
+                com.aresstack.askai.research.bookrun.FollowUpSearches.Additions added = bookGapAdditions(record,
+                        chains);
+                text = bookGapSummary(record, chains, keepsOutline(projectDir), added);
                 bookGapSummarized = mark;
                 java.util.Map<String, com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult> results =
                         new java.util.LinkedHashMap<String,
@@ -4397,11 +4482,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     com.aresstack.askai.research.plan.SearchPlanEntry entry = standing(chain.getValue());
                     // by id: the next book run tells by them whether the found sources reached its basket
                     results.put(chain.getKey(), new com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult(
-                            entry.getStatus().name(), sources(chain.getValue()), entry.getNote(),
+                            entry.getStatus().name(), added.getBySearch().get(chain.getKey()), entry.getNote(),
                             entry.getId().equals(chain.getKey()) ? "" : entry.getId()));
                 }
                 try {
-                    writeBookGapFile(projectDir, record.finished(results, "", System.currentTimeMillis()));
+                    writeBookGapFile(projectDir, record.finished(results, "", System.currentTimeMillis(),
+                            record.getSourcesBefore() == null ? null : added.getFurther()));
                 } catch (java.io.IOException failed) {
                     technicalLog("book gaps -> record not updated: " + failed.getMessage());
                 }
@@ -4410,6 +4496,70 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
         postBookGapInfo(text);
         return true;
+    }
+
+    /**
+     * The ids of every source the workspace holds now, for the record of a follow-up research that begins
+     * ({@code quellenVorher}); {@code null} when they cannot be read.
+     */
+    private java.util.List<String> bookGapSourceIds() {
+        com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        if (resources == null || resources.getProjectContext() == null) {
+            return null;
+        }
+        try {
+            java.util.List<String> ids = new java.util.ArrayList<String>();
+            for (com.aresstack.askai.research.sources.ResearchSourceRecord source : resources.getProjectContext()
+                    .getSourceRepository().find(com.aresstack.askai.research.sources.SourceQuery.all())) {
+                ids.add(source.getSourceId());
+            }
+            return ids;
+        } catch (RuntimeException unreadable) {
+            technicalLog("book gaps -> sources before the research unreadable: " + unreadable.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * What the searches of an ended follow-up research brought in
+     * ({@link com.aresstack.askai.research.bookrun.FollowUpSearches.Additions}): what each accepted when it ended,
+     * the sources of its requests that became evidence later, and the new sources none of them counted.
+     */
+    private com.aresstack.askai.research.bookrun.FollowUpSearches.Additions bookGapAdditions(
+            com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
+            java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chains) {
+        java.util.Map<String, java.util.Set<String>> accepted = new java.util.LinkedHashMap<String,
+                java.util.Set<String>>();
+        java.util.Map<String, java.util.Set<String>> requests = new java.util.LinkedHashMap<String,
+                java.util.Set<String>>();
+        for (java.util.Map.Entry<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chain
+                : chains.entrySet()) {
+            accepted.put(chain.getKey(), sources(chain.getValue()));
+            java.util.Set<String> ran = new java.util.LinkedHashSet<String>();
+            for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain.getValue()) {
+                if (entry.getRequestId() != null && !entry.getRequestId().isEmpty()) {
+                    ran.add(entry.getRequestId());
+                }
+            }
+            requests.put(chain.getKey(), ran);
+        }
+        java.util.Map<String, String> evidence = new java.util.LinkedHashMap<String, String>();
+        com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        try {
+            if (resources != null && resources.getProjectContext() != null) {
+                for (com.aresstack.askai.research.sources.ResearchSourceRecord source : resources.getProjectContext()
+                        .getSourceRepository().find(com.aresstack.askai.research.sources.SourceQuery.all())) {
+                    if (com.aresstack.askai.research.sources.SourceEligibility.isEvidence(source)) {
+                        evidence.put(source.getSourceId(), source.getSearchRequestId());
+                    }
+                }
+            }
+        } catch (RuntimeException unreadable) {
+            technicalLog("book gaps -> sources unreadable at the end: " + unreadable.getMessage());
+            evidence.clear();
+        }
+        return com.aresstack.askai.research.bookrun.FollowUpSearches.Additions.of(accepted, requests, evidence,
+                record.getSourcesBefore());
     }
 
     /**
@@ -4432,11 +4582,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      *
      * @param keepsOutline whether the last run's result holds an outline the next run keeps; only then may it
      *                     promise the same questions
+     * @param added        what the searches brought in ({@link #bookGapAdditions})
      */
     private static String bookGapSummary(
             com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
             java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chains,
-            boolean keepsOutline) {
+            boolean keepsOutline, com.aresstack.askai.research.bookrun.FollowUpSearches.Additions added) {
         java.util.Map<String, String[]> questions = record.getQuestions();
         java.util.Map<String, java.util.Set<String>> found = new java.util.LinkedHashMap<String,
                 java.util.Set<String>>();
@@ -4456,8 +4607,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 sources = new java.util.LinkedHashSet<String>();
                 found.put(key, sources);
             }
-            sources.addAll(sources(chain.getValue()));
-            all.addAll(sources(chain.getValue()));
+            java.util.Set<String> brought = added.getBySearch().get(chain.getKey());
+            sources.addAll(brought == null ? sources(chain.getValue()) : brought);
+            all.addAll(brought == null ? sources(chain.getValue()) : brought);
             if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.SKIPPED) {
                 skipped++;
             } else if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING) {
@@ -4482,7 +4634,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             }
         }
         text.append(". ").append(count(all.size(), "neue Quelle", "neue Quellen")).append(" für ").append(answered)
-                .append(" von ").append(found.size()).append(found.size() == 1 ? " Frage." : " Fragen.");
+                .append(" von ").append(found.size()).append(found.size() == 1 ? " Frage" : " Fragen");
+        int further = added.getFurther().size();
+        if (further > 0) {
+            // A11 of round 4: a source found over a link carried 12 of 19 citations of a section, counted nowhere
+            text.append("; dazu ").append(count(further, "weitere neue Quelle", "weitere neue Quellen"))
+                    .append(", die keine dieser Suchen selbst gezählt hat (seit "
+                    + "Beginn der Nachrecherche neu, etwa über einen Link gefunden)");
+        }
+        text.append('.');
         StringBuilder with = new StringBuilder();
         StringBuilder without = new StringBuilder();
         for (java.util.Map.Entry<String, java.util.Set<String>> question : found.entrySet()) {
@@ -4499,7 +4659,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         if (without.length() > 0) {
             text.append("\nOhne neue Quelle: ").append(without).append('.');
         }
-        if (all.isEmpty()) {
+        if (all.isEmpty() && further == 0) {
             text.append("\nDer Korb ist unverändert. Schließe die Quellenphase wieder ab (/finish-sources, /approve); "
                     + "danach geht /start-book-run wie zuvor.");
         } else {

@@ -24,4 +24,12 @@ public final class ResearchAgentSessionGateAccess {
                               int pendingQueries) {
         return ResearchAgentSession.gateCoverageText(outcome, pendingQueries);
     }
+
+    /** The gate message after an ended follow-up research of the book run. */
+    public static String afterGaps(com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
+                                   String basis,
+                                   java.util.Collection<com.aresstack.askai.research.plan.SearchPlanEntry> entries,
+                                   com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome, int pending) {
+        return ResearchAgentSession.bookGapGateText(record, basis, entries, outcome, pending);
+    }
 }
