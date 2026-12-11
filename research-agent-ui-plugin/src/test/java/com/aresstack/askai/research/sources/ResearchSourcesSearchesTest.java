@@ -165,6 +165,19 @@ public class ResearchSourcesSearchesTest {
     }
 
     @Test
+    public void theGateLineNamesTheWorkersSuggestionsThatNeverRan() {
+        assertEquals("2 searches the page workers suggested waited for a further research cycle and were not run. "
+                        + "Request changes to search for them, or approve the sources as they are.",
+                com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.gate(
+                        Collections.<String>emptyList(), 0, 2));
+        assertEquals("1 node has no covering sources yet: Licensing. 1 search the page workers suggested waited "
+                        + "for a further research cycle and was not run. Request changes to search for them, or "
+                        + "approve the sources as they are.",
+                com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.gate(
+                        Collections.singletonList("Licensing"), 0, 1));
+    }
+
+    @Test
     public void aWeakNodeIsMarkedInTheSearchSummary() {
         SearchPlanEntry done = SearchPlanEntries.done("e1", "A", "alpha", "s-1");
         assertEquals("1 of 1 searches done · uncovered: Licensing, Implementierung (weak evidence)",

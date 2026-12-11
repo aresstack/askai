@@ -86,6 +86,15 @@ public final class SearchPlanCoverage {
         }
 
         /**
+         * The searches of a node up to and including the given cycle beside which a page worker's suggestion may
+         * still run: "Queries per node" a cycle, without the mission's publisher queries, which are kept for those
+         * ({@link #withPreferenceQueries}). A cycle of five nodes thus runs at most 20 searches with the defaults.
+         */
+        public int workerQueriesUpTo(int cycle) {
+            return queriesPerNode * Math.max(1, cycle);
+        }
+
+        /**
          * The same caps with the mission's publisher queries per node and cycle ({@link SourcePreference}) on top of
          * the planner's budget, so a preferred-source query is never skipped as over budget.
          */
@@ -153,13 +162,29 @@ public final class SearchPlanCoverage {
         private final Set<String> sources;
         private final Set<String> domains;
         private final int queriesRun;
+        private final boolean hasItsSources;
 
         NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun) {
+            this(nodeId, state, sources, domains, queriesRun, state == State.COVERED);
+        }
+
+        NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun,
+                     boolean hasItsSources) {
             this.nodeId = nodeId;
             this.state = state;
             this.sources = Collections.unmodifiableSet(sources);
             this.domains = Collections.unmodifiableSet(domains);
             this.queriesRun = queriesRun;
+            this.hasItsSources = hasItsSources;
+        }
+
+        /**
+         * Whether the node has the sources of a covered node ({@link Caps#getSourcesPerNode()} from at least
+         * {@link #MIN_DOMAINS} domains), whatever of it is still pending or running: {@link State#COVERED} also
+         * waits for those, so a node with a planned search is never covered.
+         */
+        public boolean hasItsSources() {
+            return hasItsSources;
         }
 
         public String getNodeId() {
@@ -220,7 +245,8 @@ public final class SearchPlanCoverage {
                 }
             }
             State state;
-            if (sources.size() >= caps.getSourcesPerNode() && hosts.size() >= MIN_DOMAINS && !pending) {
+            boolean enough = sources.size() >= caps.getSourcesPerNode() && hosts.size() >= MIN_DOMAINS;
+            if (enough && !pending) {
                 state = State.COVERED;
             } else if (run >= caps.queriesUpTo(Math.max(1, caps.getCycles())) || !pending) {
                 // exhausted for now: the queue plans another cycle for it while cycles are left
@@ -228,7 +254,7 @@ public final class SearchPlanCoverage {
             } else {
                 state = State.OPEN;
             }
-            out.put(node.getId(), new NodeCoverage(node.getId(), state, sources, hosts, run));
+            out.put(node.getId(), new NodeCoverage(node.getId(), state, sources, hosts, run, enough));
         }
         return out;
     }
