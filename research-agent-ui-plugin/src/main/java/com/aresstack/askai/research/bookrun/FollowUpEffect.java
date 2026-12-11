@@ -336,6 +336,12 @@ public final class FollowUpEffect {
         private final ReadingRule rule;
         /** The ids of every source the workspace held when the follow-up research began; {@code null} unknown. */
         private Set<String> before;
+        /**
+         * The ids of the sources that came in while it ran, except those of a search outside it
+         * ({@link FollowUpSearches.Recorded#getNewSources()}); {@code null} unknown (it did not end, or an older
+         * record): then every source new since it began counts as its own.
+         */
+        private Set<String> came;
 
         Before(String time, boolean finished, List<Searched> searched, List<Line> earlier, Set<String> sources) {
             this(time, finished, searched, earlier, sources, null);
@@ -349,6 +355,18 @@ public final class FollowUpEffect {
         Before withSourcesBefore(Set<String> ids) {
             Before copy = new Before(time, finished, searched, earlier, sources, rule);
             copy.before = ids == null ? null : Collections.unmodifiableSet(new LinkedHashSet<String>(ids));
+            copy.came = came;
+            return copy;
+        }
+
+        /**
+         * The same with the sources that came in while the follow-up research ran: a source new since it began that
+         * is not among them came later, from a search of the plan's own (after the gate's „Request changes“), and
+         * is not the research's.
+         */
+        Before withNewSources(Set<String> ids) {
+            Before copy = withSourcesBefore(before);
+            copy.came = ids == null ? null : Collections.unmodifiableSet(new LinkedHashSet<String>(ids));
             return copy;
         }
 
@@ -466,7 +484,7 @@ public final class FollowUpEffect {
             if (found != null && before != null) {
                 for (Set<String> ids : java.util.Arrays.asList(basketIds, notSplit)) {
                     for (String id : ids) {
-                        if (!before.contains(id) && found.add(id)) {
+                        if (!before.contains(id) && (came == null || came.contains(id)) && found.add(id)) {
                             withoutSearch.add(id);
                         }
                     }
@@ -1343,7 +1361,8 @@ public final class FollowUpEffect {
         JsonElement run = last.get("lauf");
         return new Before(record.getTime(), record.isFinished(), new ArrayList<Searched>(searched.values()),
                 earlier, idsKnown ? sources : null, ReadingRule.of(run != null && run.isJsonObject()
-                ? run.getAsJsonObject() : null)).withSourcesBefore(record.getSourcesBefore());
+                ? run.getAsJsonObject() : null)).withSourcesBefore(record.getSourcesBefore())
+                .withNewSources(record.getNewSources());
     }
 
     private static OpenQuestions.Kind kind(String name) {

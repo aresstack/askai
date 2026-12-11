@@ -481,6 +481,69 @@ public class FollowUpSearchesTest {
         assertEquals("an old source of a request stays out", Collections.<String>emptySet(),
                 FollowUpSearches.Additions.of(accepted, requests, Collections.singletonMap("q-1", "r2"),
                         Arrays.asList("q-1")).getBySearch().get("e2"));
+
+        // every source and the searches outside the research: a source of one of them is not the research's
+        Map<String, String> all = new LinkedHashMap<String, String>(evidence);
+        all.put("q-2", "r0");       // there before the research, not evidence
+        all.put("q-10", "");        // new, found over a link, not evidence yet
+        all.put("q-11", "r-other"); // new, from a search outside the research, not evidence
+        FollowUpSearches.Additions exact = FollowUpSearches.Additions.of(accepted, requests, evidence,
+                Arrays.asList("q-1", "q-2"), all, Arrays.asList("r-other", "", " "));
+        assertEquals(added.getBySearch(), exact.getBySearch());
+        assertEquals("not the other search's", Collections.singleton("q-8"), exact.getFurther());
+        assertEquals("what came in with the research, evidence or not", new java.util.TreeSet<String>(Arrays.asList(
+                "q-10", "q-5", "q-6", "q-7", "q-8")), exact.getCame());
+        assertEquals("the old call counts no other search", new java.util.TreeSet<String>(Arrays.asList("q-5", "q-6",
+                "q-7", "q-8", "q-9")), added.getCame());
+        assertTrue("nothing came in when nothing was known before", unknown.getCame().isEmpty());
+    }
+
+    /**
+     * Review of PR #297: a search the research's source limit held back runs after the research ended, once the user
+     * raised the limit. The record takes its outcome and marks it; its sources leave the further ones and count as
+     * come in with the research; the end stays.
+     */
+    @Test
+    public void aSearchThatEndsAfterTheResearchGoesIntoTheEndedRecord() throws IOException {
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0));
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), MISSION,
+                SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+        File file = FollowUpSearches.recordFile(open.getFile().getParentFile().getParentFile());
+        FollowUpSearches.Recorded recorded = FollowUpSearches.Recorded.read(write(file, FollowUpSearches.record(open,
+                plan, Arrays.asList("nachrecherche-x-1"), open.getBasis(), null, 1_000L, Arrays.asList("q-1"))));
+        Map<String, FollowUpSearches.EntryResult> held = new LinkedHashMap<String, FollowUpSearches.EntryResult>();
+        held.put("nachrecherche-x-1", new FollowUpSearches.EntryResult("PENDING", Collections.<String>emptyList(), "",
+                "").withRequests(Collections.<String>emptyList()));
+        FollowUpSearches.Recorded ended = FollowUpSearches.Recorded.read(write(file, recorded.finished(held, "",
+                2_000L, Arrays.asList("q-8", "q-9"), Arrays.asList("q-8", "q-9"))));
+        assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList("q-8", "q-9")), ended.getNewSources());
+        assertEquals(0, ended.getLateSearches());
+        String end = ended.getTime();
+
+        Map<String, FollowUpSearches.EntryResult> late = new LinkedHashMap<String, FollowUpSearches.EntryResult>();
+        late.put("nachrecherche-x-1", new FollowUpSearches.EntryResult("DONE", Arrays.asList("q-9", "q-12"), "", "")
+                .withRequests(Arrays.asList("r7")));
+        FollowUpSearches.Recorded after = FollowUpSearches.Recorded.read(write(file, ended.updated(late,
+                Arrays.asList("q-9", "q-12", "q-1"))));
+        assertTrue(after.isFinished());
+        assertEquals(end, after.getTime());
+        assertEquals("", after.getAborted());
+        assertEquals(1, after.getLateSearches());
+        FollowUpSearches.RecordedSearch search = after.getSearches().get(0);
+        assertEquals("DONE", search.getStatus());
+        assertEquals(Arrays.asList("q-9", "q-12"), search.getSourceIds());
+        assertEquals(Arrays.asList("r7"), search.getRequestIds());
+        assertEquals("its sources are no further ones", Collections.singleton("q-8"), after.getFurtherSources());
+        assertEquals("they came in with the research; one held before did not", new java.util.LinkedHashSet<String>(
+                Arrays.asList("q-12", "q-8", "q-9")), after.getNewSources());
+        assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList("q-1")), after.getSourcesBefore());
+        // a record that names neither keeps naming neither
+        FollowUpSearches.Recorded bare = FollowUpSearches.Recorded.read(write(file, FollowUpSearches.Recorded.read(
+                write(file, recorded.finished(held, "", 2_000L))).updated(late, Arrays.asList("q-9"))));
+        assertNull(bare.getFurtherSources());
+        assertNull(bare.getNewSources());
+        assertEquals(1, bare.getLateSearches());
     }
 
     @Test

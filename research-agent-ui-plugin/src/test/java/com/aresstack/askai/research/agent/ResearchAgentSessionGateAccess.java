@@ -33,4 +33,10 @@ public final class ResearchAgentSessionGateAccess {
                                    int held) {
         return ResearchAgentSession.bookGapGateText(record, basis, entries, outcome, pending, held);
     }
+
+    /** The chat line for a held-back search of a follow-up research that ended later. */
+    public static String lateLine(String question, com.aresstack.askai.research.plan.SearchPlanEntry.Status status,
+                                  int sources) {
+        return ResearchAgentSession.bookGapLateLine(question, status, sources);
+    }
 }

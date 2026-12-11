@@ -868,6 +868,123 @@ public class BookGapResearchSessionTest {
     public void aRunThatEndsAtOnceAnnouncesItsSearchBeforeItsSummary() throws Exception {
         MemoryStore store = new MemoryStore();
         Fx fx = sessionWithApprovedSources(new Fx(ProductiveBookJourneyTest.newTempDir(), store));
+        SearchPlanQueue queue = heldBack(fx, store);
+
+        // review of the gate after a follow-up research: the held-back search is the research's own, not the older
+        // plan's, and „Request changes“ does not run it (the same limit holds it back again)
+        int older = 0;
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            older += entry.getStatus() == SearchPlanEntry.Status.PENDING
+                    && !entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX) ? 1 : 0;
+        }
+        int gateFrom = infoCount(fx);
+        assertHandled(fx.session.executeCommand("finish-sources", ""));
+        String gate = awaitInfoStarting(fx, "Nach der Nachrecherche: ", gateFrom);
+        assertTrue(gate, gate.contains("Die Quellengrenze der Nachrecherche hält 1 ihrer Suchen zurück; sie läuft "
+                + "erst, wenn „Sources for the Sources phase“ höher steht und der Suchplan weiterläuft. "));
+        if (older > 0) {
+            assertTrue(gate, gate.contains(older + (older == 1 ? " Suche des früheren Suchplans lief nie; „Request "
+                    + "changes“ setzt den Suchplan mit ihr fort. " : " Suchen des früheren Suchplans liefen nie; "
+                    + "„Request changes“ setzt den Suchplan mit ihnen fort. ")));
+        } else {
+            assertFalse(gate, gate.contains("früheren Suchplans"));
+        }
+        assertFalse(gate, gate.contains("zurückgehaltenen"));
+        assertTrue(gate, gate.endsWith("Was die Nachrecherche brachte, nennt ihre Zusammenfassung; passen die neuen "
+                + "Quellen, gib sie mit /approve frei."));
+    }
+
+    /**
+     * Review of PR #297: a search the follow-up research's source limit held back runs once the user raises the limit
+     * and the plan runs on. Its outcome goes into the record, marked as late, so the next book run counts its source
+     * as the research's and no longer names it as not run; the chat says so in one line.
+     */
+    @Test
+    public void aHeldBackSearchThatRunsOnceTheLimitIsRaisedGoesIntoTheRecord() throws Exception {
+        MemoryStore store = new MemoryStore();
+        Fx fx = sessionWithApprovedSources(new Fx(ProductiveBookJourneyTest.newTempDir(), store));
+        SearchPlanQueue queue = heldBack(fx, store);
+        FollowUpSearches.Recorded ended = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx)));
+        assertTrue(ended.isFinished());
+        assertEquals(1, ended.getSearches().size());
+        String held = ended.getSearches().get(0).getEntry();
+        assertEquals("PENDING", ended.getSearches().get(0).getStatus());
+        assertEquals(0, ended.getLateSearches());
+        assertNotNull("the end names what came in with the research", ended.getNewSources());
+        assertFalse(ended.getNewSources().contains("src-late-1"));
+
+        store.putInt(ResearchRuntimeSettings.KEY_PLAN_PHASE_SOURCES, 5);
+        int from = infoCount(fx);
+        assertTrue(fx.session.runSearchPlan());
+        long deadline = System.currentTimeMillis() + 30000L;
+        while (!anyInfoStarting(fx, "Nachrecherche, nachträglich: ", from) && System.currentTimeMillis() < deadline) {
+            for (SearchPlanEntry entry : queue.entriesInOrder()) {
+                if (entry.getStatus() != SearchPlanEntry.Status.RUNNING) {
+                    continue;
+                }
+                if (SearchPlanQueue.repeatedId(entry.getId()).equals(held)) {
+                    StringBuilder text = new StringBuilder();
+                    while (text.length() < 2000) {
+                        text.append("Eine Tauchpumpe fördert Regenwasser aus der Zisterne in das Haus. ");
+                    }
+                    fx.resources.getProjectContext().getFileSourceRepository().put(
+                            ResearchSourceRecord.builder("src-late-1").title("Pumpen für Regenwasser")
+                                    .url("https://example.org/pumpe").status(SourceStatus.NEW)
+                                    .fullText(text.toString()).checksum("sum-late").capturedAt(3L)
+                                    .searchQuery(entry.getQuery()).searchRequestId(entry.getRequestId()).build());
+                }
+                queue.onSearchEvent(entry.getRequestId(), "completed", "", false); // the older plan's find nothing
+            }
+            Thread.sleep(20L);
+        }
+        String late = awaitInfoStarting(fx, "Nachrecherche, nachträglich: ", from);
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: 1 neue Quelle. Die "
+                + "nächste /start-book-run zählt sie zur Nachrecherche.", late);
+        FollowUpSearches.Recorded after = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx)));
+        assertTrue("the end stays", after.isFinished());
+        assertEquals(ended.getTime(), after.getTime());
+        FollowUpSearches.RecordedSearch search = after.getSearches().get(0);
+        assertEquals("DONE", search.getStatus());
+        assertEquals(java.util.Collections.singletonList("src-late-1"), search.getSourceIds());
+        assertNotNull(search.getRequestIds());
+        assertFalse(search.getRequestIds().isEmpty());
+        assertEquals(1, after.getLateSearches());
+        assertTrue(after.getNewSources().contains("src-late-1"));
+        assertFalse(after.getFurtherSources().contains("src-late-1"));
+        synchronized (fx.host.infos) {
+            int lines = 0;
+            for (String info : fx.host.infos) {
+                lines += info.startsWith("Nachrecherche, nachträglich: ") ? 1 : 0;
+            }
+            assertEquals("said once: " + fx.host.infos, 1, lines);
+        }
+        fx.session.stopSearchPlan();
+
+        // the gate names the late line beside the summary
+        java.io.File result = OpenQuestions.file(projectDir(fx));
+        String gate = com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(after,
+                result.lastModified() + ":" + result.length(), new ArrayList<SearchPlanEntry>(), null, 1, 0);
+        assertTrue(gate, gate.endsWith("Was die Nachrecherche brachte, nennen ihre Zusammenfassung und die Zeilen "
+                + "„Nachrecherche, nachträglich“; passen die neuen Quellen, gib sie mit /approve frei."));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: keine neue Quelle.",
+                com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.lateLine("F009",
+                        SearchPlanEntry.Status.DONE, 0));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: 2 neue Quellen. Die "
+                + "nächste /start-book-run zählt sie zur Nachrecherche.", com.aresstack.askai.research.agent
+                .ResearchAgentSessionGateAccess.lateLine("F009", SearchPlanEntry.Status.DONE, 2));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 wurde übersprungen (Suchhygiene "
+                + "oder ersetzt).", com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.lateLine("F009",
+                SearchPlanEntry.Status.SKIPPED, 0));
+        assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist fehlgeschlagen.",
+                com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.lateLine("F009",
+                        SearchPlanEntry.Status.FAILED, 0));
+    }
+
+    /**
+     * A finished follow-up research whose one search the source limit held back at once: the first research's
+     * search found one source, the limit is one.
+     */
+    private SearchPlanQueue heldBack(Fx fx, MemoryStore store) throws Exception {
         writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0,
                 0));
         fx.session.setBookGapPlannerChat(null);
@@ -919,26 +1036,7 @@ public class BookGapResearchSessionTest {
         assertFalse(queue.isRunning());
         assertFalse("the plan's English outcome is not posted beside it",
                 anyInfoStarting(fx, "Follow-up searches finished", before));
-
-        // review of the gate after a follow-up research: the held-back search is the research's own, not the older
-        // plan's
-        int older = 0;
-        for (SearchPlanEntry entry : queue.entriesInOrder()) {
-            older += entry.getStatus() == SearchPlanEntry.Status.PENDING
-                    && !entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX) ? 1 : 0;
-        }
-        int gateFrom = infoCount(fx);
-        assertHandled(fx.session.executeCommand("finish-sources", ""));
-        String gate = awaitInfoStarting(fx, "Nach der Nachrecherche: ", gateFrom);
-        assertTrue(gate, gate.contains("1 Suche der Nachrecherche hielt ihre Quellengrenze zurück. "));
-        if (older > 0) {
-            assertTrue(gate, gate.contains(older + (older == 1 ? " Suche des früheren Suchplans lief nie; „Request "
-                    + "changes“ setzt den Suchplan mit ihr und den zurückgehaltenen fort. " : " Suchen des früheren "
-                    + "Suchplans liefen nie; „Request changes“ setzt den Suchplan mit ihnen und den zurückgehaltenen "
-                    + "fort. ")));
-        } else {
-            assertFalse(gate, gate.contains("früheren Suchplans"));
-        }
+        return queue;
     }
 
     /** The host's settings, in memory. */

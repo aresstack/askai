@@ -824,10 +824,58 @@ public class FollowUpEffectTest {
                 + "dieses Laufs."));
 
         // without the requests in the record the same page counts as one no search counted
-        FollowUpEffect older = FollowUpEffect.read(folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1")))
+        File olderFolder = folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"));
+        addIds(olderFolder, "quellenVorher", "old1");
+        FollowUpEffect older = FollowUpEffect.read(olderFolder).after(lines, true, new HashSet<String>(Arrays.asList(
+                "old1", "s1", "late1")), Collections.<String>emptySet(), evidence, requestOf);
+        assertEquals(2, older.getEntries().get(0).getByFound());
+        assertEquals("not its own search's", 1, older.getEntries().get(0).getOwn());
+        String olderText = older.text(FollowUpEffect.CHAT_LINES);
+        assertTrue(olderText, olderText.endsWith("\nQuellen der Nachrecherche: 2 im Korb dieses Laufs (1 davon von "
+                + "keiner ihrer Suchen gezählt, seit ihrem Beginn neu, etwa über einen Link gefunden)."));
+
+        // neither requests nor the sources before: only what the search named
+        FollowUpEffect oldest = FollowUpEffect.read(folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1")))
                 .after(lines, true, new HashSet<String>(Arrays.asList("old1", "s1", "late1")),
                         Collections.<String>emptySet(), evidence, requestOf);
-        assertEquals("no snapshot either: only what the search named", 1, older.getEntries().get(0).getByFound());
+        assertEquals("no snapshot either: only what the search named", 1, oldest.getEntries().get(0).getByFound());
+    }
+
+    /**
+     * Review of PR #297: the gate after a follow-up research offers „Request changes“ for the older plan's searches.
+     * A source one of them brings before the next book run is new since the research began, but it did not come in
+     * with it: the record's end names what did ({@code neueQuellenIds}), and only those count.
+     */
+    @Test
+    public void aSourceALaterSearchOfThePlanBroughtIsNotTheFollowUpsOwn() throws Exception {
+        File folder = folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"));
+        addIds(folder, "quellenVorher", "old1");
+        addIds(folder, "neueQuellenIds", "s1", "link1");
+        List<BookRun.QuestionLine> lines = Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 3, 3),
+                line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 2, 1),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 3, 2));
+        FollowUpEffect.Evidence evidence = new FollowUpEffect.Evidence(Arrays.asList(
+                direct("F001", "p1", "s1", "Die DIN 1989 regelt Zisternen."),
+                direct("F001", "p2", "link1", "Die Satzung der Gemeinde verlangt eine Anzeige."),
+                direct("F001", "p3", "plan1", "Eine Zisterne braucht einen Überlauf.")), readings(), null,
+                Collections.<String, java.util.Set<String>>emptyMap());
+        FollowUpEffect effect = FollowUpEffect.read(folder).after(lines, true,
+                new HashSet<String>(Arrays.asList("old1", "s1", "link1", "plan1")), Collections.<String>emptySet(),
+                evidence, Collections.<String, String>emptyMap());
+        assertEquals("its search's and the one found over a link, not the later search's", 2,
+                effect.getEntries().get(0).getByFound());
+        String text = effect.text(FollowUpEffect.CHAT_LINES);
+        assertTrue(text, text.endsWith("\nQuellen der Nachrecherche: 2 im Korb dieses Laufs (1 davon von keiner ihrer "
+                + "Suchen gezählt, seit ihrem Beginn neu, etwa über einen Link gefunden)."));
+
+        // a record without that end name counts every source new since the research began
+        File open = folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"));
+        addIds(open, "quellenVorher", "old1");
+        assertEquals(3, FollowUpEffect.read(open).after(lines, true, new HashSet<String>(Arrays.asList("old1", "s1",
+                "link1", "plan1")), Collections.<String>emptySet(), evidence, Collections.<String, String>emptyMap())
+                .getEntries().get(0).getByFound());
     }
 
     /**

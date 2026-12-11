@@ -718,10 +718,22 @@ public final class FollowUpSearches {
     public static final class Additions {
         private final Map<String, Set<String>> bySearch;
         private final Set<String> further;
+        private final Set<String> came;
 
-        Additions(Map<String, Set<String>> bySearch, Set<String> further) {
+        Additions(Map<String, Set<String>> bySearch, Set<String> further, Set<String> came) {
             this.bySearch = java.util.Collections.unmodifiableMap(bySearch);
             this.further = java.util.Collections.unmodifiableSet(further);
+            this.came = java.util.Collections.unmodifiableSet(came);
+        }
+
+        /**
+         * Every source that came in while the research ran, whatever its state, except those of a search outside it
+         * (a search of the plan's own that ran beside it); empty when the sources before the research are not known.
+         * The next book run counts a source of its basket as the follow-up research's only if it is among them: one
+         * a later search of the plan's own brought in is not the research's ({@link FollowUpEffect}).
+         */
+        public Set<String> getCame() {
+            return came;
         }
 
         /** Per plan entry the sources of its search, in the order of the entries given. */
@@ -746,6 +758,20 @@ public final class FollowUpSearches {
         public static Additions of(Map<String, ? extends Collection<String>> accepted,
                                    Map<String, ? extends Collection<String>> requests, Map<String, String> evidence,
                                    Collection<String> before) {
+            return of(accepted, requests, evidence, before, evidence, java.util.Collections.<String>emptySet());
+        }
+
+        /**
+         * The same with every source of the workspace and the searches outside the research.
+         *
+         * @param all    every source of the workspace now, with the request it came from ({@code ""} when none)
+         * @param others the search requests of the plan's entries that are not the research's: a source of one of
+         *               them is neither a further source nor one that came in with the research
+         */
+        public static Additions of(Map<String, ? extends Collection<String>> accepted,
+                                   Map<String, ? extends Collection<String>> requests, Map<String, String> evidence,
+                                   Collection<String> before, Map<String, String> all, Collection<String> others) {
+            Set<String> foreign = clean(others);
             Map<String, Set<String>> bySearch = new LinkedHashMap<String, Set<String>>();
             Map<String, String> entryOfRequest = new HashMap<String, String>();
             for (Map.Entry<String, ? extends Collection<String>> entry : accepted.entrySet()) {
@@ -768,15 +794,28 @@ public final class FollowUpSearches {
                 if (id.isEmpty() || counted.contains(id)) {
                     continue;
                 }
-                String entry = entryOfRequest.get(source.getValue() == null ? "" : source.getValue().trim());
+                String request = source.getValue() == null ? "" : source.getValue().trim();
+                String entry = entryOfRequest.get(request);
                 if (entry != null && (old == null || !old.contains(id))) {
                     bySearch.get(entry).add(id); // a source of its request that became evidence after it ended
                     counted.add(id);
-                } else if (old != null && !old.contains(id)) {
+                } else if (old != null && !old.contains(id) && !foreign.contains(request)) {
                     further.add(id);
                 }
             }
-            return new Additions(bySearch, further);
+            Set<String> came = new java.util.TreeSet<String>();
+            if (old != null) {
+                for (Map.Entry<String, String> source : (all == null ? evidence : all).entrySet()) {
+                    String id = source.getKey() == null ? "" : source.getKey().trim();
+                    String request = source.getValue() == null ? "" : source.getValue().trim();
+                    if (!id.isEmpty() && !old.contains(id) && (counted.contains(id) || !foreign.contains(request))) {
+                        came.add(id);
+                    }
+                }
+                came.addAll(counted); // what its searches accepted came in with it, wherever it stands now
+                came.removeAll(old);
+            }
+            return new Additions(bySearch, further, came);
         }
     }
 
@@ -876,6 +915,27 @@ public final class FollowUpSearches {
             return idSet("weitereQuellenIds");
         }
 
+        /**
+         * Every source that came in while the research ran, except those of a search outside it
+         * ({@link Additions#getCame()}); {@code null} when the record does not say (an older one, or one not ended).
+         */
+        public Set<String> getNewSources() {
+            return idSet("neueQuellenIds");
+        }
+
+        /** How many of its searches ended only after the research did ({@link #updated}). */
+        public int getLateSearches() {
+            int late = 0;
+            for (com.google.gson.JsonElement element : json.getAsJsonArray("suchen")) {
+                if (element.isJsonObject() && element.getAsJsonObject().has("nachtraeglich")
+                        && element.getAsJsonObject().get("nachtraeglich").isJsonPrimitive()
+                        && element.getAsJsonObject().get("nachtraeglich").getAsBoolean()) {
+                    late++;
+                }
+            }
+            return late;
+        }
+
         private Set<String> idSet(String key) {
             if (!json.has(key) || !json.get(key).isJsonArray()) {
                 return null;
@@ -958,6 +1018,16 @@ public final class FollowUpSearches {
          */
         public String finished(Map<String, EntryResult> results, String why, long timeMillis,
                                Collection<String> further) {
+            return finished(results, why, timeMillis, further, null);
+        }
+
+        /**
+         * The same with every source that came in with the research ({@link Additions#getCame()}).
+         *
+         * @param came {@code null} when not counted
+         */
+        public String finished(Map<String, EntryResult> results, String why, long timeMillis,
+                               Collection<String> further, Collection<String> came) {
             JsonObject copy = json.deepCopy();
             for (com.google.gson.JsonElement element : copy.getAsJsonArray("suchen")) {
                 if (!element.isJsonObject()) {
@@ -972,10 +1042,52 @@ public final class FollowUpSearches {
             if (further != null) {
                 copy.add("weitereQuellenIds", ids(further));
             }
+            if (came != null) {
+                copy.add("neueQuellenIds", ids(came));
+            }
             copy.addProperty("beendet", true);
             copy.addProperty("ende", java.time.Instant.ofEpochMilli(timeMillis).toString());
             if (why != null && !why.isEmpty()) {
                 copy.addProperty("abgebrochen", why);
+            }
+            return pretty(copy);
+        }
+
+        /**
+         * The ended record with the outcome of searches that ended after it: a search its source limit held back
+         * runs once the user raises the limit and the plan runs on. They are marked {@code nachtraeglich}; their
+         * sources no longer count as further sources and count as come in with the research. The end stays.
+         *
+         * @param results per plan entry its outcome
+         * @param sources the sources those searches brought
+         */
+        public String updated(Map<String, EntryResult> results, Collection<String> sources) {
+            JsonObject copy = json.deepCopy();
+            for (com.google.gson.JsonElement element : copy.getAsJsonArray("suchen")) {
+                if (!element.isJsonObject()) {
+                    continue;
+                }
+                JsonObject s = element.getAsJsonObject();
+                EntryResult result = results == null ? null : results.get(text(s, "eintrag"));
+                if (result != null) {
+                    result.into(s);
+                    s.addProperty("nachtraeglich", true);
+                }
+            }
+            Set<String> brought = clean(sources);
+            Set<String> further = getFurtherSources();
+            if (further != null) {
+                further.removeAll(brought);
+                copy.add("weitereQuellenIds", ids(further));
+            }
+            Set<String> came = getNewSources();
+            if (came != null) {
+                came.addAll(brought);
+                Set<String> before = getSourcesBefore();
+                if (before != null) {
+                    came.removeAll(before);
+                }
+                copy.add("neueQuellenIds", ids(new java.util.TreeSet<String>(came)));
             }
             return pretty(copy);
         }
