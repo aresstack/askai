@@ -1671,6 +1671,12 @@ public final class BookRunJob {
         figures.addProperty("woerter", words);
         figures.addProperty("abschnitte", written);
         figures.addProperty("abschnitteGeplant", result.getPlan().getSections().size());
+        figures.addProperty("abschnitteGliederung", outlineSections(result));
+        JsonArray withoutText = new JsonArray();
+        for (String section : withoutText(result)) {
+            withoutText.add(section);
+        }
+        figures.add("abschnitteOhneText", withoutText);
         figures.addProperty("zitierteQuellen", cited.size());
         figures.addProperty("zitiertAusserhalbWeidezaun", result.getCitedOutsideFence());
         figures.addProperty("doppelteSaetzeEntfernt", result.getDuplicates().size());
@@ -1778,11 +1784,16 @@ public final class BookRunJob {
 
         // the lines of the summary for the chat
         int planned = result.getPlan().getSections().size();
+        List<String> untold = withoutText(result);
+        int outline = outlineSections(result);
         StringBuilder text = new StringBuilder();
         text.append("Umfang: ").append(count(words, "Wort", "Wörter")).append(" in ")
-                .append(written == planned ? count(written, "Abschnitt", "Abschnitten")
+                .append(outline > 0 ? (untold.isEmpty() ? count(outline, "Abschnitt", "Abschnitten")
+                        + " der Gliederung" : (outline - untold.size()) + " von " + count(outline,
+                        "Abschnitt", "Abschnitten") + " der Gliederung; ohne Text: " + quoted(untold))
+                        : written == planned ? count(written, "Abschnitt", "Abschnitten")
                         : written + " von " + count(planned, "geplantem Abschnitt", "geplanten Abschnitten"))
-                .append(", ").append(count(cited.size(), "zitierte Quelle", "zitierte Quellen")).append(" von ")
+                .append(outline > 0 && !untold.isEmpty() ? ";" : ",").append(" ").append(count(cited.size(), "zitierte Quelle", "zitierte Quellen")).append(" von ")
                 .append(basket.getBasket().getSources().size()).append(" im Korb.\n");
         text.append("Fragen: ").append(coverage(states)).append(".\n");
         if (result.getOpening().isKept()) {
@@ -1818,6 +1829,54 @@ public final class BookRunJob {
         out.written = written;
         out.figures = text.toString();
         return out;
+    }
+
+    /** The sections of the outline of a run led by the mission; 0 for a run the basket led. */
+    static int outlineSections(BookRun.Result result) {
+        int n = 0;
+        for (BookRun.Group group : result.getOpening().getGroups()) {
+            n += group.getChapterId().isEmpty() ? 0 : 1;
+        }
+        return n;
+    }
+
+    /**
+     * The titles of the sections of the outline the book prints no text for, in the order of the outline (round 4 of
+     * 11.12.2026: the summary said 19 sections in both books, and nowhere that one of the 20 was left without text,
+     * let alone which): a section the plan left out (none of its questions has direct evidence) or one whose text the
+     * writer or the check lost. A section folded into its neighbour has text. Empty for a run the basket led.
+     */
+    static List<String> withoutText(BookRun.Result result) {
+        Map<String, com.aresstack.askai.research.sectionplan.SectionPlan.Section> plan =
+                new LinkedHashMap<String, com.aresstack.askai.research.sectionplan.SectionPlan.Section>();
+        for (com.aresstack.askai.research.sectionplan.SectionPlan.Section section : result.getPlan().getSections()) {
+            plan.put(section.getId(), section);
+        }
+        Set<String> told = new LinkedHashSet<String>();
+        for (WrittenSection section : result.getSections()) {
+            com.aresstack.askai.research.sectionplan.SectionPlan.Section planned = plan.get(section.getSectionId());
+            if (planned == null || !section.isOk() || BookRunExport.withoutUncovered(section).isEmpty()) {
+                continue;
+            }
+            told.add(planned.getTopicId());
+            told.addAll(planned.getTopicIds());
+        }
+        List<String> out = new ArrayList<String>();
+        for (BookRun.Group group : result.getOpening().getGroups()) {
+            if (!group.getChapterId().isEmpty() && !told.contains(group.getId())) {
+                out.add(group.getTitle().isEmpty() ? group.getId() : group.getTitle());
+            }
+        }
+        return out;
+    }
+
+    /** {@code „A“, „B“}. */
+    private static String quoted(List<String> titles) {
+        List<String> out = new ArrayList<String>();
+        for (String title : titles) {
+            out.add("„" + title + "“");
+        }
+        return String.join(", ", out);
     }
 
     /** "5 beantwortet, 1 nur mit Hinweisen, 0 offen, 1 mit Nachrecherchebedarf", then what else occurs. */

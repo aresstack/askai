@@ -423,10 +423,15 @@ public class BookRunJobTest {
                     .contains(source.get("eigeninteresse").getAsString()));
         }
 
+        // round 4 of 11.12.2026: the summary said "19 sections" in both books and nowhere which of the 20 was left
+        // without text; the section of the question no source answers has none
+        assertEquals(7, json.getAsJsonObject("buch").get("abschnitteGliederung").getAsInt());
+        assertEquals(6, json.getAsJsonObject("buch").get("abschnitteGeplant").getAsInt());
+        assertEquals("[\"Förderung\"]", json.getAsJsonObject("buch").getAsJsonArray("abschnitteOhneText").toString());
         String text = outcome.getText();
         assertTrue(text, text.startsWith("Buchlauf abgeschlossen: „" + ScriptedBookRun.TITLE + "“\nBuch: "
-                + new File(out, "buch.md").getAbsolutePath() + "\nUmfang: " + words + " Wörter in 6 Abschnitten, "
-                + cited + " zitierte Quellen von 7 im Korb.\nFragen: 6 beantwortet, 0 nur mit Hinweisen, 0 offen, "
+                + new File(out, "buch.md").getAbsolutePath() + "\nUmfang: " + words + " Wörter in 6 von 7 "
+                + "Abschnitten der Gliederung; ohne Text: „Förderung“; " + cited + " zitierte Quellen von 7 im Korb.\nFragen: 6 beantwortet, 0 nur mit Hinweisen, 0 offen, "
                 + "1 mit Nachrecherchebedarf.\nModellaufrufe: " + json.get("aufrufe").getAsInt()
                 + ", davon 1 fehlgeschlagen. Dauer: "));
         assertTrue(text, text.endsWith("ergebnis.json (Kennzahlen), zuschreibungen.md (geänderte Nennungen von "
