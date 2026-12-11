@@ -74,6 +74,39 @@ public class SourceNamesTest {
         assertEquals("Sicherearbeit", names.get("s20"));
     }
 
+    /**
+     * The second run of 11.12.2026 printed "Laut Photovoltaik" of photovoltaik.info: 37 of its sites used the word,
+     * one with an article, 18 as the head of a word written in one. A brand stands in no such compound, and a shop's
+     * own compound of its name ("Balkonstromshop") does not count.
+     */
+    @Test
+    public void aNameThatOtherSitesJoinIntoTheirWordsIsAWordOfTheLanguage() {
+        Map<String, String> urls = new LinkedHashMap<String, String>();
+        Map<String, String> texts = new LinkedHashMap<String, String>();
+        add(urls, texts, "s6", "https://www.photovoltaik.info/marktstammdatenregister-anmeldung-balkonkraftwerk/",
+                "Photovoltaik lohnt sich auf dem Balkon.");
+        add(urls, texts, "s2", "https://regional-photovoltaik.de/balkonkraftwerk",
+                "Eine Photovoltaikanlage auf dem Dach erzeugt mehr Strom als ein Balkonkraftwerk.");
+        add(urls, texts, "s10", "https://www.inoutic.de/balkonkraftwerk-2026-regeln-kosten-installation/",
+                "Anders als eine Photovoltaikanlage auf dem Dach braucht ein Balkonkraftwerk keinen Elektriker.");
+        add(urls, texts, "s13", "https://balkonkraftwerkaudit.com/balkonkraftwerk-wechselrichter-800-watt",
+                "Photovoltaikmodule mit 430 Wp sind heute üblich; Photovoltaik ist günstig geworden.");
+        add(urls, texts, "s1", "https://www.balkonstrom.com/blogs/news/wie-gross-darf-ein-balkonkraftwerk-sein",
+                "Im Balkonstromshop gibt es Sets ab 300 Euro; Balkonstromkunden zahlen keine Versandkosten.");
+        add(urls, texts, "s32", "https://www.homeandsmart.de/balkonkraftwerk-lohnt-sich-das-0205-100603",
+                "Laut Balkonstrom-Ratgeber und EcoFlow-App lässt sich der Ertrag ablesen; Balkonstrom ist günstig.");
+        add(urls, texts, "s14", "https://energieersparnis.com/2026/05/31/balkonkraftwerk-steckersolar-anmeldung-kosten-2026/",
+                "Die Energieersparnis eines Haushalts hängt vom Verbrauch ab.");
+
+        Map<String, String> names = SourceNames.of(urls, texts);
+
+        // regional-photovoltaik.de holds the word in its address: its compound is its own
+        assertEquals("two other sites join the word into theirs", "photovoltaik.info", names.get("s6"));
+        assertEquals("only the shop's own compounds and a hyphen", "Balkonstrom", names.get("s1"));
+        assertEquals("one site alone uses the word, and only with an article", "Energieersparnis", names.get("s14"));
+        assertEquals("a name of two words is no word of the language", "Regional-Photovoltaik", names.get("s2"));
+    }
+
     /** The second review of 11.12.2026: a preposition or a conjunction before a brand makes it no word. */
     @Test
     public void aBrandBehindAPrepositionOrAConjunctionStaysAName() {

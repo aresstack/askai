@@ -276,6 +276,11 @@ final class AttributionStyle {
             + "(?:es|s|en)?");
     /** A quotation behind a colon: "Andreas Müller vom VDE: „…“", "Für den Verband ist klar: „…“". */
     private static final Pattern COLON_QUOTE = Pattern.compile(":\\s*[„\"»“‚]");
+    /**
+     * The words a writer puts for the cited source itself when it leaves out its name: "laut einer Quelle", "laut einer
+     * Website" (the run of 11.12.2026: "laut einer Quelle … [14]"). One source cited, its name takes their place.
+     */
+    private static final Pattern GENERIC = Pattern.compile("Quelle|Webseite|Website|Internetseite|Onlinequelle");
     /** The ending of a role word, taken off before the passages are asked for it. */
     private static final Pattern ROLE_ENDING = Pattern.compile("(?:es|s|n|en)$");
     /** What marks a quotation in a passage. */
@@ -510,6 +515,13 @@ final class AttributionStyle {
      * "Sichere Arbeit".
      */
     private static boolean namesAsSpeaker(String sentence, Source source) {
+        for (String name : source.spokenNames()) {
+            // the subject of the sentence, before its verb: "Das Rechner-Portal zeigt am Beispiel …, dass …"
+            if (Pattern.compile("^(?:(?:Die|Der|Das|The)\\s+)?(?iu:" + Pattern.quote(name) + ")(?:e?s)?\\s+\\p{Ll}")
+                    .matcher(sentence).find()) {
+                return true;
+            }
+        }
         if (!VisibleAttribution.reported(sentence)) {
             return false;
         }
@@ -574,6 +586,26 @@ final class AttributionStyle {
                     .matcher(text).replaceAll("$1");
             text = Pattern.compile(NO_WORD_BEFORE + "([Ll]aut)\\s+" + ROLE + "\\s+" + name).matcher(text)
                     .replaceAll("$1 $2");
+        }
+        List<String> proper = new ArrayList<String>();
+        for (Source source : its) {
+            if (source.renamed.isEmpty()) {
+                for (String one : source.names) {
+                    proper.add(Pattern.quote(one));
+                }
+            }
+        }
+        if (!proper.isEmpty()) {
+            // "laut einem Balkonkraftwerk-Fachhandel" of the site Balkonkraftwerk-Fachhandel: the indefinite article
+            // makes the name a kind of shop; the name alone names the site (a word of the language is renamed above)
+            Matcher one = Pattern.compile(NO_WORD_BEFORE + "([Ll]aut|[Gg]emäß)\\s+(?:einem|einer|eines)\\s+((?:"
+                    + String.join("|", proper) + "))" + NO_WORD_AFTER).matcher(text);
+            StringBuffer out = new StringBuffer();
+            while (one.find()) {
+                speakersNamed++;
+                one.appendReplacement(out, "$1 $2");
+            }
+            text = one.appendTail(out).toString();
         }
         for (Source source : its) {
             if (!source.renamed.isEmpty()) {
@@ -803,6 +835,13 @@ final class AttributionStyle {
             }
             Source source = its.get(0);
             String outside = text.substring(0, speaker.start) + " " + text.substring(speaker.end);
+            if (GENERIC.matcher(speaker.said).matches() && !source.shown().isEmpty() && !usesName(outside, source)) {
+                // "laut einer Quelle [14]": the source the marker names, by its name
+                text = text.substring(0, speaker.start) + speaker.replacement(source.shown())
+                        + text.substring(speaker.end);
+                speakersNamed++;
+                continue;
+            }
             String passages = source.passages.toString();
             // without the cited passages nothing is known of whom the source quotes
             if (source.shown().isEmpty() || passages.isEmpty() || mentions(outside, source)) {

@@ -56,6 +56,14 @@ public final class TextShape {
             + "(\\p{Lu}\\p{Ll}+)");
     private static final Pattern NO_NUMBER_WORD = Pattern.compile("(?iu:(?:ein|und|sech|sieb)+)");
 
+    /**
+     * A demonstrative before a word for the text itself points at the text, not back: "Dieser Abschnitt behandelt die
+     * Rechte von Mietern …", "In diesem Kapitel …" (the run of 11.12.2026 opened two sections so). Such a sentence
+     * announces its section; it refers to nothing before it.
+     */
+    private static final Pattern SELF = Pattern.compile("(?<![\\p{L}\\p{N}-])(?:[Ii]n\\s+)?[Dd]ies(?:e|er|es|em|en)\\s+"
+            // not "Teil" or "Beitrag": "Dieser Teil der Anlage", "Dieser Beitrag wird monatlich fällig" point back
+            + "(?:Abschnitt|Abschnitts|Unterabschnitt|Unterabschnitts|Kapitel|Kapitels)(?![\\p{L}\\p{N}-])");
     /** A sentence that opens so points back at the one before it. */
     public static final Pattern POINTS_BACK = Pattern.compile(
             "^[\"'„“”»«(]*(?:Dies(?:e|er|es|em|en)?|Dabei|This|These)(?![\\p{L}\\p{N}])");
@@ -260,6 +268,7 @@ public final class TextShape {
         if (!german) {
             return POINTS_BACK_ENGLISH.matcher(t).find() || pointsAt(t, BACK_WORD_ENGLISH);
         }
+        t = SELF.matcher(t).replaceAll("").trim();
         return POINTS_BACK.matcher(t).find() || pointsAt(t, BACK_WORD);
     }
 

@@ -125,9 +125,39 @@ final class SourceNames {
         return out;
     }
 
-    /** Whether the passages of {@link #MIN_HOSTS} sites or more use the name as a word of the language. */
+    /**
+     * Whether the passages of {@link #MIN_HOSTS} sites or more use the name as a word of the language: with a
+     * determiner, or as the first part of a word written in one ("Photovoltaikanlage"). The run of 11.12.2026 printed
+     * "Laut Photovoltaik" twice: 37 of its sites used the word, one with an article ("die Photovoltaik" is rare, it is
+     * mostly said without one), 18 as the head of a compound. A name of a firm is joined with a hyphen
+     * ("EcoFlow-App") or not at all; none of the 20 brand names of that run stood in a compound written in one.
+     */
     static boolean usedAsWord(String name, Map<String, String> urls, Map<String, String> texts) {
-        return usedWith(GERMAN_DETERMINER, name, urls, texts);
+        return usedWith(GERMAN_DETERMINER, name, urls, texts) || compounded(name, urls, texts);
+    }
+
+    /**
+     * Whether the passages of {@link #MIN_HOSTS} sites or more begin a word written in one with the name, in its
+     * capital ("Photovoltaikanlage", "Solaranlagenbetreiber"), other than the sites whose address holds the name: a
+     * shop may join its own name to its words ("Balkonstromshop").
+     */
+    private static boolean compounded(String name, Map<String, String> urls, Map<String, String> texts) {
+        Pattern head = Pattern.compile("(?<![\\p{L}\\d])" + Pattern.quote(name) + "(?=\\p{Ll}{3,})");
+        String own = letters(name);
+        Set<String> hosts = new HashSet<String>();
+        for (Map.Entry<String, String> text : texts.entrySet()) {
+            String host = VisibleAttribution.hostOf(urls.getOrDefault(text.getKey(), ""));
+            if (hosts.contains(host) || letters(host).contains(own)) {
+                continue;
+            }
+            if (head.matcher(text.getValue()).find()) {
+                hosts.add(host);
+                if (hosts.size() >= MIN_HOSTS) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Whether the passages of {@link #MIN_HOSTS} sites or more count the name ("eine Solaranlage", "jedes Balkonkraftwerk"). */

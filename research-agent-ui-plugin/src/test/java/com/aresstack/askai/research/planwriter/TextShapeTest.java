@@ -306,4 +306,21 @@ public class TextShapeTest {
                 + "[3]."));
         assertTrue(TextShape.pointsBackBare("Dies zeigt eine Studie aus dem Jahr 2024 [3]."));
     }
+
+    /**
+     * The second bkw1 run of 11.12.2026 counted two sections that open "Dieser Abschnitt behandelt …" as opening with
+     * a reference back: the demonstrative points at the section itself.
+     */
+    @Test
+    public void aSentenceThatAnnouncesItsSectionDoesNotPointBack() {
+        assertFalse(TextShape.pointsBack("Dieser Abschnitt behandelt die Rechte von Mietern und Wohnungseigentümern bei "
+                + "der Installation von Balkonkraftwerken."));
+        assertFalse(TextShape.pointsBack("Dieser Abschnitt befasst sich mit den typischen Fehlern, die bei der Montage "
+                + "von Balkonkraftwerken auftreten können."));
+        assertFalse(TextShape.pointsBack("In diesem Kapitel geht es um die Anmeldung im Marktstammdatenregister [2]."));
+        // a demonstrative of its own still points back, also beside the section
+        assertTrue(TextShape.pointsBack("Dieser Abschnitt zeigt diese Geräte im Einsatz auf dem Balkon [2]."));
+        assertTrue(TextShape.pointsBack("Dieser Teil der Anlage wird vom Elektriker geprüft [4]."));
+        assertTrue(TextShape.pointsBack("Diese Regel gilt seit 2024 [4]."));
+    }
 }
