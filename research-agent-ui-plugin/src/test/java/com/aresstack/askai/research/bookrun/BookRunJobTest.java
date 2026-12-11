@@ -898,13 +898,16 @@ public class BookRunJobTest {
 
         assertEquals(0, second.count(OUTLINE_ROLE));
         assertTrue(summary, summary.contains("\nWirkung der Nachrecherche (3 gesuchte Fragen): 1 jetzt beantwortet, "
-                + "1 jetzt aus mehreren Quellen, 1 unverändert.\n"));
+                + "1 jetzt aus mehreren Quellen, 1 unverändert; bei 2 belegen Quellen der Nachrecherche direkt.\n"));
+        assertFalse("both runs read by the same rule: " + summary, summary.contains("liest anders"));
+        // the found sources carry the new evidence; the basket grew, so the check read a little more
         assertTrue(summary, summary.contains("\n- " + funding.getId() + " „" + funding.getText() + "“: vorher ohne "
-                + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle).\n"));
+                + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle; direkt belegt aus 1 Quelle "
+                + "der Nachrecherche; gelesen vorher "));
         assertTrue(summary, summary.contains("\n- " + more.getId() + " „" + more.getText() + "“: vorher aus einer "
-                + "Quelle, jetzt aus 2 Quellen (1 Suche, 1 neue Quelle).\n"));
+                + "Quelle, jetzt aus 2 Quellen (1 Suche, 1 neue Quelle; direkt belegt aus 1 Quelle der Nachrecherche"));
         assertTrue(summary, summary.contains("\n- " + same.getId() + " „" + same.getText() + "“: unverändert aus "
-                + "einer Quelle (1 Suche, 2 neue Quellen).\n"));
+                + "einer Quelle (1 Suche, 2 neue Quellen; keine Quelle der Nachrecherche belegt sie direkt"));
         assertTrue(summary, summary.contains("\nÜbrige Fragen: 0 von 4 haben Stand oder Zahl der Quellen geändert"));
         assertTrue(summary, summary.contains("\nQuellen der Nachrecherche: 2 im Korb dieses Laufs, 1 noch ohne "
                 + "Passagen (fehlt in diesem Lauf; sie werden im Hintergrund zerlegt), 1 nicht im Korb (ausgeschlossen "
@@ -921,6 +924,9 @@ public class BookRunJobTest {
         assertEquals(1, effect.getAsJsonObject("aenderungen").get("MEHR_QUELLEN").getAsInt());
         assertEquals(1, effect.getAsJsonObject("aenderungen").get("UNVERAENDERT").getAsInt());
         JsonObject answered = effect.getAsJsonArray("fragen").get(0).getAsJsonObject();
+        assertEquals(1, answered.get("direktAusNachrecherche").getAsInt());
+        assertTrue(answered.getAsJsonObject("jetzt").get("gelesenePassagen").getAsInt()
+                > answered.getAsJsonObject("vorher").get("gelesenePassagen").getAsInt());
         assertEquals(funding.getId(), answered.get("id").getAsString());
         assertEquals(funding.getId(), answered.get("idVorher").getAsString());
         assertEquals("NACHRECHERCHE", answered.getAsJsonObject("vorher").get("stand").getAsString());
@@ -949,6 +955,46 @@ public class BookRunJobTest {
         Heard third = finishedRun(project, new Counting(), false);
         assertFalse(third.await().getText(), third.await().getText().contains("Wirkung der Nachrecherche"));
         assertNull(result(project).get(FollowUpEffect.KEY));
+    }
+
+    /**
+     * The first run read by an older rule (two calls per question, no rounds: the version before the rounds of the
+     * evidence check) and less per question; the second reads in rounds. Its summary says once that it reads
+     * otherwise, so a change may come from reading deeper, and per question how much each run read and whether the
+     * follow-up's sources carry the new evidence.
+     */
+    @Test
+    public void aSecondRunThatReadsDeeperThanTheFirstSaysSoAndTellsTheFollowUpsShareApart() throws Exception {
+        ResearchProjectContext project = workspace();
+        finishedRun(project, new Counting(), false);
+        File dir = project.getProjectDirectory();
+        File file = new File(dir, BookRunJob.FOLDER + "/ergebnis.json");
+        JsonObject stored = result(project);
+        stored.getAsJsonObject("lauf").remove("belegRegel");
+        for (com.google.gson.JsonElement line : stored.getAsJsonArray("fragen")) {
+            line.getAsJsonObject().addProperty("gelesenePassagen", 5);
+        }
+        Files.write(file.toPath(), stored.toString().getBytes(StandardCharsets.UTF_8));
+        OpenQuestions.Question funding = open(OpenQuestions.read(dir), ScriptedBookRun.UNANSWERED);
+        Map<String, List<String>> found = new LinkedHashMap<String, List<String>>();
+        found.put(funding.getText(), Arrays.asList("foerderung"));
+        recordFollowUp(project, Collections.singletonList(funding), found);
+        addFundingSource(project);
+
+        Counting second = new Counting();
+        String summary = finishedRun(project, second, false).await().getText();
+        assertEquals("the outline is kept all the same", 0, second.count(OUTLINE_ROLE));
+        assertTrue(summary, summary.contains("\nWirkung der Nachrecherche (1 gesuchte Frage): 1 jetzt beantwortet; bei "
+                + "1 belegen Quellen der Nachrecherche direkt. Dieser Lauf liest anders als der letzte (bis zu 6 "
+                + "Aufrufe je Frage statt 2 ohne weitere Runden): ein Teil der Änderungen kann vom anderen Lesen "
+                + "kommen, nicht von der Nachrecherche.\n"));
+        assertTrue(summary, summary.contains("\n- " + funding.getId() + " „" + funding.getText() + "“: vorher ohne "
+                + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle; direkt belegt aus 1 Quelle "
+                + "der Nachrecherche; gelesen vorher 5, jetzt "));
+        assertTrue(summary, summary.contains(", das neue Schreiben und das andere Lesen wirken auf alle Fragen)."));
+        JsonObject effect = result(project).getAsJsonObject(FollowUpEffect.KEY);
+        assertEquals("bis zu 6 Aufrufe je Frage statt 2 ohne weitere Runden",
+                effect.getAsJsonArray("liestAnders").get(0).getAsString());
     }
 
     /**

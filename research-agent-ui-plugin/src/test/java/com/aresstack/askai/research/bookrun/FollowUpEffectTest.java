@@ -1,5 +1,6 @@
 package com.aresstack.askai.research.bookrun;
 
+import com.aresstack.askai.research.memory.EvidenceVerdict;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import org.junit.Rule;
@@ -312,5 +313,121 @@ public class FollowUpEffectTest {
         assertTrue(text, text.contains("\n- F001 „" + NORMS + "“: vorher ohne direkten Beleg, jetzt beantwortet aus "
                 + "1 Quelle.\n"));
         assertFalse(effect.toJson().get("beendet").getAsBoolean());
+    }
+
+    /** A verdict of direct evidence: the passage text is its text key, so the same text is the same evidence. */
+    private static EvidenceVerdict direct(String question, String passage, String source, String text) {
+        return EvidenceVerdict.judged(question, passage, source, "https://" + source + ".example/", text,
+                EvidenceVerdict.Kind.BELEGT, text, "Die Passage beantwortet die Frage.", "m", 1, 1L);
+    }
+
+    /**
+     * The second run reads deeper than the first (rounds of the evidence check where the first had two calls): a
+     * question answered from more sources now says whether the follow-up's sources carry that evidence, how much
+     * the check read before and now, and the head says once that this run reads by another rule. A found source that
+     * only repeats a text the basket had adds nothing.
+     */
+    @Test
+    public void aChangeFromReadingDeeperIsToldApartFromOneTheFollowUpsSourcesMade() throws Exception {
+        File ws = temp.newFolder();
+        JsonArray lines = new JsonArray();
+        String[][] earlier = {{"F001", NORMS, "NACHRECHERCHE", "0", "0"}, {"F002", COSTS, "BEANTWORTET", "2", "1"},
+                {"F003", PERMIT, "BEANTWORTET", "1", "1"}, {"F004", SIZE, "BEANTWORTET", "3", "2"}};
+        for (String[] l : earlier) {
+            JsonObject line = OpenQuestionsTest.line(l[0], l[1], l[2], Integer.parseInt(l[3]),
+                    Integer.parseInt(l[4]));
+            line.addProperty("gelesenePassagen", 117);
+            lines.add(line);
+        }
+        JsonObject run = new JsonObject();
+        run.addProperty("belegAufrufe", 2); // a version before the rounds: no rule stated
+        run.addProperty("kontextTokens", 16384);
+        JsonObject result = new JsonObject();
+        result.addProperty("titel", "Zisternen");
+        result.add("lauf", run);
+        result.add("fragen", lines);
+        OpenQuestionsTest.write(ws, result.toString());
+        File folder = OpenQuestions.file(ws).getParentFile();
+        writeRecord(folder, search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"),
+                search("e2", "F002", COSTS, "EINE_QUELLE", 1, "s3"));
+
+        List<EvidenceVerdict> verdicts = Arrays.asList(
+                direct("F001", "p1", "s1", "Zisternen folgen der DIN 1989."),
+                direct("F002", "p2", "alt1", "Eine Zisterne kostet einige tausend Euro."),
+                direct("F002", "p3", "alt2", "Der Einbau kostet extra."),
+                direct("F002", "p4", "alt3", "Die Pumpe kostet extra."),
+                direct("F002", "p5", "s3", "Eine Zisterne kostet einige tausend Euro."),
+                direct("F004", "p6", "s1", "Die Größe richtet sich nach der Dachfläche."));
+        java.util.Map<String, EvidenceRounds.Reading> readings = new java.util.LinkedHashMap<String,
+                EvidenceRounds.Reading>();
+        readings.put("F001", new EvidenceRounds.Reading(6, 352, 7, EvidenceRounds.End.DECKEL));
+        readings.put("F002", new EvidenceRounds.Reading(6, 352, 6, EvidenceRounds.End.DECKEL));
+        readings.put("F003", new EvidenceRounds.Reading(2, 117, 2, EvidenceRounds.End.DECKEL));
+        FollowUpEffect.Evidence evidence = new FollowUpEffect.Evidence(verdicts, readings,
+                new FollowUpEffect.ReadingRule(2, 6, 6, 3, 2, 16384));
+        FollowUpEffect effect = FollowUpEffect.read(folder).after(Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 4, 3),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 4, 3)), true,
+                new HashSet<String>(Arrays.asList("s1", "s3", "alt1", "alt2", "alt3")),
+                Collections.<String>emptySet(), evidence);
+
+        assertEquals("Wirkung der Nachrecherche (2 gesuchte Fragen): 1 jetzt beantwortet, 1 jetzt aus mehreren "
+                + "Quellen; bei 1 belegen Quellen der Nachrecherche direkt. Dieser Lauf liest anders als der letzte "
+                + "(bis zu 6 Aufrufe je Frage statt 2 ohne weitere Runden): ein Teil der Änderungen kann vom anderen "
+                + "Lesen kommen, nicht von der Nachrecherche.\n"
+                + "- F001 „" + NORMS + "“: vorher ohne direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 "
+                + "neue Quelle; direkt belegt aus 1 Quelle der Nachrecherche; gelesen vorher 117, jetzt 352 "
+                + "Passagen).\n"
+                + "- F002 „" + COSTS + "“: vorher aus einer Quelle, jetzt aus 3 Quellen (1 Suche, 1 neue Quelle; "
+                + "keine Quelle der Nachrecherche belegt sie direkt; gelesen vorher 117, jetzt 352 Passagen).\n"
+                + "Übrige Fragen: 1 von 2 haben Stand oder Zahl der Quellen geändert, bei 1 davon belegen Quellen der "
+                + "Nachrecherche direkt (neue Quellen, neue Bewertung der Quellen, das neue Schreiben und das andere "
+                + "Lesen wirken auf alle Fragen).\n"
+                + "Quellen der Nachrecherche: 2 im Korb dieses Laufs.", effect.text(FollowUpEffect.CHAT_LINES));
+
+        JsonObject json = effect.toJson();
+        JsonObject costs = json.getAsJsonArray("fragen").get(1).getAsJsonObject();
+        assertEquals(0, costs.get("direktAusNachrecherche").getAsInt());
+        assertEquals(117, costs.getAsJsonObject("vorher").get("gelesenePassagen").getAsInt());
+        assertEquals(352, costs.getAsJsonObject("jetzt").get("gelesenePassagen").getAsInt());
+        assertEquals(1, json.getAsJsonArray("fragen").get(0).getAsJsonObject().get("direktAusNachrecherche")
+                .getAsInt());
+        assertEquals(1, json.get("uebrigeGeaendertMitQuellenDerNachrecherche").getAsInt());
+        assertEquals("bis zu 6 Aufrufe je Frage statt 2 ohne weitere Runden",
+                json.getAsJsonArray("liestAnders").get(0).getAsString());
+
+        // the same reading as the last run: no note, no reading in a line where it read as much
+        JsonObject sameRun = new JsonObject();
+        sameRun.addProperty("belegAufrufe", 2);
+        sameRun.addProperty("kontextTokens", 16384);
+        JsonObject rule = new JsonObject();
+        rule.addProperty("aufrufeHoechstens", 6);
+        rule.addProperty("direkteBelege", 6);
+        rule.addProperty("quellen", 3);
+        rule.addProperty("besteStufeHoechstens", 2);
+        sameRun.add("belegRegel", rule);
+        FollowUpEffect.ReadingRule now = new FollowUpEffect.ReadingRule(2, 6, 6, 3, 2, 16384);
+        assertTrue(now.differences(FollowUpEffect.ReadingRule.of(sameRun)).isEmpty());
+        assertEquals(Collections.singletonList("Kontext 131072 statt 16384 Tokens"),
+                new FollowUpEffect.ReadingRule(2, 6, 6, 3, 2, 131072).differences(
+                        FollowUpEffect.ReadingRule.of(sameRun)));
+        assertEquals(Collections.singletonList("eine andere Regel, bis wann eine Frage weiter gelesen wird"),
+                new FollowUpEffect.ReadingRule(2, 6, 8, 3, 2, 16384).differences(
+                        FollowUpEffect.ReadingRule.of(sameRun)));
+        assertNull("a result that states no run says nothing of its reading",
+                FollowUpEffect.ReadingRule.of(new JsonObject()));
+
+        // a result without its run: the head says the last run did not record how it read
+        result.remove("lauf");
+        OpenQuestionsTest.write(ws, result.toString());
+        writeRecord(folder, search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"));
+        String unknown = FollowUpEffect.read(folder).after(Collections.singletonList(
+                line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 1, 1)), true,
+                Collections.<String>emptySet(), Collections.<String>emptySet(), evidence)
+                .text(FollowUpEffect.CHAT_LINES);
+        assertTrue(unknown, unknown.contains(" Dieser Lauf liest anders als der letzte (der letzte Lauf hat nicht "
+                + "festgehalten, wie er las): "));
     }
 }

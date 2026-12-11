@@ -1,6 +1,7 @@
 package com.aresstack.askai.research.bookrun;
 
 import com.aresstack.askai.research.domain.basket.SourceBasket;
+import com.aresstack.askai.research.memory.EvidenceVerdict;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -41,6 +42,12 @@ import java.util.Set;
  * the sources are rated again and the book is written again, so a change of a searched question is read against
  * that figure. And it says which of the sources the searches found reached this run's basket: a source the user
  * left out, or one not yet split into passages, cannot change a question.</p>
+ *
+ * <p>A change need not come from the follow-up research: a run that reads deeper (more rounds of the evidence
+ * check, {@link EvidenceRounds}, or a larger context) finds more evidence in the sources it had. So the block says,
+ * per question, how many of the follow-up's sources directly evidence it now with a text no other source carries,
+ * how many passages the check read before and now, and, once, when this run reads by another rule than the last
+ * one.</p>
  */
 public final class FollowUpEffect {
 
@@ -73,14 +80,119 @@ public final class FollowUpEffect {
         final String state;
         final int direct;
         final int directSources;
+        /** The passages the evidence check read for it; -1 when the result does not say (an older version). */
+        final int read;
 
         Line(String id, String text, String state, int direct, int directSources) {
+            this(id, text, state, direct, directSources, -1);
+        }
+
+        Line(String id, String text, String state, int direct, int directSources, int read) {
             this.id = id == null ? "" : id.trim();
             this.text = text == null ? "" : text.replaceAll("\\s+", " ").trim();
             this.wording = OpenQuestions.wording(this.text);
             this.state = state == null ? "" : state.trim();
             this.direct = Math.max(0, direct);
             this.directSources = Math.max(0, directSources);
+            this.read = read < 0 ? -1 : read;
+        }
+    }
+
+    /**
+     * How a run reads per question ({@link EvidenceRounds}): the first calls, the cap of calls, the rule of the
+     * rounds and the context the bundles are sized for. Two runs that read by another rule find other evidence in the
+     * same sources. Immutable.
+     */
+    static final class ReadingRule {
+        final int calls;
+        final int cap;
+        final int minDirect;
+        final int minSources;
+        final int goodTier;
+        final int context;
+
+        /**
+         * @param minDirect 0 when the run had no rounds (a version before them)
+         * @param context   0 when unknown
+         */
+        ReadingRule(int calls, int cap, int minDirect, int minSources, int goodTier, int context) {
+            this.calls = Math.max(0, calls);
+            this.cap = Math.max(this.calls, cap);
+            this.minDirect = Math.max(0, minDirect);
+            this.minSources = Math.max(0, minSources);
+            this.goodTier = Math.max(0, goodTier);
+            this.context = Math.max(0, context);
+        }
+
+        /** The rule of a run with these settings on a model of this context (0 = unknown). */
+        static ReadingRule of(BookRun.Settings settings, int context) {
+            EvidenceRounds rounds = settings.getEvidenceRounds();
+            return new ReadingRule(settings.getEvidenceCalls(), rounds.capOf(settings.getEvidenceCalls()),
+                    rounds.getMinDirect(), rounds.getMinSources(), rounds.getGoodTier(), context);
+        }
+
+        /** The rule the block {@code lauf} of a result states; {@code null} when it states none. */
+        static ReadingRule of(JsonObject run) {
+            if (run == null || !run.has("belegAufrufe")) {
+                return null;
+            }
+            int calls = number(run, "belegAufrufe");
+            JsonElement rule = run.get("belegRegel");
+            JsonObject r = rule != null && rule.isJsonObject() ? rule.getAsJsonObject() : null;
+            return new ReadingRule(calls, r == null ? calls : number(r, "aufrufeHoechstens"),
+                    r == null ? 0 : number(r, "direkteBelege"), r == null ? 0 : number(r, "quellen"),
+                    r == null ? 0 : number(r, "besteStufeHoechstens"), number(run, "kontextTokens"));
+        }
+
+        /**
+         * How this rule reads otherwise than an earlier one, in German, e.g. "bis zu 6 Aufrufe je Frage statt 2";
+         * empty when they read alike.
+         */
+        List<String> differences(ReadingRule before) {
+            List<String> out = new ArrayList<String>();
+            if (before.cap != cap || before.calls != calls) {
+                out.add("bis zu " + count(cap, "Aufruf", "Aufrufe") + " je Frage statt " + before.cap
+                        + (before.minDirect == 0 ? " ohne weitere Runden" : ""));
+            } else if (before.minDirect != minDirect || before.minSources != minSources
+                    || before.goodTier != goodTier) {
+                out.add("eine andere Regel, bis wann eine Frage weiter gelesen wird");
+            }
+            if (before.context > 0 && context > 0 && before.context != context) {
+                out.add("Kontext " + context + " statt " + before.context + " Tokens");
+            }
+            return out;
+        }
+    }
+
+    /**
+     * What this run read and found per question, beside its question lines: the verdicts of its evidence check, its
+     * readings ({@link BookRun.Result#getReadings}) and its reading rule. Immutable.
+     */
+    static final class Evidence {
+        /** Nothing known: no attribution to the follow-up's sources, no reading compared. */
+        static final Evidence NONE = new Evidence(null, Collections.<String, EvidenceRounds.Reading>emptyMap(), null);
+
+        /** Whether the verdicts are known; without them nothing is attributed to the follow-up's sources. */
+        final boolean known;
+        final List<EvidenceVerdict> verdicts;
+        final Map<String, EvidenceRounds.Reading> readings;
+        final ReadingRule rule;
+
+        /**
+         * @param verdicts {@code null} when unknown
+         * @param rule     {@code null} when unknown
+         */
+        Evidence(List<EvidenceVerdict> verdicts, Map<String, EvidenceRounds.Reading> readings, ReadingRule rule) {
+            this.known = verdicts != null;
+            this.verdicts = verdicts == null ? Collections.<EvidenceVerdict>emptyList() : verdicts;
+            this.readings = readings == null ? Collections.<String, EvidenceRounds.Reading>emptyMap() : readings;
+            this.rule = rule;
+        }
+
+        /** The passages the check read for a question id; -1 when it did not read it. */
+        int read(String id) {
+            EvidenceRounds.Reading reading = readings.get(id);
+            return reading == null ? -1 : reading.getPassages();
         }
     }
 
@@ -164,13 +276,22 @@ public final class FollowUpEffect {
         private final List<Searched> searched;
         private final List<Line> earlier;
         private final Set<String> sources;
+        private final ReadingRule rule;
+
+        Before(String time, boolean finished, List<Searched> searched, List<Line> earlier, Set<String> sources) {
+            this(time, finished, searched, earlier, sources, null);
+        }
 
         /**
          * @param finished whether the follow-up research ended; {@code false} when the user stopped it before
+         * @param rule     how the last run read ({@link ReadingRule#of(JsonObject)}); {@code null} when its result
+         *                 does not say
          */
-        Before(String time, boolean finished, List<Searched> searched, List<Line> earlier, Set<String> sources) {
+        Before(String time, boolean finished, List<Searched> searched, List<Line> earlier, Set<String> sources,
+               ReadingRule rule) {
             this.time = time == null ? "" : time;
             this.finished = finished;
+            this.rule = rule;
             this.searched = Collections.unmodifiableList(new ArrayList<Searched>(searched));
             this.earlier = Collections.unmodifiableList(new ArrayList<Line>(earlier));
             this.sources = sources == null ? null : Collections.unmodifiableSet(new LinkedHashSet<String>(sources));
@@ -181,8 +302,27 @@ public final class FollowUpEffect {
             return searched.size();
         }
 
+        /**
+         * What this run made of them, on its basket.
+         *
+         * @param verdicts the verdicts of the run's evidence check ({@link BookRun.Result#getVerdicts})
+         * @param readings what the check read per question id ({@link BookRun.Result#getReadings})
+         * @param rule     how the run read ({@link ReadingRule#of(BookRun.Settings, int)})
+         */
+        public FollowUpEffect after(List<BookRun.QuestionLine> lines, boolean kept, WorkspaceBasket basket,
+                                    List<EvidenceVerdict> verdicts, Map<String, EvidenceRounds.Reading> readings,
+                                    BookRun.Settings settings, int contextTokens) {
+            return after(lines, kept, basket, new Evidence(verdicts, readings,
+                    ReadingRule.of(settings, contextTokens)));
+        }
+
         /** What this run made of them, on its basket. */
         public FollowUpEffect after(List<BookRun.QuestionLine> lines, boolean kept, WorkspaceBasket basket) {
+            return after(lines, kept, basket, Evidence.NONE);
+        }
+
+        private FollowUpEffect after(List<BookRun.QuestionLine> lines, boolean kept, WorkspaceBasket basket,
+                                     Evidence evidence) {
             Set<String> basketIds = new LinkedHashSet<String>();
             for (SourceBasket.SourceRef ref : basket.getBasket().getSources()) {
                 basketIds.add(ref.getSourceId());
@@ -191,7 +331,12 @@ public final class FollowUpEffect {
             for (SourceBasket.SourceRef ref : basket.getSourcesWithoutPassages()) {
                 notSplit.add(ref.getSourceId());
             }
-            return after(lines, kept, basketIds, notSplit);
+            return after(lines, kept, basketIds, notSplit, evidence);
+        }
+
+        FollowUpEffect after(List<BookRun.QuestionLine> lines, boolean kept, Set<String> basketIds,
+                             Set<String> notSplit) {
+            return after(lines, kept, basketIds, notSplit, Evidence.NONE);
         }
 
         /**
@@ -199,9 +344,12 @@ public final class FollowUpEffect {
          *
          * @param basketIds the sources of the run's basket
          * @param notSplit  the sources that count but have no passages yet
+         * @param evidence  what the run read and found per question
          */
         FollowUpEffect after(List<BookRun.QuestionLine> lines, boolean kept, Set<String> basketIds,
-                             Set<String> notSplit) {
+                             Set<String> notSplit, Evidence evidence) {
+            Map<String, Integer> attributed = attributed(evidence.verdicts, sources);
+            boolean attributable = sources != null && evidence.known;
             Map<String, BookRun.QuestionLine> byId = new HashMap<String, BookRun.QuestionLine>();
             Map<String, BookRun.QuestionLine> byWording = new HashMap<String, BookRun.QuestionLine>();
             for (BookRun.QuestionLine line : lines) {
@@ -216,10 +364,13 @@ public final class FollowUpEffect {
             for (Searched question : searched) {
                 searchedWordings.add(question.before.wording);
                 BookRun.QuestionLine now = find(question.before, kept, byId, byWording);
-                entries.add(new Entry(question, now));
+                String id = now == null ? "" : now.getQuestion().getId();
+                entries.add(new Entry(question, now, !attributable || now == null ? -1
+                        : attributed.getOrDefault(id, 0), now == null ? -1 : evidence.read(id)));
             }
             int compared = 0;
             int changed = 0;
+            int changedByFound = 0;
             for (Line line : earlier) {
                 if (searchedWordings.contains(line.wording)) {
                     continue;
@@ -233,6 +384,15 @@ public final class FollowUpEffect {
                 int sourcesBefore = line.direct == 0 ? 0 : line.directSources;
                 if (!now.getState().name().equalsIgnoreCase(line.state) || sourcesNow != sourcesBefore) {
                     changed++;
+                    changedByFound += attributed.getOrDefault(now.getQuestion().getId(), 0) > 0 ? 1 : 0;
+                }
+            }
+            List<String> readsOtherwise = new ArrayList<String>();
+            if (evidence.rule != null) {
+                if (rule == null) {
+                    readsOtherwise.add("der letzte Lauf hat nicht festgehalten, wie er las");
+                } else {
+                    readsOtherwise.addAll(evidence.rule.differences(rule));
                 }
             }
             int inBasket = 0;
@@ -249,8 +409,51 @@ public final class FollowUpEffect {
                     }
                 }
             }
-            return new FollowUpEffect(time, finished, kept, entries, compared, changed, sources != null, inBasket,
+            return new FollowUpEffect(time, finished, kept, entries, compared, changed,
+                    attributable ? changedByFound : -1, readsOtherwise, sources != null, inBasket,
                     withoutPassages, outside);
+        }
+
+        /**
+         * Per question id, how many of the follow-up's sources directly evidence it in this run with a text no other
+         * source carries for it (a found source that only repeats a text the basket had adds nothing). Empty when
+         * the found sources are not known.
+         */
+        static Map<String, Integer> attributed(List<EvidenceVerdict> verdicts, Set<String> found) {
+            Map<String, Integer> out = new HashMap<String, Integer>();
+            if (found == null || found.isEmpty()) {
+                return out;
+            }
+            // per question: per text of direct evidence, the sources that carry it
+            Map<String, Map<String, Set<String>>> texts = new LinkedHashMap<String, Map<String, Set<String>>>();
+            for (EvidenceVerdict verdict : verdicts) {
+                if (verdict.getKind() != EvidenceVerdict.Kind.BELEGT) {
+                    continue;
+                }
+                Map<String, Set<String>> byText = texts.get(verdict.getQuestionId());
+                if (byText == null) {
+                    byText = new LinkedHashMap<String, Set<String>>();
+                    texts.put(verdict.getQuestionId(), byText);
+                }
+                Set<String> carriers = byText.get(verdict.getTextKey());
+                if (carriers == null) {
+                    carriers = new LinkedHashSet<String>();
+                    byText.put(verdict.getTextKey(), carriers);
+                }
+                carriers.add(verdict.getSourceId());
+            }
+            for (Map.Entry<String, Map<String, Set<String>>> question : texts.entrySet()) {
+                Set<String> adding = new LinkedHashSet<String>();
+                for (Set<String> carriers : question.getValue().values()) {
+                    if (found.containsAll(carriers)) {
+                        adding.addAll(carriers);
+                    }
+                }
+                if (!adding.isEmpty()) {
+                    out.put(question.getKey(), adding.size());
+                }
+            }
+            return out;
         }
 
         /** The question of this run that is the last run's: the same id and wording while kept, else the wording. */
@@ -271,11 +474,32 @@ public final class FollowUpEffect {
         private final Searched question;
         private final BookRun.QuestionLine now;
         private final Change change;
+        private final int byFound;
+        private final int read;
 
         Entry(Searched question, BookRun.QuestionLine now) {
+            this(question, now, -1, -1);
+        }
+
+        /**
+         * @param byFound the follow-up's sources that directly evidence it now with a text of their own; -1 when not
+         *                known
+         * @param read    the passages this run's evidence check read for it; -1 when not known
+         */
+        Entry(Searched question, BookRun.QuestionLine now, int byFound, int read) {
             this.question = question;
             this.now = now;
             this.change = change(question, now);
+            this.byFound = byFound;
+            this.read = read;
+        }
+
+        /**
+         * How many of the follow-up's sources directly evidence the question in this run with a text no other source
+         * carries; -1 when not known (no source ids recorded, or the question is not asked).
+         */
+        public int getByFound() {
+            return byFound;
         }
 
         public Change getChange() {
@@ -312,6 +536,20 @@ public final class FollowUpEffect {
         /** "vorher aus einer Quelle, jetzt aus 3 Quellen" and the like. */
         public String describe() {
             String sources = question.counts();
+            List<String> more = new ArrayList<String>();
+            if (byFound >= 0) {
+                more.add(byFound == 0 ? "keine Quelle der Nachrecherche belegt sie direkt"
+                        : "direkt belegt aus " + count(byFound, "Quelle", "Quellen") + " der Nachrecherche");
+            }
+            if (read >= 0 && question.before.read >= 0 && read != question.before.read) {
+                more.add("gelesen vorher " + question.before.read + ", jetzt " + count(read, "Passage",
+                        "Passagen"));
+            }
+            if (!more.isEmpty()) {
+                String joined = String.join("; ", more);
+                sources = sources.isEmpty() ? " (" + joined + ")"
+                        : sources.substring(0, sources.length() - 1) + "; " + joined + ")";
+            }
             String before = question.kind == OpenQuestions.Kind.EINE_QUELLE ? "aus einer Quelle"
                     : "ohne direkten Beleg";
             switch (change) {
@@ -359,12 +597,18 @@ public final class FollowUpEffect {
             before.addProperty("stand", question.before.state);
             before.addProperty("belegt", question.before.direct);
             before.addProperty("belegtQuellen", question.before.directSources);
+            if (question.before.read >= 0) {
+                before.addProperty("gelesenePassagen", question.before.read);
+            }
             json.add("vorher", before);
             if (now != null) {
                 JsonObject after = new JsonObject();
                 after.addProperty("stand", now.getState().name());
                 after.addProperty("belegt", now.getDirect());
                 after.addProperty("belegtQuellen", now.getDirect() == 0 ? 0 : now.getDirectSources());
+                if (read >= 0) {
+                    after.addProperty("gelesenePassagen", read);
+                }
                 json.add("jetzt", after);
             }
             json.addProperty("aenderung", change.name());
@@ -373,6 +617,9 @@ public final class FollowUpEffect {
             json.addProperty("uebersprungen", question.skipped);
             if (question.found() >= 0) {
                 json.addProperty("neueQuellen", question.found());
+            }
+            if (byFound >= 0) {
+                json.addProperty("direktAusNachrecherche", byFound);
             }
             return json;
         }
@@ -407,19 +654,24 @@ public final class FollowUpEffect {
     private final List<Entry> entries;
     private final int compared;
     private final int changed;
+    private final int changedByFound;
+    private final List<String> readsOtherwise;
     private final boolean sourcesKnown;
     private final int inBasket;
     private final int withoutPassages;
     private final int outside;
 
     FollowUpEffect(String time, boolean finished, boolean kept, List<Entry> entries, int compared, int changed,
-                   boolean sourcesKnown, int inBasket, int withoutPassages, int outside) {
+                   int changedByFound, List<String> readsOtherwise, boolean sourcesKnown, int inBasket,
+                   int withoutPassages, int outside) {
         this.time = time;
         this.finished = finished;
         this.kept = kept;
         this.entries = Collections.unmodifiableList(new ArrayList<Entry>(entries));
         this.compared = compared;
         this.changed = changed;
+        this.changedByFound = changedByFound;
+        this.readsOtherwise = Collections.unmodifiableList(new ArrayList<String>(readsOtherwise));
         this.sourcesKnown = sourcesKnown;
         this.inBasket = inBasket;
         this.withoutPassages = withoutPassages;
@@ -452,6 +704,11 @@ public final class FollowUpEffect {
         return changed;
     }
 
+    /** How this run reads otherwise than the last one, in German; empty when alike or not known. */
+    public List<String> getReadsOtherwise() {
+        return readsOtherwise;
+    }
+
     /**
      * The block for the chat or the report: a head line, one line per searched question (at most {@code limit}, the
      * rest counted), the other questions and the sources the searches found.
@@ -482,7 +739,22 @@ public final class FollowUpEffect {
                 parts.add(n + " " + LABELS.get(change));
             }
         }
-        text.append(String.join(", ", parts)).append('.');
+        text.append(String.join(", ", parts));
+        int byFound = 0;
+        boolean known = false;
+        for (Entry entry : entries) {
+            known |= entry.byFound >= 0;
+            byFound += entry.byFound > 0 ? 1 : 0;
+        }
+        if (known) {
+            text.append("; ").append(byFound == 0 ? "bei keiner belegen Quellen der Nachrecherche direkt"
+                    : "bei " + byFound + " belegen Quellen der Nachrecherche direkt");
+        }
+        text.append('.');
+        if (!readsOtherwise.isEmpty()) {
+            text.append(" Dieser Lauf liest anders als der letzte (").append(String.join("; ", readsOtherwise))
+                    .append("): ein Teil der Änderungen kann vom anderen Lesen kommen, nicht von der Nachrecherche.");
+        }
         if (!kept) {
             text.append(" Die Gliederung wurde neu entworfen: verglichen wird, was mit gleichem Wortlaut wieder "
                     + "gefragt ist.");
@@ -499,8 +771,14 @@ public final class FollowUpEffect {
         }
         if (compared > 0) {
             text.append("\nÜbrige Fragen: ").append(changed).append(" von ").append(compared)
-                    .append(" haben Stand oder Zahl der Quellen geändert (neue Quellen, neue Bewertung der Quellen "
-                            + "und das neue Schreiben wirken auf alle Fragen).");
+                    .append(" haben Stand oder Zahl der Quellen geändert");
+            if (changedByFound >= 0 && changed > 0) {
+                text.append(", bei ").append(changedByFound).append(" davon belegen Quellen der Nachrecherche direkt");
+            }
+            text.append(" (neue Quellen, neue Bewertung der Quellen")
+                    .append(readsOtherwise.isEmpty() ? " und das neue Schreiben" : ", das neue Schreiben und das "
+                            + "andere Lesen")
+                    .append(" wirken auf alle Fragen).");
         }
         if (sourcesKnown && inBasket + withoutPassages + outside > 0) {
             text.append("\nQuellen der Nachrecherche: ").append(inBasket).append(" im Korb dieses Laufs");
@@ -535,6 +813,14 @@ public final class FollowUpEffect {
         json.add("aenderungen", counts);
         json.addProperty("uebrigeVerglichen", compared);
         json.addProperty("uebrigeGeaendert", changed);
+        if (changedByFound >= 0) {
+            json.addProperty("uebrigeGeaendertMitQuellenDerNachrecherche", changedByFound);
+        }
+        JsonArray otherwise = new JsonArray();
+        for (String difference : readsOtherwise) {
+            otherwise.add(difference);
+        }
+        json.add("liestAnders", otherwise);
         if (sourcesKnown) {
             JsonObject sources = new JsonObject();
             sources.addProperty("imKorb", inBasket);
@@ -577,7 +863,8 @@ public final class FollowUpEffect {
                 || !record.getAborted().isEmpty()) {
             return null;
         }
-        List<Line> earlier = lines(result);
+        JsonObject last = json(result);
+        List<Line> earlier = lines(last);
         Map<String, Line> byId = new HashMap<String, Line>();
         Map<String, Line> byWording = new HashMap<String, Line>();
         for (Line line : earlier) {
@@ -619,8 +906,10 @@ public final class FollowUpEffect {
         if (searched.isEmpty()) {
             return null;
         }
+        JsonElement run = last.get("lauf");
         return new Before(record.getTime(), record.isFinished(), new ArrayList<Searched>(searched.values()),
-                earlier, idsKnown ? sources : null);
+                earlier, idsKnown ? sources : null, ReadingRule.of(run != null && run.isJsonObject()
+                ? run.getAsJsonObject() : null));
     }
 
     private static OpenQuestions.Kind kind(String name) {
@@ -628,19 +917,22 @@ public final class FollowUpEffect {
                 ? OpenQuestions.Kind.EINE_QUELLE : OpenQuestions.Kind.OHNE_BELEG;
     }
 
-    /** The question lines of a result. */
-    private static List<Line> lines(File result) throws IOException {
-        JsonObject json;
+    /** A result as a JSON object. */
+    private static JsonObject json(File result) throws IOException {
         try {
             JsonElement parsed = JsonParser.parseString(new String(Files.readAllBytes(result.toPath()),
                     StandardCharsets.UTF_8));
             if (parsed == null || !parsed.isJsonObject()) {
                 throw new IOException(result + " holds no JSON object");
             }
-            json = parsed.getAsJsonObject();
+            return parsed.getAsJsonObject();
         } catch (JsonSyntaxException | IllegalStateException broken) {
             throw new IOException(result + " is no valid JSON: " + broken.getMessage(), broken);
         }
+    }
+
+    /** The question lines of a result. */
+    private static List<Line> lines(JsonObject json) {
         List<Line> out = new ArrayList<Line>();
         JsonElement lines = json.get("fragen");
         if (lines == null || !lines.isJsonArray()) {
@@ -652,7 +944,8 @@ public final class FollowUpEffect {
             }
             JsonObject line = element.getAsJsonObject();
             out.add(new Line(string(line, "id"), string(line, "frage"), string(line, "stand"),
-                    number(line, "belegt"), number(line, "belegtQuellen")));
+                    number(line, "belegt"), number(line, "belegtQuellen"),
+                    line.has("gelesenePassagen") ? number(line, "gelesenePassagen") : -1));
         }
         return out;
     }
