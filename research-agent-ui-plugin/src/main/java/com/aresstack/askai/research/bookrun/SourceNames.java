@@ -28,11 +28,16 @@ final class SourceNames {
     /** The sites whose passages must use a name as a word before it counts as one. */
     static final int MIN_HOSTS = 2;
 
-    /** Articles and determiners before a noun, German and English. */
-    private static final String DETERMINER = "(?iu:der|die|das|dem|den|des|ein|eine|einem|einen|einer|eines|kein"
-            + "|keine|keinem|keinen|keiner|keines|jede|jedem|jeden|jeder|jedes|diese|diesem|diesen|dieser|dieses|ihr"
-            + "|ihre|ihrem|ihren|ihrer|ihres|sein|seine|seinem|seinen|seiner|seines|unser|unsere|unserem|unseren"
-            + "|unserer|unseres|the|a|an|this|that|every|its|their|our)";
+    /** Articles and determiners before a German noun. */
+    private static final String GERMAN_DETERMINER = "(?iu:der|die|das|dem|den|des|ein|eine|einem|einen|einer|eines"
+            + "|kein|keine|keinem|keinen|keiner|keines|jede|jedem|jeden|jeder|jedes|diese|diesem|diesen|dieser|dieses"
+            + "|ihr|ihre|ihrem|ihren|ihrer|ihres|sein|seine|seinem|seinen|seiner|seines|unser|unsere|unserem|unseren"
+            + "|unserer|unseres)";
+    /** Articles and determiners before an English noun. */
+    private static final String ENGLISH_DETERMINER = "(?iu:the|a|an|this|that|every|its|their|our)";
+    /** A German adjective with its ending, not a preposition that ends so ("unter", "neben"). */
+    private static final String ADJECTIVE = "(?!(?:unter|über|hinter|neben|gegen|wegen|zwischen|außer|entgegen)\\s)"
+            + "\\p{Ll}[\\p{L}-]*(?:e|en|er|es|em)";
     /** One word in capitals and small letters: the only kind of name that can be a word of the language. */
     private static final Pattern ONE_WORD = Pattern.compile("\\p{Lu}\\p{Ll}{3,}");
 
@@ -86,8 +91,11 @@ final class SourceNames {
 
     /** Whether the passages of {@link #MIN_HOSTS} sites or more use the name as a word of the language. */
     static boolean usedAsWord(String name, Map<String, String> urls, Map<String, String> texts) {
-        Pattern asWord = Pattern.compile("(?<![\\p{L}\\d])" + DETERMINER + "\\s+(?:\\p{Ll}[\\p{L}-]*\\s+){0,2}"
-                + "(?iu:" + Pattern.quote(name) + ")(?:s|es|e|en|n)?(?![\\p{L}\\d.@/-])(?!\\s+[\\p{Lu}\\d])");
+        // between the determiner and the name only adjectives ("eine kleine Solaranlage"), no preposition: "Die von
+        // EcoFlow entwickelte App" uses the brand as a name; an English determiner takes the word itself
+        String name0 = "(?iu:" + Pattern.quote(name) + ")(?:s|es|e|en|n)?(?![\\p{L}\\d.@/-])(?!\\s+[\\p{Lu}\\d])";
+        Pattern asWord = Pattern.compile("(?<![\\p{L}\\d])(?:" + GERMAN_DETERMINER + "\\s+(?:" + ADJECTIVE
+                + "\\s+){0,2}|" + ENGLISH_DETERMINER + "\\s+)" + name0);
         Set<String> hosts = new HashSet<String>();
         for (Map.Entry<String, String> text : texts.entrySet()) {
             String host = VisibleAttribution.hostOf(urls.getOrDefault(text.getKey(), ""));

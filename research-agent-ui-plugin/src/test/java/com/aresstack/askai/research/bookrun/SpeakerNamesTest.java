@@ -36,10 +36,13 @@ public class SpeakerNamesTest {
         sources.put(34, new AttributionStyle.Source(INOUTIC, "", true, 3, "Inoutic"));
         if (passages) {
             sources.get(1).cites("Der Wechselrichter wandelt Gleichstrom in Wechselstrom um. „Er begrenzt auch die "
-                    + "Menge an Solarstrom, die ins Netz geht“, sagt der Geschäftsführer eines Anbieters.");
-            sources.get(5).cites("Ein Balkonkraftwerk besteht vor allem aus Solarmodulen.");
+                    + "Menge an Solarstrom, die ins Netz geht“, sagt der Geschäftsführer eines Anbieters. Nach Angaben "
+                    + "der Bundesnetzagentur sind 800 Watt erlaubt.");
+            sources.get(5).cites("Ein Balkonkraftwerk besteht vor allem aus Solarmodulen. Die Norm DIN VDE 0100-551 "
+                    + "regelt den Anschluss. Der Verband VDE empfiehlt eine Wieland-Steckdose.");
             sources.get(7).cites("Der Wechselrichter macht aus dem Gleichstrom Wechselstrom.");
-            sources.get(17).cites("Ein Mikrowechselrichter sitzt direkt am Modul und ist wetterfest.");
+            sources.get(17).cites("Ein Mikrowechselrichter sitzt direkt am Modul und ist wetterfest. Das Display zeigt "
+                    + "zudem den Ladestand eines Balkonkraftwerks.");
             sources.get(29).cites("Wie hoch der Ertrag ausfällt, bestimmen nach Forschern der HTW Berlin vor allem "
                     + "Standort, Ausrichtung und Verschattung.");
             sources.get(33).cites("In Berlin amortisiert sich eine Anlage meist in drei bis fünf Jahren.");
@@ -65,12 +68,30 @@ public class SpeakerNamesTest {
                         + "[33].",
                 style.paragraph("Laut Solaranlage erfolgt die Amortisation in Berlin meist innerhalb von 3 bis 5 "
                         + "Jahren [33]."));
-        // the word as a word stays, and a sentence that does not cite the site is not touched
+        // the word as a word stays, and a sentence that does not cite the site is not touched, although the cited
+        // passage holds the word
         String device = "Ein Balkonkraftwerk besteht aus Solarmodulen und einem Wechselrichter [7].";
         assertEquals(device, style.paragraph(device));
         String other = "Laut Balkonkraftwerk ist der Wechselrichter wetterfest [17].";
-        assertEquals(other, balcony(false).paragraph(other));
+        assertEquals(other, style.paragraph(other));
         assertEquals(3, style.sitesNamed());
+        assertEquals("a site named by its word, not quoted by the cited source", 0, style.quotesCredited());
+        assertEquals(1, style.speakersLeft());
+    }
+
+    /** The review of 11.12.2026: the host written already, and the word as the subject of a verb of giving. */
+    @Test
+    public void theHostStaysAsItIsAndAThingThatGivesSomethingIsNoSpeaker() {
+        AttributionStyle style = balcony(true);
+        for (String same : new String[]{
+                "Laut balkonkraftwerk.blog wird der Wechselrichter warm [7].",
+                "Nach Angaben von balkonkraftwerk.blog wird der Wechselrichter warm [7].",
+                "Der Wechselrichter wird warm, so balkonkraftwerk.blog [7].",
+                "Das Balkonkraftwerk gibt bis zu 800 Watt an das Hausnetz ab [7].",
+                "Die Solaranlage gibt ihren Strom an das Hausnetz ab [33]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(0, style.sitesNamed());
     }
 
     /** betriebsrat.com in the book on wearables (port2): "Laut Betriebsrat", "Die Betriebsrat gibt zudem an". */
@@ -88,6 +109,8 @@ public class SpeakerNamesTest {
                         + "Rechtsgrundlage dient [35]."));
         String council = "Der Betriebsrat hat bei der Einführung ein Mitbestimmungsrecht [34].";
         assertEquals(council, style.paragraph(council));
+        String consent = "Der Betriebsrat teilt seine Zustimmung oder Ablehnung innerhalb einer Woche mit [35].";
+        assertEquals("a works council that gives its consent is no site", consent, style.paragraph(consent));
     }
 
     /**
@@ -115,6 +138,39 @@ public class SpeakerNamesTest {
                         + "Solarstrom, die eingespeist wird [1], wobei er laut einem Balkonkraftwerk auch begrenzt, "
                         + "wie viel Solarstrom maximal in der Kundenanlage ankommt [7]."));
         assertEquals(3, style.quotesCredited());
+    }
+
+    /**
+     * The review of 11.12.2026: a speaker is one the passage gives the word to, not any word it holds; the subject
+     * stands before the verb; a statute or a norm is no speaker.
+     */
+    @Test
+    public void onlyASpeakerThePassageGivesTheWordIsQuoted() {
+        AttributionStyle style = balcony(true);
+        assertEquals("Laut Angaben der Bundesnetzagentur sind 800 Watt erlaubt (zitiert nach Stern) [1].",
+                style.paragraph("Laut Angaben der Bundesnetzagentur sind 800 Watt erlaubt [1]."));
+        assertEquals(1, style.quotesCredited());
+        for (String same : new String[]{
+                // the passage holds "Angaben", not Fraunhofer
+                "Laut Angaben von Fraunhofer sind 800 Watt erlaubt [1].",
+                // the subject stands behind the verb; "Zudem" is no speaker although the passage holds it
+                "Zudem gibt der Hersteller an, dass das Gerät wetterfest ist [17].",
+                // a device the passage only names
+                "Das Display gibt an, dass der Akku leer ist [17].",
+                // a norm with its number
+                "Der Anschluss muss gemäß DIN VDE 0100-551 erfolgen [5]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(1, style.quotesCredited());
+        // an association a seller's site quotes is quoted, not made the seller
+        assertEquals("Laut einem Verband sollte eine Wieland-Steckdose genutzt werden (zitiert nach "
+                        + "Regional-Photovoltaik) [5].",
+                style.paragraph("Laut einem Verband sollte eine Wieland-Steckdose genutzt werden [5]."));
+        assertEquals(0, style.speakersNamed());
+        // the site's word in the sentence does not keep its role from becoming its name
+        assertEquals("Laut balkonkraftwerk.blog ist ein Balkonkraftwerk wetterfest [7].",
+                style.paragraph("Laut einem Anbieter ist ein Balkonkraftwerk wetterfest [7]."));
+        assertEquals(1, style.speakersNamed());
     }
 
     /** A role in place of the name of a maker's own site is that maker; what is not known stays and is counted. */

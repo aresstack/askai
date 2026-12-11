@@ -33,6 +33,12 @@ public class SourceNamesTest {
                 "Die Garmin Venu misst den Puls; die Garmin Connect App zeigt die Werte.");
         add(urls, texts, "s41", "https://www.compdocs.de/blog/wearables",
                 "Die Smartwatch ersetzt keine medizinische Diagnostik.");
+        add(urls, texts, "s42", "https://www.chip.de/test/garmin-venu",
+                "Die Garmin Venu 3 im Test; die von EcoFlow entwickelte App steuert den Speicher.");
+        add(urls, texts, "s43", "https://www.ecoflow.com/de/blog/mikrowechselrichter",
+                "Der bei EcoFlow erhältliche Speicher passt zum Mikrowechselrichter.");
+        add(urls, texts, "s44", "https://www.priwatt.de/blog/speicher",
+                "Der bei EcoFlow erhältliche Speicher und eine kleine Solaranlage ergänzen sich.");
 
         Map<String, String> names = SourceNames.of(urls, texts);
 
@@ -43,6 +49,7 @@ public class SourceNamesTest {
         assertEquals("a name of two words is no word of the language", "Regional-Photovoltaik", names.get("s5"));
         assertEquals("a brand before a model name is a name", "Garmin", names.get("s40"));
         assertEquals("Compdocs", names.get("s41"));
+        assertEquals("a brand behind a preposition is a name", "Ecoflow", names.get("s43"));
 
         assertTrue(SourceNames.replaces("balkonkraftwerk.blog", urls.get("s7")));
         assertFalse(SourceNames.replaces("Stern", urls.get("s1")));

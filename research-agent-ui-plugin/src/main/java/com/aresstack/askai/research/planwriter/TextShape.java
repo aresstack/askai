@@ -33,10 +33,23 @@ public final class TextShape {
     /** A number that stands for itself, not the 2 of "CO2". */
     private static final Pattern FIGURE = Pattern.compile("(?<![\\p{L}\\d.,])\\d+(?:[.,]\\d+)*(?!\\p{L})");
     private static final Pattern NOT_A_WORD = Pattern.compile("[^\\p{L}\\p{N}]+");
+    /**
+     * A number written as a word ("drei", "zweiundzwanzig", "fünfzig", "twenty"): a figure as much as "3". The bare
+     * "ein" is none, it is the article as often as the number.
+     */
+    private static final Pattern NUMBER_WORD = Pattern.compile("(?iu:(?:ein|zwei|drei|vier|fünf|sechs|sech|sieben|sieb"
+            + "|acht|neun|zehn|elf|zwölf|zwanzig|dreißig|vierzig|fünfzig|sechzig|siebzig|achtzig|neunzig|hundert"
+            + "|tausend|und|einhalb|anderthalb|eineinhalb)+|millionen|million|milliarden|milliarde|two|three|four|five"
+            + "|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
+            + "|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)");
+    private static final Pattern NO_NUMBER_WORD = Pattern.compile("(?iu:(?:ein|und|sech|sieb)+)");
 
     /** A sentence that opens so points back at the one before it. */
     public static final Pattern POINTS_BACK = Pattern.compile(
             "^[\"'„“”»«(]*(?:Dies(?:e|er|es|em|en)?|Dabei|This|These)(?![\\p{L}\\p{N}])");
+    /** The same in an English book: "This", "These", "Those", "Such" as its first word ("Such as" lists). */
+    private static final Pattern POINTS_BACK_ENGLISH = Pattern.compile(
+            "^[\"'“”(]*(?:This|These|Those|Such(?!\\s+as(?![\\p{L}])))(?![\\p{L}\\p{N}])");
     /**
      * The same further in, plainly: "dies", "dabei", "hierbei" or "dadurch" as a word of its own before the first comma
      * ("Nach Angaben eines Anbieters gilt dies für …", "… werden dabei insbesondere …"). A sentence that points back
@@ -55,6 +68,27 @@ public final class TextShape {
     public static final Pattern POINTS_BACK_INSIDE = Pattern.compile(
             "^[^,]*(?<![\\p{L}\\p{N}-])(?:[Dd]ies(?:e|er|es|em|en)?|[Dd]abei|[Hh]ierbei|[Dd]adurch"
                     + "|[Ss]olche(?:r|s|m|n)?|[Dd]erartige(?:r|s|m|n)?|[Jj]ene(?:r|s|m|n)?)(?![\\p{L}\\p{N}-])");
+    /** The pointing words of {@link #POINTS_BACK_PLAINLY}, each found on its own. */
+    private static final Pattern BACK_WORD_PLAIN = Pattern.compile(
+            "(?<![\\p{L}\\p{N}-])(?:[Dd]ies|[Dd]abei|[Hh]ierbei|[Dd]adurch)(?![\\p{L}\\p{N}-])");
+    /** The pointing words of {@link #POINTS_BACK_INSIDE}, each found on its own. */
+    private static final Pattern BACK_WORD = Pattern.compile(
+            "(?<![\\p{L}\\p{N}-])(?:[Dd]ies(?:e|er|es|em|en)?|[Dd]abei|[Hh]ierbei|[Dd]adurch"
+                    + "|[Ss]olche(?:r|s|m|n)?|[Dd]erartige(?:r|s|m|n)?|[Jj]ene(?:r|s|m|n)?)(?![\\p{L}\\p{N}-])");
+    /** The pointing words of an English book further in: "this" (not of a time: "this year"), "these", "those", "such". */
+    private static final Pattern BACK_WORD_ENGLISH = Pattern.compile("(?<![\\p{L}\\p{N}-])(?:[Tt]his(?!\\s+(?:year"
+            + "|month|week|day|morning|evening|century|decade|time)(?![\\p{L}]))|[Tt]hese|[Tt]hose"
+            + "|[Ss]uch(?!\\s+as(?![\\p{L}])))(?![\\p{L}\\p{N}-])");
+    /**
+     * After "dabei" or "dadurch": the clause they announce ("hilft dabei, Kabel zu prüfen", "dadurch gekennzeichnet,
+     * dass …"). The word then points forward, not back.
+     */
+    private static final Pattern ANNOUNCED = Pattern.compile("^[^,.;:]*,\\s*(?:(?:dass|ob|indem)(?![\\p{L}])"
+            // a clause with "zu" that is not one of purpose ("um … zu", "ohne … zu")
+            + "|(?!(?:um|ohne|anstatt|statt)\\s)[^,.;:]*(?<![\\p{L}])zu\\s+\\p{Ll})");
+    /** After "solche" or "derartige": a noun and the relative clause that says which ("solche Anlagen, die …"). */
+    private static final Pattern RELATIVE = Pattern.compile("^(?:\\s+[^\\s,.;:]+){1,2}\\s*,\\s*(?:der|die|das|denen"
+            + "|deren|dessen|welche|welcher|welches|welchen|welchem)(?![\\p{L}])");
 
     /**
      * Who speaks, taken out before the content words are compared: "laut Regional-Photovoltaik", "laut einem
@@ -100,11 +134,22 @@ public final class TextShape {
      * ", so n-tv.de an," and the like: the tag of a speaker ("so n-tv.de") run into a separable verb of saying
      * ("gibt … an").
      */
-    private static final Pattern TAG_WITH_PARTICLE = Pattern.compile(",\\s*so\\s+(?:[^\\s,;\\[\\]]+\\s+){1,3}?"
-            + "(?:an|aus|fest|hin|hervor|mit|dar)\\s*(?=,|\\[|$)");
-    /** A subordinate clause at the start of a sentence; "Während" and "Da" are left out, they open other things too. */
+    private static final Pattern TAG_WITH_PARTICLE = Pattern.compile(",\\s*so\\s+"
+            // the first word after "so" is no verb: a whole clause ("so gibt der Hersteller an", "so fallen Kosten
+            // an") is grammatical
+            + "(?!(?!(?:der|die|das|den|dem|des)\\s)\\p{Ll}+\\s)"
+            + "(?:[^\\s,;\\[\\]]+\\s+){1,3}?(?:an|aus|fest|hin|hervor|mit|dar)\\s*(?=[,.;:!?]|$)");
+    /**
+     * A subordinate clause at the start of a sentence; "Während", "Da" and "Damit" are left out, they open main
+     * clauses too.
+     */
     private static final Pattern SUBORDINATE = Pattern.compile("^(?:Obwohl|Weil|Nachdem|Indem|Falls|Sobald|Bevor"
-            + "|Sofern|Solange|Wenn|Dass|Ob|Damit)\\s+([^,\\[]+)");
+            + "|Sofern|Solange|Wenn|Dass|Ob)\\s+([^,\\[]+)");
+    /** Finite verbs a clause can end in that {@link #finite} does not know by their ending. */
+    private static final Set<String> AUXILIARIES = new HashSet<String>(Arrays.asList("ist", "sind", "war", "waren",
+            "hat", "haben", "hatte", "hatten", "wird", "werden", "wurde", "wurden", "kann", "können", "konnte",
+            "konnten", "muss", "müssen", "musste", "mussten", "darf", "dürfen", "soll", "sollen", "sollte", "sollten",
+            "will", "wollen", "mag", "möchte", "möchten", "gibt", "gilt", "geht", "sei", "seien", "wäre", "wären"));
     private static final Set<String> ARTICLES = new HashSet<String>(Arrays.asList("der", "die", "das", "den", "dem",
             "des", "ein", "eine", "einen", "einem", "einer", "eines"));
     /** Lowercase words with a verb's ending that are no finite verb. */
@@ -114,7 +159,10 @@ public final class TextShape {
             "außen", "binnen", "eben", "daneben", "dagegen", "deswegen", "seitens", "trotzdem", "gestern", "morgen",
             "allen", "vielen", "beiden", "anderen", "weiteren", "einigen", "meisten", "unseren", "ihren", "seinen",
             "diesen", "jenen", "welchen", "solchen", "manchen", "keinen", "deren", "denen", "insbesondere",
-            "vorwiegend", "überwiegend", "entsprechend", "abhängig", "unabhängig", "bestehenden", "geltenden"));
+            "vorwiegend", "überwiegend", "entsprechend", "abhängig", "unabhängig", "bestehenden", "geltenden",
+            "seit", "laut", "statt", "anstatt", "samt", "entgegen", "direkt", "erneut", "insgesamt", "derzeit",
+            "zusammen", "inzwischen", "einen", "selten", "sofort", "vielleicht", "leicht", "recht", "zumindest",
+            "weiterhin", "mittlerweile", "zunehmend", "ausreichend", "jeweils", "monatlich", "jährlich", "täglich"));
 
     private TextShape() {
     }
@@ -124,8 +172,19 @@ public final class TextShape {
      * {@link #POINTS_BACK_INSIDE}): it keeps that one in the book, and it cannot open a section.
      */
     public static boolean pointsBack(String sentence) {
+        return pointsBack(sentence, true);
+    }
+
+    /**
+     * {@link #pointsBack(String)} for a book of the language: an English book is asked for its own words ("This",
+     * "these", "such"), not the German ones, since "dies" is an English verb.
+     */
+    public static boolean pointsBack(String sentence, boolean german) {
         String t = sentence == null ? "" : sentence;
-        return POINTS_BACK.matcher(t).find() || POINTS_BACK_INSIDE.matcher(t).find();
+        if (!german) {
+            return POINTS_BACK_ENGLISH.matcher(t).find() || pointsAt(t, BACK_WORD_ENGLISH);
+        }
+        return POINTS_BACK.matcher(t).find() || pointsAt(t, BACK_WORD);
     }
 
     /**
@@ -134,14 +193,37 @@ public final class TextShape {
      */
     public static boolean pointsBackPlainly(String sentence) {
         String t = sentence == null ? "" : sentence;
-        return POINTS_BACK.matcher(t).find() || POINTS_BACK_PLAINLY.matcher(t).find();
+        return POINTS_BACK.matcher(t).find() || pointsAt(t, BACK_WORD_PLAIN);
+    }
+
+    /**
+     * Whether one of the pointing words stands before the first comma and points back: not "dabei" or "dadurch" that
+     * announce the clause after the comma ({@link #ANNOUNCED}), not "solche" or "derartige" before a relative clause
+     * ({@link #RELATIVE}).
+     */
+    private static boolean pointsAt(String sentence, Pattern words) {
+        int comma = sentence.indexOf(',');
+        Matcher word = words.matcher(comma < 0 ? sentence : sentence.substring(0, comma));
+        while (word.find()) {
+            String found = word.group().toLowerCase(Locale.ROOT);
+            String rest = sentence.substring(word.end());
+            if ((found.equals("dabei") || found.equals("dadurch")) && ANNOUNCED.matcher(rest).find()) {
+                continue;
+            }
+            if ((found.startsWith("solch") || found.startsWith("derartig")) && RELATIVE.matcher(rest).find()) {
+                continue;
+            }
+            return true;
+        }
+        return false;
     }
 
     /**
      * Whether a sentence says one statement several times, once per source: of its parts that end in a marker, a later
      * one has {@link #CONTENT_LETTERS}-letter content words of its own, at least half of them ({@link #RESTATE_PERCENT})
-     * already said by the parts before, no figure the parts before lack, and no word that sets it against them
-     * ("dagegen", "nicht", "nur"). Who speaks is no content ("laut Regional-Photovoltaik").
+     * already said by the parts before, no figure the parts before lack (a number as a word counts: "drei"), and no
+     * word in it or before it that sets the parts against each other ("dagegen", "nicht", "nur", "Während"). Who
+     * speaks is no content ("laut Regional-Photovoltaik").
      */
     public static boolean restates(String sentence) {
         List<String> parts = parts(sentence);
@@ -150,12 +232,14 @@ public final class TextShape {
         }
         Set<String> earlier = new LinkedHashSet<String>();
         Set<String> earlierFigures = new HashSet<String>();
+        // a contrast anywhere before sets the parts against each other ("Während … [1], … [2]")
+        boolean contrast = false;
         for (int i = 0; i < parts.size(); i++) {
             String part = parts.get(i);
             Set<String> content = content(part);
             Set<String> figures = figures(part);
-            if (i > 0 && !content.isEmpty() && earlierFigures.containsAll(figures)
-                    && !CONTRAST.matcher(part).find()) {
+            contrast |= CONTRAST.matcher(part).find();
+            if (i > 0 && !content.isEmpty() && earlierFigures.containsAll(figures) && !contrast) {
                 int held = 0;
                 for (String word : content) {
                     held += occurs(word, earlier) ? 1 : 0;
@@ -185,6 +269,11 @@ public final class TextShape {
             return false;
         }
         String[] words = clause.group(1).trim().split("\\s+");
+        String last = words[words.length - 1].replaceAll("[^\\p{L}]", "");
+        if (finite(last) || AUXILIARIES.contains(last)) {
+            // the clause ends in its verb, as a subordinate clause does ("Wenn die Anlage seit 2024 betrieben wird")
+            return false;
+        }
         // the verb, an article, a noun and at least one word more before the comma
         for (int j = 2; j + 3 < words.length; j++) {
             if (finite(words[j]) && ARTICLES.contains(words[j + 1])) {
@@ -231,6 +320,11 @@ public final class TextShape {
         Matcher figure = FIGURE.matcher(part);
         while (figure.find()) {
             out.add(figure.group());
+        }
+        for (String word : NOT_A_WORD.split(part.toLowerCase(Locale.ROOT))) {
+            if (NUMBER_WORD.matcher(word).matches() && !NO_NUMBER_WORD.matcher(word).matches()) {
+                out.add(word);
+            }
         }
         return out;
     }

@@ -274,8 +274,13 @@ public final class BookDuplicates {
             List<String> paragraphs = new ArrayList<String>();
             List<String> removed = new ArrayList<String>();
             boolean changed = false;
-            for (String raw : section.getText().split("\\n\\s*\\n")) {
+            String[] raws = section.getText().split("\\n\\s*\\n");
+            for (int p = 0; p < raws.length; p++) {
+                String raw = raws[p];
                 List<CitationValidator.Sentence> sentences = CitationValidator.sentencesOf(raw);
+                // the sentence the book prints after the last one of the paragraph: the first of the next
+                List<CitationValidator.Sentence> following = p + 1 < raws.length
+                        ? CitationValidator.sentencesOf(raws[p + 1]) : Collections.<CitationValidator.Sentence>emptyList();
                 // what the book will not print: a sentence marked as not covered, and the sentences behind it that
                 // point back, which the export takes out with it
                 boolean[] unprinted = new boolean[sentences.size()];
@@ -289,7 +294,8 @@ public final class BookDuplicates {
                 for (int i = 0; i < sentences.size(); i++) {
                     CitationValidator.Sentence sentence = sentences.get(i);
                     Seen now = new Seen(section, sentence, marked.contains(sentence.getText().trim()), unprinted[i]);
-                    boolean pointedAt = i + 1 < sentences.size() && refersBack(sentences.get(i + 1).getText());
+                    boolean pointedAt = i + 1 < sentences.size() ? refersBack(sentences.get(i + 1).getText())
+                            : !following.isEmpty() && refersBack(following.get(0).getText());
                     Seen same = pointedAt ? null : repeated(now, earlier, seenHere);
                     if (same == null) {
                         kept.add(sentence.getText());

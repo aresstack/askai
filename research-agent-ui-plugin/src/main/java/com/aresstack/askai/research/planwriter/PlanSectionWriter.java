@@ -1377,6 +1377,12 @@ public final class PlanSectionWriter {
             if (reason == null && at < 0) {
                 reason = "Satz im Text nicht gefunden";
             }
+            // in its place the new sentence must stay a sentence of its own: one without its full stop would fuse
+            // with the next into one that no check judged
+            if (reason == null && !keepsItsSentences(text, at, old, CitationValidator.sentencesOf(fresh).get(0)
+                    .getText(), i)) {
+                reason = "verschiebt die Satzgrenzen";
+            }
             if (reason != null) {
                 outcomes.put(old, new Outcome(false, reason.startsWith("Neufassung") ? reason
                         : "Neufassung ungültig: " + reason));
@@ -1800,7 +1806,7 @@ public final class PlanSectionWriter {
         if (TextShape.restates(sentence)) {
             out.add(RESTATE_FINDING);
         }
-        if (first && TextShape.pointsBack(sentence)) {
+        if (first && TextShape.pointsBack(sentence, german)) {
             out.add(POINTS_BACK_FINDING);
         }
         if (german && TextShape.blended(sentence)) {

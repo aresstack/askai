@@ -94,16 +94,42 @@ public final class BookRunExport {
         private final int figureNotes;
         private final int singleSourceQuestions;
         private final Weaknesses weaknesses;
+        private final Map<String, String> headingsById;
+        private final Map<String, String> headingsByTitle;
 
         Book(String markdown, int figureNotes, int singleSourceQuestions) {
             this(markdown, figureNotes, singleSourceQuestions, new Weaknesses());
         }
 
         Book(String markdown, int figureNotes, int singleSourceQuestions, Weaknesses weaknesses) {
+            this(markdown, figureNotes, singleSourceQuestions, weaknesses, Collections.<String, String>emptyMap(),
+                    Collections.<String, String>emptyMap());
+        }
+
+        /**
+         * @param headingsById    the heading each written section stands under in the book, by its id: its own
+         *                        title, or its neighbour's where it was folded into it ({@link #folded})
+         * @param headingsByTitle the same by title, for a line that knows no section id
+         */
+        Book(String markdown, int figureNotes, int singleSourceQuestions, Weaknesses weaknesses,
+             Map<String, String> headingsById, Map<String, String> headingsByTitle) {
             this.markdown = markdown;
             this.figureNotes = figureNotes;
             this.singleSourceQuestions = singleSourceQuestions;
             this.weaknesses = weaknesses;
+            this.headingsById = headingsById;
+            this.headingsByTitle = headingsByTitle;
+        }
+
+        /**
+         * The heading in the book under which a question is answered: the title of its section, or of the neighbour
+         * that took it in where that section had too few sentences of its own; the section's title where the book
+         * prints none of it.
+         */
+        public String headingOf(BookRun.QuestionLine line) {
+            String heading = line.getSectionId().isEmpty() ? headingsByTitle.get(line.getSection())
+                    : headingsById.get(line.getSectionId());
+            return heading == null || heading.isEmpty() ? line.getSection() : heading;
         }
 
         /** What the export put right in the text and what weaknesses of the text are left in the printed book. */
@@ -339,8 +365,11 @@ public final class BookRunExport {
                 boolean first = true;
                 for (String paragraph : PARAGRAPHS.split(joined.toString())) {
                     String done = style.paragraph(paragraph);
-                    for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(done)) {
-                        weaknesses.pointsBackAtStart += first && TextShape.pointsBack(sentence.getText()) ? 1 : 0;
+                    // counted on the sentences as written: a host the style puts at the start of a sentence
+                    // ("betriebsrat.com gibt an") is no sentence start to the splitter
+                    for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(paragraph)) {
+                        weaknesses.pointsBackAtStart += first && TextShape.pointsBack(sentence.getText(), german)
+                                ? 1 : 0;
                         first = false;
                         weaknesses.restated += TextShape.restates(sentence.getText()) ? 1 : 0;
                         weaknesses.blended += german && TextShape.blended(sentence.getText()) ? 1 : 0;
@@ -397,7 +426,15 @@ public final class BookRunExport {
             out.append(singleSource(single, labelsById, labelsByTitle, headings, german));
             out.append(missing(notWritten, german));
         }
-        return new Book(out.toString(), figureNotes, single.size(), weaknesses);
+        Map<String, String> printedById = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, String> entry : labelsById.entrySet()) {
+            printedById.put(entry.getKey(), headings.get(entry.getValue()));
+        }
+        Map<String, String> printedByTitle = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, String> entry : labelsByTitle.entrySet()) {
+            printedByTitle.put(entry.getKey(), headings.get(entry.getValue()));
+        }
+        return new Book(out.toString(), figureNotes, single.size(), weaknesses, printedById, printedByTitle);
     }
 
     // ------------------------------------------------------------------------------------------------ the frame

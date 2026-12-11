@@ -97,4 +97,78 @@ public class TextShapeTest {
         assertFalse(TextShape.blended("Wenn sich die Lage der Module ändert, sinkt der Ertrag [5]."));
         assertFalse(TextShape.blended(CLAIM));
     }
+    /** The review of 11.12.2026: sentences of a good shape that the first version of each test flagged. */
+    @Test
+    public void aContrastFiguresInWordsAndAWholeClauseAreOfAGoodShape() {
+        // a contrast in the first part sets the parts against each other
+        assertFalse(TextShape.restates("Während ein Balkonkraftwerk ohne Speicher den Strom sofort ins Hausnetz "
+                + "einspeist [1], speichert ein Balkonkraftwerk mit Speicher den Strom für den Abend [2]."));
+        assertFalse(TextShape.restates("Ohne Speicher lohnt sich ein Balkonkraftwerk schnell [1], mit Speicher lohnt "
+                + "sich ein Balkonkraftwerk erst später [2]."));
+        assertFalse(TextShape.restates("Whereas tenants need the landlord's consent [1], owners need the consent of "
+                + "the owners' association [2]."));
+        // a number as a word is a figure: two sources that give two values say two things
+        assertFalse(TextShape.restates("Die Amortisationszeit liegt laut Verbraucherzentrale bei drei bis fünf "
+                + "Jahren [34], laut Reduco bei einem bis sechs Jahren [26]."));
+        assertFalse(TextShape.restates("Die Amortisationszeit liegt laut Verbraucherzentrale bei sechs Jahren [1], "
+                + "laut einem Hersteller bei acht Jahren [2]."));
+        assertTrue("the same value as a word twice is one statement", TextShape.restates("Die Amortisationszeit liegt "
+                + "bei sechs Jahren [1] und die Amortisationszeit beträgt sechs Jahre [2]."));
+        // the speaker is the only word the parts share: no repeat
+        assertFalse(TextShape.restates("Laut Verbraucherzentrale lohnt sich die Anlage [1], laut Verbraucherzentrale "
+                + "sinken sie [2]."));
+
+        // a subordinate clause that ends in its verb
+        for (String good : new String[]{
+                "Wenn die Anlage seit dem Jahr 2024 betrieben wird, gilt die neue Grenze von 800 Watt [3].",
+                "Nachdem das Solarpaket I seit dem 16. Mai 2024 gilt, entfällt die Anmeldung beim Netzbetreiber [21].",
+                "Wenn der Wechselrichter laut dem Datenblatt mehr als 800 Watt liefert, muss er gedrosselt werden [8].",
+                "Wenn ein Mieter direkt den Vermieter fragt, erhält er meist schnell eine Antwort [24].",
+                "Wenn die Anlage insgesamt den Grenzwert von 800 Watt überschreitet, gilt sie nicht mehr als "
+                        + "Steckersolargerät [2].",
+                "Weil der Hersteller einen der größten Wechselrichter anbietet, ist die Auswahl groß [3].",
+                "Wenn die Mieter direkt den Vermieter um Erlaubnis fragen, antwortet er meist schnell [24].",
+                "Damit haben Mieter seit dem Jahr 2024 einen Anspruch auf Zustimmung [24].",
+                // a whole clause after "so"
+                "Klassisch wird das System am Balkongeländer montiert, so gibt n-tv.de an, doch kommen auch die "
+                        + "Fassade oder Garagendächer infrage [29].",
+                "Ein Anspruch auf Zustimmung besteht, so stellt das Gericht fest, wenn keine triftigen Gründe "
+                        + "vorliegen [24].",
+                "Wird ein Elektriker beauftragt, so fallen zusätzliche Kosten an, die der Betreiber trägt [19].",
+                "Bei der Ausrichtung nach Süden, so kommt es auf den Winkel an [5]."}) {
+            assertFalse(good, TextShape.blended(good));
+        }
+        // the blend at the end of a sentence
+        assertTrue(TextShape.blended("Die Anlage wird am Geländer montiert, so n-tv.de an [29]."));
+        assertTrue(TextShape.blended("Das System kann auch an der Fassade hängen, so der Hersteller an [29]."));
+        assertTrue(TextShape.blended(BLEND));
+    }
+
+    /** The review of 11.12.2026: words that point forward, and the words of an English book. */
+    @Test
+    public void wordsThatPointForwardDoNotReferBackAndAnEnglishBookHasItsOwnWords() {
+        String checks = "Regelmäßige Checks helfen laut dem Ratgeber dabei, defekte Kabel oder verschlissene "
+                + "Steckverbindungen frühzeitig zu erkennen und sicher zu beheben [36].";
+        assertFalse("a sentence of bkw1 4.4: \"dabei\" announces what follows", TextShape.pointsBack(checks));
+        assertFalse(TextShape.pointsBackPlainly(checks));
+        assertFalse(TextShape.pointsBack("Mikrowechselrichter sind dadurch gekennzeichnet, dass sie direkt am Modul "
+                + "sitzen [3]."));
+        assertFalse(TextShape.pointsBack("Für solche Anlagen, die mehr als 800 Watt einspeisen, gilt eine "
+                + "Anmeldepflicht beim Netzbetreiber [2]."));
+        assertTrue("\"dabei\" with nothing announced", TextShape.pointsBack("Der Wechselrichter wird dabei sehr "
+                + "warm, wenn die Sonne scheint [3]."));
+        assertTrue(TextShape.pointsBack(REFUSAL));
+        assertTrue(TextShape.pointsBack(REASONS));
+
+        assertTrue(TextShape.pointsBack("A refusal of this consent by landlords is only permitted for serious "
+                + "reasons [24].", false));
+        assertTrue(TextShape.pointsBack("Such reasons include monument protection and safety [24].", false));
+        assertTrue(TextShape.pointsBack("In such cases, the landlord may refuse [24].", false));
+        assertTrue(TextShape.pointsBack("This applies to owners as well [24].", false));
+        assertFalse("\"dies\" is an English verb", TextShape.pointsBack("If the battery dies, the inverter "
+                + "switches off within seconds [1].", false));
+        assertFalse(TextShape.pointsBack("Such as tenants, owners need consent [24].", false));
+        assertFalse(TextShape.pointsBack("In this year the limit rose to 800 watts [2].", false));
+        assertFalse(TextShape.pointsBack(CLAIM, false));
+    }
 }

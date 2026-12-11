@@ -262,8 +262,10 @@ public class BookRunJobTest {
         assertTrue(questions, questions.startsWith("# Fragen des Buchs: " + ScriptedBookRun.TITLE + "\n\n"
                 + "7 Fragen aus dem Auftrag: 6 beantwortet, 0 nur mit Hinweisen, 0 offen, 1 mit "
                 + "Nachrecherchebedarf.\n\n## Beantwortet\n\n- F001 "));
-        assertTrue("an answered question names its section and how many sources its direct evidence has",
-                questions.contains(" → Abschnitt „Aufbau der Anlage“, direkte Belege aus 1 Quelle\n"));
+        // "Aufbau der Anlage" has one sentence and stands in the book under "Verwendung im Haushalt"
+        assertTrue("an answered question names the heading it stands under and how many sources its direct evidence "
+                + "has", questions.contains(" → Abschnitt „Verwendung im Haushalt“, direkte Belege aus 1 Quelle\n"));
+        assertFalse(questions, questions.contains("„Aufbau der Anlage“"));
         assertTrue(questions, questions.contains("## Nachrecherche nötig\n\n- F007 " + ScriptedBookRun.UNANSWERED
                 + " (vom Auftrag verlangt"));
         String report = read(new File(out, "bericht.txt"));
@@ -317,6 +319,10 @@ public class BookRunJobTest {
         assertEquals(ScriptedBookRun.TARGET_WORDS, json.get("verlangtMaxWoerter").getAsInt());
         assertEquals("the question on the parts of the plant has one source", 1, json.getAsJsonArray("fragen")
                 .get(0).getAsJsonObject().get("belegtQuellen").getAsInt());
+        assertEquals("the section as written", "Aufbau der Anlage", json.getAsJsonArray("fragen").get(0)
+                .getAsJsonObject().get("abschnitt").getAsString());
+        assertEquals("the heading the book prints it under", "Verwendung im Haushalt", json.getAsJsonArray("fragen")
+                .get(0).getAsJsonObject().get("abschnittImBuch").getAsString());
         JsonObject tiers = json.getAsJsonObject("buch").getAsJsonObject("belegeNachQuellenrang");
         assertTrue(tiers.toString(), tiers.get("direkteBelege").getAsInt() > 0);
         assertEquals(tiers.get("direkteBelege").getAsInt(), tiers.get("rang1").getAsInt()

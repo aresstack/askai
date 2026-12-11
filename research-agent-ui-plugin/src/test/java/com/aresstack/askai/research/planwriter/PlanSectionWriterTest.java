@@ -1972,6 +1972,33 @@ public class PlanSectionWriterTest {
                 + "infrage kommen [29].", false, false).isEmpty());
     }
 
+    /**
+     * The review of 11.12.2026: a rewrite without its full stop would fuse with the next sentence into one that no check
+     * judged; it is not taken.
+     */
+    @Test
+    public void aRewriteThatWouldFuseWithTheNextSentenceIsNotTaken() throws Exception {
+        String twice = "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1] und mindert den Lärm in Wohnstraßen "
+                + "spürbar [1].";
+        String next = "Messungen ergaben drei Dezibel weniger [1].";
+        Map<String, String> drafts = new LinkedHashMap<String, String>();
+        drafts.put("Überwachung", twice + " " + next);
+        Map<String, String> rewrites = new LinkedHashMap<String, String>();
+        rewrites.put("Tempo 30 senkt", "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1]");
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        said.put("Tempo 30 senkt", says("GEDECKT", "Tempo 30 senkt den Lärm in Wohnstraßen deutlich",
+                "Die Passage sagt das."));
+        said.put("Messungen ergaben", says("GEDECKT", "Messungen ergaben drei Dezibel weniger",
+                "Die Passage sagt das."));
+        WrittenSection written = new PlanSectionWriter(writer(drafts, rewrites), checker(said), lookup(),
+                new SentenceVerdicts(), null, options().withAttributionTail(false), CLOCK, null)
+                .write(plan(watch()), watch());
+        assertEquals(twice + " " + next, written.getText());
+        assertEquals(1, written.count("formZurueck"));
+        assertEquals(0, written.count("formBehoben"));
+        assertEquals(0, written.count("ueberarbeitet"));
+    }
+
     /** A source the run names by its host where its site's own name is a word: the prompt gives the host. */
     @Test
     public void aSourceTheRunNamesByItsHostIsNamedSoInThePrompt() {

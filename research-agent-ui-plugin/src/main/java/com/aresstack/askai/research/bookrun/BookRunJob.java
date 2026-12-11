@@ -1204,7 +1204,7 @@ public final class BookRunJob {
                 questions.append("- ").append(line.getQuestion().getId()).append(' ')
                         .append(line.getQuestion().getText());
                 if (!line.getSection().isEmpty()) {
-                    questions.append(" → Abschnitt „").append(line.getSection()).append('“');
+                    questions.append(" → Abschnitt „").append(book.headingOf(line)).append('“');
                 }
                 if (line.getDirectSources() > 0) {
                     questions.append(", direkte Belege aus ").append(count(line.getDirectSources(), "Quelle",
@@ -1225,7 +1225,7 @@ public final class BookRunJob {
         for (BookRun.QuestionLine line : result.getQuestionLines()) {
             report.append("- ").append(line.getQuestion().getId()).append(' ').append(line.getState()).append(": ")
                     .append(line.getQuestion().getText())
-                    .append(line.getSection().isEmpty() ? "" : " → " + line.getSection())
+                    .append(line.getSection().isEmpty() ? "" : " → " + book.headingOf(line))
                     .append(line.getReason().isEmpty() ? "" : " (" + line.getReason() + ")").append('\n');
         }
         // the settings of the run and what it did to the evidence and to the written text
@@ -1302,6 +1302,8 @@ public final class BookRunJob {
             q.addProperty("frage", line.getQuestion().getText());
             q.addProperty("stand", line.getState().name());
             q.addProperty("abschnitt", line.getSection());
+            // the heading the book prints it under: a section of too few sentences stands under its neighbour's
+            q.addProperty("abschnittImBuch", book.headingOf(line));
             q.addProperty("grund", line.getReason());
             q.addProperty("belegt", line.getDirect());
             q.addProperty("belegtQuellen", line.getDirectSources());

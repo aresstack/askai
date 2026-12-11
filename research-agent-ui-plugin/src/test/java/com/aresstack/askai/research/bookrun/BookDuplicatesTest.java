@@ -310,11 +310,21 @@ public class BookDuplicatesTest {
         assertTrue(droppedSentences(result).toString(), result.getDropped().isEmpty());
         assertEquals(claim + " " + refusal, result.getSections().get(1).getText());
 
+        // the same where the reference opens the next paragraph: it is the next sentence the book prints
+        WrittenSection paragraphs = section("abschnitt-2-3", "Rechtliche Lage für Eigentümer", claim + "\n\n"
+                + refusal);
+        BookDuplicates.Result split = BookDuplicates.drop(Arrays.asList(tenants, paragraphs));
+        assertTrue(droppedSentences(split).toString(), split.getDropped().isEmpty());
+        assertEquals(claim + "\n\n" + refusal, split.getSections().get(1).getText());
+
         // without the reference the repeat goes, as before
         String free = "Eine Verweigerung der Erlaubnis ist nur noch unter Vorliegen triftiger Gründe zulässig [24].";
         WrittenSection alone = section("abschnitt-2-3", "Rechtliche Lage für Eigentümer", claim + " " + free);
         assertEquals(Collections.singletonList(claim), droppedSentences(BookDuplicates.drop(Arrays.asList(tenants,
                 alone))));
+        WrittenSection aloneSplit = section("abschnitt-2-3", "Rechtliche Lage für Eigentümer", claim + "\n\n" + free);
+        assertEquals(Collections.singletonList(claim), droppedSentences(BookDuplicates.drop(Arrays.asList(tenants,
+                aloneSplit))));
     }
 
     @Test
