@@ -66,7 +66,8 @@ import static org.junit.Assert.assertTrue;
  * ({@code arme}: {@code jetzt} = the answer bound of the app, {@code a5} = no answer bound, as the run before that
  * fix); the nearness rank and cosine of every passage of a first-tier source go to a file;</li>
  * <li>verdicts of the evidence check: with {@code a5ErsteStufe=true} the first-tier candidates the unbounded check
- * read are judged on their own (the full unbounded check is the costly one); a written arm judges all;</li>
+ * read are judged on their own, with the current bound of one answer (the verdict on the passage, without the cut-off
+ * answers of the unbounded bundles; the full unbounded check is the costly one); a written arm judges all;</li>
  * <li>for every written arm: the section plan (direct evidence in pack order), what the writer was offered (the
  * passage's opening words in a prompt of the writer) and what the book cites, printed and as written.</li>
  * </ol>
@@ -106,6 +107,45 @@ public class SourceStagesStockTest {
         assertEquals(Integer.valueOf(2), counts.get(1));
         assertEquals(Integer.valueOf(2), counts.get(2));
         assertEquals(Integer.valueOf(1), counts.get(3));
+        Map<Integer, Integer> body = printedCitations("# Buch\n\nRahmen, Quellen aus Österreich: [4].\n\n## Inhalt\n\n"
+                + "1 Teil\n\n## 1 Teil\n\n### 1.1 A\n\nSatz [4]. Satz [5, ?].\n\n## Quellen\n\n[4] x");
+        assertEquals(Integer.valueOf(1), body.get(4));
+        assertEquals(Integer.valueOf(1), body.get(5));
+    }
+
+    @Test
+    public void theFinishedRunsOutlineComesBackChapterBySectionWhateverOrderTheReportListsItsTopicsIn()
+            throws Exception {
+        JsonObject live = JsonParser.parseString("{\"titel\":\"T\",\"bericht\":{"
+                + "\"kapitelDerGliederung\":[\"Eins\",\"Drei\"],"
+                + "\"gefundeneThemen\":[{\"thema\":\"thema-3-2\",\"name\":\"C2\"},"
+                + "{\"thema\":\"thema-1-1\",\"name\":\"A1\"},{\"thema\":\"thema-3-1\",\"name\":\"C1\"}],"
+                + "\"fragen\":[{\"frage\":\"F001\",\"text\":\"Was?\",\"thema\":\"thema-1-1\"},"
+                + "{\"frage\":\"F002\",\"text\":\"Wie?\",\"thema\":\"thema-3-2\"}]}}").getAsJsonObject();
+        BookRun.Opening opened = new BookRun.Opening(null, Collections.<BookRun.BasketPassage>emptyList(),
+                Collections.<String, String>emptyMap(), new LinkedHashMap<String, EmbeddingPort.EmbeddingVector>(),
+                Collections.<String, SourceRating>emptyMap(), Collections.<BookRun.Group>emptyList(),
+                Collections.<BookRun.Question>emptyList(), Collections.<BookRun.Step>emptyList(),
+                new BookRun.Switches());
+        EmbeddingPort embeddings = (role, texts) -> {
+            List<EmbeddingPort.EmbeddingVector> out = new ArrayList<EmbeddingPort.EmbeddingVector>();
+            for (String text : texts) {
+                out.add(new EmbeddingPort.EmbeddingVector("m", "m", new float[] {text.length(), 1f}));
+            }
+            return out;
+        };
+        BookRun.Opening opening = withLiveOutline(opened, live, embeddings);
+        List<String> order = new ArrayList<String>();
+        for (BookRun.Group group : opening.getGroups()) {
+            order.add(group.getId() + " " + group.getChapterId() + " " + group.getChapterTitle());
+        }
+        assertEquals(java.util.Arrays.asList("thema-1-1 teil-1 Eins", "thema-3-1 teil-3 Drei",
+                "thema-3-2 teil-3 Drei"), order);
+        assertEquals(2, opening.getQuestions().size());
+        assertEquals("thema-3-2", opening.getQuestions().get(1).getGroupId());
+        assertTrue(opening.getQuestions().get(1).isPursued());
+        assertEquals(4f, opening.getQuestions().get(1).vector.getValues()[0], 0f);
+        assertEquals("T", opening.getTitle());
     }
 
     // ----------------------------------------------------------------------------------------- the replay
@@ -127,7 +167,6 @@ public class SourceStagesStockTest {
         String apiUrl = System.getProperty(P + "apiUrl", "https://openrouter.ai/api/v1");
         String url = System.getProperty(P + "url", "http://127.0.0.1:11434");
         int timeout = Integer.getInteger(P + "timeoutSekunden", 900) * 1000;
-        int capacity = Integer.getInteger(P + "kapazitaet", 8);
         boolean a5FirstTier = Boolean.parseBoolean(System.getProperty(P + "a5ErsteStufe", "true"));
         List<String> arms = new ArrayList<String>();
         for (String arm : System.getProperty(P + "arme", "").split(",")) {
@@ -140,11 +179,19 @@ public class SourceStagesStockTest {
         try (Reader in = Files.newBufferedReader(ergebnisFile.toPath(), StandardCharsets.UTF_8)) {
             live = JsonParser.parseReader(in).getAsJsonObject();
         }
-        int numCtx = Integer.getInteger(P + "numCtx", live.getAsJsonObject("lauf").get("kontextTokens").getAsInt());
-        LocalDate day = Instant.ofEpochMilli(live.getAsJsonObject("bericht").get("zeit").getAsLong())
-                .atZone(ZoneId.systemDefault()).toLocalDate();
+        JsonObject lauf = live.getAsJsonObject("lauf");
+        int numCtx = Integer.getInteger(P + "numCtx", lauf.get("kontextTokens").getAsInt());
+        int capacity = Math.max(1, Math.min(BookRunJob.MAX_CAPACITY,
+                Integer.getInteger(P + "kapazitaet", lauf.get("kapazitaet").getAsInt())));
+        String language = live.has("sprache") ? live.get("sprache").getAsString() : "de";
+        // the day the run compared the passages against: its start (the report's time less the run's seconds), and a
+        // clock on that day for the written arms, so their stale filter is the run's
+        Instant started = Instant.ofEpochMilli(live.getAsJsonObject("bericht").get("zeit").getAsLong()
+                - (long) (live.get("sekunden").getAsDouble() * 1000));
+        LocalDate day = started.atZone(ZoneId.systemDefault()).toLocalDate();
+        Clock clock = Clock.offset(Clock.systemUTC(), java.time.Duration.between(Instant.now(), started));
 
-        WorkspaceBasket basket = WorkspaceBasket.read(wsDir, "", "de");
+        WorkspaceBasket basket = WorkspaceBasket.read(wsDir, "", language);
         say("basket " + basket.getBasket().getSources().size() + " sources, " + basket.getPassageCount()
                 + " passages, target " + basket.getTargetWords() + " words (" + basket.getRequestedMinWords() + "-"
                 + basket.getRequestedMaxWords() + "), context " + numCtx + ", day of the run " + day);
@@ -158,7 +205,7 @@ public class SourceStagesStockTest {
 
         // stage 1 and 2: the run's own opening (profiles, fence, vectors); its outline is replaced below
         BookRun opener = new BookRun(research, writer, check, embeddings, settings(basket, capacity, numCtx, false),
-                Clock.systemUTC(), line -> say(line));
+                clock, line -> say(line));
         BookRun.Opening opened = opener.open(basket.getFence(), basket.getBasket(), basket.getReader());
         Map<String, SourceBasket.SourceRef> refs = new LinkedHashMap<String, SourceBasket.SourceRef>();
         for (SourceBasket.SourceRef ref : basket.getBasket().getSources()) {
@@ -198,9 +245,9 @@ public class SourceStagesStockTest {
         // stage 3: candidates per question under both bounds of the evidence check
         EvidenceBundleJudge.Options nowOptions = judgeOptions(numCtx, false);
         EvidenceBundleJudge.Options a5Options = judgeOptions(numCtx, true);
-        EvidenceBundleJudge nowJudge = new EvidenceBundleJudge(research, opening.getFence(), "de", nowOptions,
+        EvidenceBundleJudge nowJudge = new EvidenceBundleJudge(research, opening.getFence(), language, nowOptions,
                 line -> say(line));
-        EvidenceBundleJudge a5Judge = new EvidenceBundleJudge(research, opening.getFence(), "de", a5Options,
+        EvidenceBundleJudge a5Judge = new EvidenceBundleJudge(research, opening.getFence(), language, a5Options,
                 line -> say(line));
         Map<String, List<EvidenceBundleJudge.Candidate>> readNow = new LinkedHashMap<String,
                 List<EvidenceBundleJudge.Candidate>>();
@@ -348,31 +395,50 @@ public class SourceStagesStockTest {
                     Collections.<EvidenceVerdict>emptyList(), 1)) {
                 verdicts.addAll(result.getVerdicts());
             }
-            writeVerdicts(new File(out, "urteile-a5-erste-stufe.tsv"), verdicts, raterTier, addressTier);
+            // the candidates the unbounded check read, judged with the current bound: the verdict on the passage,
+            // without the cut-off answers the unbounded bundles gave
+            writeVerdicts(new File(out, "urteile-a5gelesen-erste-stufe.tsv"), verdicts, raterTier, addressTier);
         }
 
         // stage 4 and 5: the written arms
         for (String arm : arms) {
             writer.prompts.clear();
+            writer.section = "";
             BookRun run = new BookRun(research, writer, check, embeddings,
-                    settings(basket, capacity, numCtx, "a5".equals(arm)), Clock.systemUTC(),
+                    settings(basket, capacity, numCtx, "a5".equals(arm)), clock,
                     line -> say("[" + arm + "] " + line));
+            run.watch(new BookRun.Listener() {
+                @Override
+                public void stepStarted(String step) {
+                }
+
+                @Override
+                public void stepFinished(BookRun.Step step) {
+                }
+
+                @Override
+                public void sectionStarted(int number, int total, String title) {
+                    writer.section = title;
+                }
+            }, () -> false);
             BookRun.Result result = run.write(opening);
             File armDir = new File(out, arm);
             Files.createDirectories(armDir.toPath());
             writeVerdicts(new File(armDir, "urteile.tsv"), result.getVerdicts(), raterTier, addressTier);
-            List<String> prompts = new ArrayList<String>();
+            // the writer's prompts per section (sections are written one after the other), the citations per section
+            Map<String, List<String>> prompts = new LinkedHashMap<String, List<String>>();
             synchronized (writer.prompts) {
-                for (String prompt : writer.prompts) {
-                    prompts.add(normalised(prompt));
+                for (String[] prompt : writer.prompts) {
+                    prompts.computeIfAbsent(prompt[0], k -> new ArrayList<String>()).add(normalised(prompt[1]));
                 }
             }
             Map<String, Integer> citedWritten = new LinkedHashMap<String, Integer>();
-            Set<String> citedPassages = new LinkedHashSet<String>();
+            Map<String, Set<String>> citedPassages = new LinkedHashMap<String, Set<String>>();
             for (WrittenSection section : result.getSections()) {
                 for (WrittenSection.Citation citation : section.getCitations().values()) {
                     citedWritten.merge(citation.getSourceId(), 1, Integer::sum);
-                    citedPassages.add(citation.getPassageId());
+                    citedPassages.computeIfAbsent(section.getSectionId(), k -> new LinkedHashSet<String>())
+                            .add(citation.getPassageId());
                 }
             }
             try (PrintWriter pack = writer(new File(armDir, "paket.tsv"))) {
@@ -383,24 +449,34 @@ public class SourceStagesStockTest {
                     int position = 0;
                     for (SectionPlan.Evidence evidence : section.getEvidence()) {
                         pack.println(packLine(section.getId(), "beleg", position++, evidence, byId, raterTier,
-                                addressTier, prompts, citedPassages));
+                                addressTier, prompts.getOrDefault(section.getTitle(), Collections.<String>emptyList()),
+                                citedPassages.getOrDefault(section.getId(), Collections.<String>emptySet())));
                     }
                     for (SectionPlan.Evidence evidence : section.getLeads()) {
                         pack.println(packLine(section.getId(), "hinweis", position++, evidence, byId, raterTier,
-                                addressTier, prompts, citedPassages));
+                                addressTier, prompts.getOrDefault(section.getTitle(), Collections.<String>emptyList()),
+                                citedPassages.getOrDefault(section.getId(), Collections.<String>emptySet())));
                     }
                 }
             }
-            BookRunExport.Book book = BookRunExport.book(basket.getTitle(), result, basket.getBasket(), "de");
+            BookRunExport.Book book = BookRunExport.book(basket.getTitle(), result, basket.getBasket(), language);
             Files.write(new File(armDir, "buch.md").toPath(), book.getMarkdown().getBytes(StandardCharsets.UTF_8));
             Map<String, Integer> citedPrinted = printedBySource(book.getMarkdown(), refs);
             try (PrintWriter cited = writer(new File(armDir, "zitiert.tsv"))) {
-                cited.println("quelle\turl\tstufeBewertung\tstufeAdresse\tgedruckt\tgeschrieben");
+                // gedrucktMarker: printed markers naming the source; geschriebenPassagenJeAbschnitt: distinct cited
+                // passages per section as written (before printing); not the same unit
+                cited.println("quelle\turl\tstufeBewertung\tstufeAdresse\tgedrucktMarker"
+                        + "\tgeschriebenPassagenJeAbschnitt");
                 for (SourceBasket.SourceRef ref : refs.values()) {
                     String id = ref.getSourceId();
                     if (citedPrinted.containsKey(id) || citedWritten.containsKey(id)) {
                         cited.println(id + "\t" + ref.getUrl() + "\t" + raterTier.get(id) + "\t" + addressTier.get(id)
                                 + "\t" + citedPrinted.getOrDefault(id, 0) + "\t" + citedWritten.getOrDefault(id, 0));
+                    }
+                }
+                for (Map.Entry<String, Integer> unknown : citedPrinted.entrySet()) {
+                    if (unknown.getKey().startsWith("?")) {
+                        cited.println(unknown.getKey() + "\t\t\t\t" + unknown.getValue() + "\t0");
                     }
                 }
             }
@@ -413,16 +489,22 @@ public class SourceStagesStockTest {
 
     /** The settings of the app's run ({@link BookRunJob#settings}); {@code unbounded}: the check before the bound. */
     static BookRun.Settings settings(WorkspaceBasket basket, int capacity, int numCtx, boolean unbounded) {
+        StockQuestions.Options questions = StockQuestions.Options.defaults();
+        if (numCtx >= BookRunJob.MIN_CONTEXT_TOKENS) {
+            questions = questions.withContextTokens(numCtx);
+        }
         return new BookRun.Settings(basket.getLanguage(), basket.getTargetWords(), 0, capacity,
-                SourceRater.Options.defaults(), StockQuestions.Options.defaults().withContextTokens(numCtx),
-                judgeOptions(numCtx, unbounded),
+                SourceRater.Options.defaults(), questions, judgeOptions(numCtx, unbounded),
                 PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage()).withTopUp(false))
                 .withMissionLed(true).withEvidenceCalls(BookRunJob.EVIDENCE_CALLS)
                 .withRequestedWords(basket.getRequestedMinWords(), basket.getRequestedMaxWords());
     }
 
     static EvidenceBundleJudge.Options judgeOptions(int numCtx, boolean unbounded) {
-        EvidenceBundleJudge.Options options = EvidenceBundleJudge.Options.defaults().withContextTokens(numCtx);
+        EvidenceBundleJudge.Options options = EvidenceBundleJudge.Options.defaults();
+        if (numCtx >= BookRunJob.MIN_CONTEXT_TOKENS) {
+            options = options.withContextTokens(numCtx);
+        }
         return unbounded ? options.withMaxAnswerTokens(Integer.MAX_VALUE / 2) : options;
     }
 
@@ -434,17 +516,31 @@ public class SourceStagesStockTest {
         for (JsonElement title : report.getAsJsonArray("kapitelDerGliederung")) {
             chapterTitles.add(title.getAsString());
         }
+        // the report lists the topics by their fate in the plan; the outline is chapter by chapter, section by section
         Pattern topicId = Pattern.compile("thema-(\\d+)-(\\d+)");
-        List<BookRun.Group> groups = new ArrayList<BookRun.Group>();
+        TreeMap<Integer, TreeMap<Integer, JsonObject>> outline = new TreeMap<Integer, TreeMap<Integer, JsonObject>>();
         for (JsonElement element : report.getAsJsonArray("gefundeneThemen")) {
             JsonObject topic = element.getAsJsonObject();
             Matcher m = topicId.matcher(topic.get("thema").getAsString());
             if (!m.matches()) {
                 throw new IllegalStateException("no topic of an outline: " + topic.get("thema"));
             }
-            int chapter = Integer.parseInt(m.group(1));
-            groups.add(new BookRun.Group(topic.get("thema").getAsString(), topic.get("name").getAsString(),
-                    Collections.<String>emptyList(), "", "teil-" + chapter, chapterTitles.get(chapter - 1)));
+            outline.computeIfAbsent(Integer.parseInt(m.group(1)), k -> new TreeMap<Integer, JsonObject>())
+                    .put(Integer.parseInt(m.group(2)), topic);
+        }
+        // the report names the chapters that had a question, in their order
+        if (outline.size() != chapterTitles.size()) {
+            throw new IllegalStateException(outline.size() + " chapters among the topics, " + chapterTitles.size()
+                    + " chapter titles in the report");
+        }
+        List<BookRun.Group> groups = new ArrayList<BookRun.Group>();
+        int index = 0;
+        for (Map.Entry<Integer, TreeMap<Integer, JsonObject>> chapter : outline.entrySet()) {
+            String title = chapterTitles.get(index++);
+            for (JsonObject topic : chapter.getValue().values()) {
+                groups.add(new BookRun.Group(topic.get("thema").getAsString(), topic.get("name").getAsString(),
+                        Collections.<String>emptyList(), "", "teil-" + chapter.getKey(), title));
+            }
         }
         List<BookRun.Question> questions = new ArrayList<BookRun.Question>();
         List<String> texts = new ArrayList<String>();
@@ -585,18 +681,24 @@ public class SourceStagesStockTest {
     }
 
     static boolean offered(String opening, String normalisedPrompt) {
-        return opening.length() >= 20 && normalisedPrompt.contains(opening);
+        return opening.length() >= 12 && normalisedPrompt.contains(" " + opening);
     }
 
     /** Markers per number in the printed book before its list of sources. */
     static Map<Integer, Integer> printedCitations(String markdown) {
-        int end = markdown.indexOf("\n## Quellen");
-        String body = end < 0 ? markdown : markdown.substring(0, end);
+        // the body: from the first chapter after the contents (the frame above names sources of another legal space
+        // by number, which is no citation) to the list of sources
+        int contents = Math.max(markdown.indexOf("\n## Inhalt"), markdown.indexOf("\n## Contents"));
+        int begin = contents < 0 ? 0 : markdown.indexOf("\n## ", contents + 1);
+        int end = Math.max(markdown.indexOf("\n## Quellen"), markdown.indexOf("\n## Sources"));
+        String body = markdown.substring(Math.max(0, begin), end < 0 || end < begin ? markdown.length() : end);
         Map<Integer, Integer> counts = new TreeMap<Integer, Integer>();
-        Matcher m = Pattern.compile("\\[(\\d+(?:\\s*[,;]\\s*\\d+)*)\\]").matcher(body);
+        Matcher m = Pattern.compile("\\[((?:\\d+|\\?)(?:\\s*[,;]\\s*(?:\\d+|\\?))*)\\]").matcher(body);
         while (m.find()) {
             for (String n : m.group(1).split("\\s*[,;]\\s*")) {
-                counts.merge(Integer.parseInt(n.trim()), 1, Integer::sum);
+                if (!n.trim().equals("?")) {
+                    counts.merge(Integer.parseInt(n.trim()), 1, Integer::sum);
+                }
             }
         }
         return counts;
@@ -608,7 +710,7 @@ public class SourceStagesStockTest {
         for (SourceBasket.SourceRef ref : refs.values()) {
             byUrl.put(ref.getUrl(), ref.getSourceId());
         }
-        int start = markdown.indexOf("\n## Quellen");
+        int start = Math.max(markdown.indexOf("\n## Quellen"), markdown.indexOf("\n## Sources"));
         Map<Integer, String> numbers = new LinkedHashMap<Integer, String>();
         if (start >= 0) {
             Matcher m = Pattern.compile("(?m)^\\[(\\d+)\\].*<([^>]+)>").matcher(markdown.substring(start));
@@ -636,7 +738,9 @@ public class SourceStagesStockTest {
     /** A chat that keeps every prompt it sends, to see what the writer was offered. */
     static final class Recording implements MainModelChat {
         final MainModelChat base;
-        final List<String> prompts = Collections.synchronizedList(new ArrayList<String>());
+        /** Every prompt with the title of the section being written when it was sent. */
+        final List<String[]> prompts = Collections.synchronizedList(new ArrayList<String[]>());
+        volatile String section = "";
 
         Recording(MainModelChat base) {
             this.base = base;
@@ -647,7 +751,7 @@ public class SourceStagesStockTest {
             for (ChatMessage message : messages) {
                 sb.append(message.getContent()).append('\n');
             }
-            prompts.add(sb.toString());
+            prompts.add(new String[] {section, sb.toString()});
         }
 
         @Override
