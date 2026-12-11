@@ -261,10 +261,13 @@ final class BasketStock implements BasketReader {
             q.addProperty("belegtQuellen", line.getDirectSources());
             q.addProperty("hinweise", line.getLeads());
             q.addProperty("ohneUrteil", line.getFailed());
+            BookRunJob.readingFields(q, result.getReadings().get(line.getQuestion().getId()));
             questionLines.add(q);
             states.merge(line.getState().name(), 1, Integer::sum);
         }
         json.add("fragen", questionLines);
+        json.add("belegRegel", BookRunJob.evidenceRule(settings));
+        json.add("lesung", BookRunJob.readingTotals(result));
         JsonObject coverage = new JsonObject();
         for (Map.Entry<String, Integer> state : states.entrySet()) {
             coverage.addProperty(state.getKey(), state.getValue());

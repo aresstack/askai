@@ -1,0 +1,411 @@
+package com.aresstack.askai.research.bookrun;
+
+import com.aresstack.askai.research.domain.scope.ResearchFence;
+import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
+import com.aresstack.askai.research.evidence.EvidenceJudge;
+import com.aresstack.askai.research.memory.EvidenceVerdict;
+import com.aresstack.askai.research.runtime.team.ChatMessage;
+import com.aresstack.askai.research.runtime.team.MainModelChat;
+import com.aresstack.askai.research.runtime.team.MainModelChatResult;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * The evidence check reading in rounds, behind a real {@link EvidenceBundleJudge} and a scripted model: a context so
+ * small that one call holds one passage, so every round reads one passage per short question. A passage whose text
+ * holds "Antwort" is direct evidence, any other none. The texts are made up for this test (a garden pond), not taken
+ * from any source.
+ */
+public class EvidenceRoundsTest {
+
+    private static final ResearchFence FENCE = new ResearchFence("Ein Ratgeber über Gartenteiche.", "",
+            Collections.singletonList("Gartenteich"), Collections.<String>emptyList(), "Deutschland", "");
+    private static final Pattern BLOCK = Pattern.compile("\\[(P\\d+)][^\\n]*\\n(?:[^\\n]*\\n)*?\"\"\"\\n(.*?)( …)?"
+            + "\\n\"\"\"", Pattern.DOTALL);
+    private static final String QUESTION_LINE = "Frage, die das Buch beantworten muss:\n";
+
+    /** Tiers by source id; a source not named is of the second tier. */
+    private final Map<String, Integer> tiers = new HashMap<String, Integer>();
+    private final Function<String, Integer> tierOf = id -> tiers.containsKey(id) ? tiers.get(id) : 2;
+
+    @Test
+    public void aQuestionStopsWhenTheRuleIsMetAndReadsNoFurther() {
+        Script script = new Script();
+        EvidenceBundleJudge judge = judge(script);
+        Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> ordered = ordered(
+                question("F1", "Wie tief muss ein Gartenteich sein?", "a1:Antwort", "a2:Antwort", "a3:Antwort",
+                        "a4:Antwort"));
+        assertEquals("the case of this test: one call holds one passage", 1,
+                judge.fitting(ordered.keySet().iterator().next(), ordered.values().iterator().next(), 1).size());
+
+        EvidenceRounds.Outcome outcome = new EvidenceRounds(6, 2, 2, 3).read(judge, ordered,
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+
+        EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
+        assertEquals(EvidenceRounds.End.REGEL_ERFUELLT, reading.getEnd());
+        assertEquals("the first call, then one round", 2, reading.getCalls());
+        assertEquals(2, reading.getPassages());
+        assertEquals(2, reading.getModelCalls());
+        assertEquals(2, script.callsOf("Wie tief muss ein Gartenteich sein?"));
+        assertEquals(Arrays.asList("a1", "a2"), passageIds(outcome.getVerdicts()));
+        assertEquals(1, outcome.getRounds());
+        assertEquals("2 Passagen in 2 Aufrufen, Regel erfüllt", reading.describe());
+    }
+
+    @Test
+    public void aShortQuestionGoesOnRoundByRoundUpToTheCap() {
+        Script script = new Script();
+        EvidenceRounds.Outcome outcome = new EvidenceRounds(4, 2, 2, 3).read(judge(script), ordered(
+                question("F1", "Welche Pflanzen reinigen das Wasser?", "b1", "b2", "b3", "b4", "b5", "b6", "b7")),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+
+        EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
+        assertEquals(EvidenceRounds.End.DECKEL, reading.getEnd());
+        assertEquals("the cap counts the first call too", 4, reading.getCalls());
+        assertEquals(4, reading.getPassages());
+        assertEquals(4, script.callsOf("Welche Pflanzen reinigen das Wasser?"));
+        assertEquals(3, outcome.getRounds());
+        assertEquals("4 Passagen in 4 Aufrufen, Deckel erreicht", reading.describe());
+        assertTrue("without direct evidence nothing is padded", kinds(outcome.getVerdicts())
+                .equals(Collections.singleton(EvidenceVerdict.Kind.KEIN)));
+    }
+
+    @Test
+    public void aQuestionWhoseCandidatesAreAllReadEndsThere() {
+        Script script = new Script();
+        EvidenceRounds.Outcome outcome = new EvidenceRounds(6, 2, 2, 3).read(judge(script), ordered(
+                question("F1", "Braucht ein Teich eine Pumpe?", "c1", "c2:Antwort", "c3")),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+
+        EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
+        assertEquals(EvidenceRounds.End.KORB_ERSCHOEPFT, reading.getEnd());
+        assertEquals(3, reading.getCalls());
+        assertEquals(3, reading.getPassages());
+        assertEquals("1 direct evidence text is not 2: the question stays short", 1,
+                count(outcome.getVerdicts(), EvidenceVerdict.Kind.BELEGT));
+        assertEquals("3 Passagen in 3 Aufrufen, Korb erschöpft", reading.describe());
+    }
+
+    /**
+     * Three questions at once: the one that has what it needs gets no further call, the one whose candidates are read
+     * none either, the short one goes on to the cap. Every round asks only the questions still short.
+     */
+    @Test
+    public void onlyTheQuestionsStillShortGetFurtherCalls() {
+        Script script = new Script();
+        List<String> log = new ArrayList<String>();
+        EvidenceRounds.Outcome outcome = new EvidenceRounds(4, 2, 2, 3).read(judge(script), ordered(
+                question("F1", "Wie tief muss ein Gartenteich sein?", "a1:Antwort", "a2:Antwort", "a3:Antwort"),
+                question("F2", "Welche Pflanzen reinigen das Wasser?", "b1", "b2", "b3", "b4", "b5", "b6"),
+                question("F3", "Braucht ein Teich eine Pumpe?", "c1", "c2", "c3")),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, () -> false, log::add);
+
+        assertEquals(2, script.callsOf("Wie tief muss ein Gartenteich sein?"));
+        assertEquals(4, script.callsOf("Welche Pflanzen reinigen das Wasser?"));
+        assertEquals(3, script.callsOf("Braucht ein Teich eine Pumpe?"));
+        assertEquals(Arrays.asList(
+                "book run: evidence round 2: 3 of 3 questions still short of 2 direct evidence texts from 2 sources",
+                "book run: evidence round 3: 2 of 3 questions still short of 2 direct evidence texts from 2 sources",
+                "book run: evidence round 4: 1 of 3 questions still short of 2 direct evidence texts from 2 sources"),
+                log);
+        assertEquals(Arrays.asList(EvidenceRounds.End.REGEL_ERFUELLT, EvidenceRounds.End.DECKEL,
+                EvidenceRounds.End.KORB_ERSCHOEPFT), ends(outcome));
+        assertEquals(3, outcome.getRounds());
+        EvidenceRounds.Totals totals = EvidenceRounds.totals(outcome.getReadings().values());
+        assertEquals(9, totals.getCalls());
+        assertEquals(9, totals.getPassages());
+        assertEquals(9, totals.getModelCalls());
+        assertEquals("3 Fragen: 9 Passagen in 9 Aufrufen; Regel erfüllt bei 1, Deckel erreicht bei 1, Korb "
+                + "erschöpft bei 1", totals.describe());
+        assertEquals("book run: evidence check read 9 passages in 9 calls for 3 questions: rule met for 1, cap "
+                + "reached for 1, candidates used up for 1", "book run: " + BookRun.readingsNote(
+                outcome.getReadings().values()));
+    }
+
+    /** The rule asks one source of the first tier: two texts from two sources of the third and second are short. */
+    @Test
+    public void theRuleAsksForASourceOfTheTierItNames() {
+        tiers.put("s-d1", 3);
+        tiers.put("s-d2", 2);
+        tiers.put("s-d3", 1);
+        EvidenceRounds rule = new EvidenceRounds(6, 2, 2, 1);
+        EvidenceRounds.Outcome outcome = rule.read(judge(new Script()), ordered(
+                question("F1", "Wann darf man Fische einsetzen?", "d1:Antwort", "d2:Antwort", "d3:Antwort", "d4")),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+
+        EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
+        assertEquals(EvidenceRounds.End.REGEL_ERFUELLT, reading.getEnd());
+        assertEquals("met only with the authority's passage", 3, reading.getCalls());
+        List<EvidenceVerdict> two = outcome.getVerdicts().subList(0, 2);
+        assertFalse(rule.met(two, tierOf));
+        assertTrue(new EvidenceRounds(6, 2, 2, 2).met(two, tierOf));
+        assertTrue("the last tier asks nothing", new EvidenceRounds(6, 2, 2, 3).met(two, tierOf));
+        assertTrue("an unknown source counts as the second tier", new EvidenceRounds(6, 2, 2, 2).met(two,
+                id -> null));
+    }
+
+    /**
+     * A text counts once, for the source the check gave it: the same text on a second source adds no evidence, and
+     * the verdict the check takes over for it in a later round is not recorded again.
+     */
+    @Test
+    public void aTextCountsOnceWhateverSourceCarriesItAndIsNotRecordedTwice() {
+        Script script = new Script();
+        EvidenceRounds.Outcome outcome = new EvidenceRounds(6, 2, 2, 3).read(judge(script), ordered(
+                question("F1", "Wie hält man Algen fern?", "e1:Antwort=gleich", "e2:Antwort=gleich", "e3:Antwort")),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+
+        EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
+        assertEquals(EvidenceRounds.End.REGEL_ERFUELLT, reading.getEnd());
+        assertEquals("three bundles, the second with nothing to ask", 3, reading.getCalls());
+        assertEquals(3, reading.getPassages());
+        assertEquals("the text the check already judged costs no call", 2, reading.getModelCalls());
+        assertEquals(2, script.callsOf("Wie hält man Algen fern?"));
+        assertEquals(Arrays.asList("e1", "e3"), passageIds(outcome.getVerdicts()));
+        assertEquals(2, identities(outcome.getVerdicts()));
+
+        // the first reading keeps what the check has always given: the same text twice in it gives its verdict twice
+        Script first = new Script();
+        EvidenceRounds.Outcome once = EvidenceRounds.none().read(judge(first), ordered(
+                question("F1", "Wie hält man Algen fern?", "e1:Antwort=gleich", "e2:Antwort=gleich", "e3")),
+                Collections.<EvidenceJudge.Question>emptySet(), 3, tierOf, null, null);
+        assertEquals(3, once.getVerdicts().size());
+        assertEquals(2, identities(once.getVerdicts()));
+        assertEquals(2, first.callsOf("Wie hält man Algen fern?"));
+    }
+
+    @Test
+    public void withoutRoundsTheFirstReadingIsAllAndTheRuleIsOnlyCounted() {
+        Script script = new Script();
+        EvidenceRounds none = EvidenceRounds.none();
+        assertFalse(none.roundsAfter(2));
+        assertEquals(2, none.capOf(2));
+        EvidenceRounds.Outcome outcome = none.read(judge(script), ordered(
+                question("F1", "Welche Pflanzen reinigen das Wasser?", "b1", "b2", "b3", "b4"),
+                question("F2", "Wie tief muss ein Gartenteich sein?", "a1:Antwort", "a2:Antwort")),
+                Collections.<EvidenceJudge.Question>emptySet(), 2, tierOf, null, null);
+
+        assertEquals(0, outcome.getRounds());
+        assertEquals(2, script.callsOf("Welche Pflanzen reinigen das Wasser?"));
+        assertEquals("2 Passagen in 2 Aufrufen, Deckel erreicht", outcome.getReadings().get("F1").describe());
+        assertEquals("the default rule asks 6 texts: two are short, and the candidates are read",
+                EvidenceRounds.End.KORB_ERSCHOEPFT, outcome.getReadings().get("F2").getEnd());
+        assertTrue(new EvidenceRounds(0, 2, 2, 3).read(judge(new Script()), ordered(
+                question("F2", "Wie tief muss ein Gartenteich sein?", "a1:Antwort", "a2:Antwort", "a3")),
+                Collections.<EvidenceJudge.Question>emptySet(), 2, tierOf, null, null).getReadings().get("F2")
+                .getEnd() == EvidenceRounds.End.REGEL_ERFUELLT);
+    }
+
+    @Test
+    public void theDefaultsAreTheRuleTheArchitectSet() {
+        EvidenceRounds rounds = EvidenceRounds.defaults();
+        assertEquals(6, rounds.getMaxCalls());
+        assertEquals(6, rounds.getMinDirect());
+        assertEquals(3, rounds.getMinSources());
+        assertEquals(2, rounds.getGoodTier());
+        assertTrue(rounds.roundsAfter(2));
+        assertEquals(6, rounds.capOf(2));
+        assertEquals("a first reading beyond the cap is the cap", 8, rounds.capOf(8));
+        assertFalse(rounds.roundsAfter(6));
+        EvidenceRounds bounds = new EvidenceRounds(-1, 0, 0, 9);
+        assertEquals(Arrays.asList(0, 1, 1, 3), Arrays.asList(bounds.getMaxCalls(), bounds.getMinDirect(),
+                bounds.getMinSources(), bounds.getGoodTier()));
+    }
+
+    /** A question of a group reads its group whole in the first reading and has no round. */
+    @Test
+    public void aQuestionReadWholeHasNoRound() {
+        Script script = new Script();
+        Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> ordered = ordered(
+                question("F1", "Welche Pflanzen reinigen das Wasser?", "b1", "b2", "b3", "b4", "b5"));
+        EvidenceRounds.Outcome outcome = EvidenceRounds.defaults().read(judge(script), ordered, ordered.keySet(), 2,
+                tierOf, null, null);
+
+        EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
+        assertEquals(EvidenceRounds.End.KORB_ERSCHOEPFT, reading.getEnd());
+        assertEquals("one call per passage on this context", 5, reading.getCalls());
+        assertEquals(5, reading.getPassages());
+        assertEquals(0, outcome.getRounds());
+    }
+
+    /** A stop asked before a round ends the reading where it is; the short questions end at what they read. */
+    @Test
+    public void aStopEndsTheReadingBeforeTheNextRound() {
+        Script script = new Script();
+        List<String> log = new ArrayList<String>();
+        EvidenceRounds.Outcome outcome = EvidenceRounds.defaults().read(judge(script), ordered(
+                question("F1", "Welche Pflanzen reinigen das Wasser?", "b1", "b2", "b3", "b4", "b5")),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, () -> true, log::add);
+
+        assertEquals(0, outcome.getRounds());
+        assertTrue(log.isEmpty());
+        assertEquals(1, script.callsOf("Welche Pflanzen reinigen das Wasser?"));
+        assertEquals(EvidenceRounds.End.DECKEL, outcome.getReadings().get("F1").getEnd());
+    }
+
+    /** A call the model does not answer leaves its passage without a verdict: counted, never evidence. */
+    @Test
+    public void aFailedCallIsCountedAndIsNoEvidence() {
+        Script script = new Script();
+        script.failing.add("Braucht ein Teich eine Pumpe?");
+        EvidenceRounds.Outcome outcome = new EvidenceRounds(3, 1, 1, 3).read(judge(script), ordered(
+                question("F1", "Braucht ein Teich eine Pumpe?", "c1:Antwort", "c2:Antwort", "c3:Antwort", "c4"),
+                question("F2", "Wie tief muss ein Gartenteich sein?", "a1:Antwort", "a2")),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+
+        assertEquals(Collections.singleton("F1"), outcome.getFailedQuestions());
+        assertEquals(3, outcome.getWithoutVerdict());
+        EvidenceRounds.Reading failed = outcome.getReadings().get("F1");
+        assertEquals(EvidenceRounds.End.DECKEL, failed.getEnd());
+        assertEquals(3, failed.getCalls());
+        assertEquals("a call without an answer is made once more", 6, failed.getModelCalls());
+        assertEquals(EvidenceRounds.End.REGEL_ERFUELLT, outcome.getReadings().get("F2").getEnd());
+        assertEquals(1, outcome.getReadings().get("F2").getCalls());
+    }
+
+    // ------------------------------------------------------------------------------------------------- helpers
+
+    private static EvidenceBundleJudge judge(Script script) {
+        return new EvidenceBundleJudge(script, FENCE, "de", EvidenceBundleJudge.Options.defaults()
+                .withContextTokens(1024), null);
+    }
+
+    /**
+     * A question and its candidates, nearest first. A candidate is {@code id} or {@code id:text}: the source is
+     * {@code s-<id>}, the text "Antwort" makes it direct evidence, {@code =word} gives two candidates the same text.
+     */
+    private static Object[] question(String id, String text, String... candidates) {
+        List<EvidenceBundleJudge.Candidate> list = new ArrayList<EvidenceBundleJudge.Candidate>();
+        for (String spec : candidates) {
+            String[] parts = spec.split(":", 2);
+            String passageId = parts[0];
+            String body = parts.length > 1 ? parts[1] : "";
+            String same = body.contains("=") ? body.substring(body.indexOf('=') + 1) : passageId;
+            String passage = (body.startsWith("Antwort") ? "Im Gartenteich gilt die Antwort " + same
+                    : "Im Gartenteich steht nichts dazu bei " + same) + ". Mehr steht hier nicht.";
+            list.add(new EvidenceBundleJudge.Candidate(new EvidenceJudge.Passage(passageId, "s-" + passageId,
+                    "https://" + passageId + ".example/teich", passageId + ".example", passage), "",
+                    "Ratgeber"));
+        }
+        return new Object[]{new EvidenceJudge.Question(id, text), list};
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> ordered(Object[]... questions) {
+        Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> out =
+                new LinkedHashMap<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>>();
+        for (Object[] question : questions) {
+            out.put((EvidenceJudge.Question) question[0], (List<EvidenceBundleJudge.Candidate>) question[1]);
+        }
+        return out;
+    }
+
+    private static List<String> passageIds(List<EvidenceVerdict> verdicts) {
+        List<String> out = new ArrayList<String>();
+        for (EvidenceVerdict verdict : verdicts) {
+            out.add(verdict.getPassageId());
+        }
+        return out;
+    }
+
+    private static Set<EvidenceVerdict.Kind> kinds(List<EvidenceVerdict> verdicts) {
+        Set<EvidenceVerdict.Kind> out = new LinkedHashSet<EvidenceVerdict.Kind>();
+        for (EvidenceVerdict verdict : verdicts) {
+            out.add(verdict.getKind());
+        }
+        return out;
+    }
+
+    private static int count(List<EvidenceVerdict> verdicts, EvidenceVerdict.Kind kind) {
+        int out = 0;
+        for (EvidenceVerdict verdict : verdicts) {
+            out += verdict.getKind() == kind ? 1 : 0;
+        }
+        return out;
+    }
+
+    private static int identities(List<EvidenceVerdict> verdicts) {
+        Set<EvidenceVerdict> out = Collections.newSetFromMap(new IdentityHashMap<EvidenceVerdict, Boolean>());
+        out.addAll(verdicts);
+        return out.size();
+    }
+
+    private static List<EvidenceRounds.End> ends(EvidenceRounds.Outcome outcome) {
+        List<EvidenceRounds.End> out = new ArrayList<EvidenceRounds.End>();
+        for (EvidenceRounds.Reading reading : outcome.getReadings().values()) {
+            out.add(reading.getEnd());
+        }
+        return out;
+    }
+
+    /** The scripted evidence check: "Antwort" in a passage is direct evidence; it counts its calls per question. */
+    static final class Script implements MainModelChat {
+        final Map<String, AtomicInteger> calls = new ConcurrentHashMap<String, AtomicInteger>();
+        final Set<String> failing = Collections.synchronizedSet(new LinkedHashSet<String>());
+
+        int callsOf(String question) {
+            AtomicInteger count = calls.get(question);
+            return count == null ? 0 : count.get();
+        }
+
+        @Override
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return completeJson(messages, temperature, maxOutputTokens, null);
+        }
+
+        @Override
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            String prompt = messages.get(messages.size() - 1).getContent();
+            int from = prompt.indexOf(QUESTION_LINE) + QUESTION_LINE.length();
+            String question = prompt.substring(from, prompt.indexOf('\n', from));
+            calls.computeIfAbsent(question, k -> new AtomicInteger()).incrementAndGet();
+            if (failing.contains(question)) {
+                return MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE, "no answer");
+            }
+            JsonArray list = new JsonArray();
+            Matcher block = BLOCK.matcher(prompt);
+            while (block.find()) {
+                String text = block.group(2);
+                boolean answers = text.contains("Antwort");
+                String first = text.substring(0, text.indexOf('.'));
+                JsonObject o = new JsonObject();
+                o.addProperty("nr", block.group(1));
+                o.addProperty("zitat", answers ? first : "");
+                o.addProperty("aussage", answers ? first + "." : "nichts");
+                o.addProperty("anwendbar", "JA");
+                o.addProperty("urteil", answers ? "BELEGT" : "KEIN");
+                list.add(o);
+            }
+            JsonObject top = new JsonObject();
+            top.add("urteile", list);
+            return MainModelChatResult.ok(top.toString());
+        }
+
+        @Override
+        public String modelName() {
+            return "script";
+        }
+    }
+}

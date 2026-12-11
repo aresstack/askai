@@ -52,8 +52,9 @@ import static org.junit.Assert.assertEquals;
  * (printed per question). The calls of an order beyond the first two (for a reading in batches with a stop rule) come
  * from the same bundling, checked against {@code fitting} for every question.
  * <p>
- * Orders: {@code heute} ({@link SourceTiers#rank} with half the reading kept, as {@code BookRun} does),
- * {@code naehe}, {@code kopfJeHostStufe} (the nearest half kept, then the nearest passage of every host not yet in
+ * Orders: {@code fenster60} (the order until 11.12.2026: half the reading kept, then the candidates up to the 60th
+ * by tier, the rest by nearness), {@code hostPlaetze} ({@link SourceTiers#rank} with half the reading kept, as
+ * {@code BookRun} does since; the same as {@code kopfJeHostStufe}), {@code naehe}, {@code kopfJeHostStufe} (the nearest half kept, then the nearest passage of every host not yet in
  * it, by tier and then nearness, then the rest by nearness), {@code kopfJeQuelleStufe} (the same per source),
  * {@code kopfJeHostNaehe} (the same per host without tiers), {@code stufeJeHost} (no kept half: every host's nearest
  * passage by tier, then every host's second by tier, then the rest).
@@ -88,6 +89,13 @@ public class ReadingOrderStockTest {
         assertEquals(Arrays.asList("a1", "a2", "b1", "c1", "d1", "a3", "b2"),
                 headThenFirstOfEach(near, 2, host, tier, false));
         assertEquals(Arrays.asList("c1", "d1", "a1", "b1", "a2", "b2", "a3"), firstsBySecondsByTier(near, host, tier));
+        // what the book run builds is the order the replay measured as kopfJeHostStufe
+        for (int kept = 0; kept <= near.size() + 1; kept++) {
+            assertEquals("kept " + kept, headThenFirstOfEach(near, kept, host, tier, true),
+                    SourceTiers.rank(near, tier, host, kept));
+        }
+        assertEquals("the old window: kept, then by tier", Arrays.asList("a1", "a2", "c1", "d1", "b1", "a3", "b2"),
+                window60(near, tier, 2));
     }
 
     // ----------------------------------------------------------------------------------------- the replay
@@ -212,7 +220,8 @@ public class ReadingOrderStockTest {
                     List<Cand> near = candidates(entry.getValue(), texts, tierOf, rated, profile);
                     int kept = SourceTiers.keptOf(fitting(judge, question, near).size());
                     Map<String, List<Cand>> orders = new LinkedHashMap<String, List<Cand>>();
-                    orders.put("heute", SourceTiers.rank(near, c -> c.tier, kept));
+                    orders.put("fenster60", window60(near, c -> c.tier, kept));
+                    orders.put("hostPlaetze", SourceTiers.rank(near, c -> c.tier, c -> c.text.host(), kept));
                     orders.put("naehe", near);
                     orders.put("kopfJeHostStufe", headThenFirstOfEach(near, kept, c -> c.text.host(), c -> c.tier,
                             true));
@@ -258,6 +267,24 @@ public class ReadingOrderStockTest {
      * The first {@code kept} stay; then the nearest item of every group whose nearest item is not among them, by tier
      * and then nearness ({@code byTier}) or by nearness alone; then the rest in nearness order.
      */
+    /** The order of {@code SourceTiers} until 11.12.2026: kept, then up to the 60th by tier, then the rest. */
+    static <T> List<T> window60(List<T> near, Function<T, Integer> tier, int kept) {
+        int head = Math.min(60, near.size());
+        int fixed = Math.max(0, Math.min(kept, head));
+        List<T> out = new ArrayList<T>(near.subList(0, fixed));
+        for (int wanted = 1; wanted <= SourceTiers.TIERS; wanted++) {
+            for (T candidate : near.subList(fixed, head)) {
+                Integer t = tier.apply(candidate);
+                int clamped = t == null ? 2 : Math.max(1, Math.min(SourceTiers.TIERS, t));
+                if (clamped == wanted) {
+                    out.add(candidate);
+                }
+            }
+        }
+        out.addAll(near.subList(head, near.size()));
+        return out;
+    }
+
     static <T> List<T> headThenFirstOfEach(List<T> near, int kept, Function<T, String> group,
                                            Function<T, Integer> tier, boolean byTier) {
         int head = Math.min(kept, near.size());

@@ -37,9 +37,13 @@ import java.time.Clock;
  * {@code auftrag} (false; true: led by the mission, the outline with its questions from mission and fence alone, no
  * clustering and no questions from groups, so the cost follows the book's length and not the basket's size) with
  * {@code belegAufrufe} (2, the app's {@link BookRunJob#EVIDENCE_CALLS}: the calls of the evidence check per question
- * over the passages nearest to it),
- * {@code quellenrang} (true: in a run led by the mission the 60 nearest passages of a question are put in order by
- * the kind of their source before the evidence check reads them; false: by nearness alone), {@code doppelte}
+ * over the passages nearest to it), {@code runden} (true, as the app: a question still short of what the rule asks
+ * reads one more call per round, {@link EvidenceRounds}; false: the first reading only) with {@code rundenDeckel} (6:
+ * the calls of a question at most), {@code rundenBelege} (6: direct evidence texts the rule asks), {@code rundenQuellen}
+ * (3: their sources) and {@code rundenStufe} (2: the tier one of those sources must have or better),
+ * {@code quellenrang} (true: in a run led by the mission the nearest half of what the first calls read stays in its
+ * place and every further host gets one seat behind it, the better kind of source first; false: by nearness alone),
+ * {@code doppelte}
  * (true: the later of two sentences that say the same from one passage is taken out of the written book; false: the
  * book stays as the writer left it) and {@code veraltet} (true: a passage that announces a date before the day of the
  * run as coming is left out of the evidence check and counted in the report; false: every passage is a candidate).
@@ -97,6 +101,17 @@ public class BookRunStockTest {
         BookRun.Settings none = requested(settings, 0, 0);
         org.junit.Assert.assertEquals(9000, none.getRequestedMinWords());
         org.junit.Assert.assertEquals(9000, none.getRequestedMaxWords());
+    }
+
+    /** The rounds of the evidence check: the flags, else what the app's run makes ({@link EvidenceRounds}). */
+    static EvidenceRounds evidenceRounds() {
+        if (!Boolean.parseBoolean(System.getProperty(P + "runden", "true"))) {
+            return EvidenceRounds.none();
+        }
+        return new EvidenceRounds(Integer.getInteger(P + "rundenDeckel", EvidenceRounds.DEFAULT_MAX_CALLS),
+                Integer.getInteger(P + "rundenBelege", EvidenceRounds.DEFAULT_MIN_DIRECT),
+                Integer.getInteger(P + "rundenQuellen", EvidenceRounds.DEFAULT_MIN_SOURCES),
+                Integer.getInteger(P + "rundenStufe", EvidenceRounds.DEFAULT_GOOD_TIER));
     }
 
     /** The calls of the evidence check per question: the flag, else what the app's run makes. */
@@ -169,6 +184,7 @@ public class BookRunStockTest {
                         .withTopUp(Boolean.parseBoolean(System.getProperty(P + "auffuellen", "false"))))
                 .withMissionLed(Boolean.parseBoolean(System.getProperty(P + "auftrag", "false")))
                 .withEvidenceCalls(evidenceCalls())
+                .withEvidenceRounds(evidenceRounds())
                 .withSourceTiers(Boolean.parseBoolean(System.getProperty(P + "quellenrang", "true")))
                 .withDuplicatesDropped(Boolean.parseBoolean(System.getProperty(P + "doppelte", "true")))
                 .withStaleDropped(Boolean.parseBoolean(System.getProperty(P + "veraltet", "true")));
@@ -192,6 +208,7 @@ public class BookRunStockTest {
         run.addProperty("verlangtMaxWoerter", settings.getRequestedMaxWords());
         run.addProperty("auftragsgefuehrt", settings.isMissionLed());
         run.addProperty("belegAufrufe", settings.getEvidenceCalls());
+        run.add("belegRegel", BookRunJob.evidenceRule(settings));
         run.addProperty("quellenrang", settings.isSourceTiers());
         run.addProperty("doppelteEntfernen", settings.isDuplicatesDropped());
         run.addProperty("veralteteAuslassen", settings.isStaleDropped());

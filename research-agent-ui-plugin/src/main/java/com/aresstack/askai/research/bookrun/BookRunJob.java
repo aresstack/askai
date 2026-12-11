@@ -98,7 +98,8 @@ public final class BookRunJob {
      * book (10.12.2026): with one call a question read about 33 passages and the book reached 64 % of its length,
      * because the writer had too little direct evidence; the second call reads the next nearest passages. The
      * reading is asked in as many calls as the bound on one answer needs (EvidenceBundleJudge), so on a binding with
-     * a large context a question gets more, shorter calls, never a smaller reading.
+     * a large context a question gets more, shorter calls, never a smaller reading. A question still short of what
+     * a section needs reads further in rounds ({@link EvidenceRounds#defaults()}).
      */
     static final int EVIDENCE_CALLS = 2;
     /** The most calls at once the components of the run take ({@link PlanSectionWriter.Options}). */
@@ -750,7 +751,7 @@ public final class BookRunJob {
 
     /**
      * The settings of the app's run: led by the mission, {@value #EVIDENCE_CALLS} calls of the evidence check per
-     * question, the capacity and the context of the research model, the length the workspace states (the target the
+     * question and then rounds for the questions still short ({@link EvidenceRounds#defaults()}), the capacity and the context of the research model, the length the workspace states (the target the
      * plan works with and the range the mission asks for, which the report states). Top-ups of short sections are
      * off, as in the stock runs the mode was measured with.
      */
@@ -764,7 +765,7 @@ public final class BookRunJob {
         return new BookRun.Settings(basket.getLanguage(), basket.getTargetWords(), 0, models.capacity,
                 SourceRater.Options.defaults(), questions, judge,
                 PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage()).withTopUp(false))
-                .withMissionLed(true).withEvidenceCalls(EVIDENCE_CALLS)
+                .withMissionLed(true).withEvidenceCalls(EVIDENCE_CALLS).withEvidenceRounds(EvidenceRounds.defaults())
                 .withRequestedWords(basket.getRequestedMinWords(), basket.getRequestedMaxWords());
     }
 
@@ -1007,20 +1008,76 @@ public final class BookRunJob {
 
     /**
      * The settings that decide how much a run reads, for the report: who leads it, the calls of the evidence check
-     * per question and the context its bundles are sized for. A run of the app and a run of the test harness
+     * per question with the rule of its rounds, and the context its bundles are sized for. A run of the app and a run of the test harness
      * differ in them unless the harness is told the app's, so two reports can be compared only when each says them.
      */
     static String settingsReport(BookRun.Settings settings) {
         return "\nEinstellungen des Laufs\n- " + (settings.isMissionLed()
                 ? "Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun"
                 + (settings.getKeptOutline() != null ? ", übernommen aus dem letzten Lauf mit unverändertem Auftrag "
-                + "und Weidezaun" : "") + "). Belegprüfung je Frage: "
-                + "die nächsten Passagen, die " + settings.getEvidenceCalls() + " Aufrufe im Kontext fassen, gefragt "
-                + "in Aufrufen mit begrenzter Antwort."
+                + "und Weidezaun" : "") + "). "
+                + settings.getEvidenceRounds().describe(settings.getEvidenceCalls())
                 : "Vom Korb geführt (Fragen aus den Gruppen der Passagen); die Zahl der Aufrufe der Belegprüfung je "
                 + "Frage gilt hier nicht.")
                 + " Kontext, nach dem die Bündel der Belegprüfung bemessen sind: "
                 + settings.getBundleContextTokens() + " Tokens.\n";
+    }
+
+    /**
+     * What the evidence check read, for the report: the readings added up, then per question how many passages in
+     * how many calls and why the reading stopped ({@link EvidenceRounds}). Empty when the check read no question.
+     */
+    static String readingReport(BookRun.Result result) {
+        Map<String, EvidenceRounds.Reading> readings = result.getReadings();
+        if (readings.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder("\nLesung der Belegprüfung\n- ")
+                .append(EvidenceRounds.totals(readings.values()).describe()).append(".\n");
+        for (Map.Entry<String, EvidenceRounds.Reading> reading : readings.entrySet()) {
+            out.append("- ").append(reading.getKey()).append(": ").append(reading.getValue().describe())
+                    .append('\n');
+        }
+        return out.toString();
+    }
+
+    /** The rule of the evidence check's rounds for {@code ergebnis.json} ({@link EvidenceRounds}). */
+    static JsonObject evidenceRule(BookRun.Settings settings) {
+        EvidenceRounds rounds = settings.getEvidenceRounds();
+        JsonObject rule = new JsonObject();
+        rule.addProperty("aufrufeHoechstens", rounds.capOf(settings.getEvidenceCalls()));
+        rule.addProperty("direkteBelege", rounds.getMinDirect());
+        rule.addProperty("quellen", rounds.getMinSources());
+        rule.addProperty("besteStufeHoechstens", rounds.getGoodTier());
+        return rule;
+    }
+
+    /** The readings added up for {@code ergebnis.json}. */
+    static JsonObject readingTotals(BookRun.Result result) {
+        EvidenceRounds.Totals totals = EvidenceRounds.totals(result.getReadings().values());
+        JsonObject out = new JsonObject();
+        out.addProperty("fragen", totals.getQuestions());
+        out.addProperty("aufrufe", totals.getCalls());
+        out.addProperty("passagen", totals.getPassages());
+        out.addProperty("modellAufrufe", totals.getModelCalls());
+        out.addProperty("regelErfuellt", totals.getMet());
+        out.addProperty("deckel", totals.getCapped());
+        out.addProperty("korbErschoepft", totals.getExhausted());
+        return out;
+    }
+
+    /**
+     * What the evidence check read of one question, into its line of {@code ergebnis.json}: the context-sized calls,
+     * the passages, the model's attempts and why the reading stopped; nothing for a question it did not read.
+     */
+    static void readingFields(JsonObject line, EvidenceRounds.Reading reading) {
+        if (reading == null) {
+            return;
+        }
+        line.addProperty("belegAufrufe", reading.getCalls());
+        line.addProperty("gelesenePassagen", reading.getPassages());
+        line.addProperty("modellAufrufe", reading.getModelCalls());
+        line.addProperty("lesungEnde", reading.getEnd().name());
     }
 
     /**
@@ -1036,11 +1093,12 @@ public final class BookRunJob {
         report.append("\nBelege nach Art der Quelle\n- ").append(result.getEvidenceTiers().describe()).append(".\n");
         if (settings.isMissionLed()) {
             report.append(settings.isSourceTiers()
-                    ? "- Unter den " + SourceTiers.WINDOW + " nächsten Passagen einer Frage wurden die der besseren "
-                    + "Quellenart zuerst geprüft; die Hälfte jeder Prüfung blieb den nächsten Passagen gleich "
-                    + "welcher Quellenart.\n"
+                    ? "- Die nächste Hälfte dessen, was die ersten Aufrufe einer Frage lesen, blieb in der Folge der "
+                    + "Nähe, gleich welcher Quellenart; dahinter bekam jeder weitere Host einen Platz, die bessere "
+                    + "Quellenart zuerst, dann folgte der Rest nach Nähe.\n"
                     : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
         }
+        report.append(readingReport(result));
         report.append(staleReport(result.getStalePassages(), basket));
         report.append(duplicatesReport(result.getDuplicates()));
         report.append(unprintedReport(result.getSections()));
@@ -1465,6 +1523,7 @@ public final class BookRunJob {
         JsonObject run = new JsonObject();
         run.addProperty("auftragsgefuehrt", settings.isMissionLed());
         run.addProperty("belegAufrufe", settings.getEvidenceCalls());
+        run.add("belegRegel", evidenceRule(settings));
         run.addProperty("quellenrang", settings.isSourceTiers());
         run.addProperty("doppelteEntfernen", settings.isDuplicatesDropped());
         run.addProperty("veralteteAuslassen", settings.isStaleDropped());
@@ -1539,9 +1598,11 @@ public final class BookRunJob {
             q.addProperty("belegtQuellen", line.getDirectSources());
             q.addProperty("hinweise", line.getLeads());
             q.addProperty("ohneUrteil", line.getFailed());
+            readingFields(q, result.getReadings().get(line.getQuestion().getId()));
             lines.add(q);
         }
         json.add("fragen", lines);
+        json.add("lesung", readingTotals(result));
         // the outline and questions with their verdicts, so the next run of this mission and fence can take them
         KeptOutline keep = settings.isMissionLed() ? KeptOutline.of(result.getOpening(), settings.getLanguage(),
                 BookRun.outlineSections(settings.getTargetWords()), models.research.modelName(),

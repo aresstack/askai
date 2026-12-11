@@ -642,7 +642,9 @@ public class BookRunTest {
         assertTrue(report, report.contains("\n\nFragen aus dem Korb\n- ") && report.contains("\nEinstellungen des "
                 + "Laufs\n- Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun). Belegprüfung je "
                 + "Frage: die nächsten Passagen, die 2 Aufrufe im Kontext fassen, gefragt in Aufrufen mit begrenzter "
-                + "Antwort. Kontext, nach dem die Bündel der Belegprüfung bemessen sind: "
+                + "Antwort; keine weiteren Runden. Gezählt wird, ob eine Frage 6 direkte Belege aus 3 Quellen (eine "
+                + "davon der ersten oder zweiten Stufe) hat. Kontext, nach dem die Bündel der Belegprüfung bemessen "
+                + "sind: "
                 + settings.getBundleContextTokens() + " Tokens.\n\nBelege nach Art der Quelle\n- "));
         assertTrue(report, report.contains(named + BookRunJob.duplicatesReport(result.getDuplicates())
                 + BookRunJob.unprintedReport(result.getSections())));
@@ -721,6 +723,86 @@ public class BookRunTest {
             }
         }
         return best;
+    }
+
+    /**
+     * Reading in rounds on a context that holds one passage per call, with the rule of one direct evidence text: the
+     * five questions whose nearest passage answers them stop after the first call; the question whose answer is the
+     * sixth nearest is answered in the sixth call, which one call alone leaves open; the question on funding, for
+     * which the basket holds no direct evidence, reads to the cap and stays a gap, and with a cap beyond its
+     * candidates it reads them all and stays a gap. Nothing is padded.
+     */
+    @Test
+    public void readingInRoundsStopsPerQuestionAndAQuestionTheCapLeavesWithoutEvidenceStaysOpen() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        BookRun.Settings once = new BookRun.Settings("de", 4000, 0, 1, null, null,
+                com.aresstack.askai.research.evidence.EvidenceBundleJudge.Options.defaults().withContextTokens(1024),
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(1);
+        BookRun.Settings rounds = once.withEvidenceRounds(new EvidenceRounds(6, 1, 1, 3));
+        assertEquals("the default is the first reading alone", 0, once.getEvidenceRounds().getMaxCalls());
+        assertEquals("the setting survives every other", 6, rounds.withSourceTiers(false).withEvidenceCalls(2)
+                .withStaleDropped(false).getEvidenceRounds().getMaxCalls());
+
+        BookRun.Result first = new BookRun(new Script(), new Script(), new Script(), new WordVectors(), once, CLOCK,
+                null).run(stock.fence, stock.basket, stock);
+        List<String> log = new ArrayList<String>();
+        BookRun.Result result = new BookRun(new Script(), new Script(), new Script(), new WordVectors(), rounds,
+                CLOCK, log::add).run(stock.fence, stock.basket, stock);
+        BookRun.Result wide = new BookRun(new Script(), new Script(), new Script(), new WordVectors(),
+                once.withEvidenceRounds(new EvidenceRounds(14, 1, 1, 3)), CLOCK, null).run(stock.fence, stock.basket,
+                stock);
+
+        // without rounds the default rule (6 texts from 3 sources) is only counted: one call is the cap
+        assertEquals(Arrays.asList("F001 BEANTWORTET 1 Passage in 1 Aufruf, Deckel erreicht",
+                "F002 BEANTWORTET 1 Passage in 1 Aufruf, Deckel erreicht",
+                "F003 BEANTWORTET 1 Passage in 1 Aufruf, Deckel erreicht",
+                "F004 BEANTWORTET 1 Passage in 1 Aufruf, Deckel erreicht",
+                "F005 BEANTWORTET 1 Passage in 1 Aufruf, Deckel erreicht",
+                "F006 NACHRECHERCHE 1 Passage in 1 Aufruf, Deckel erreicht",
+                "F007 NACHRECHERCHE 1 Passage in 1 Aufruf, Deckel erreicht"), readings(first));
+        assertEquals(Arrays.asList("F001 BEANTWORTET 1 Passage in 1 Aufruf, Regel erfüllt",
+                "F002 BEANTWORTET 1 Passage in 1 Aufruf, Regel erfüllt",
+                "F003 BEANTWORTET 1 Passage in 1 Aufruf, Regel erfüllt",
+                "F004 BEANTWORTET 1 Passage in 1 Aufruf, Regel erfüllt",
+                "F005 BEANTWORTET 1 Passage in 1 Aufruf, Regel erfüllt",
+                "F006 BEANTWORTET 6 Passagen in 6 Aufrufen, Regel erfüllt",
+                "F007 NACHRECHERCHE 6 Passagen in 6 Aufrufen, Deckel erreicht"), readings(result));
+        assertEquals("F007 NACHRECHERCHE 11 Passagen in 11 Aufrufen, Korb erschöpft", readings(wide).get(6));
+        for (BookRun.Result run : Arrays.asList(result, wide)) {
+            BookRun.QuestionLine funding = run.getQuestionLines().get(6);
+            assertEquals(Script.FUNDING, funding.getQuestion().getText());
+            assertEquals("nothing is padded", 0, funding.getDirect());
+        }
+        assertEquals(Arrays.asList(
+                "book run: evidence round 2: 2 of 7 questions still short of 1 direct evidence texts from 1 sources",
+                "book run: evidence round 3: 2 of 7 questions still short of 1 direct evidence texts from 1 sources",
+                "book run: evidence round 4: 2 of 7 questions still short of 1 direct evidence texts from 1 sources",
+                "book run: evidence round 5: 2 of 7 questions still short of 1 direct evidence texts from 1 sources",
+                "book run: evidence round 6: 2 of 7 questions still short of 1 direct evidence texts from 1 sources",
+                "book run: evidence check read 17 passages in 17 calls for 7 questions: rule met for 6, cap reached "
+                        + "for 1, candidates used up for 0"), filtered(log, "book run: evidence "));
+    }
+
+    private static List<String> readings(BookRun.Result result) {
+        List<String> out = new ArrayList<String>();
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            out.add(line.getQuestion().getId() + " " + line.getState() + " "
+                    + result.getReadings().get(line.getQuestion().getId()).describe());
+        }
+        return out;
+    }
+
+    private static List<String> filtered(List<String> lines, String prefix) {
+        List<String> out = new ArrayList<String>();
+        for (String line : lines) {
+            if (line.startsWith(prefix)) {
+                out.add(line);
+            }
+        }
+        return out;
     }
 
     /**

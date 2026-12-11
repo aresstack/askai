@@ -16,6 +16,7 @@ import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.sourcerating.AddressKind;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRater;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
+import com.aresstack.askai.research.runtime.sourcerating.SourceSample;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
@@ -38,6 +39,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -78,7 +80,8 @@ import static org.junit.Assert.assertTrue;
  * id; required), {@code apiUrl} (OpenRouter), {@code apiKeyEnv} ({@code OPENROUTER}; the key is read from the
  * environment and never logged), {@code url} (Ollama for the embeddings, http://127.0.0.1:11434), {@code einbettung}
  * (bge-m3), {@code kapazitaet} (8), {@code numCtx} (the run's {@code lauf.kontextTokens}), {@code timeoutSekunden}
- * (900), {@code arme} (comma list of arms that write a book: {@code jetzt}, {@code a5}; empty: none),
+ * (900), {@code arme} (comma list of arms that write a book: {@code jetzt}, {@code a5}, {@code heute},
+ * {@code runden}, {@code rundenHosts}, see {@link #settings}; empty: none),
  * {@code a5ErsteStufe} (true), {@code jeQuelle} (0: for every question, the nearest n passages of every source that the
  * current check does not read are judged as well, to {@code urteile-ungelesen-je-quelle.tsv}). Nothing of a stock goes
  * into the repository.
@@ -179,6 +182,11 @@ public class SourceStagesStockTest {
                 arms.add(arm.trim());
             }
         }
+        for (String arm : arms) {
+            if (!Arrays.asList("jetzt", "a5", "heute", "runden", "rundenHosts").contains(arm)) {
+                throw new IllegalArgumentException("unknown arm " + arm + " (jetzt, a5, heute, runden, rundenHosts)");
+            }
+        }
 
         JsonObject live;
         try (Reader in = Files.newBufferedReader(ergebnisFile.toPath(), StandardCharsets.UTF_8)) {
@@ -209,8 +217,8 @@ public class SourceStagesStockTest {
                 new UrlConnectionEmbeddingHttpTransport(timeout));
 
         // stage 1 and 2: the run's own opening (profiles, fence, vectors); its outline is replaced below
-        BookRun opener = new BookRun(research, writer, check, embeddings, settings(basket, capacity, numCtx, false),
-                clock, line -> say(line));
+        BookRun opener = new BookRun(research, writer, check, embeddings,
+                settings(basket, capacity, numCtx, "jetzt"), clock, line -> say(line));
         BookRun.Opening opened = opener.open(basket.getFence(), basket.getBasket(), basket.getReader());
         Map<String, SourceBasket.SourceRef> refs = new LinkedHashMap<String, SourceBasket.SourceRef>();
         for (SourceBasket.SourceRef ref : basket.getBasket().getSources()) {
@@ -290,8 +298,9 @@ public class SourceStagesStockTest {
                         continue;
                     }
                     BookRun.BasketPassage passage = byId.get(id);
+                    String address = refs.get(passage.getSourceId()).getUrl();
                     candidates.add(new EvidenceBundleJudge.Candidate(new EvidenceJudge.Passage(id,
-                            passage.getSourceId(), refs.get(passage.getSourceId()).getUrl(), "", passage.getText()),
+                            passage.getSourceId(), address, SourceSample.hostOf(address), passage.getText()),
                             passage.getHeading(), BookRun.profileLine(opening.getProfiles().get(
                             passage.getSourceId()))));
                 }
@@ -300,9 +309,11 @@ public class SourceStagesStockTest {
                 int keptNow = SourceTiers.keptOf(nowJudge.fitting(q, candidates, BookRunJob.EVIDENCE_CALLS).size());
                 int keptA5 = SourceTiers.keptOf(a5Judge.fitting(q, candidates, BookRunJob.EVIDENCE_CALLS).size());
                 List<EvidenceBundleJudge.Candidate> now = nowJudge.fitting(q, SourceTiers.rank(candidates,
-                        c -> raterTier.get(c.getPassage().getSourceId()), keptNow), BookRunJob.EVIDENCE_CALLS);
+                        c -> raterTier.get(c.getPassage().getSourceId()), c -> c.getPassage().getDomain(), keptNow),
+                        BookRunJob.EVIDENCE_CALLS);
                 List<EvidenceBundleJudge.Candidate> a5 = a5Judge.fitting(q, SourceTiers.rank(candidates,
-                        c -> raterTier.get(c.getPassage().getSourceId()), keptA5), BookRunJob.EVIDENCE_CALLS);
+                        c -> raterTier.get(c.getPassage().getSourceId()), c -> c.getPassage().getDomain(), keptA5),
+                        BookRunJob.EVIDENCE_CALLS);
                 readNow.put(question.getId(), now);
                 readA5.put(question.getId(), a5);
                 // the reading of the current check in its order, with each passage's nearness rank: every curve over
@@ -480,7 +491,7 @@ public class SourceStagesStockTest {
             writer.prompts.clear();
             writer.section = "";
             BookRun run = new BookRun(research, writer, check, embeddings,
-                    settings(basket, capacity, numCtx, "a5".equals(arm)), clock,
+                    settings(basket, capacity, numCtx, arm), clock,
                     line -> say("[" + arm + "] " + line));
             run.watch(new BookRun.Listener() {
                 @Override
@@ -555,24 +566,101 @@ public class SourceStagesStockTest {
                     }
                 }
             }
-            say("[" + arm + "] " + result.getEvidenceTiers().describe() + "; written to " + armDir.getAbsolutePath());
+            writeReading(armDir, result, settings(basket, capacity, numCtx, arm));
+            say("[" + arm + "] " + result.getEvidenceTiers().describe() + "; "
+                    + BookRun.readingsNote(result.getReadings().values()) + "; written to " + armDir.getAbsolutePath());
         }
         say("written to " + out.getAbsolutePath());
     }
 
     // ----------------------------------------------------------------------------------------- helpers
 
-    /** The settings of the app's run ({@link BookRunJob#settings}); {@code unbounded}: the check before the bound. */
-    static BookRun.Settings settings(WorkspaceBasket basket, int capacity, int numCtx, boolean unbounded) {
+    /**
+     * The settings of an arm. {@code jetzt}: the check of the app with its bound on one answer and the host seats, no
+     * rounds; {@code a5}: the same without the bound, as the run before that fix; {@code heute}: by nearness alone,
+     * no rounds (the reading of 11.12.2026 before the host seats and the rounds: the window of 60 it had then moved 2
+     * of 117 places or none); {@code runden}: by nearness with the rounds; {@code rundenHosts}: host seats and rounds,
+     * as the app runs since ({@link BookRunJob#settings}).
+     */
+    static BookRun.Settings settings(WorkspaceBasket basket, int capacity, int numCtx, String arm) {
         StockQuestions.Options questions = StockQuestions.Options.defaults();
         if (numCtx >= BookRunJob.MIN_CONTEXT_TOKENS) {
             questions = questions.withContextTokens(numCtx);
         }
-        return new BookRun.Settings(basket.getLanguage(), basket.getTargetWords(), 0, capacity,
-                SourceRater.Options.defaults(), questions, judgeOptions(numCtx, unbounded),
+        BookRun.Settings settings = new BookRun.Settings(basket.getLanguage(), basket.getTargetWords(), 0, capacity,
+                SourceRater.Options.defaults(), questions, judgeOptions(numCtx, "a5".equals(arm)),
                 PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage()).withTopUp(false))
                 .withMissionLed(true).withEvidenceCalls(BookRunJob.EVIDENCE_CALLS)
                 .withRequestedWords(basket.getRequestedMinWords(), basket.getRequestedMaxWords());
+        switch (arm) {
+            case "jetzt":
+            case "a5":
+                return settings;
+            case "heute":
+                return settings.withSourceTiers(false).withEvidenceRounds(EvidenceRounds.none());
+            case "runden":
+                return settings.withSourceTiers(false).withEvidenceRounds(EvidenceRounds.defaults());
+            case "rundenHosts":
+                return settings.withSourceTiers(true).withEvidenceRounds(EvidenceRounds.defaults());
+            default:
+                throw new IllegalArgumentException("unknown arm " + arm + " (jetzt, a5, heute, runden, rundenHosts)");
+        }
+    }
+
+    /**
+     * What the arm's evidence check read per question ({@code lesung.tsv}) and the figures of the arm
+     * ({@code arm.json}): the rule, the readings added up, the questions by state, the direct evidence by tier, the
+     * words and sections printed, the calls and time of each step.
+     */
+    static void writeReading(File armDir, BookRun.Result result, BookRun.Settings settings) throws IOException {
+        try (PrintWriter file = writer(new File(armDir, "lesung.tsv"))) {
+            file.println("frage	stand	aufrufe	passagen	modellAufrufe	ende	belegt	belegtQuellen");
+            for (BookRun.QuestionLine line : result.getQuestionLines()) {
+                EvidenceRounds.Reading reading = result.getReadings().get(line.getQuestion().getId());
+                file.println(line.getQuestion().getId() + "\t" + line.getState() + "\t"
+                        + (reading == null ? "\t\t\t" : reading.getCalls() + "\t" + reading.getPassages() + "\t"
+                        + reading.getModelCalls() + "\t" + reading.getEnd()) + "\t" + line.getDirect() + "\t"
+                        + line.getDirectSources());
+            }
+        }
+        JsonObject json = new JsonObject();
+        json.addProperty("quellenrang", settings.isSourceTiers());
+        json.add("belegRegel", BookRunJob.evidenceRule(settings));
+        json.addProperty("runden", settings.getEvidenceRounds().roundsAfter(settings.getEvidenceCalls()));
+        json.add("lesung", BookRunJob.readingTotals(result));
+        JsonObject states = new JsonObject();
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            String state = line.getState().name();
+            states.addProperty(state, (states.has(state) ? states.get(state).getAsInt() : 0) + 1);
+        }
+        json.add("fragenAbdeckung", states);
+        JsonObject tiers = new JsonObject();
+        tiers.addProperty("direkteBelege", result.getEvidenceTiers().total());
+        for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {
+            tiers.addProperty("rang" + tier, result.getEvidenceTiers().count(tier));
+        }
+        json.add("belegeNachQuellenrang", tiers);
+        int words = 0;
+        int printed = 0;
+        for (WrittenSection section : result.getSections()) {
+            if (section.isOk() && !BookRunExport.withoutUncovered(section).isEmpty()) {
+                printed++;
+                words += section.getWords();
+            }
+        }
+        json.addProperty("woerter", words);
+        json.addProperty("abschnitte", printed);
+        com.google.gson.JsonArray steps = new com.google.gson.JsonArray();
+        for (BookRun.Step step : result.getSteps()) {
+            JsonObject s = new JsonObject();
+            s.addProperty("schritt", step.getName());
+            s.addProperty("aufrufe", step.getCalls());
+            s.addProperty("sekunden", step.getMillis() / 1000.0);
+            steps.add(s);
+        }
+        json.add("schritte", steps);
+        Files.write(new File(armDir, "arm.json").toPath(), new com.google.gson.GsonBuilder().setPrettyPrinting()
+                .disableHtmlEscaping().create().toJson(json).getBytes(StandardCharsets.UTF_8));
     }
 
     static EvidenceBundleJudge.Options judgeOptions(int numCtx, boolean unbounded) {
