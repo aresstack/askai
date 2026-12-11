@@ -126,6 +126,7 @@ public final class BookRunJob {
         private final EmbeddingPort embeddings;
         private final int capacity;
         private final int contextTokens;
+        private final String boundResearchModel;
 
         /**
          * @param research      the model of source profiles, outline, question check and evidence check
@@ -138,18 +139,29 @@ public final class BookRunJob {
          */
         public Models(MainModelChat research, MainModelChat writer, MainModelChat check, EmbeddingPort embeddings,
                       int capacity, int contextTokens) {
+            this(research, writer, check, embeddings, capacity, contextTokens, "");
+        }
+
+        /**
+         * @param boundResearchModel the opaque identity of the model the platform binds to the research slot
+         *                           ({@link #getBoundResearchModel}); {@code ""} when unknown
+         */
+        Models(MainModelChat research, MainModelChat writer, MainModelChat check, EmbeddingPort embeddings,
+               int capacity, int contextTokens, String boundResearchModel) {
             this.research = research;
             this.writer = writer;
             this.check = check == null ? research : check;
             this.embeddings = embeddings;
             this.capacity = Math.max(1, Math.min(MAX_CAPACITY, capacity));
             this.contextTokens = contextTokens;
+            this.boundResearchModel = boundResearchModel == null ? "" : boundResearchModel.trim();
         }
 
         /**
          * The models of the host's model port: the slot of the evidence judge under Sources for the research side,
-         * the writer slot under Document for the writing, the slot of the sentence check for the check; capacity and
-         * context as the port reports them for the model behind the research slot.
+         * the writer slot under Document for the writing, the slot of the sentence check for the check; capacity,
+         * context and the identity of the model ({@link #getBoundResearchModel}) as the port reports them for the
+         * model behind the research slot.
          *
          * @return {@code null} without a port or an embedding model
          */
@@ -160,21 +172,24 @@ public final class BookRunJob {
             PortMainModelChat research = PortMainModelChat.forRole(port, EvidenceBundleJudge.ROLE, CALL_TIMEOUT);
             int capacity = 1;
             int context = 0;
+            String bound = "";
             try {
                 ResourceSnapshot snapshot = port.resources();
                 SlotBinding binding = snapshot == null ? null : resolved(snapshot, research.getSlot());
                 if (binding != null) {
                     context = binding.getContextTokens();
+                    bound = binding.getModel().getToken();
                     ModelCapacity reported = snapshot.capacityOf(binding.getSlot()).orElse(null);
                     capacity = reported == null ? 1 : reported.getMaxConcurrentCalls();
                 }
             } catch (RuntimeException unavailable) {
                 capacity = 1;
                 context = 0;
+                bound = "";
             }
             return new Models(research, PortMainModelChat.forRole(port, PlanSectionWriter.REWRITE_ROLE, CALL_TIMEOUT),
                     PortMainModelChat.forRole(port, SentenceCheck.ROLE, CALL_TIMEOUT), embeddings, capacity,
-                    context);
+                    context, bound);
         }
 
         /**
@@ -208,6 +223,15 @@ public final class BookRunJob {
 
         public int getContextTokens() {
             return contextTokens;
+        }
+
+        /**
+         * The opaque identity of the model the platform binds to the research slot (its {@code ModelHandle}, no model
+         * name): it tells another model in the slot, which the name of the research chat does not ({@code "slot …"}
+         * on the port, the same in every run). {@code ""} when the host cannot tell.
+         */
+        public String getBoundResearchModel() {
+            return boundResearchModel;
         }
     }
 
@@ -641,8 +665,7 @@ public final class BookRunJob {
                     + basket.getRequestedMinWords() + " bis " + basket.getRequestedMaxWords() + ")")
                     : ", kein Umfang vorgegeben") + ".");
             BookRun.Settings settings = settings(basket, models);
-            KeptOutline kept = fresh ? null : kept(folder, basket, settings, models.research.modelName(), run,
-                    listener);
+            KeptOutline kept = fresh ? null : kept(folder, basket, settings, models, run, listener);
             if (fresh) {
                 say(run, listener, "Gliederung und Fragen werden auf Wunsch neu aus dem Auftrag entworfen.");
             }
@@ -779,10 +802,10 @@ public final class BookRunJob {
      * outline request unchanged ({@link KeptOutline#whyNot}). Says in the chat which it is and, when it drafts anew,
      * why.
      *
-     * @param model the name of the model that would draft the outline
+     * @param models the models of the run: the research model would draft the outline
      * @return {@code null} when the run drafts outline and questions itself
      */
-    private KeptOutline kept(File folder, WorkspaceBasket basket, BookRun.Settings settings, String model, Run run,
+    private KeptOutline kept(File folder, WorkspaceBasket basket, BookRun.Settings settings, Models models, Run run,
                              Listener listener) {
         if (!settings.isMissionLed() || basket.getFence() == null) {
             return null;
@@ -797,10 +820,15 @@ public final class BookRunJob {
             return null;
         }
         if (earlier == null) {
-            return null; // no finished run, or one that kept no outline: the run drafts, as every first run
+            if (new File(folder, KeptOutline.FILE).isFile()) {
+                // a result of an older version of the program, or of a run the basket led: nothing to keep
+                say(run, listener, NOTHING_KEPT);
+            }
+            return null; // no finished run: the run drafts, as every first run
         }
         int sections = BookRun.outlineSections(settings.getTargetWords());
-        String why = earlier.whyNot(basket.getFence().basis(), settings.getLanguage(), sections, model,
+        String why = earlier.whyNot(basket.getFence().basis(), settings.getLanguage(), sections,
+                models.research.modelName(), models.boundResearchModel,
                 KeptOutline.request(basket.getFence(), settings.getLanguage(), sections));
         if (!why.isEmpty()) {
             say(run, listener, why + " Gliederung und Fragen werden neu aus dem Auftrag entworfen.");
@@ -856,6 +884,14 @@ public final class BookRunJob {
         KEPT_STEPS.put("gliederung", KEPT_OUTLINE);
         KEPT_STEPS.put("fragenpruefung", KEPT_CHECK);
     }
+
+    /**
+     * The progress line of a run whose last result keeps no outline: one of an older version of the program, or of
+     * a run the basket led.
+     */
+    static final String NOTHING_KEPT = "Das letzte Ergebnis enthält keine Gliederung zum Übernehmen (ältere "
+            + "Programmversion oder ein Lauf, den der Korb geführt hat): Gliederung und Fragen werden neu aus dem "
+            + "Auftrag entworfen.";
 
     /** The line of the summary of a run that took the outline of the last one. */
     static final String KEPT_SUMMARY = "Gliederung und Fragen aus dem letzten Lauf übernommen (Auftrag und Weidezaun "
@@ -1537,7 +1573,8 @@ public final class BookRunJob {
         json.add("fragen", lines);
         // the outline and questions with their verdicts, so the next run of this mission and fence can take them
         KeptOutline keep = settings.isMissionLed() ? KeptOutline.of(result.getOpening(), settings.getLanguage(),
-                BookRun.outlineSections(settings.getTargetWords()), models.research.modelName()) : null;
+                BookRun.outlineSections(settings.getTargetWords()), models.research.modelName(),
+                models.boundResearchModel) : null;
         if (keep != null) {
             json.add(KeptOutline.KEY, keep.toJson());
         }

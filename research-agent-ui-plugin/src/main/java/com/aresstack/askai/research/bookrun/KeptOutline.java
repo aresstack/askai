@@ -33,7 +33,8 @@ import java.util.Set;
  *
  * <p>Stored in the run's {@code ergebnis.json} as {@code gliederung}: the fingerprint of mission and fence
  * ({@link com.aresstack.askai.research.domain.scope.ResearchFence#basis()}), the language, the number of sections the
- * length asked for, the model that drafted it, the fingerprint of the outline request
+ * length asked for, the model that drafted it (the name its chat gives and the opaque identity of the model the
+ * platform binds to its slot), the fingerprint of the outline request
  * ({@link StockQuestions#outlineRequest}: its rules change with a new version of the program), the title, and per
  * chapter and section its id, title and questions (id, wording, verdict, reason). Immutable.</p>
  */
@@ -116,16 +117,18 @@ public final class KeptOutline {
     private final String language;
     private final int sections;
     private final String model;
+    private final String boundModel;
     private final String request;
     private final String title;
     private final List<KeptSection> outline;
 
-    KeptOutline(String basis, String language, int sections, String model, String request, String title,
-                List<KeptSection> outline) {
+    KeptOutline(String basis, String language, int sections, String model, String boundModel, String request,
+                String title, List<KeptSection> outline) {
         this.basis = basis == null ? "" : basis;
         this.language = language(language);
         this.sections = sections;
         this.model = model == null ? "" : model.trim();
+        this.boundModel = boundModel == null ? "" : boundModel.trim();
         this.request = request == null ? "" : request;
         this.title = title == null ? "" : title;
         this.outline = Collections.unmodifiableList(new ArrayList<KeptSection>(outline));
@@ -154,11 +157,14 @@ public final class KeptOutline {
      * with its verdict, in the order of the opening.
      *
      * @param sections the number of sections the length asked the outline for ({@link BookRun#outlineSections})
-     * @param model    the name of the model that drafts the outline
+     * @param model      the name of the model that drafts the outline
+     * @param boundModel the identity of the model the platform binds to its slot ({@link BookRunJob.Models}),
+     *                   {@code ""} when the host cannot tell
      * @return {@code null} for a run not led by the mission (its groups come from the basket, not the mission) or
      * without a question
      */
-    static KeptOutline of(BookRun.Opening opening, String language, int sections, String model) {
+    static KeptOutline of(BookRun.Opening opening, String language, int sections, String model,
+                          String boundModel) {
         if (opening == null || opening.getQuestions().isEmpty()) {
             return null;
         }
@@ -182,7 +188,7 @@ public final class KeptOutline {
             out.add(new KeptSection(group.getId(), group.getTitle(), group.getChapterId(), group.getChapterTitle(),
                     byGroup.get(group.getId())));
         }
-        return new KeptOutline(opening.getFence().basis(), language, sections, model,
+        return new KeptOutline(opening.getFence().basis(), language, sections, model, boundModel,
                 request(opening.getFence(), language, sections), opening.getTitle(), out);
     }
 
@@ -203,6 +209,14 @@ public final class KeptOutline {
     /** The name of the model that drafted the outline. */
     public String getModel() {
         return model;
+    }
+
+    /**
+     * The opaque identity of the model the platform bound to the slot that drafted the outline; {@code ""} when the
+     * host could not tell or the outline was kept by an older version of the program.
+     */
+    public String getBoundModel() {
+        return boundModel;
     }
 
     /** The fingerprint of the outline request ({@link #request}). */
@@ -233,13 +247,20 @@ public final class KeptOutline {
      * Why this outline does not fit a run, in German, or {@code ""} when it does: the mission or the fence, the
      * language, the length of the book, the model or the outline request changed since it was drafted.
      *
-     * @param basis    the fingerprint of the run's mission and fence
-     * @param language the run's language
-     * @param sections the number of sections the run's length asks the outline for
-     * @param model    the name of the model that would draft the run's outline
-     * @param request  the fingerprint of the run's outline request ({@link #request})
+     * <p>The model counts as changed when its name changed, or when both runs know the identity of the model bound
+     * to its slot and it differs: in the app the name is the slot's ({@code "slot …"}), the same in every run, and
+     * only the identity tells another model in the slot. An outline kept without the identity (an older version of
+     * the program) or a run whose host cannot tell it compares the name alone.</p>
+     *
+     * @param basis      the fingerprint of the run's mission and fence
+     * @param language   the run's language
+     * @param sections   the number of sections the run's length asks the outline for
+     * @param model      the name of the model that would draft the run's outline
+     * @param boundModel the identity of the model bound to its slot; {@code ""} when the host cannot tell
+     * @param request    the fingerprint of the run's outline request ({@link #request})
      */
-    public String whyNot(String basis, String language, int sections, String model, String request) {
+    public String whyNot(String basis, String language, int sections, String model, String boundModel,
+                         String request) {
         if (!this.basis.equals(basis == null ? "" : basis)) {
             return "Auftrag oder Weidezaun haben sich seit dem letzten Buchlauf geändert.";
         }
@@ -249,7 +270,9 @@ public final class KeptOutline {
         if (this.sections != sections) {
             return "Der Umfang des Buchs hat sich seit dem letzten Buchlauf geändert.";
         }
-        if (!this.model.equals(model == null ? "" : model.trim())) {
+        String bound = boundModel == null ? "" : boundModel.trim();
+        if (!this.model.equals(model == null ? "" : model.trim())
+                || !this.boundModel.isEmpty() && !bound.isEmpty() && !this.boundModel.equals(bound)) {
             return "Das Modell für Gliederung und Fragen hat sich seit dem letzten Buchlauf geändert.";
         }
         if (!this.request.equals(request == null ? "" : request)) {
@@ -269,6 +292,7 @@ public final class KeptOutline {
         json.addProperty("sprache", language);
         json.addProperty("abschnitteGewuenscht", sections);
         json.addProperty("modell", model);
+        json.addProperty("modellKennung", boundModel);
         json.addProperty("anfrage", request);
         json.addProperty("titel", title);
         JsonArray chapters = new JsonArray();
@@ -357,8 +381,8 @@ public final class KeptOutline {
             }
         }
         KeptOutline kept = new KeptOutline(string(json, "basis"), string(json, "sprache"),
-                number(json, "abschnitteGewuenscht"), string(json, "modell"), string(json, "anfrage"),
-                string(json, "titel"), outline);
+                number(json, "abschnitteGewuenscht"), string(json, "modell"), string(json, "modellKennung"),
+                string(json, "anfrage"), string(json, "titel"), outline);
         return kept.questionCount() == 0 || kept.basis.isEmpty() ? null : kept;
     }
 
