@@ -212,6 +212,10 @@ public class BookRunJobTest {
         assertEquals(4800, settings.getRequestedMaxWords());
         assertEquals(BookRunJob.EVIDENCE_CALLS, settings.getEvidenceCalls());
         assertTrue(settings.isMissionLed() && settings.isStaleDropped());
+        EvidenceRounds rounds = settings.getEvidenceRounds();
+        assertEquals("the app reads in rounds: at most 6 calls, until 6 direct evidence texts from 3 sources, one of "
+                + "them of the first or second tier", Arrays.asList(6, 6, 3, 2), Arrays.asList(rounds.getMaxCalls(),
+                rounds.getMinDirect(), rounds.getMinSources(), rounds.getGoodTier()));
 
         BookRunJob job = new BookRunJob(null, null);
         Heard heard = new Heard();
@@ -276,19 +280,31 @@ public class BookRunJobTest {
                 || report.contains("keine Länge angegeben") || report.contains("erneut geprüft")
                 || report.contains("noch keine Frage zu diesem Thema"));
         assertTrue(report, report.contains("\nBelege nach Art der Quelle\n- ") && report.contains(" direkte Belege: ")
-                && report.contains("\n- Unter den 60 nächsten Passagen einer Frage wurden die der besseren "
-                + "Quellenart zuerst geprüft; die Hälfte jeder Prüfung blieb den nächsten Passagen gleich welcher "
-                + "Quellenart.\n"));
+                && report.contains("\n- Die nächste Hälfte dessen, was die ersten Aufrufe einer Frage lesen, blieb "
+                + "in der Folge der Nähe, gleich welcher Quellenart; dahinter bekam jeder weitere Host einen Platz, "
+                + "die bessere Quellenart zuerst, dann folgte der Rest nach Nähe.\n"));
         assertFalse("nothing was said twice, so nothing is listed as taken out", report.contains("Doppelte Aussagen"));
         assertFalse("no passage of this basket announces a date", report.contains("Veraltete Passagen"));
         assertTrue("what the sections hold and the book does not print is counted: " + report, report.contains(
                 "\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: "));
         // what decides how much the run read stands in the report, not only in the figures
         assertTrue(report, report.contains("\nEinstellungen des Laufs\n- Vom Auftrag geführt (Gliederung und Fragen "
-                + "aus Auftrag und Weidezaun). Belegprüfung je Frage: die nächsten Passagen, die 2 Aufrufe im "
-                + "Kontext fassen, gefragt in Aufrufen mit begrenzter Antwort. Kontext, nach dem die Bündel der "
-                + "Belegprüfung bemessen sind: " + EvidenceBundleJudge.Options.defaults().getContextTokens()
-                + " Tokens.\n\nBelege nach Art der Quelle\n- "));
+                + "aus Auftrag und Weidezaun). Belegprüfung je Frage in Runden: zuerst die nächsten Passagen, die 2 "
+                + "Aufrufe im Kontext fassen, dann je Runde ein weiterer Aufruf mit noch nicht geprüften Texten, bis "
+                + "die Frage 6 direkte Belege aus "
+                + "3 Quellen (eine davon der ersten oder zweiten Stufe) hat, höchstens 6 Aufrufe je Frage; gefragt in "
+                + "Aufrufen mit begrenzter Antwort. Kontext, nach dem die Bündel der Belegprüfung bemessen sind: "
+                + EvidenceBundleJudge.Options.defaults().getContextTokens() + " Tokens.\n\nBelege nach Art der "
+                + "Quelle\n- "));
+        // what the check read per question and why it stopped
+        // the scripted basket is small: one call of the default context holds every candidate of a question, so no
+        // question meets the rule of 6 texts from 3 sources and every reading ends with the basket read
+        StringBuilder readings = new StringBuilder("\nLesung der Belegprüfung\n- 7 Fragen: 77 Passagen in 7 Aufrufen; "
+                + "Regel erfüllt bei 0, Deckel erreicht bei 0, Korb erschöpft bei 7.\n");
+        for (int question = 1; question <= 7; question++) {
+            readings.append("- F00").append(question).append(": 11 Passagen in 1 Aufruf, Korb erschöpft\n");
+        }
+        assertTrue(report, report.contains(readings + "\nSätze, die nicht im Buch stehen\n"));
 
         JsonObject json = JsonParser.parseString(read(new File(out, "ergebnis.json"))).getAsJsonObject();
         JsonObject run = json.getAsJsonObject("lauf");
@@ -296,6 +312,23 @@ public class BookRunJobTest {
         assertEquals("two calls of the evidence check per question since the second real book",
                 BookRunJob.EVIDENCE_CALLS, run.get("belegAufrufe").getAsInt());
         assertEquals(2, BookRunJob.EVIDENCE_CALLS);
+        JsonObject rule = run.getAsJsonObject("belegRegel");
+        assertEquals(6, rule.get("aufrufeHoechstens").getAsInt());
+        assertEquals(6, rule.get("direkteBelege").getAsInt());
+        assertEquals(3, rule.get("quellen").getAsInt());
+        assertEquals(2, rule.get("besteStufeHoechstens").getAsInt());
+        JsonObject reading = json.getAsJsonObject("lesung");
+        assertEquals(Arrays.asList(7, 7, 77, 0, 0, 7), Arrays.asList(reading.get("fragen").getAsInt(),
+                reading.get("aufrufe").getAsInt(), reading.get("passagen").getAsInt(),
+                reading.get("regelErfuellt").getAsInt(), reading.get("deckel").getAsInt(),
+                reading.get("korbErschoepft").getAsInt()));
+        for (com.google.gson.JsonElement element : json.getAsJsonArray("fragen")) {
+            JsonObject q = element.getAsJsonObject();
+            assertEquals(q.toString(), 1, q.get("belegAufrufe").getAsInt());
+            assertEquals(q.toString(), 11, q.get("gelesenePassagen").getAsInt());
+            assertEquals(q.toString(), "KORB_ERSCHOEPFT", q.get("lesungEnde").getAsString());
+            assertTrue(q.toString(), q.get("modellAufrufe").getAsInt() >= 1);
+        }
         assertEquals(1, run.get("kapazitaet").getAsInt());
         assertTrue("all three are on unless switched off", run.get("quellenrang").getAsBoolean()
                 && run.get("doppelteEntfernen").getAsBoolean() && run.get("veralteteAuslassen").getAsBoolean());
@@ -2449,13 +2482,35 @@ public class BookRunJobTest {
                 ScriptedBookRun.vectors(), 2, 32768));
         assertEquals(32768, ofModel.getBundleContextTokens());
         assertEquals("\nEinstellungen des Laufs\n- Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und "
+                + "Weidezaun). Belegprüfung je Frage in Runden: zuerst die nächsten Passagen, die 2 Aufrufe im "
+                + "Kontext fassen, dann je Runde ein weiterer Aufruf mit noch nicht geprüften Texten, bis die Frage 6 "
+                + "direkte Belege aus 3 Quellen "
+                + "(eine davon der ersten oder zweiten Stufe) hat, höchstens 6 Aufrufe je Frage; gefragt in Aufrufen "
+                + "mit begrenzter Antwort. Kontext, nach dem die Bündel der Belegprüfung bemessen sind: 32768 "
+                + "Tokens.\n", BookRunJob.settingsReport(ofModel));
+        assertEquals("\nEinstellungen des Laufs\n- Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und "
                 + "Weidezaun). Belegprüfung je Frage: die nächsten Passagen, die 2 Aufrufe im Kontext fassen, "
-                + "gefragt in Aufrufen mit begrenzter Antwort. Kontext, nach dem die Bündel der Belegprüfung "
-                + "bemessen sind: 32768 Tokens.\n", BookRunJob.settingsReport(ofModel));
-        assertEquals("\nEinstellungen des Laufs\n- Vom Korb geführt (Fragen aus den Gruppen der Passagen); die Zahl "
-                + "der Aufrufe der Belegprüfung je Frage gilt hier nicht. Kontext, nach dem die Bündel der "
-                + "Belegprüfung bemessen sind: 32768 Tokens.\n", BookRunJob.settingsReport(
-                ofModel.withMissionLed(false)));
+                + "gefragt in Aufrufen mit begrenzter Antwort; keine weiteren Runden. Gezählt wird, ob eine Frage 6 "
+                + "direkte Belege aus 3 Quellen (eine davon der ersten oder zweiten Stufe) hat. Kontext, nach dem die "
+                + "Bündel der Belegprüfung bemessen sind: 32768 Tokens.\n", BookRunJob.settingsReport(
+                ofModel.withEvidenceRounds(EvidenceRounds.none())));
+        // a run led by the basket reads a group question's passages whole; the questions the mission demands read
+        // like those of a run led by the mission, so the rule is named for them
+        assertEquals("\nEinstellungen des Laufs\n- Vom Korb geführt (Fragen aus den Gruppen der Passagen, je Frage "
+                + "die Passagen ihrer Gruppe ganz geprüft). Für die vom Auftrag verlangten Fragen: Belegprüfung je "
+                + "Frage in Runden: zuerst die nächsten Passagen, die 2 Aufrufe im Kontext fassen, dann je Runde ein "
+                + "weiterer Aufruf mit noch nicht geprüften Texten, bis die Frage 6 direkte Belege aus 3 Quellen (eine "
+                + "davon der ersten oder zweiten Stufe) hat, höchstens 6 Aufrufe je Frage; gefragt in Aufrufen mit "
+                + "begrenzter Antwort. Kontext, nach dem die Bündel der Belegprüfung bemessen sind: 32768 Tokens.\n",
+                BookRunJob.settingsReport(ofModel.withMissionLed(false)));
+        // one call and a rule of one: the German says it in the singular
+        assertEquals("Belegprüfung je Frage in Runden: zuerst die nächsten Passagen, die ein Aufruf im Kontext fasst, "
+                + "dann je Runde ein weiterer Aufruf mit noch nicht geprüften Texten, bis die Frage einen direkten "
+                + "Beleg aus einer Quelle der ersten Stufe hat, höchstens 4 Aufrufe je Frage; gefragt in Aufrufen mit "
+                + "begrenzter Antwort.", new EvidenceRounds(4, 1, 1, 1).describe(1));
+        assertEquals("Belegprüfung je Frage: die nächsten Passagen, die ein Aufruf im Kontext fasst, gefragt in "
+                + "Aufrufen mit begrenzter Antwort; keine weiteren Runden. Gezählt wird, ob eine Frage 2 direkte "
+                + "Belege aus 2 Quellen hat.", new EvidenceRounds(0, 2, 2, 3).describe(1));
 
         BookRun.Settings settings = BookRunJob.settings(basket, new BookRunJob.Models(model, model, null,
                 ScriptedBookRun.vectors(), 0, 16384));

@@ -41,10 +41,12 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -146,6 +148,7 @@ public final class BookRun {
         private final PlanSectionWriter.Options writer;
         private boolean missionLed;
         private int evidenceCalls = 1;
+        private EvidenceRounds rounds = EvidenceRounds.none();
         private boolean sourceTiers = true;
         private boolean duplicatesDropped = true;
         private boolean staleDropped = true;
@@ -200,6 +203,19 @@ public final class BookRun {
         public Settings withEvidenceCalls(int value) {
             Settings copy = copy();
             copy.evidenceCalls = Math.max(1, value);
+            return copy;
+        }
+
+        /**
+         * The rounds the evidence check reads after the first reading of {@link #withEvidenceCalls}: for a question
+         * still short of what its rule asks, one more context-sized call per round up to the cap
+         * ({@link EvidenceRounds}). {@link EvidenceRounds#none()} (the default) reads the first reading only;
+         * {@code null} counts as that. A question of a group in a run not led by the mission reads its group's
+         * passages whole and gets no round.
+         */
+        public Settings withEvidenceRounds(EvidenceRounds value) {
+            Settings copy = copy();
+            copy.rounds = value == null ? EvidenceRounds.none() : value;
             return copy;
         }
 
@@ -269,6 +285,7 @@ public final class BookRun {
             copy.kept = kept;
             copy.missionLed = missionLed;
             copy.evidenceCalls = evidenceCalls;
+            copy.rounds = rounds;
             copy.sourceTiers = sourceTiers;
             copy.duplicatesDropped = duplicatesDropped;
             copy.staleDropped = staleDropped;
@@ -306,6 +323,11 @@ public final class BookRun {
         /** The calls of the evidence check a question demanded by the mission gets. */
         public int getEvidenceCalls() {
             return evidenceCalls;
+        }
+
+        /** The rounds of the evidence check after the first reading ({@link #withEvidenceRounds}). */
+        public EvidenceRounds getEvidenceRounds() {
+            return rounds;
         }
 
         /** The context the bundles of the evidence check are sized for, in tokens. */
@@ -715,11 +737,13 @@ public final class BookRun {
         private final List<BookDuplicates.Dropped> duplicates;
         private final SourceTiers.Shares evidenceTiers;
         private final List<StalePassages.Dropped> stale;
+        private final Map<String, EvidenceRounds.Reading> readings;
 
         Result(Opening opening, List<EvidenceVerdict> verdicts, SectionPlan plan, List<WrittenSection> sections,
                MissionReport report, List<QuestionLine> lines, List<Step> steps, int citedOutsideFence,
                List<BookDuplicates.Dropped> duplicates, SourceTiers.Shares evidenceTiers,
-               List<StalePassages.Dropped> stale) {
+               List<StalePassages.Dropped> stale, Map<String, EvidenceRounds.Reading> readings) {
+            this.readings = Collections.unmodifiableMap(new LinkedHashMap<String, EvidenceRounds.Reading>(readings));
             this.duplicates = Collections.unmodifiableList(new ArrayList<BookDuplicates.Dropped>(duplicates));
             this.evidenceTiers = evidenceTiers;
             this.stale = Collections.unmodifiableList(new ArrayList<StalePassages.Dropped>(stale));
@@ -800,6 +824,15 @@ public final class BookRun {
          */
         public List<StalePassages.Dropped> getStalePassages() {
             return stale;
+        }
+
+        /**
+         * What the evidence check read per question id and why it stopped ({@link EvidenceRounds}), in the order the
+         * questions were judged; a question the check did not read (not pursued, or without candidates for want of
+         * vectors) has none.
+         */
+        public Map<String, EvidenceRounds.Reading> getReadings() {
+            return readings;
         }
 
         /** The book as Markdown: chapter and section headings, the written text with its markers. */
@@ -1269,8 +1302,10 @@ public final class BookRun {
         }
         EvidenceBundleJudge judge = new EvidenceBundleJudge(new Metered(researchChat, judgeStep, switches),
                 opening.fence, settings.language, settings.judge, log);
-        Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> work =
+        // per question its candidates in the order they are read; a question of a group reads its group whole
+        Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> ordered =
                 new LinkedHashMap<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>>();
+        Set<EvidenceJudge.Question> whole = new LinkedHashSet<EvidenceJudge.Question>();
         for (Question question : opening.questions) {
             if (!question.isPursued()) {
                 continue;
@@ -1294,29 +1329,32 @@ public final class BookRun {
             }
             EvidenceJudge.Question asked = new EvidenceJudge.Question(question.id, question.text);
             if (question.vector != null && settings.missionLed && settings.sourceTiers) {
-                // the calls read far fewer passages than the tiers put in order: half of what they read stays the
-                // nearest whatever its source, so a question only a maker answers still gets its answer read
+                // half of what the first calls read stays the nearest whatever its source, so a question only a
+                // maker answers still gets its answer read; behind it every further host gets one seat
                 int kept = SourceTiers.keptOf(judge.fitting(asked, candidates, settings.evidenceCalls).size());
                 candidates = SourceTiers.rank(candidates, candidate -> SourceTiers.tierOf(opening.profiles.get(
-                        candidate.getPassage().getSourceId())), kept);
+                        candidate.getPassage().getSourceId())), BookRun::seatOf, kept);
             }
-            work.put(asked, question.vector == null ? candidates
-                    : judge.fitting(asked, candidates, settings.evidenceCalls));
-        }
-        List<EvidenceVerdict> verdicts = new ArrayList<EvidenceVerdict>();
-        int withoutVerdict = 0;
-        for (EvidenceBundleJudge.Result result : judge.judgeAll(work, Collections.<EvidenceVerdict>emptyList(), 1)) {
-            verdicts.addAll(result.getVerdicts());
-            int failed = 0;
-            for (EvidenceVerdict verdict : result.getVerdicts()) {
-                failed += verdict.getKind() == EvidenceVerdict.Kind.FEHLER ? 1 : 0;
+            ordered.put(asked, candidates);
+            if (question.vector == null) {
+                whole.add(asked);
             }
-            // a check that gave no verdict is a failed check, not a passage without evidence: counted and kept
-            judgeStep.failedTasks.addAndGet(failed > 0 ? 1 : 0);
-            withoutVerdict += failed;
         }
-        judgeStep.tasks.set(work.size());
+        // the first reading, then a call per round for the questions still short of what the rule asks
+        EvidenceRounds.Outcome read = settings.rounds.read(judge, ordered, whole, settings.evidenceCalls,
+                sourceId -> SourceTiers.tierOf(opening.profiles.get(sourceId)), this::stopped, log);
+        if (stopped()) {
+            throw new Cancelled(judgeStep.getName());
+        }
+        List<EvidenceVerdict> verdicts = new ArrayList<EvidenceVerdict>(read.getVerdicts());
+        int withoutVerdict = read.getWithoutVerdict();
+        // a check that gave no verdict is a failed check, not a passage without evidence: counted and kept
+        judgeStep.failedTasks.set(read.getFailedQuestions().size());
+        judgeStep.tasks.set(ordered.size());
         finish(judgeStep, began);
+        if (read.getRounds() > 0) {
+            log.accept("book run: " + readingsNote(read.getReadings().values()));
+        }
         List<Integer> tiersOfDirect = new ArrayList<Integer>();
         for (EvidenceVerdict verdict : verdicts) {
             if (verdict.getKind() == EvidenceVerdict.Kind.BELEGT) {
@@ -1328,7 +1366,7 @@ public final class BookRun {
         SourceTiers.Shares evidenceTiers = SourceTiers.shares(tiersOfDirect);
         log.accept("book run: " + evidenceTiers.describe());
         if (withoutVerdict > 0) {
-            log.accept("book run: the evidence check failed for " + judgeStep.getFailedTasks() + " of " + work.size()
+            log.accept("book run: the evidence check failed for " + judgeStep.getFailedTasks() + " of " + ordered.size()
                     + " questions, " + withoutVerdict + " passages are left without a verdict");
         }
 
@@ -1460,7 +1498,7 @@ public final class BookRun {
                 + " model switches");
         return new Result(opening, verdicts, plan, sections, report, lines, steps,
                 citedOutside(sections, opening.profiles), duplicates.getDropped(), evidenceTiers,
-                new ArrayList<StalePassages.Dropped>(stale.values()));
+                new ArrayList<StalePassages.Dropped>(stale.values()), read.getReadings());
     }
 
     // ------------------------------------------------------------------------------------------------- helpers
@@ -1494,6 +1532,27 @@ public final class BookRun {
                 log.accept("book run: the listener failed at the end of " + step.getName() + ": " + failed);
             }
         }
+    }
+
+    /**
+     * What gets one seat behind the kept half ({@link SourceTiers#rank}): the host of a web address; a source without
+     * one (an imported file, an address without a host) counts as a host of its own, so its passages get one seat
+     * together and not one each.
+     */
+    static String seatOf(EvidenceBundleJudge.Candidate candidate) {
+        EvidenceJudge.Passage passage = candidate.getPassage();
+        String url = passage.getSourceUrl() == null ? "" : passage.getSourceUrl().trim().toLowerCase(Locale.ROOT);
+        String host = passage.getDomain() == null ? "" : passage.getDomain().trim();
+        boolean web = url.startsWith("http://") || url.startsWith("https://");
+        return web && !host.isEmpty() ? host : "quelle:" + passage.getSourceId();
+    }
+
+    /** The readings of the evidence check in one line for the log. */
+    static String readingsNote(Collection<EvidenceRounds.Reading> readings) {
+        EvidenceRounds.Totals totals = EvidenceRounds.totals(readings);
+        return "evidence check read " + totals.getPassages() + " passages in " + totals.getCalls() + " calls for "
+                + totals.getQuestions() + " questions: rule met for " + totals.getMet() + ", cap reached for "
+                + totals.getCapped() + ", candidates used up for " + totals.getExhausted();
     }
 
     private boolean stopped() {
