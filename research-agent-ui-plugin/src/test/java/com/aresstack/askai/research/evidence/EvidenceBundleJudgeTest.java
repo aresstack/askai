@@ -120,6 +120,48 @@ public class EvidenceBundleJudgeTest {
         assertEquals(12, total);
     }
 
+    /**
+     * A model service that reports a very large context (a cloud model with 262,144 tokens) must not get hundreds of
+     * passages in one call: the answer of one call is bounded, so the bundle closes when its answer would pass that
+     * bound, and the candidates of a question with a fixed number of calls stay as many as those answers hold.
+     */
+    @Test
+    public void aVeryLargeContextStillKeepsOneAnswerWithinItsBound() {
+        List<Candidate> many = new ArrayList<Candidate>();
+        for (int i = 1; i <= 400; i++) {
+            many.add(candidate("p" + i, i + ". " + IN, ""));
+        }
+        EvidenceBundleJudge huge = judge(new Scripted(m -> null), Options.defaults().withContextTokens(262144));
+
+        int perCall = Options.DEFAULT_MAX_ANSWER_TOKENS / Options.DEFAULT_ANSWER_TOKENS_PER_PASSAGE;
+        List<List<Candidate>> bundles = huge.bundles(QUESTION, many);
+        int total = 0;
+        for (List<Candidate> bundle : bundles) {
+            assertTrue(bundle.size() + " passages in one call", bundle.size() <= perCall);
+            total += bundle.size();
+        }
+        assertEquals(400, total);
+        assertTrue(bundles.size() >= 400 / perCall);
+        assertEquals(2 * perCall, huge.fitting(QUESTION, many, 2).size());
+
+        // the bound is a setting: a larger one holds more passages per call, the context still bounds the prompt
+        EvidenceBundleJudge wider = judge(new Scripted(m -> null), Options.defaults().withContextTokens(262144)
+                .withMaxAnswerTokens(4 * Options.DEFAULT_MAX_ANSWER_TOKENS));
+        assertEquals(4 * perCall, wider.fitting(QUESTION, many, 1).size());
+        EvidenceBundleJudge small = judge(new Scripted(m -> null), Options.defaults().withContextTokens(4096));
+        assertTrue(small.fitting(QUESTION, many, 1).size() < perCall);
+    }
+
+    @Test
+    public void theAnswerBoundIsChecked() {
+        try {
+            Options.defaults().withMaxAnswerTokens(Options.DEFAULT_ANSWER_TOKENS_PER_PASSAGE - 1);
+            throw new AssertionError("a bound below one passage's answer must be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("maxAnswerTokens"));
+        }
+    }
+
     @Test
     public void missedPassagesGetOneRepairThenFehler() {
         AtomicInteger n = new AtomicInteger();
