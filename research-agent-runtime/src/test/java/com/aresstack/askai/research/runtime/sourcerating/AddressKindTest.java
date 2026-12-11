@@ -10,7 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-/** Package C: what the address of a hit alone says about the kind of its source. */
+/** What the address of a hit alone says about the kind of its source. */
 public class AddressKindTest {
 
     private static final AddressKind RULES = new AddressKind(KnownDomains.none());

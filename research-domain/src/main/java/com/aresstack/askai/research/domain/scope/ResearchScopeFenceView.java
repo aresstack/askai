@@ -98,7 +98,7 @@ public final class ResearchScopeFenceView {
 
     private static String describeDeliverable(ResearchDeliverable deliverable, String mission) {
         StringBuilder sb = new StringBuilder();
-        // Package C: the scoping grammar cannot carry a length, so the deliverable of every scope stayed without one
+        // The scoping grammar cannot carry a length, so the deliverable of every scope stayed without one
         // and the fence said "size not stated yet" although the mission named "Umfang 20-30 Seiten". Every other
         // reader (concept tab, freeze, outline) already takes the mission's length then; the fence now shows the
         // same, so the assistant does not ask for a size the user gave and the scope snapshot does not deny it.

@@ -84,7 +84,7 @@ public class ResearchScopeFenceViewTest {
         assertTrue(view, view.contains("(none yet — record the user's goal with setMission)"));
     }
 
-    /** Package C: the scoping grammar cannot carry a length; the fence shows the length the mission names. */
+    /** The scoping grammar cannot carry a length; the fence shows the length the mission names. */
     @Test
     public void aDeliverableWithoutALengthShowsTheLengthOfTheMission() {
         ResearchScopeDraft draft = ResearchScopeDraft.builder()

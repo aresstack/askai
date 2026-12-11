@@ -81,7 +81,7 @@ public class PlannedQueryRerankerTest {
         assertFalse(ranking.fellBackToKeywords());
     }
 
-    /** Package C: a public body below the visit limit is read instead of a shop above it. */
+    /** A public body below the visit limit is read instead of a shop above it. */
     @Test
     public void theKindOrderComesBeforeTheVisitLimit() {
         List<SearchResultCandidate> hits = new ArrayList<SearchResultCandidate>();
@@ -102,7 +102,7 @@ public class PlannedQueryRerankerTest {
         assertEquals("https://www.d.de/4", result.selected.get(2).candidate.resolvedTargetUrl);
     }
 
-    /** Package C: what the mission prefers still moves after the order by kind. */
+    /** What the mission prefers still moves after the order by kind. */
     @Test
     public void theMissionPreferenceHasTheLastWord() {
         List<SearchResultCandidate> hits = new ArrayList<SearchResultCandidate>();

@@ -424,7 +424,7 @@ public final class ResearchAgentSession {
     }
 
     /**
-     * Package C: the reading order by source kind for one search, or {@code NONE} when the host switched it off
+     * The reading order by source kind for one search, or {@code NONE} when the host switched it off
      * ({@code ASKAI_SEARCH_KIND_ORDER=false}). The first half of the pages the search reads stays in relevance
      * order; the rest of the selection is ordered by the kind the address shows.
      */
@@ -1613,7 +1613,7 @@ public final class ResearchAgentSession {
             // user's "Use AI reranker" setting (Q25).
             com.aresstack.askai.research.runtime.loop.ResearchRunBudget searchBudget =
                     com.aresstack.askai.research.runtime.loop.EnvironmentRunBudget.from(environment.values());
-            // Package C: after the relevance ranking, the lower half of the pages this search will read is
+            // After the relevance ranking, the lower half of the pages this search will read is
             // ordered by the source kind its address shows (public body first, shop and blog last).
             com.aresstack.askai.research.runtime.rerank.SourceKindOrder kindOrder =
                     sourceKindOrder(command, searchBudget);

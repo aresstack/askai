@@ -9,7 +9,7 @@ import java.util.Map;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-/** Package C: the reading order by source kind is a stored setting, on by default. */
+/** The reading order by source kind is a stored setting, on by default. */
 public class ResearchRuntimeSettingsKindOrderTest {
 
     private static final class MemoryStore implements WorkspaceStateStore {

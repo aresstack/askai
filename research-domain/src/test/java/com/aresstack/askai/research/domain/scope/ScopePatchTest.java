@@ -143,7 +143,7 @@ public class ScopePatchTest {
                 patch.describeOperations());
     }
 
-    /** Package C: a deliverable without a length changes the policy, never wipes a length already stated. */
+    /** A deliverable without a length changes the policy, never wipes a length already stated. */
     @Test
     public void aDeliverableWithoutALengthKeepsTheStatedLength() {
         ResearchScopeDraft sized = ResearchScopeDraft.builder().mission("Ein Buch")

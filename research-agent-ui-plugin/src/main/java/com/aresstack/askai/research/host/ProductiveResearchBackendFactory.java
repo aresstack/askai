@@ -138,7 +138,7 @@ public final class ProductiveResearchBackendFactory {
         this.useAiReranker = enabled;
     }
 
-    /** "Quellenart beim Lesen" (default ON): a search reads public bodies before shops (package C). */
+    /** "Quellenart beim Lesen" (default ON): a search reads public bodies before shops. */
     private volatile boolean searchKindOrder = true;
 
     public void setSearchKindOrder(boolean enabled) {
@@ -818,7 +818,7 @@ public final class ProductiveResearchBackendFactory {
             baseEnv.put("ASKAI_SEARCH_MAX_ERRORS", String.valueOf(searchMaxErrors));
             // "KI-Reranker verwenden": OFF = the runtime scores lexically (BM25, no model call).
             baseEnv.put("ASKAI_USE_AI_RERANKER", String.valueOf(useAiReranker));
-            // The reading order by source kind after the relevance ranking (package C); false = relevance only.
+            // The reading order by source kind after the relevance ranking; false = relevance only.
             baseEnv.put("ASKAI_SEARCH_KIND_ORDER", String.valueOf(searchKindOrder));
             // A headless research browser has no window: the runtime then skips a CAPTCHA/consent wall instead
             // of asking the user to solve it "in the open browser window".

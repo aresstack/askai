@@ -31,7 +31,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Package C replay: the searches of a stored workspace read again in the order by source kind. Every search of the
+ * Replay of the source order: the searches of a stored workspace read again in the order by source kind. Every search of the
  * workspace is rebuilt from its source records (one record per selected hit, read or parked, with the score the
  * ranking gave it); the old reading order is the order of the scores, the new one is {@link SourceKindOrder} on top
  * of it. With the same number of pages read per search as in the stored run, the replay shows which hits the new

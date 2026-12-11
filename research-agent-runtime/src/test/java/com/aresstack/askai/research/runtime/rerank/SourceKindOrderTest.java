@@ -18,7 +18,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-/** Package C: the hits a search reads, first by relevance, then by the kind of source their address shows. */
+/** The hits a search reads, first by relevance, then by the kind of source their address shows. */
 public class SourceKindOrderTest {
 
     private static final AddressKind RULES = new AddressKind(KnownDomains.none());

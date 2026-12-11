@@ -17,7 +17,7 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
 
-/** Package C: a typed or Concept-phase search reads its selection in the order of the source kind. */
+/** A typed or Concept-phase search reads its selection in the order of the source kind. */
 public class KindOrderedRerankerTest {
 
     private static final CancellationSignal NEVER = new CancellationSignal() {
