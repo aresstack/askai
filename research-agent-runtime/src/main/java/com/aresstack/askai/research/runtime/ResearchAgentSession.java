@@ -2093,9 +2093,9 @@ public final class ResearchAgentSession {
             ctx.message(com.aresstack.askai.research.runtime.loop.ResearchRunWire.log("status: " + raw));
             com.aresstack.askai.research.runtime.team.TeamAgentStateView view =
                     com.aresstack.askai.research.runtime.team.ResearchStatusView.parse(raw);
-            // Best-effort: give the agent the bounded source overview (plan PR 16: counts per status and the
-            // ten newest titles, never every source) so it can reference what a web search just found
-            // instead of asking the user to re-describe it. Never fatal.
+            // Best-effort: give the agent the bounded source overview (plan PR 16: counts per status, the
+            // searches so far and the ten newest titles, never every source) so it can reference what a web
+            // search just found instead of asking the user to re-describe it. Never fatal.
             try {
                 String sources = researchCall("source_overview", Collections.<String, Object>emptyMap());
                 if (sources != null && !sources.trim().isEmpty()

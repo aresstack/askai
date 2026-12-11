@@ -544,6 +544,76 @@ public class ManualSearchWiringTest {
         assertEquals("wearables health", remaining.get(0).getText());
     }
 
+    /**
+     * The live Concept phase run, replayed through the real paths: the chat turn offers one search per mission
+     * theme through the offer_searches tool, then eight rounds of: run the first suggestion the session state
+     * names, complete it the way a manual search completes, and deliver the review's projection with the narrowing
+     * list of the run. When each review list replaced the whole list (the old merge, replayed in
+     * {@code OrientationMergeTest}), the run searched two themes and then only narrower angles, and the fourth
+     * theme, the decline, was never searched. Now searches 1 to 4 are the four themes in their order, and after them
+     * the review's first entry leads.
+     */
+    @Test
+    public void theOfferedThemesRunBeforeTheReviewsNarrowerAngles() {
+        Fx fx = new Fx();
+        fx.session.dispatch(ResearchCommandType.START, null);
+        completeTurn(fx, 1L);
+        ScopingSupportView view = buildAccessoryView(fx);
+        String offered = fx.resources.controlContext().offerSearches(
+                com.aresstack.askai.research.agent.ObservedOrientationRun.orientationJson());
+        assertTrue(offered, offered.contains("OFFERED"));
+
+        List<String> searched = new ArrayList<String>();
+        long seq = 2L;
+        for (int round = 0; round < 8; round++) {
+            String next = firstOfferedSearch(fx);
+            assertTrue("round " + (round + 1) + " offers a search", next != null);
+            assertEquals("the composer row shows the same first search the session state names",
+                    next, view.getSuggestionButtons().get(0).getText());
+            searched.add(next);
+            fx.session.setManualWebSearchPort(new FixedRequestIdPort("R" + round));
+            fx.session.requestManualWebSearch(next);
+            manualSearchEvent(fx, seq++, "R" + round, "completed", "3 Treffer", "3");
+            assertTrue(fx.session.wasManuallySearched(next));
+
+            List<ScopingAssistantUpdate.Suggestion> reviewed = new ArrayList<ScopingAssistantUpdate.Suggestion>();
+            for (String query : com.aresstack.askai.research.agent.ObservedOrientationRun.REVIEWS.get(round)) {
+                reviewed.add(new ScopingAssistantUpdate.Suggestion(query, "next angle", reviewed.size() + 1));
+            }
+            fx.session.onEvent(ResearchBackendEvent.builder(ResearchBackendEventType.SCOPING_PROJECTION)
+                    .envelope("evt-review-" + seq, "s1", "p1", seq, 0L, seq, null)
+                    .scopingProjection(new ScopingAssistantUpdate(ResearchStateIds.SCOPING, reviewed,
+                            "NEUTRAL", ""))
+                    .build());
+            seq++;
+        }
+
+        assertEquals("searches 1 to 4 are the offered themes, the decline as search 4",
+                com.aresstack.askai.research.agent.ObservedOrientationRun.ORIENTATION, searched.subList(0, 4));
+        for (int search = 5; search <= 8; search++) {
+            assertEquals("search " + search + " is the first entry of the review after search " + (search - 1),
+                    com.aresstack.askai.research.agent.ObservedOrientationRun.REVIEWS.get(search - 2).get(0),
+                    searched.get(search - 1));
+        }
+        assertTrue("the same search in other words order and case counts as searched",
+                fx.session.wasManuallySearched("ostsee NORDSEE Warenströme Handelsgüter  hanse"));
+    }
+
+    /** The first query of the session state's suggestions line, or {@code null} when it offers none. */
+    private static String firstOfferedSearch(Fx fx) {
+        for (String line : fx.session.describeSessionState().split("\n")) {
+            if (line.startsWith("suggestions:")) {
+                int open = line.indexOf("search \"");
+                if (open < 0) {
+                    return null;
+                }
+                int start = open + "search \"".length();
+                return line.substring(start, line.indexOf('"', start));
+            }
+        }
+        return null;
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** Feed a MANUAL_SEARCH backend event (as the mapper would produce) straight into the session. */
