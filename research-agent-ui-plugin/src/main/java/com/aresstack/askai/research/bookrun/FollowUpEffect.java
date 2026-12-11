@@ -1,6 +1,5 @@
 package com.aresstack.askai.research.bookrun;
 
-import com.aresstack.askai.research.domain.basket.BasketReader;
 import com.aresstack.askai.research.domain.basket.SourceBasket;
 import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
 import com.aresstack.askai.research.memory.EvidenceVerdict;
@@ -18,6 +17,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -316,20 +316,24 @@ public final class FollowUpEffect {
         }
 
         /**
-         * What this run made of them, on its basket.
+         * What this run made of them, on its basket: its question lines, the verdicts of its evidence check, what
+         * the check read per question, and the passages it could be offered.
          *
-         * @param verdicts     the verdicts of the run's evidence check ({@link BookRun.Result#getVerdicts})
-         * @param readings     what the check read per question id ({@link BookRun.Result#getReadings})
          * @param settings     the run's settings; its bundles are sized for
          *                     {@link BookRun.Settings#getBundleContextTokens()}
          * @param passageChars what the check reads of a passage, by which it keys a text
          *                     ({@link EvidenceBundleJudge#textKey})
          */
-        public FollowUpEffect after(List<BookRun.QuestionLine> lines, boolean kept, WorkspaceBasket basket,
-                                    List<EvidenceVerdict> verdicts, Map<String, EvidenceRounds.Reading> readings,
-                                    BookRun.Settings settings, int passageChars) {
-            return after(lines, kept, basket, new Evidence(verdicts, readings,
-                    ReadingRule.of(settings, settings.getBundleContextTokens()), carriers(basket, passageChars)));
+        public FollowUpEffect after(BookRun.Result result, WorkspaceBasket basket, BookRun.Settings settings,
+                                    int passageChars) {
+            Set<String> stale = new HashSet<String>();
+            for (StalePassages.Dropped dropped : result.getStalePassages()) {
+                stale.add(dropped.getPassageId());
+            }
+            return after(result.getQuestionLines(), result.getOpening().isKept(), basket, new Evidence(
+                    result.getVerdicts(), result.getReadings(), ReadingRule.of(settings,
+                    settings.getBundleContextTokens()), carriers(result.getOpening().getPassages(), stale,
+                    passageChars)));
         }
 
         /** What this run made of them, on its basket. */
@@ -459,10 +463,12 @@ public final class FollowUpEffect {
 
         /**
          * Per question id, how many of the follow-up's sources directly evidence it in this run with a text no other
-         * source of the basket carries (a found source that only repeats a text the basket had adds nothing).
+         * source the check could read carries (a found source that only repeats a text the basket had adds nothing).
          * The check asks a text once and gives every candidate that repeats it the same verdict, under the source
-         * asked first, so the other carriers of a text come from the basket's passages ({@code carriers}), not from
-         * the verdicts. Empty when the found sources are not known.
+         * asked first, so the other carriers of a text come from the passages the check could be offered
+         * ({@code carriers}), not from the verdicts; and a text counts once, for the source the check credited, as
+         * the question's own count of sources takes sources with the same text as one. Empty when the found
+         * sources are not known.
          */
         static Map<String, Integer> attributed(List<EvidenceVerdict> verdicts, Set<String> found,
                                                Map<String, Set<String>> carriersOfText) {
@@ -470,8 +476,9 @@ public final class FollowUpEffect {
             if (found == null || found.isEmpty()) {
                 return out;
             }
-            // per question: per text of direct evidence, the sources that carry it
+            // per question: per text of direct evidence, the sources that carry it; and the source credited with it
             Map<String, Map<String, Set<String>>> texts = new LinkedHashMap<String, Map<String, Set<String>>>();
+            Map<String, String> credited = new HashMap<String, String>();
             for (EvidenceVerdict verdict : verdicts) {
                 if (verdict.getKind() != EvidenceVerdict.Kind.BELEGT) {
                     continue;
@@ -489,14 +496,15 @@ public final class FollowUpEffect {
                         carriers.addAll(inBasket);
                     }
                     byText.put(verdict.getTextKey(), carriers);
+                    credited.put(verdict.getQuestionId() + "\n" + verdict.getTextKey(), verdict.getSourceId());
                 }
                 carriers.add(verdict.getSourceId());
             }
             for (Map.Entry<String, Map<String, Set<String>>> question : texts.entrySet()) {
                 Set<String> adding = new LinkedHashSet<String>();
-                for (Set<String> carriers : question.getValue().values()) {
-                    if (found.containsAll(carriers)) {
-                        adding.addAll(carriers);
+                for (Map.Entry<String, Set<String>> text : question.getValue().entrySet()) {
+                    if (found.containsAll(text.getValue())) {
+                        adding.add(credited.get(question.getKey() + "\n" + text.getKey()));
                     }
                 }
                 if (!adding.isEmpty()) {
@@ -520,27 +528,33 @@ public final class FollowUpEffect {
     }
 
     /**
-     * Per text key, the sources of the basket whose passages carry that text, keyed as the evidence check keys a
-     * candidate ({@link EvidenceBundleJudge#textKey}: {@link PassageText#key} of what it reads of the passage).
+     * Per text key, the sources whose passages the evidence check could be offered and carry that text, keyed as the
+     * check keys a candidate ({@link EvidenceBundleJudge#textKey}: {@link PassageText#key} of what it reads of the
+     * passage). A copy set aside (outside the fence by its source's profile or heading, {@link BookRun.Opening}) or
+     * left out as out of date ({@code leftOut}) was no evidence the run could use.
+     *
+     * @param passages the passages inside the fence ({@link BookRun.Opening#getPassages})
+     * @param leftOut  ids of passages left out as out of date ({@link BookRun.Result#getStalePassages})
      */
-    static Map<String, Set<String>> carriers(WorkspaceBasket basket, int passageChars) {
+    static Map<String, Set<String>> carriers(List<BookRun.BasketPassage> passages, Set<String> leftOut,
+                                             int passageChars) {
         Map<String, Set<String>> out = new HashMap<String, Set<String>>();
-        BasketReader reader = basket.getReader();
-        for (SourceBasket.SourceRef source : basket.getBasket().getSources()) {
-            for (BasketReader.Passage passage : reader.passages(source)) {
-                String text = passage.getText() == null ? "" : passage.getText();
-                String key = PassageText.key(text.length() <= passageChars ? text : text.substring(0,
-                        Math.max(0, passageChars)));
-                if (key.isEmpty()) {
-                    continue;
-                }
-                Set<String> sources = out.get(key);
-                if (sources == null) {
-                    sources = new LinkedHashSet<String>();
-                    out.put(key, sources);
-                }
-                sources.add(source.getSourceId());
+        for (BookRun.BasketPassage passage : passages) {
+            if (leftOut.contains(passage.getPassageId())) {
+                continue;
             }
+            String text = passage.getText();
+            String key = PassageText.key(text.length() <= passageChars ? text : text.substring(0,
+                    Math.max(0, passageChars)));
+            if (key.isEmpty()) {
+                continue;
+            }
+            Set<String> sources = out.get(key);
+            if (sources == null) {
+                sources = new LinkedHashSet<String>();
+                out.put(key, sources);
+            }
+            sources.add(passage.getSourceId());
         }
         return out;
     }
@@ -614,8 +628,9 @@ public final class FollowUpEffect {
             String sources = question.counts();
             List<String> more = new ArrayList<String>();
             if (byFound >= 0) {
-                more.add(byFound == 0 ? "keine Quelle der Nachrecherche belegt sie direkt"
-                        : "direkt belegt aus " + count(byFound, "Quelle", "Quellen") + " der Nachrecherche");
+                more.add(byFound == 0 ? "kein neuer direkter Beleg aus der Nachrecherche" : (byFound == 1
+                        ? "neuer direkter Beleg aus 1 Quelle" : "neue direkte Belege aus " + byFound + " Quellen")
+                        + " der Nachrecherche");
             }
             if (read >= 0 && question.before.read >= 0 && read != question.before.read) {
                 more.add("gelesen vorher " + question.before.read + ", jetzt " + count(read, "Passage",
@@ -828,9 +843,13 @@ public final class FollowUpEffect {
             unjudged += entry.now != null && entry.byFound < 0 ? 1 : 0;
         }
         if (known) {
-            text.append("; Quellen der Nachrecherche belegen ").append(byFound == 0 ? "keine" : byFound)
-                    .append(" davon direkt").append(unjudged == 0 ? "" : " (" + unjudged + " nicht vollständig "
-                            + "geprüft)");
+            text.append("; Quellen der Nachrecherche bringen bei ").append(byFound == 0 ? "keiner gesuchten Frage"
+                    : byFound + (byFound == 1 ? " gesuchten Frage" : " gesuchten Fragen"))
+                    .append(" einen neuen direkten Beleg (einen Text, den keine andere Quelle des Korbs trägt)");
+            if (unjudged > 0) {
+                text.append("; ").append(unjudged).append(unjudged == 1 ? " gesuchte Frage ist"
+                        : " gesuchte Fragen sind").append(" nicht vollständig geprüft");
+            }
         }
         text.append('.');
         if (!readsOtherwise.isEmpty()) {
@@ -853,23 +872,28 @@ public final class FollowUpEffect {
         }
         if (compared > 0) {
             text.append("\nÜbrige Fragen: ").append(changed).append(" von ").append(compared)
-                    .append(" haben Stand oder Zahl der Quellen geändert");
-            if (changedByFound >= 0 && changed > changedUnjudged) {
-                text.append(", Quellen der Nachrecherche belegen ").append(changedByFound == 0 ? "keine"
-                        : changedByFound).append(" davon direkt").append(changedUnjudged == 0 ? ""
-                        : ", " + changedUnjudged + " nicht vollständig geprüft");
-            }
-            text.append(" (neue Quellen, neue Bewertung der Quellen")
+                    .append(changed == 1 ? " hat" : " haben").append(" Stand oder Zahl der Quellen geändert")
+                    .append(" (neue Quellen, neue Bewertung der Quellen")
                     .append(readsOtherwise.isEmpty() ? " und das neue Schreiben" : ", das neue Schreiben und das "
                             + "andere Lesen")
-                    .append(" wirken auf alle Fragen).");
+                    .append(" wirken auf alle Fragen)");
+            if (changedByFound >= 0 && changed > changedUnjudged) {
+                text.append("; Quellen der Nachrecherche bringen bei ").append(changedByFound == 0 ? "keiner"
+                        : changedByFound).append(" davon einen neuen direkten Beleg");
+                if (changedUnjudged > 0) {
+                    text.append(", ").append(changedUnjudged).append(changedUnjudged == 1 ? " ist" : " sind")
+                            .append(" nicht vollständig geprüft");
+                }
+            }
+            text.append('.');
         }
         if (sourcesKnown && inBasket + withoutPassages + outside > 0) {
             text.append("\nQuellen der Nachrecherche: ").append(inBasket).append(" im Korb dieses Laufs");
             if (withoutPassages > 0) {
                 text.append(", ").append(withoutPassages).append(" noch ohne Passagen (")
                         .append(withoutPassages == 1 ? "fehlt" : "fehlen")
-                        .append(" in diesem Lauf; sie werden im Hintergrund zerlegt)");
+                        .append(" in diesem Lauf; ").append(withoutPassages == 1 ? "sie wird" : "sie werden")
+                        .append(" im Hintergrund zerlegt)");
             }
             if (outside > 0) {
                 text.append(", ").append(outside).append(" nicht im Korb (ausgeschlossen oder nicht freigegeben)");

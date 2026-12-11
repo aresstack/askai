@@ -186,34 +186,6 @@ public class WorkspaceBasketTest {
         assertEquals("Der neue Stand.", read.get(0).getText());
     }
 
-    /**
-     * The follow-up's effect credits a found source only with a text no other source of the basket carries, keyed as
-     * the evidence check keys it: by what the check reads of a passage. Two passages alike in what it reads are one
-     * text, whatever follows.
-     */
-    @Test
-    public void theCarriersOfATextAreTheSourcesWhosePassagesReadAlikeAsFarAsTheCheckReads() throws Exception {
-        ResearchProjectContext project = project();
-        scope(project, ResearchScopeDraft.builder().mission(MISSION));
-        String shared = String.join(" ", Collections.nCopies(20, "Schulstraßen sperren den Verkehr."));
-        source(project, "src-a", "A", "https://a.example/1", SourceStatus.NEW, LONG_TEXT);
-        source(project, "src-b", "B", "https://b.example/1", SourceStatus.ACCEPTED, LONG_TEXT);
-        source(project, "src-c", "C", "https://c.example/1", SourceStatus.NEW, LONG_TEXT);
-        passages(project, "cap-a", "src-a", 10L, "de", Arrays.asList(shared + " Wien zuerst."));
-        passages(project, "cap-b", "src-b", 10L, "de", Arrays.asList(shared + " Dann Graz."));
-        passages(project, "cap-c", "src-c", 10L, "de", Arrays.asList("Tempo 30 senkt die Unfallzahlen."));
-        WorkspaceBasket basket = WorkspaceBasket.read(project, "de");
-
-        java.util.Map<String, java.util.Set<String>> carriers = FollowUpEffect.carriers(basket, shared.length());
-
-        assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList("src-a", "src-b")),
-                carriers.get(com.aresstack.askai.research.memory.PassageText.key(shared)));
-        assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList("src-c")),
-                carriers.get(com.aresstack.askai.research.memory.PassageText.key("Tempo 30 senkt die Unfallzahlen.")));
-        assertEquals(2, carriers.size());
-        assertEquals("read whole, the two passages are two texts", 3, FollowUpEffect.carriers(basket, 4000).size());
-    }
-
     @Test
     public void theCaptureFillsWhatTheSourceRecordLacks() throws Exception {
         ResearchProjectContext project = project();

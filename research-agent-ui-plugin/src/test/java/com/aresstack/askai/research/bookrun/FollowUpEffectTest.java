@@ -181,10 +181,10 @@ public class FollowUpEffectTest {
                 + "neue Quellen).\n"
                 + "- F002 „" + COSTS + "“: vorher aus einer Quelle, jetzt aus 2 Quellen (1 Suche, 1 neue Quelle).\n"
                 + "- F003 „" + PERMIT + "“: unverändert aus einer Quelle (1 Suche, 0 neue Quellen).\n"
-                + "Übrige Fragen: 1 von 1 haben Stand oder Zahl der Quellen geändert (neue Quellen, neue Bewertung "
+                + "Übrige Fragen: 1 von 1 hat Stand oder Zahl der Quellen geändert (neue Quellen, neue Bewertung "
                 + "der Quellen und das neue Schreiben wirken auf alle Fragen).\n"
                 + "Quellen der Nachrecherche: 1 im Korb dieses Laufs, 1 noch ohne Passagen (fehlt in diesem Lauf; sie "
-                + "werden im Hintergrund zerlegt), 1 nicht im Korb (ausgeschlossen oder nicht freigegeben).",
+                + "wird im Hintergrund zerlegt), 1 nicht im Korb (ausgeschlossen oder nicht freigegeben).",
                 effect.text(FollowUpEffect.CHAT_LINES));
         assertEquals(1, effect.getChanged());
         assertEquals(1, effect.getCompared());
@@ -378,17 +378,18 @@ public class FollowUpEffectTest {
                 Collections.<String>emptySet(), evidence);
 
         assertEquals("Wirkung der Nachrecherche (2 gesuchte Fragen): 1 jetzt beantwortet, 1 jetzt aus mehreren "
-                + "Quellen; Quellen der Nachrecherche belegen 1 davon direkt. Dieser Lauf liest anders als der letzte "
+                + "Quellen; Quellen der Nachrecherche bringen bei 1 gesuchten Frage einen neuen direkten Beleg (einen "
+                + "Text, den keine andere Quelle des Korbs trägt). Dieser Lauf liest anders als der letzte "
                 + "(bis zu 6 Aufrufe je Frage statt 2 ohne weitere Runden): ein Teil der Änderungen kann vom anderen "
                 + "Lesen kommen, nicht von der Nachrecherche.\n"
                 + "- F001 „" + NORMS + "“: vorher ohne direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 "
-                + "neue Quelle; direkt belegt aus 1 Quelle der Nachrecherche; gelesen vorher 117, jetzt 352 "
+                + "neue Quelle; neuer direkter Beleg aus 1 Quelle der Nachrecherche; gelesen vorher 117, jetzt 352 "
                 + "Passagen).\n"
                 + "- F002 „" + COSTS + "“: vorher aus einer Quelle, jetzt aus 3 Quellen (1 Suche, 1 neue Quelle; "
-                + "keine Quelle der Nachrecherche belegt sie direkt; gelesen vorher 117, jetzt 352 Passagen).\n"
-                + "Übrige Fragen: 1 von 2 haben Stand oder Zahl der Quellen geändert, Quellen der Nachrecherche "
-                + "belegen 1 davon direkt (neue Quellen, neue Bewertung der Quellen, das neue Schreiben und das andere "
-                + "Lesen wirken auf alle Fragen).\n"
+                + "kein neuer direkter Beleg aus der Nachrecherche; gelesen vorher 117, jetzt 352 Passagen).\n"
+                + "Übrige Fragen: 1 von 2 hat Stand oder Zahl der Quellen geändert (neue Quellen, neue Bewertung der "
+                + "Quellen, das neue Schreiben und das andere Lesen wirken auf alle Fragen); Quellen der Nachrecherche "
+                + "bringen bei 1 davon einen neuen direkten Beleg.\n"
                 + "Quellen der Nachrecherche: 2 im Korb dieses Laufs.", effect.text(FollowUpEffect.CHAT_LINES));
 
         JsonObject json = effect.toJson();
@@ -481,9 +482,11 @@ public class FollowUpEffectTest {
                 entries.get(2).getByFound());
         assertEquals("F004: not read", -1, entries.get(3).getByFound());
         String text = effect.text(FollowUpEffect.CHAT_LINES);
-        assertTrue(text, text.contains("; Quellen der Nachrecherche belegen 1 davon direkt (3 nicht vollständig "
-                + "geprüft)."));
-        assertEquals(1, text.split("Quelle der Nachrecherche", -1).length - 1);
+        assertTrue(text, text.contains("; Quellen der Nachrecherche bringen bei 1 gesuchten Frage einen neuen "
+                + "direkten Beleg (einen Text, den keine andere Quelle des Korbs trägt); 3 gesuchte Fragen sind nicht "
+                + "vollständig geprüft."));
+        assertEquals("only F003's line says something of the follow-up's sources", 1,
+                text.split("aus der Nachrecherche|Quellen? der Nachrecherche\\)", -1).length - 1);
         assertNull(effect.toJson().getAsJsonArray("fragen").get(0).getAsJsonObject().get("direktAusNachrecherche"));
 
         // the other questions: F002 changed and a follow-up source evidences it, F003 changed but a call failed
@@ -502,7 +505,9 @@ public class FollowUpEffectTest {
                                 Collections.<String, java.util.Set<String>>emptyMap()));
         String othersText = others.text(FollowUpEffect.CHAT_LINES);
         assertTrue(othersText, othersText.contains("\nÜbrige Fragen: 2 von 3 haben Stand oder Zahl der Quellen "
-                + "geändert, Quellen der Nachrecherche belegen 1 davon direkt, 1 nicht vollständig geprüft (neue "));
+                + "geändert (neue Quellen, neue Bewertung der Quellen und das neue Schreiben wirken auf alle Fragen); "
+                + "Quellen der Nachrecherche bringen bei 1 davon einen neuen direkten Beleg, 1 ist nicht vollständig "
+                + "geprüft."));
         assertEquals(1, others.toJson().get("uebrigeGeaendertNichtVollstaendigGeprueft").getAsInt());
     }
 
@@ -513,5 +518,60 @@ public class FollowUpEffectTest {
             out.put(id, new EvidenceRounds.Reading(2, 117, 2, EvidenceRounds.End.DECKEL));
         }
         return out;
+    }
+
+    private static BookRun.BasketPassage passage(String id, String source, String text) {
+        return new BookRun.BasketPassage(id, new com.aresstack.askai.research.domain.basket.SourceBasket.SourceRef(
+                source, "", "https://" + source + ".example/", ""), "", "", text);
+    }
+
+    /**
+     * The carriers of a text are the sources whose passages the check could be offered and read alike as far as it
+     * reads: a copy set aside outside the fence never reaches {@code carriers}, a copy left out as out of date is
+     * skipped, and two passages alike in what the check reads are one text, whatever follows.
+     */
+    @Test
+    public void theCarriersOfATextAreTheSourcesTheCheckCouldReadItFrom() {
+        String shared = String.join(" ", Collections.nCopies(20, "Schulstraßen sperren den Verkehr."));
+        List<BookRun.BasketPassage> inside = Arrays.asList(
+                passage("p1", "src-a", shared + " Wien zuerst."),
+                passage("p2", "src-b", shared + " Dann Graz."),
+                passage("p3", "src-c", "Tempo 30 senkt die Unfallzahlen."),
+                passage("p4", "src-old", "Tempo 30 senkt die Unfallzahlen."));
+
+        java.util.Map<String, java.util.Set<String>> carriers = FollowUpEffect.carriers(inside,
+                Collections.singleton("p4"), shared.length());
+
+        assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList("src-a", "src-b")),
+                carriers.get(com.aresstack.askai.research.memory.PassageText.key(shared)));
+        assertEquals("the out-of-date copy is no carrier", Collections.singleton("src-c"),
+                carriers.get(com.aresstack.askai.research.memory.PassageText.key("Tempo 30 senkt die Unfallzahlen.")));
+        assertEquals(2, carriers.size());
+        assertEquals("read whole, the two passages are two texts", 3,
+                FollowUpEffect.carriers(inside, Collections.<String>emptySet(), 4000).size());
+    }
+
+    /**
+     * A text counts once, for the source the check credited with it: the question's own count of sources takes
+     * sources with the same text as one, so two found portals with the same agency text are one new source, not two.
+     */
+    @Test
+    public void aTextTwoFoundSourcesCarryCountsOnceForTheSourceTheCheckCredited() {
+        String agency = "Die Behörde fördert Zisternen mit 500 Euro.";
+        java.util.Map<String, java.util.Set<String>> carriers = new java.util.HashMap<String, java.util.Set<String>>();
+        carriers.put(com.aresstack.askai.research.memory.PassageText.key(agency),
+                new HashSet<String>(Arrays.asList("f1", "f2")));
+        carriers.put(com.aresstack.askai.research.memory.PassageText.key("Der Bund fördert nichts."),
+                new HashSet<String>(Arrays.asList("f3", "old")));
+        java.util.Set<String> found = new HashSet<String>(Arrays.asList("f1", "f2", "f3"));
+
+        // the check asked f1's copy first; f2's copy rides along under f1's verdict
+        assertEquals(Collections.singletonMap("F001", 1), FollowUpEffect.Before.attributed(Arrays.asList(
+                direct("F001", "p1", "f1", agency), direct("F001", "p1", "f1", agency),
+                direct("F001", "p3", "f1", "Die Gemeinde gibt 200 Euro dazu."),
+                direct("F001", "p4", "f3", "Der Bund fördert nichts.")), found, carriers));
+        assertEquals("a second source with a text of its own counts", Collections.singletonMap("F001", 2),
+                FollowUpEffect.Before.attributed(Arrays.asList(direct("F001", "p1", "f1", agency),
+                        direct("F001", "p5", "f2", "Das Land legt 300 Euro drauf.")), found, carriers));
     }
 }

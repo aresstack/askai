@@ -898,19 +898,21 @@ public class BookRunJobTest {
 
         assertEquals(0, second.count(OUTLINE_ROLE));
         assertTrue(summary, summary.contains("\nWirkung der Nachrecherche (3 gesuchte Fragen): 1 jetzt beantwortet, "
-                + "1 jetzt aus mehreren Quellen, 1 unverändert; Quellen der Nachrecherche belegen 2 davon direkt.\n"));
+                + "1 jetzt aus mehreren Quellen, 1 unverändert; Quellen der Nachrecherche bringen bei 2 gesuchten "
+                + "Fragen einen neuen direkten Beleg (einen Text, den keine andere Quelle des Korbs trägt).\n"));
         assertFalse("both runs read by the same rule: " + summary, summary.contains("liest anders"));
         // the found sources carry the new evidence; the basket grew, so the check read a little more
         assertTrue(summary, summary.contains("\n- " + funding.getId() + " „" + funding.getText() + "“: vorher ohne "
-                + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle; direkt belegt aus 1 Quelle "
-                + "der Nachrecherche; gelesen vorher "));
+                + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle; neuer direkter Beleg aus 1 "
+                + "Quelle der Nachrecherche; gelesen vorher "));
         assertTrue(summary, summary.contains("\n- " + more.getId() + " „" + more.getText() + "“: vorher aus einer "
-                + "Quelle, jetzt aus 2 Quellen (1 Suche, 1 neue Quelle; direkt belegt aus 1 Quelle der Nachrecherche"));
+                + "Quelle, jetzt aus 2 Quellen (1 Suche, 1 neue Quelle; neuer direkter Beleg aus 1 Quelle der "
+                + "Nachrecherche"));
         assertTrue(summary, summary.contains("\n- " + same.getId() + " „" + same.getText() + "“: unverändert aus "
-                + "einer Quelle (1 Suche, 2 neue Quellen; keine Quelle der Nachrecherche belegt sie direkt"));
+                + "einer Quelle (1 Suche, 2 neue Quellen; kein neuer direkter Beleg aus der Nachrecherche"));
         assertTrue(summary, summary.contains("\nÜbrige Fragen: 0 von 4 haben Stand oder Zahl der Quellen geändert"));
         assertTrue(summary, summary.contains("\nQuellen der Nachrecherche: 2 im Korb dieses Laufs, 1 noch ohne "
-                + "Passagen (fehlt in diesem Lauf; sie werden im Hintergrund zerlegt), 1 nicht im Korb (ausgeschlossen "
+                + "Passagen (fehlt in diesem Lauf; sie wird im Hintergrund zerlegt), 1 nicht im Korb (ausgeschlossen "
                 + "oder nicht freigegeben).\n"));
         assertTrue("the block stands before the offer of the next follow-up research: " + summary,
                 summary.indexOf("Wirkung der Nachrecherche") < summary.indexOf("\nNachrecherche: "));
@@ -985,12 +987,13 @@ public class BookRunJobTest {
         String summary = finishedRun(project, second, false).await().getText();
         assertEquals("the outline is kept all the same", 0, second.count(OUTLINE_ROLE));
         assertTrue(summary, summary.contains("\nWirkung der Nachrecherche (1 gesuchte Frage): 1 jetzt beantwortet; "
-                + "Quellen der Nachrecherche belegen 1 davon direkt. Dieser Lauf liest anders als der letzte (bis zu 6 "
+                + "Quellen der Nachrecherche bringen bei 1 gesuchten Frage einen neuen direkten Beleg (einen Text, den "
+                + "keine andere Quelle des Korbs trägt). Dieser Lauf liest anders als der letzte (bis zu 6 "
                 + "Aufrufe je Frage statt 2 ohne weitere Runden): ein Teil der Änderungen kann vom anderen Lesen "
                 + "kommen, nicht von der Nachrecherche.\n"));
         assertTrue(summary, summary.contains("\n- " + funding.getId() + " „" + funding.getText() + "“: vorher ohne "
-                + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle; direkt belegt aus 1 Quelle "
-                + "der Nachrecherche; gelesen vorher 5, jetzt "));
+                + "direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 neue Quelle; neuer direkter Beleg aus 1 "
+                + "Quelle der Nachrecherche; gelesen vorher 5, jetzt "));
         assertTrue(summary, summary.contains(", das neue Schreiben und das andere Lesen wirken auf alle Fragen)."));
         JsonObject effect = result(project).getAsJsonObject(FollowUpEffect.KEY);
         assertEquals("bis zu 6 Aufrufe je Frage statt 2 ohne weitere Runden",
