@@ -45,7 +45,8 @@ import java.util.function.Consumer;
  *
  * <p>The size of a bundle follows the model's context, not a fixed number: passages are added while the prompt and the
  * answer for them fit into {@link Options#getContextTokens()} (estimated at {@link Options#getCharsPerToken()}
- * characters per token); a passage longer than {@link Options#getPassageChars()} is cut. A question with more
+ * characters per token) and the answer stays within {@link Options#getMaxAnswerTokens()}, so a very large context
+ * does not put hundreds of passages into one answer; a passage longer than {@link Options#getPassageChars()} is cut. A question with more
  * candidates than one call holds gets several calls. A verdict on the same question and the same text is reused, a
  * page leftover ({@link #useNoise}) is not asked. A call without an answer is made once more; an answer that misses
  * passages gets one repair for the missing ones; an answer that is unusable as a whole (cut off, empty, no JSON) is
@@ -93,43 +94,65 @@ public final class EvidenceBundleJudge {
         public static final int DEFAULT_CONTEXT_TOKENS = 8192;
         public static final double DEFAULT_CHARS_PER_TOKEN = 3.0;
         public static final int DEFAULT_ANSWER_TOKENS_PER_PASSAGE = 160;
+        /**
+         * The answer of one call: at most this many tokens, so a model with a very large context (a cloud model with
+         * 262,144 tokens) gets bundles of the size the check was measured with (a context of 16,384 tokens holds
+         * about 25 passages, an answer of about 4,000 tokens), not hundreds of passages in one answer that is cut
+         * off and asked again.
+         */
+        public static final int DEFAULT_MAX_ANSWER_TOKENS = 8192;
 
         private final int parallel;
         private final int contextTokens;
         private final double charsPerToken;
         private final int passageChars;
         private final int answerTokensPerPassage;
+        private final int maxAnswerTokens;
 
         public Options(int parallel, int contextTokens, double charsPerToken, int passageChars,
                        int answerTokensPerPassage) {
+            this(parallel, contextTokens, charsPerToken, passageChars, answerTokensPerPassage,
+                    Math.max(DEFAULT_MAX_ANSWER_TOKENS, answerTokensPerPassage));
+        }
+
+        public Options(int parallel, int contextTokens, double charsPerToken, int passageChars,
+                       int answerTokensPerPassage, int maxAnswerTokens) {
             if (parallel < 1 || contextTokens < 1024 || charsPerToken <= 0
-                    || passageChars < EvidenceJudge.Options.MIN_PASSAGE_CHARS || answerTokensPerPassage < 50) {
+                    || passageChars < EvidenceJudge.Options.MIN_PASSAGE_CHARS || answerTokensPerPassage < 50
+                    || maxAnswerTokens < answerTokensPerPassage) {
                 throw new IllegalArgumentException("parallel >= 1, contextTokens >= 1024, charsPerToken > 0, "
                         + "passageChars >= " + EvidenceJudge.Options.MIN_PASSAGE_CHARS
-                        + ", answerTokensPerPassage >= 50 expected");
+                        + ", answerTokensPerPassage >= 50, maxAnswerTokens >= answerTokensPerPassage expected");
             }
             this.parallel = parallel;
             this.contextTokens = contextTokens;
             this.charsPerToken = charsPerToken;
             this.passageChars = passageChars;
             this.answerTokensPerPassage = answerTokensPerPassage;
+            this.maxAnswerTokens = maxAnswerTokens;
         }
 
         public static Options defaults() {
             return new Options(DEFAULT_PARALLEL, DEFAULT_CONTEXT_TOKENS, DEFAULT_CHARS_PER_TOKEN,
-                    EvidenceJudge.Options.DEFAULT_PASSAGE_CHARS, DEFAULT_ANSWER_TOKENS_PER_PASSAGE);
+                    EvidenceJudge.Options.DEFAULT_PASSAGE_CHARS, DEFAULT_ANSWER_TOKENS_PER_PASSAGE,
+                    DEFAULT_MAX_ANSWER_TOKENS);
         }
 
         public Options withParallel(int value) {
-            return new Options(value, contextTokens, charsPerToken, passageChars, answerTokensPerPassage);
+            return new Options(value, contextTokens, charsPerToken, passageChars, answerTokensPerPassage,
+                    maxAnswerTokens);
         }
 
         public Options withContextTokens(int value) {
-            return new Options(parallel, value, charsPerToken, passageChars, answerTokensPerPassage);
+            return new Options(parallel, value, charsPerToken, passageChars, answerTokensPerPassage, maxAnswerTokens);
         }
 
         public Options withPassageChars(int value) {
-            return new Options(parallel, contextTokens, charsPerToken, value, answerTokensPerPassage);
+            return new Options(parallel, contextTokens, charsPerToken, value, answerTokensPerPassage, maxAnswerTokens);
+        }
+
+        public Options withMaxAnswerTokens(int value) {
+            return new Options(parallel, contextTokens, charsPerToken, passageChars, answerTokensPerPassage, value);
         }
 
         public int getParallel() {
@@ -150,6 +173,10 @@ public final class EvidenceBundleJudge {
 
         public int getAnswerTokensPerPassage() {
             return answerTokensPerPassage;
+        }
+
+        public int getMaxAnswerTokens() {
+            return maxAnswerTokens;
         }
     }
 
@@ -390,18 +417,22 @@ public final class EvidenceBundleJudge {
         return out;
     }
 
-    /** The candidates split into bundles whose prompt and answer fit the context; at least one passage each. */
+    /**
+     * The candidates split into bundles whose prompt and answer fit the context and whose answer stays within
+     * {@link Options#getMaxAnswerTokens()}; at least one passage each.
+     */
     List<List<Candidate>> bundles(EvidenceJudge.Question question, List<Candidate> ask) {
         int fixedChars = (int) (FIXED_PROMPT_TOKENS * options.getCharsPerToken())
                 + fence.describe(german, MISSION_CHARS).length() + question.getText().length();
         int budget = (int) (options.getContextTokens() * options.getCharsPerToken()) - fixedChars;
         int answerChars = (int) (options.getAnswerTokensPerPassage() * options.getCharsPerToken());
+        int perCall = Math.max(1, options.getMaxAnswerTokens() / options.getAnswerTokensPerPassage());
         List<List<Candidate>> out = new ArrayList<List<Candidate>>();
         List<Candidate> current = new ArrayList<Candidate>();
         int used = 0;
         for (Candidate candidate : ask) {
             int size = block(candidate, 0).length() + answerChars;
-            if (!current.isEmpty() && used + size > budget) {
+            if (!current.isEmpty() && (used + size > budget || current.size() >= perCall)) {
                 out.add(current);
                 current = new ArrayList<Candidate>();
                 used = 0;
