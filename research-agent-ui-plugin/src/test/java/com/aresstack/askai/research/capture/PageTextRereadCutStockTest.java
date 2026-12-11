@@ -74,11 +74,13 @@ public class PageTextRereadCutStockTest {
             SourceCapture after = capture(id, VisitedCaptureSourceCaptureAdapter.paragraphBlocks(textNew));
             List<String> all = texts(keepAll.segment(after).getPassages());
             List<String> kept = texts(filtered.segment(after).getPassages());
-            // the segmentation judges whole paragraph blocks: list each left-out block with its kind
+            // the segmentation judges whole paragraph blocks: list each left-out block with its kind, by the same
+            // rules the segmentation applies (the neighbour rules keep a question with its answer and an announced list)
             JsonArray leftOut = new JsonArray();
-            for (SourceCapture.StructuralBlock block : after.getBlocks()) {
-                if (block.getKind() == SourceCapture.BlockKind.PARAGRAPH
-                        && StatementlessText.isStatementless(block.getText())) {
+            boolean[] drop = PassageSegmentation.statementlessBlocks(after.getBlocks());
+            for (int b = 0; b < drop.length; b++) {
+                SourceCapture.StructuralBlock block = after.getBlocks().get(b);
+                if (drop[b]) {
                     JsonObject dropped = new JsonObject();
                     dropped.addProperty("kind", StatementlessText.classify(block.getText()).label());
                     dropped.addProperty("text", block.getText());

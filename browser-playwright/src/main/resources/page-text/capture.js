@@ -852,6 +852,10 @@
       const lettered = t => t.split(' ').filter(w => /\p{L}/u.test(w)).length;
       const named = name !== '' && (' ' + last).endsWith(' ' + name) && lettered(last) - lettered(name) <= 2;
       s = named ? u.answer : u.text;
+      // a fold that starts with the line right before it (its button, then the question again as the heading of
+      // the answer): that line once
+      const cut = s.indexOf('\n');
+      if (cut > 0 && last !== '' && norm(s.slice(0, cut)) === last) { s = s.slice(cut).replace(/^\n+/, ''); }
     } else if (typeof it === 'object') {
       if (it.pre === undefined) {
         if (it.lines) { pending = started ? Math.min(2, pending + it.lines) : 0; } else { force = it.force; }

@@ -191,7 +191,7 @@ public final class PassageSegmentation {
      * except what the neighbour rules keep ({@link StatementlessText#keptByNeighbours}: a single question with its
      * short answer, the blocks a paragraph ending in a colon announces).
      */
-    static boolean[] statementlessBlocks(List<SourceCapture.StructuralBlock> blocks) {
+    public static boolean[] statementlessBlocks(List<SourceCapture.StructuralBlock> blocks) {
         int n = blocks.size();
         StatementlessText.Kind[] kind = new StatementlessText.Kind[n];
         boolean[] paragraph = new boolean[n];
