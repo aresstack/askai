@@ -187,6 +187,112 @@ public class SourceNamesTest {
                 "solaranlage.blog", SourceNames.of(urls, texts, publishers).get("s34"));
     }
 
+    /**
+     * The Hanse book of 11.12.2026: hanse.org was "Hanse", the word the book is about; geschichtsbuch.hamburg.de was
+     * "Hamburg", the city; geschichte.domain-root.de was "Domain-Root", the hoster of the address.
+     */
+    @Test
+    public void aSiteNamedByTheSubjectOfTheBookOrByTheRestOfItsAddressIsNamedByItsHost() {
+        Map<String, String> urls = new LinkedHashMap<String, String>();
+        Map<String, String> texts = new LinkedHashMap<String, String>();
+        add(urls, texts, "s14", "https://www.hanse.org/geschichte",
+                "Die Hanse war ein Bund von Kaufleuten und Städten.");
+        add(urls, texts, "s11", "https://www.sofatutor.com/geschichte/hanse",
+                "Die Hanse entstand im 12. Jahrhundert; der Hansetag tagte in Lübeck, Tuch kam aus Hamburg.");
+        add(urls, texts, "s2", "https://www.unserevorfahren.de/hanse-geschichte",
+                "Die Hanse beherrschte den Handel im Ostseeraum; ihre Kaufleute saßen in Hamburg und Lübeck.");
+        add(urls, texts, "s30", "https://geschichtsbuch.hamburg.de/epochen/hanse",
+                "Hamburg trat der Hanse im 13. Jahrhundert bei; Hamburg war nach Lübeck die wichtigste Stadt.");
+        add(urls, texts, "s31", "https://geschichte.domain-root.de/hanse",
+                "Der Hansetag tagte meist in Lübeck.");
+        add(urls, texts, "s6", "https://source.android.com/docs/core/sensors",
+                "Ein Sensor für die Luftfeuchtigkeit gibt den Wert in Prozent zurück.");
+        Map<String, String> publishers = new LinkedHashMap<String, String>();
+        publishers.put("s14", "Die Hanse e.V.");
+        publishers.put("s30", "Geschichtsbuch Hamburg");
+        publishers.put("s6", "Google (Android Open Source Project)");
+
+        Map<String, String> names = SourceNames.of(urls, texts, publishers, "Die Geschichte der Hanse");
+        assertEquals("the word the book is about, used as a word by three sites", "hanse.org", names.get("s14"));
+        assertEquals("the publisher writes the subdomain and the name side by side, two sites write \"in Hamburg\"",
+                "geschichtsbuch.hamburg.de",
+                names.get("s30"));
+        assertEquals("no publisher, and no text writes the hoster's name", "geschichte.domain-root.de",
+                names.get("s31"));
+        assertEquals("a site's own name", "Unserevorfahren", names.get("s2"));
+        assertEquals("\"Open Source\" and \"Android\" apart in the publisher name no subdomain site", "Android",
+                names.get("s6"));
+        assertEquals("Sofatutor", names.get("s11"));
+
+        Map<String, String> before = SourceNames.of(urls, texts, publishers);
+        assertEquals("without the title the publisher keeps the name", "Hanse", before.get("s14"));
+        assertEquals("a word of the title only as a whole word", "Hanse",
+                SourceNames.of(urls, texts, publishers, "Hansestädte im Ostseeraum").get("s14"));
+
+        texts.put("s11", texts.get("s11") + " Die Seite von Domain-Root bietet eine Übersicht.");
+        assertEquals("a text writes the name: it stays", "Domain-Root",
+                SourceNames.of(urls, texts, publishers, "Die Geschichte der Hanse").get("s31"));
+        publishers.put("s30", "Freie und Hansestadt Hamburg, Behörde für Schule");
+        assertEquals("a publisher without the subdomain keeps the name: a miss the rule accepts", "Hamburg",
+                SourceNames.of(urls, texts, publishers, "Die Geschichte der Hanse").get("s30"));
+    }
+
+    /**
+     * The review of B3: a section of an organisation on a subdomain ("DGUV forum", "Microsoft Learn") keeps the
+     * organisation's name, as no text puts it alone after "in", "nach" or "aus"; a server or language label is no
+     * subdomain; a name written as the first part of a compound is written; a site gets one name.
+     */
+    @Test
+    public void aSectionOfAnOrganisationKeepsItsNameAndASiteGetsOneName() {
+        Map<String, String> urls = new LinkedHashMap<String, String>();
+        Map<String, String> texts = new LinkedHashMap<String, String>();
+        add(urls, texts, "s1", "https://forum.dguv.de/ausgabe/2026/laerm",
+                "Die DGUV empfiehlt Gehörschutz ab 80 dB(A). Der Betrieb in Bayern meldete den Fall.");
+        add(urls, texts, "s2", "https://forum.dguv.de/ausgabe/2025/staub",
+                "Laut DGUV sank die Zahl der Fälle. In Microsoft Teams lief die Schulung.");
+        add(urls, texts, "s3", "https://learn.microsoft.com/de-de/windows/security",
+                "Nach Microsoft-Angaben ist die Funktion in Windows 11 enthalten, in Microsoft Edge auch.");
+        add(urls, texts, "s4", "https://support.apple.com/de-de/108040",
+                "Die Apple Watch misst den Puls. Apple nennt keine Zahl.");
+        add(urls, texts, "s5", "https://www1.wdr.de/nachrichten/balkonkraftwerk-100.html",
+                "Das WDR-Magazin Markt hat Geräte getestet.");
+        add(urls, texts, "s6", "https://de-de.facebook.com/verbraucherzentrale",
+                "Die Verbraucherzentrale rät zur Prüfung.");
+        add(urls, texts, "s7", "https://praxistipps.chip.de/balkonkraftwerk",
+                "Die CHIP-Redaktion hat nachgerechnet.");
+        Map<String, String> publishers = new LinkedHashMap<String, String>();
+        publishers.put("s1", "DGUV forum");
+        publishers.put("s2", "DGUV");
+        publishers.put("s3", "Microsoft Learn");
+        publishers.put("s4", "Apple Support");
+
+        Map<String, String> names = SourceNames.of(urls, texts, publishers, "Lärm am Arbeitsplatz");
+        assertEquals("DGUV", names.get("s1"));
+        assertEquals("one site, one name", "DGUV", names.get("s2"));
+        assertEquals("Microsoft", names.get("s3"));
+        assertEquals("Apple", names.get("s4"));
+        assertEquals("www1 is no subdomain", "WDR", names.get("s5"));
+        assertEquals("de-de is no subdomain", "Facebook", names.get("s6"));
+        assertEquals("\"CHIP-Redaktion\" writes the name", "CHIP", names.get("s7"));
+
+        // the same site with the name as a place in two sites' texts: both of its pages take the host
+        texts.put("s5", texts.get("s5") + " Die Messe in DGUV fand statt.");
+        texts.put("s6", texts.get("s6") + " Der Kongress aus DGUV kam an.");
+        Map<String, String> place = SourceNames.of(urls, texts, publishers, "Lärm am Arbeitsplatz");
+        assertEquals("forum.dguv.de", place.get("s1"));
+        assertEquals("one site, one name", "forum.dguv.de", place.get("s2"));
+    }
+
+    @Test
+    public void aWordOfTheTitleIsAWholeWordWithItsEndings() {
+        assertTrue(SourceNames.ofSubject("Hanse", "Die Geschichte der Hanse"));
+        assertTrue(SourceNames.ofSubject("Balkonkraftwerk", "Balkonkraftwerke im Mietrecht"));
+        assertTrue(SourceNames.ofSubject("hanse", "DIE HANSE"));
+        assertFalse(SourceNames.ofSubject("Hanse", "Hansestädte im Ostseeraum"));
+        assertFalse(SourceNames.ofSubject("Hanse", ""));
+        assertFalse(SourceNames.ofSubject("", "Die Hanse"));
+    }
+
     private static void add(Map<String, String> urls, Map<String, String> texts, String id, String url, String text) {
         urls.put(id, url);
         texts.put(id, text);
