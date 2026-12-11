@@ -163,9 +163,7 @@ public class SpeakerNamesTest {
                 style.paragraph("Ein Balkonkraftwerk ist wetterfest, so ein Anbieter [7]."));
         assertEquals("Ein Mikrowechselrichter sitzt direkt am Modul [17], so Ecoflow.",
                 style.paragraph("Ein Mikrowechselrichter sitzt direkt am Modul [17], so der Hersteller."));
-        assertEquals("Laut Ecoflow 800 Watt liefert der Mikrowechselrichter direkt am Modul [17].",
-                style.paragraph("Laut Hersteller 800 Watt liefert der Mikrowechselrichter direkt am Modul [17]."));
-        assertEquals(3, style.speakersNamed());
+        assertEquals(2, style.speakersNamed());
         for (String same : new String[]{
                 // the cited source itself
                 "Ein Balkonkraftwerk besteht vor allem aus Solarmodulen, so Regional-Photovoltaik [5].",
@@ -186,8 +184,29 @@ public class SpeakerNamesTest {
             assertEquals(same, style.paragraph(same));
         }
         assertEquals(2, style.quotesCredited());
-        assertEquals(3, style.speakersNamed());
+        assertEquals(2, style.speakersNamed());
         assertEquals("none of these is a speaker left as it was", 0, style.speakersLeft());
+        // the third check of 11.12.2026: a role word with a name behind it is that name, at the end as in front; a
+        // name that starts with a digit is no figure to put a name before; a site word before a list or a noun phrase
+        // stays
+        for (String same : new String[]{
+                "Ein Mikrowechselrichter ist wetterfest, so Hersteller Huawei [17].",
+                "Ein Mikrowechselrichter ist wetterfest, so der Hersteller Huawei [17].",
+                "Ein Mikrowechselrichter ist wetterfest [17], so Hersteller Huawei.",
+                "Laut Hersteller Huawei ist ein Mikrowechselrichter wetterfest [17]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(4, style.speakersLeft());
+        for (String same : new String[]{
+                "Laut Hersteller 3M ist die Schutzbrille kratzfest [17].",
+                "Gemäß Anbieter 1&1 ist der Anschluss schnell [17].",
+                "Mehrere Anlagen sind möglich, so Solaranlage, Balkonkraftwerk und Windrad [33].",
+                "Kleine Anlagen lohnen sich schneller, so das Balkonkraftwerk mit 800 Watt [7]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(2, style.speakersNamed());
+        assertEquals(0, style.sitesNamed());
+        style = balcony(true);
         // somebody the passage does not give the word stays, and is counted
         int left = style.speakersLeft();
         String unknown = "Der Wechselrichter wandelt Gleichstrom in Wechselstrom um, so Fraunhofer [1].";

@@ -257,17 +257,20 @@ final class AttributionStyle {
      * A speaker that ends its sentence, group 1 or 2 the name or role word: ", so die HTW Berlin [29].", "…[29], so ein
      * Anbieter.", ", so Fraunhofer [1]." (the books of 11.12.2026: the writer is shown the speaker there). Only at the
      * end of the sentence, so "so" before a list ("so Standort, Ausrichtung und Verschattung") is none; with an article
-     * only a role word or a name in capitals ("so die HTW Berlin"), so a noun ("so die Faustregel") is none. A dot
+     * only a role word, also with a name behind it ("so der Hersteller Huawei"), or a name in capitals ("so die HTW
+     * Berlin"), so a noun ("so die Faustregel") is none. A dot
      * belongs to the name only inside it ("so ntv.de"), never the full stop behind it.
      */
     private static final Pattern TAGGED;
+    /** The end of a sentence after a speaker: its marker group, the full stop, closing quotation marks. */
+    private static final String SENTENCE_END = "(?=\\s*(?:\\[[^\\]]*\\]\\s*)?[.!?…]?[\"“”»]*\\s*$)";
 
     static {
         String word = "\\p{Lu}[\\p{L}\\d&'’-]*(?:\\.[\\p{L}\\d-]+)*";
         String name = word + "(?:\\s+" + word + "){0,2}";
         TAGGED = Pattern.compile(",\\s*so\\s+(?:(?:der|die|das|ein|eine|einem)\\s+((?:Hersteller|Anbieter|Händler"
-                + "|Verkäufer|Vertreiber|Verband)(?![\\p{L}\\d])|(?=\\p{Lu}{2})" + name + ")|(" + name + "))"
-                + "(?=\\s*(?:\\[[^\\]]*\\]\\s*)?[.!?…]?[\"“”»]*\\s*$)");
+                + "|Verkäufer|Vertreiber|Verband)(?![\\p{L}\\d])(?:\\s+" + name + ")?|(?=\\p{Lu}{2})" + name + ")|(" + name
+                + "))" + SENTENCE_END);
     }
 
     /** A speaker as the subject of a verb of saying that opens what it says: "Die Verbraucherzentrale gibt an, dass". */
@@ -649,8 +652,10 @@ final class AttributionStyle {
                         + "|der\\s+|eines\\s+|einer\\s+)" + name + alone, "$1 von " + to},
                 {NO_WORD_BEFORE + "(?:" + others + ")\\s+" + name + says, to},
                 {"^" + name + says, to},
-                {"(,\\s*so)\\s+(?:der|die|das)\\s+" + name + alone, "$1 " + to},
-                {"(,\\s*so)\\s+" + name + bare, "$1 " + to}};
+                // a speaker at the end of the sentence only: "so" before a list or a noun phrase names nobody ("so
+                // Photovoltaik, Solarthermie und Wärmepumpen", "so das Balkonkraftwerk mit 800 Watt")
+                {"(,\\s*so)\\s+(?:der|die|das)\\s+" + name + alone + SENTENCE_END, "$1 " + to},
+                {"(,\\s*so)\\s+" + name + bare + SENTENCE_END, "$1 " + to}};
         for (String[] rule : rules) {
             Matcher m = Pattern.compile(rule[0]).matcher(text);
             StringBuffer out = new StringBuffer();
@@ -756,13 +761,12 @@ final class AttributionStyle {
         Matcher framed = FRAMED.matcher(sentence);
         while (framed.find()) {
             String said = framed.group(2);
-            boolean role = ROLE_WORD.matcher(said.split("\\s+")[0]).matches();
-            // a statute or a norm is no speaker: "gemäß Art. 9 DSGVO", "gemäß DIN VDE 0100-551"; a role word is one
-            // also before a figure ("laut Hersteller 30 Prozent weniger")
-            if (said.endsWith(".") || !role && DIGIT_NEXT.matcher(sentence).region(framed.end(2), sentence.length())
+            // a statute or a norm is no speaker: "gemäß Art. 9 DSGVO", "gemäß DIN VDE 0100-551"
+            if (said.endsWith(".") || DIGIT_NEXT.matcher(sentence).region(framed.end(2), sentence.length())
                     .lookingAt()) {
                 continue;
             }
+            boolean role = ROLE_WORD.matcher(said.split("\\s+")[0]).matches();
             // a role word with a name behind it is that name ("laut dem Anbieter Compdocs")
             if (role && said.indexOf(' ') > 0) {
                 said = said.substring(said.indexOf(' ') + 1);
@@ -774,8 +778,13 @@ final class AttributionStyle {
         Matcher tagged = TAGGED.matcher(sentence);
         while (tagged.find()) {
             String said = tagged.group(1) != null ? tagged.group(1) : tagged.group(2);
-            out.add(new Speaker(tagged.start(), tagged.end(), said, ", so",
-                    ROLE_WORD.matcher(said.split("\\s+")[0]).matches(), false, true));
+            boolean role = ROLE_WORD.matcher(said.split("\\s+")[0]).matches();
+            // a role word with a name behind it is that name (", so der Hersteller Huawei", ", so Verband VDE")
+            if (role && said.indexOf(' ') > 0) {
+                said = said.substring(said.indexOf(' ') + 1);
+                role = false;
+            }
+            out.add(new Speaker(tagged.start(), tagged.end(), said, ", so", role, false, true));
         }
         Matcher subject = SUBJECT.matcher(sentence);
         if (subject.find()) {

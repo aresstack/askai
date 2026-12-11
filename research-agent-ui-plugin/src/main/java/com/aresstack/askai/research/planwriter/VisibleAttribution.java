@@ -199,8 +199,31 @@ public final class VisibleAttribution {
             + "|sie|es|wir|man|the|a|an|it|they|this|these)(?![\\p{L}])");
     /** Words an opening frame may stand behind when they are the front of one clause ({@link #opens}). */
     static final int FRONT_WORDS = 10;
-    /** A mark of a clause: a comma that is no decimal comma ("2,5"), ";", ":", a bracket, a dash. */
-    private static final Pattern CLAUSE_MARK = Pattern.compile("(?<!\\d),|,(?!\\d)|[;:()–—]");
+    /**
+     * A mark of a clause: a comma, a colon or a dash that does not stand between two digits ("2,5", "23:59",
+     * "150–200"), a semicolon, a bracket.
+     */
+    private static final Pattern CLAUSE_MARK = Pattern.compile("(?<!\\d)[,:–—]|[,:–—](?!\\d)|[;()]");
+    /**
+     * A word that may be the finite verb of a German clause: in small letters and ending in "t" ("erzeugt", "hält",
+     * "kostet", "ist"), or one of the auxiliaries; not "seit", "mit", "nicht", "acht". A plural verb in "-en" stays out,
+     * since an adjective ends so too ("die kleinen").
+     */
+    private static final Pattern VERB_LIKE = Pattern.compile("(?!(?:seit|mit|nicht|acht|recht|selbst)$)\\p{Ll}\\p{L}*t"
+            + "|sind|haben|werden|können|müssen|sollen|dürfen|kann|muss|soll|darf|wird|war|waren");
+    /** Words of a noun phrase behind the verb ("erkennt die Kamera", "liefert im Jahr"): an article or the like. */
+    private static final Pattern NP_WORD = Pattern.compile("der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines"
+            + "|sein|seine|seinen|ihr|ihre|ihren|im|am|pro|je");
+    /**
+     * How a stretch after a marker group goes on in the same clause: "und", "sowie", "oder" or a comma, then a verb
+     * ("[1] und senkt …", "[1], hält …"), so the subject stays; or one to three words of a list of nouns ("[1],
+     * Radfahrer [2] und Rollstuhlfahrer [3]").
+     */
+    private static final Pattern SAME_SUBJECT = Pattern.compile("\\s*(?:,\\s*(?:(?:und|sowie|oder)\\s+)?|(?:und|sowie|oder)"
+            + "\\s+)(\\p{L}+)(?![\\p{L}])");
+    private static final Pattern NOUN_LIST = Pattern.compile("\\s*(?:,\\s*(?:(?:und|sowie|oder)\\s+)?|(?:und|sowie|oder)"
+            + "\\s+)(?:(?:der|die|das|den|dem|ein|eine|einen|einem|\\d[\\d.,]*)\\s+)?\\p{Lu}[\\p{L}\\p{N}-]*(?:\\s+\\p{Lu}"
+            + "[\\p{L}\\p{N}-]*){0,2}\\s*");
     /** What ends the front of one clause before a frame: a mark of a clause, "und", "oder". */
     private static final Pattern FRONT_BREAK = Pattern.compile(CLAUSE_MARK.pattern() + "|(?<![\\p{L}])(?iu:und|oder"
             + "|sowie|and|or)(?![\\p{L}])");
@@ -502,10 +525,10 @@ public final class VisibleAttribution {
      * it and the group. Before the frame stand at most three words, or the subject and the first verb of one clause
      * ("Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht …"; the books of 11.12.2026, whose writer is shown
      * the speaker after the verb): at most {@link #FRONT_WORDS} words without a mark of a clause, without "und" or
-     * "oder", not after a conjunction that opens a clause of its own, and ending in a word in small letters that is
-     * no article or preposition ({@link #NO_VERB}), the verb of a German clause ("… auf der Messe in Köln laut
-     * Hersteller erkannte …" and "eine laut Hersteller genaue Kamera" stay out); such a frame carries its clause only
-     * up to the first mark of a clause.
+     * "oder", not after a conjunction that opens a clause of its own, and ending in the verb of the clause or the
+     * verb and a short noun phrase ({@link #subjectAndVerb}: "… auf der Messe in Köln laut Hersteller erkannte …" and
+     * "eine neue laut Hersteller genaue Kamera" stay out); such a frame carries only what goes on in its clause
+     * ({@link #oneClause}).
      */
     private static boolean opens(String text, Groups groups, int i, Frames frames, Collection<String> names) {
         List<int[]> any = Frames.of(Kind.ANY, names).spans(text);
@@ -518,11 +541,9 @@ public final class VisibleAttribution {
         }
         String before = text.substring(0, frame[0]).trim();
         String[] front = before.isEmpty() ? new String[0] : before.split("\\s+");
-        String last = front.length == 0 ? "" : front[front.length - 1];
         boolean longFront = front.length > 3;
         if (longFront && (front.length > FRONT_WORDS || FRONT_BREAK.matcher(before).find()
-                || SUBORDINATE.matcher(before).lookingAt() || !Character.isLowerCase(last.codePointAt(0))
-                || NO_VERB.matcher(last).matches())) {
+                || SUBORDINATE.matcher(before).lookingAt() || !subjectAndVerb(front))) {
             return false;
         }
         List<int[]> own = frames.spans(text);
@@ -530,18 +551,79 @@ public final class VisibleAttribution {
             return false;
         }
         String between = text.substring(Math.min(frame[1], groups.start(i)), groups.start(i));
-        // behind a long front the frame carries the clause only up to the first mark of a clause
+        // behind a long front the frame carries only what goes on in its clause ({@link #oneClause})
         return between.indexOf(';') < 0 && !CLAUSE_BREAK.matcher(between).find()
-                && !CONTRAST.matcher(between).find()
-                && !(longFront && CLAUSE_MARK.matcher(MARKER.matcher(between).replaceAll(" ")).find());
+                && !CONTRAST.matcher(between).find() && (!longFront || oneClause(between));
+    }
+
+    /**
+     * Whether the words before a frame are the front of one clause up to its verb: they end in the verb
+     * ({@link #VERB_LIKE}: "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut …"), or in the verb and a noun phrase
+     * of at most three words behind it ("Seit 2024 erkennt die Kamera laut …", "liefert im Jahr laut …"). An
+     * article, an adjective or a preposition before the frame puts it inside a noun phrase ("eine neue laut Hersteller
+     * genaue Kamera"): no front.
+     */
+    static boolean subjectAndVerb(String[] front) {
+        int n = front.length;
+        if (n == 0) {
+            return false;
+        }
+        if (VERB_LIKE.matcher(front[n - 1]).matches() && !NO_VERB.matcher(front[n - 1]).matches()) {
+            return true;
+        }
+        if (!Character.isUpperCase(front[n - 1].codePointAt(0))) {
+            return false;
+        }
+        for (int k = n - 2; k >= Math.max(1, n - 4); k--) {
+            if (VERB_LIKE.matcher(front[k]).matches() && !NO_VERB.matcher(front[k]).matches()) {
+                return true;
+            }
+            if (!NP_WORD.matcher(front[k]).matches() && !Character.isUpperCase(front[k].codePointAt(0))) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the text from a frame or a claim to a later point stays in one clause: no mark of a clause before its
+     * first marker group, and every stretch after a group goes on with the same subject ({@link #SAME_SUBJECT} with a
+     * verb, or {@link #NOUN_LIST}) and holds no mark of a clause. "[1] und senkt die Rechnung [2]" stays; "[1] und
+     * jede Kamera erkennt …", "[1] und viele Haushalte sparen …", "[1], der Notruf geht …" do not.
+     */
+    static boolean oneClause(String text) {
+        Matcher marker = MARKER.matcher(text);
+        int at = 0;
+        boolean first = true;
+        while (true) {
+            boolean more = marker.find();
+            String stretch = text.substring(at, more ? marker.start() : text.length());
+            if (first) {
+                if (CLAUSE_MARK.matcher(stretch).find()) {
+                    return false;
+                }
+            } else if (!stretch.trim().isEmpty() && !NOUN_LIST.matcher(stretch).matches()) {
+                Matcher on = SAME_SUBJECT.matcher(stretch);
+                if (!on.lookingAt() || !VERB_LIKE.matcher(on.group(1)).matches()
+                        || NO_VERB.matcher(on.group(1)).matches()
+                        || CLAUSE_MARK.matcher(stretch.substring(on.end())).find()) {
+                    return false;
+                }
+            }
+            if (!more) {
+                return true;
+            }
+            first = false;
+            at = marker.end();
+        }
     }
 
     /**
      * Whether group {@code i} takes its speaker from the frame that ends the sentence, the mirror of {@link #opens}:
      * "Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so Sturzwacht." The only frame of the sentence (of any
      * kind), of the source's kind, after the group, with nothing but markers and the closing marks after it, no other
-     * word of saying before it ({@link #RAW_SPEAKER}), and no new clause, no mark of a clause ({@link #CLAUSE_MARK})
-     * and no contrast between the group and it. The books of 11.12.2026: the writer is shown the speaker at the end of
+     * word of saying before it ({@link #RAW_SPEAKER}), no contrast between the group and it, and the stretch between
+     * them in one clause ({@link #oneClause}). The books of 11.12.2026: the writer is shown the speaker at the end of
      * the sentence, and a tag there speaks for the whole clause before it.
      */
     private static boolean closes(String text, Groups groups, int i, Frames frames, Collection<String> names) {
@@ -560,10 +642,10 @@ public final class VisibleAttribution {
         }
         // from the group's own marker on, so that "[1] und die Kamera …" is a new clause; no mark of a clause
         // between them, so no bracket, dash, colon or second statement after a comma takes the tag
-        // the comma that opens the tag (", wie der Hersteller angibt") is the tag's own
+        // the comma that opens the tag (", wie der Hersteller angibt") is the tag's own; from the group's own marker
+        // on, so that "[1] und die Kamera …" is a new clause
         String between = text.substring(groups.start(i), frame[0]).replaceFirst("[\\s,]+$", "");
-        return !CLAUSE_BREAK.matcher(between).find() && !CONTRAST.matcher(between).find()
-                && !CLAUSE_MARK.matcher(MARKER.matcher(between).replaceAll(" ")).find();
+        return !CLAUSE_BREAK.matcher(between).find() && !CONTRAST.matcher(between).find() && oneClause(between);
     }
 
     /** The marker groups of a sentence: where each stands and the passage numbers it cites. */

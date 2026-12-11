@@ -289,6 +289,51 @@ public class VisibleAttributionTest {
                 + "hält 6000 Ladezyklen [2], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
         assertTrue("\"laut\" as \"loud\" is no speaker", named("Die Wärmepumpe ist nachts kaum laut [1] und senkt die "
                 + "Heizkosten um 30 Prozent [2], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
+
+        // the third check of 11.12.2026: after "[1] und" or a comma only a verb goes on in the same clause (or a list
+        // of nouns); an adjective or a number before the frame puts it inside a noun phrase
+        for (String other : new String[]{
+                "Die Stadt misst weniger Lärm [1] und jede Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
+                "Die Stadt misst weniger Lärm [1] und ihre Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
+                "Die Stadt misst weniger Lärm [1] und Kameras erkennen jedes Fahrzeug [2], so der Hersteller.",
+                "Die Kamera erkennt Stürze in drei Sekunden [1] und Pflegekräfte sparen täglich eine Stunde [2], so "
+                        + "Sturzwacht.",
+                "Die Anlage kostet rund 600 Euro [1] und 80 Prozent der Käufer sind zufrieden [2], so Sturzwacht.",
+                "Die Anlage kostet rund 600 Euro [1] und trotzdem rechnet sie sich nach vier Jahren [2], so Sturzwacht.",
+                "The module costs about 600 euros [1] and users save 200 euros a year [2], says Sturzwacht."}) {
+            assertFalse(other, named(other, 1, MAKER, "Sturzwacht"));
+        }
+        for (String inside : new String[]{
+                "Die Stadt Köln testet seit März eine neue laut Hersteller 99 Prozent genaue Kamera [1] und senkt damit "
+                        + "die Zahl der Unfälle um ein Fünftel [2].",
+                "Die Stadt Köln testet seit März zwei laut Hersteller fehlerfreie Kameras [1] und senkt damit die Zahl "
+                        + "der Unfälle um ein Fünftel [2].",
+                "Viele Pflegeheime setzen inzwischen das neue laut Sturzwacht wartungsfreie System [1] ein und senken so "
+                        + "die Zahl der Stürze um ein Drittel [2].",
+                "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht rund 800 Kilowattstunden [1] und viele "
+                        + "Haushalte sparen damit 200 Euro im Jahr [2]."}) {
+            assertFalse(inside, named(inside, 2, MAKER, "Sturzwacht"));
+        }
+        assertFalse(named("Viele Kommunen fördern inzwischen die kleinen nach Angaben des Verbands sicheren Anlagen [1] "
+                + "und senken so ihre Stromkosten [2].", 2, ASSOCIATION));
+        // what goes on in the clause: a list of verbs or nouns, a range or a time, the verb and its subject before
+        // the frame
+        assertTrue(named("Das Modul liefert 800 Watt [1], hält 25 Jahre [2] und kostet 400 Euro [3], so Sturzwacht.", 1,
+                MAKER, "Sturzwacht"));
+        assertTrue(named("Die Kamera erkennt Fußgänger [1], Radfahrer [2] und Rollstuhlfahrer [3], so der Hersteller.",
+                1, MAKER, "Sturzwacht"));
+        assertTrue(named("Die Anlage liefert 800 Watt [1] und spart 150–200 Euro im Jahr [2], so Sturzwacht.", 1, MAKER,
+                "Sturzwacht"));
+        assertTrue(named("Die Kamera erkennt Fußgänger in 0,2 Sekunden [1] und speichert Bilder bis 23:59 Uhr [2], so "
+                + "der Hersteller.", 1, MAKER, "Sturzwacht"));
+        assertTrue(named("Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht 600–800 Kilowattstunden im Jahr "
+                + "[1] und senkt die Rechnung um 200 Euro [2].", 2, MAKER, "Sturzwacht"));
+        assertTrue(named("Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht 800 Kilowattstunden [1], senkt "
+                + "die Rechnung um 200 Euro [2] und hält 25 Jahre [3].", 3, MAKER, "Sturzwacht"));
+        assertTrue(named("Seit dem Jahr 2024 erkennt die Kamera laut Hersteller auch Radfahrer [1] und warnt den Fahrer "
+                + "rechtzeitig [2].", 2, MAKER, "Sturzwacht"));
+        assertTrue(named("Im Sommer erzeugt die Anlage laut Sturzwacht rund 800 Kilowattstunden [1] und deckt den Bedarf "
+                + "eines Haushalts [2].", 2, MAKER, "Sturzwacht"));
     }
 
     @Test
