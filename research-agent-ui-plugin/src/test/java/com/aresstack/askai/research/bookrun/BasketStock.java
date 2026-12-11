@@ -266,7 +266,6 @@ final class BasketStock implements BasketReader {
             states.merge(line.getState().name(), 1, Integer::sum);
         }
         json.add("fragen", questionLines);
-        json.add("belegRegel", BookRunJob.evidenceRule(settings));
         json.add("lesung", BookRunJob.readingTotals(result));
         JsonObject coverage = new JsonObject();
         for (Map.Entry<String, Integer> state : states.entrySet()) {

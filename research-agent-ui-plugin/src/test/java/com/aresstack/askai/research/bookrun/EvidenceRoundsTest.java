@@ -166,24 +166,34 @@ public class EvidenceRoundsTest {
     }
 
     /**
-     * A text counts once, for the source the check gave it: the same text on a second source adds no evidence, and
-     * the verdict the check takes over for it in a later round is not recorded again.
+     * A text counts once, for the source the check gave it: the same text on further sources adds no evidence, the
+     * verdict the check takes over for it in a later round is not recorded again, and the repeats take no room in the
+     * call of a round: with a cap of two calls the second call still reaches the next new text.
      */
     @Test
     public void aTextCountsOnceWhateverSourceCarriesItAndIsNotRecordedTwice() {
         Script script = new Script();
-        EvidenceRounds.Outcome outcome = new EvidenceRounds(6, 2, 2, 3).read(judge(script), ordered(
-                question("F1", "Wie hält man Algen fern?", "e1:Antwort=gleich", "e2:Antwort=gleich", "e3:Antwort")),
+        EvidenceRounds.Outcome outcome = new EvidenceRounds(2, 2, 2, 3).read(judge(script), ordered(
+                question("F1", "Wie hält man Algen fern?", "e1:Antwort=gleich", "e2:Antwort=gleich",
+                        "e5:Antwort=gleich", "e6:Antwort=gleich", "e3:Antwort")),
                 Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
 
         EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
         assertEquals(EvidenceRounds.End.REGEL_ERFUELLT, reading.getEnd());
-        assertEquals("three bundles, the second with nothing to ask", 3, reading.getCalls());
-        assertEquals(3, reading.getPassages());
-        assertEquals("the text the check already judged costs no call", 2, reading.getModelCalls());
+        assertEquals("the repeats ride along in the second call", 2, reading.getCalls());
+        assertEquals(5, reading.getPassages());
+        assertEquals(2, reading.getModelCalls());
         assertEquals(2, script.callsOf("Wie hält man Algen fern?"));
         assertEquals(Arrays.asList("e1", "e3"), passageIds(outcome.getVerdicts()));
         assertEquals(2, identities(outcome.getVerdicts()));
+
+        // what is left only repeats a judged text: the reading ends without a call
+        Script repeats = new Script();
+        EvidenceRounds.Reading ended = new EvidenceRounds(6, 2, 2, 3).read(judge(repeats), ordered(
+                question("F1", "Wie hält man Algen fern?", "e1:Antwort=gleich", "e2:Antwort=gleich")),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null).getReadings().get("F1");
+        assertEquals("2 Passagen in 1 Aufruf, Korb erschöpft", ended.describe());
+        assertEquals(1, repeats.callsOf("Wie hält man Algen fern?"));
 
         // the first reading keeps what the check has always given: the same text twice in it gives its verdict twice
         Script first = new Script();
@@ -284,6 +294,53 @@ public class EvidenceRoundsTest {
         assertEquals(1, outcome.getReadings().get("F2").getCalls());
     }
 
+    /** The rule asks for sources: three texts from one source and a fourth from a second meet two sources. */
+    @Test
+    public void theRuleCountsTheSourcesOfTheTexts() {
+        EvidenceRounds.Outcome outcome = new EvidenceRounds(6, 2, 2, 3).read(judge(new Script()), ordered(
+                question("F1", "Wie überwintern Fische?", "x1:Antwort@eins", "x2:Antwort@eins", "x3:Antwort@eins",
+                        "y1:Antwort@zwei", "y2:Antwort@drei")),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+
+        EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
+        assertEquals(EvidenceRounds.End.REGEL_ERFUELLT, reading.getEnd());
+        assertEquals("three texts of one source are one source: on to the second source", 4, reading.getCalls());
+        assertFalse(new EvidenceRounds(6, 2, 2, 3).met(outcome.getVerdicts().subList(0, 3), tierOf));
+    }
+
+    /**
+     * The same text twice in the first reading gives its verdict twice, as the check always did, and counts once:
+     * the question reads on.
+     */
+    @Test
+    public void aTextTwiceInTheFirstReadingCountsOnce() {
+        Script script = new Script();
+        EvidenceRounds.Outcome outcome = new EvidenceRounds(6, 2, 1, 3).read(judge(script), ordered(
+                question("F1", "Wie hält man Algen fern?", "e1:Antwort=gleich", "e2:Antwort=gleich", "e3",
+                        "e4:Antwort")),
+                Collections.<EvidenceJudge.Question>emptySet(), 2, tierOf, null, null);
+
+        EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
+        assertEquals("one text after the first reading: two more calls to the second", 4, reading.getCalls());
+        assertEquals(EvidenceRounds.End.REGEL_ERFUELLT, reading.getEnd());
+        assertEquals(Arrays.asList("e1", "e1", "e3", "e4"), passageIds(outcome.getVerdicts()));
+    }
+
+    /** The stop is asked before every round, not only before the first. */
+    @Test
+    public void theStopIsAskedBeforeEveryRound() {
+        Script script = new Script();
+        AtomicInteger asked = new AtomicInteger();
+        EvidenceRounds.Outcome outcome = EvidenceRounds.defaults().read(judge(script), ordered(
+                question("F1", "Welche Pflanzen reinigen das Wasser?", "b1", "b2", "b3", "b4", "b5")),
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, () -> asked.incrementAndGet() > 1, null);
+
+        assertEquals(1, outcome.getRounds());
+        assertEquals(2, outcome.getReadings().get("F1").getCalls());
+        assertEquals(2, script.callsOf("Welche Pflanzen reinigen das Wasser?"));
+        assertEquals(2, asked.get());
+    }
+
     // ------------------------------------------------------------------------------------------------- helpers
 
     private static EvidenceBundleJudge judge(Script script) {
@@ -292,20 +349,23 @@ public class EvidenceRoundsTest {
     }
 
     /**
-     * A question and its candidates, nearest first. A candidate is {@code id} or {@code id:text}: the source is
-     * {@code s-<id>}, the text "Antwort" makes it direct evidence, {@code =word} gives two candidates the same text.
+     * A question and its candidates, nearest first. A candidate is {@code id} or {@code id:text}, either with
+     * {@code @source}: the source is {@code s-<source>} ({@code s-<id>} without one), the text "Antwort" makes it
+     * direct evidence, {@code =word} gives two candidates the same text.
      */
     private static Object[] question(String id, String text, String... candidates) {
         List<EvidenceBundleJudge.Candidate> list = new ArrayList<EvidenceBundleJudge.Candidate>();
-        for (String spec : candidates) {
+        for (String full : candidates) {
+            String spec = full.contains("@") ? full.substring(0, full.indexOf('@')) : full;
             String[] parts = spec.split(":", 2);
             String passageId = parts[0];
+            String source = full.contains("@") ? full.substring(full.indexOf('@') + 1) : passageId;
             String body = parts.length > 1 ? parts[1] : "";
             String same = body.contains("=") ? body.substring(body.indexOf('=') + 1) : passageId;
             String passage = (body.startsWith("Antwort") ? "Im Gartenteich gilt die Antwort " + same
                     : "Im Gartenteich steht nichts dazu bei " + same) + ". Mehr steht hier nicht.";
-            list.add(new EvidenceBundleJudge.Candidate(new EvidenceJudge.Passage(passageId, "s-" + passageId,
-                    "https://" + passageId + ".example/teich", passageId + ".example", passage), "",
+            list.add(new EvidenceBundleJudge.Candidate(new EvidenceJudge.Passage(passageId, "s-" + source,
+                    "https://" + source + ".example/teich", source + ".example", passage), "",
                     "Ratgeber"));
         }
         return new Object[]{new EvidenceJudge.Question(id, text), list};

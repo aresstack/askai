@@ -786,6 +786,56 @@ public class BookRunTest {
                         + "for 1, candidates used up for 0"), filtered(log, "book run: evidence "));
     }
 
+    /**
+     * The rule's tier comes from the source profiles of the run: with the town utility rated an authority and every
+     * other source of no named kind, only the two questions the utility answers meet a rule that asks for a source of
+     * the first tier; the others read to the cap.
+     */
+    @Test
+    public void theTierOfTheRuleComesFromTheSourceProfilesOfTheRun() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        Faulty model = new Faulty((script, messages, schema) -> {
+            String prompt = messages.get(messages.size() - 1).getContent();
+            if (!messages.get(0).getContent().startsWith("Du beschreibst Quellen")
+                    || !prompt.contains("stadtwerke-musterstadt")) {
+                return null;
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("anbieter", "Stadtwerke");
+            o.addProperty("grund", "Erfundene Quelle des Tests.");
+            o.addProperty("quellenart", "BEHOERDE_UNFALLVERSICHERUNG");
+            o.addProperty("rechtsraum", "DE");
+            o.addProperty("eigeninteresse", "NEIN");
+            o.addProperty("datum", "");
+            o.addProperty("gegenstand", "Wasser");
+            o.addProperty("zaun", "INNEN");
+            o.add("aussenTeile", new JsonArray());
+            return MainModelChatResult.ok(o.toString());
+        });
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null,
+                com.aresstack.askai.research.evidence.EvidenceBundleJudge.Options.defaults().withContextTokens(1024),
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(1)
+                .withEvidenceRounds(new EvidenceRounds(3, 1, 1, 1));
+
+        BookRun.Result result = new BookRun(model, model, model, new WordVectors(), settings, CLOCK, null)
+                .run(stock.fence, stock.basket, stock);
+
+        List<String> met = new ArrayList<String>();
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            EvidenceRounds.Reading reading = result.getReadings().get(line.getQuestion().getId());
+            if (reading.getEnd() == EvidenceRounds.End.REGEL_ERFUELLT) {
+                met.add(line.getQuestion().getText());
+            } else {
+                assertEquals(line.getQuestion().getText(), 3, reading.getCalls());
+            }
+        }
+        assertEquals(Arrays.asList("Wem muss man die Anlage anzeigen, bevor sie in Betrieb geht?",
+                "Wie werden Trinkwasser- und Regenwasserleitungen getrennt?"), met);
+    }
+
     private static List<String> readings(BookRun.Result result) {
         List<String> out = new ArrayList<String>();
         for (BookRun.QuestionLine line : result.getQuestionLines()) {

@@ -46,6 +46,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1332,7 +1333,7 @@ public final class BookRun {
                 // maker answers still gets its answer read; behind it every further host gets one seat
                 int kept = SourceTiers.keptOf(judge.fitting(asked, candidates, settings.evidenceCalls).size());
                 candidates = SourceTiers.rank(candidates, candidate -> SourceTiers.tierOf(opening.profiles.get(
-                        candidate.getPassage().getSourceId())), candidate -> candidate.getPassage().getDomain(), kept);
+                        candidate.getPassage().getSourceId())), BookRun::seatOf, kept);
             }
             ordered.put(asked, candidates);
             if (question.vector == null) {
@@ -1531,6 +1532,19 @@ public final class BookRun {
                 log.accept("book run: the listener failed at the end of " + step.getName() + ": " + failed);
             }
         }
+    }
+
+    /**
+     * What gets one seat behind the kept half ({@link SourceTiers#rank}): the host of a web address; a source without
+     * one (an imported file, an address without a host) counts as a host of its own, so its passages get one seat
+     * together and not one each.
+     */
+    static String seatOf(EvidenceBundleJudge.Candidate candidate) {
+        EvidenceJudge.Passage passage = candidate.getPassage();
+        String url = passage.getSourceUrl() == null ? "" : passage.getSourceUrl().trim().toLowerCase(Locale.ROOT);
+        String host = passage.getDomain() == null ? "" : passage.getDomain().trim();
+        boolean web = url.startsWith("http://") || url.startsWith("https://");
+        return web && !host.isEmpty() ? host : "quelle:" + passage.getSourceId();
     }
 
     /** The readings of the evidence check in one line for the log. */

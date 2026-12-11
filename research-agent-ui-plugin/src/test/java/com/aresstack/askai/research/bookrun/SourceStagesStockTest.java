@@ -309,10 +309,10 @@ public class SourceStagesStockTest {
                 int keptNow = SourceTiers.keptOf(nowJudge.fitting(q, candidates, BookRunJob.EVIDENCE_CALLS).size());
                 int keptA5 = SourceTiers.keptOf(a5Judge.fitting(q, candidates, BookRunJob.EVIDENCE_CALLS).size());
                 List<EvidenceBundleJudge.Candidate> now = nowJudge.fitting(q, SourceTiers.rank(candidates,
-                        c -> raterTier.get(c.getPassage().getSourceId()), c -> c.getPassage().getDomain(), keptNow),
+                        c -> raterTier.get(c.getPassage().getSourceId()), BookRun::seatOf, keptNow),
                         BookRunJob.EVIDENCE_CALLS);
                 List<EvidenceBundleJudge.Candidate> a5 = a5Judge.fitting(q, SourceTiers.rank(candidates,
-                        c -> raterTier.get(c.getPassage().getSourceId()), c -> c.getPassage().getDomain(), keptA5),
+                        c -> raterTier.get(c.getPassage().getSourceId()), BookRun::seatOf, keptA5),
                         BookRunJob.EVIDENCE_CALLS);
                 readNow.put(question.getId(), now);
                 readA5.put(question.getId(), a5);

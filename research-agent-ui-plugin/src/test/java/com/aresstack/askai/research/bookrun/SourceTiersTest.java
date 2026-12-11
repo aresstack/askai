@@ -43,7 +43,8 @@ public class SourceTiersTest {
                 "presse1", "haendler1", // then the second tier, then the third
                 "hersteller3", "presse2", "amt2"), // the rest by nearness: the maker of the kept half gets no seat
                 ranked);
-        assertEquals("the list given is left as it was", "hersteller1", nearest.get(0));
+        assertEquals("the list given is left as it was", Arrays.asList("hersteller1", "hersteller2", "presse1",
+                "hersteller3", "amt1", "presse2", "norm1", "haendler1", "amt2"), nearest);
     }
 
     /**

@@ -22,7 +22,8 @@ import java.util.function.Function;
  * question, {@link BookRun.Settings#withEvidenceCalls}), then further rounds of one context-sized call each, only for
  * the questions that still lack what a section needs, until the rule is met, the cap is reached or the question's
  * candidates are used up. A round asks all short questions at once ({@link EvidenceBundleJudge#judgeAll}); a question
- * that has what it needs gets no further call.
+ * that has what it needs gets no further call. The call of a round holds texts the question has no verdict for yet:
+ * a candidate that repeats a judged text rides along and takes no room, since the check takes the verdict over.
  *
  * <p>The rule: at least {@link #getMinDirect()} texts of direct evidence from at least {@link #getMinSources()}
  * sources, one of them of tier {@link #getGoodTier()} or better ({@link SourceTiers}). A text counts once whatever
@@ -139,16 +140,18 @@ public final class EvidenceRounds {
     /** The rule for the report of the run, in German. */
     public String describe(int firstCalls) {
         int first = Math.max(1, firstCalls);
-        String rule = minDirect + " direkte Belege aus " + minSources + (minSources == 1 ? " Quelle" : " Quellen")
-                + (goodTier < SourceTiers.TIERS ? " (eine davon der " + (goodTier == 1 ? "ersten Stufe)"
-                : "ersten oder zweiten Stufe)") : "");
+        String reading = first == 1 ? "die ein Aufruf im Kontext fasst" : "die " + first + " Aufrufe im Kontext fassen";
+        String tier = goodTier < SourceTiers.TIERS ? (goodTier == 1 ? "der ersten Stufe" : "der ersten oder zweiten Stufe")
+                : "";
+        String rule = (minDirect == 1 ? "einen direkten Beleg" : minDirect + " direkte Belege")
+                + (minSources == 1 ? " aus einer Quelle" + (tier.isEmpty() ? "" : " " + tier)
+                : " aus " + minSources + " Quellen" + (tier.isEmpty() ? "" : " (eine davon " + tier + ")"));
         if (!roundsAfter(first)) {
-            return "Belegprüfung je Frage: die nächsten Passagen, die " + first + " Aufrufe im Kontext fassen, "
-                    + "gefragt in Aufrufen mit begrenzter Antwort; keine weiteren Runden. Gezählt wird, ob eine Frage "
-                    + rule + " hat.";
+            return "Belegprüfung je Frage: die nächsten Passagen, " + reading + ", gefragt in Aufrufen mit begrenzter "
+                    + "Antwort; keine weiteren Runden. Gezählt wird, ob eine Frage " + rule + " hat.";
         }
-        return "Belegprüfung je Frage in Runden: zuerst die nächsten Passagen, die " + first + " Aufrufe im Kontext "
-                + "fassen, dann je Runde ein weiterer Aufruf, bis die Frage " + rule + " hat, höchstens "
+        return "Belegprüfung je Frage in Runden: zuerst die nächsten Passagen, " + reading + ", dann je Runde ein "
+                + "weiterer Aufruf mit noch nicht geprüften Texten, bis die Frage " + rule + " hat, höchstens "
                 + capOf(first) + " Aufrufe je Frage; gefragt in Aufrufen mit begrenzter Antwort.";
     }
 
@@ -385,9 +388,15 @@ public final class EvidenceRounds {
                 } else if (s[0] >= cap) {
                     ended.put(id, End.DECKEL);
                 } else {
-                    List<EvidenceBundleJudge.Candidate> rest = entry.getValue().subList(s[1], entry.getValue().size());
-                    next.put(entry.getKey(), new ArrayList<EvidenceBundleJudge.Candidate>(judge.fitting(entry.getKey(),
-                            rest, 1)));
+                    List<EvidenceBundleJudge.Candidate> window = window(judge, entry.getKey(), entry.getValue(),
+                            s[1], own);
+                    if (window.isEmpty()) {
+                        // what is left only repeats texts the question has a verdict for: nothing new to read
+                        s[1] = entry.getValue().size();
+                        ended.put(id, End.KORB_ERSCHOEPFT);
+                    } else {
+                        next.put(entry.getKey(), window);
+                    }
                 }
             }
             if (next.isEmpty() || (stop != null && stop.getAsBoolean())) {
@@ -451,6 +460,39 @@ public final class EvidenceRounds {
                 withoutVerdict[0] += failed;
             }
         }
+    }
+
+    /**
+     * The candidates of the next round of one question, from {@code from} on: as many not yet judged texts as one
+     * context-sized call holds, with the candidates between them that repeat a text the question already has a
+     * verdict for (the check takes that verdict over and asks nothing for them, so they take no room). Empty when no
+     * candidate from {@code from} on has a new text.
+     */
+    static List<EvidenceBundleJudge.Candidate> window(EvidenceBundleJudge judge, EvidenceJudge.Question question,
+                                                      List<EvidenceBundleJudge.Candidate> candidates, int from,
+                                                      Collection<EvidenceVerdict> own) {
+        Set<String> known = new java.util.HashSet<String>();
+        for (EvidenceVerdict verdict : own) {
+            if (verdict.getKind() != EvidenceVerdict.Kind.FEHLER) {
+                known.add(verdict.getTextKey());
+            }
+        }
+        List<EvidenceBundleJudge.Candidate> fresh = new ArrayList<EvidenceBundleJudge.Candidate>();
+        List<Integer> at = new ArrayList<Integer>();
+        Set<String> taken = new java.util.HashSet<String>();
+        for (int i = from; i < candidates.size(); i++) {
+            String key = judge.textKey(candidates.get(i));
+            if (!key.isEmpty() && (known.contains(key) || !taken.add(key))) {
+                continue; // a text already judged, or twice among the new ones: asked once, taken over for the rest
+            }
+            fresh.add(candidates.get(i));
+            at.add(i);
+        }
+        int fits = judge.fitting(question, fresh, 1).size();
+        if (fits == 0) {
+            return new ArrayList<EvidenceBundleJudge.Candidate>();
+        }
+        return new ArrayList<EvidenceBundleJudge.Candidate>(candidates.subList(from, at.get(fits - 1) + 1));
     }
 
     /** The context-sized calls a reading of these candidates takes, in their order. */

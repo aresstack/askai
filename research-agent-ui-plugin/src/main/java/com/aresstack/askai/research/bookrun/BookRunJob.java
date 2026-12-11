@@ -1017,8 +1017,9 @@ public final class BookRunJob {
                 + (settings.getKeptOutline() != null ? ", übernommen aus dem letzten Lauf mit unverändertem Auftrag "
                 + "und Weidezaun" : "") + "). "
                 + settings.getEvidenceRounds().describe(settings.getEvidenceCalls())
-                : "Vom Korb geführt (Fragen aus den Gruppen der Passagen); die Zahl der Aufrufe der Belegprüfung je "
-                + "Frage gilt hier nicht.")
+                : "Vom Korb geführt (Fragen aus den Gruppen der Passagen, je Frage die Passagen ihrer Gruppe ganz "
+                + "geprüft). Für die vom Auftrag verlangten Fragen: "
+                + settings.getEvidenceRounds().describe(settings.getEvidenceCalls()))
                 + " Kontext, nach dem die Bündel der Belegprüfung bemessen sind: "
                 + settings.getBundleContextTokens() + " Tokens.\n";
     }
