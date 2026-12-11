@@ -21,7 +21,16 @@ import java.util.regex.Pattern;
  * capital inside) and the texts of the run use it as a word: with an article or another determiner before it and no
  * name behind it ("ein Balkonkraftwerk", "der Betriebsrat", "eine kleine Solaranlage"; not "die Garmin Venu"), in the
  * passages of at least {@link #MIN_HOSTS} sites. Nothing here knows a subject: the test reads only the run's own
- * passages.
+ * passages and the book's title.
+ *
+ * <p>The Hanse book of 11.12.2026 added three cases. A site whose name is the word the book is about is the host
+ * whatever its publisher says: hanse.org was "Hanse", and "Laut Hanse" or "laut der Hanse" read as the league of the
+ * book that speaks; so is an institution named in the title on its own site (bundesarbeitsgericht.de in a book on its
+ * rulings), which is clumsy but never false. A site on a subdomain whose publisher writes the subdomain and the name
+ * side by side, while the texts use the name as a place, is the host: geschichtsbuch.hamburg.de of "Geschichtsbuch
+ * Hamburg" was "Hamburg", the city. A site on a subdomain without a
+ * publisher, whose name no text of the run writes, is the host: geschichte.domain-root.de was "Domain-Root", the name
+ * of the address's owner, a hoster, not of the site.
  */
 final class SourceNames {
 
@@ -65,6 +74,14 @@ final class SourceNames {
      *                   name keeps the name ("Verbraucherzentrale" of the Verbraucherzentrale Bundesverband)
      */
     static Map<String, String> of(List<BookRun.BasketPassage> passages, Map<String, String> publishers) {
+        return of(passages, publishers, "");
+    }
+
+    /**
+     * @param title the book's title; a site whose name is a word of it, and a word of the language, is the host
+     */
+    static Map<String, String> of(List<BookRun.BasketPassage> passages, Map<String, String> publishers,
+                                  String title) {
         Map<String, String> urls = new LinkedHashMap<String, String>();
         Map<String, StringBuilder> texts = new LinkedHashMap<String, StringBuilder>();
         for (BookRun.BasketPassage passage : passages) {
@@ -76,7 +93,7 @@ final class SourceNames {
         for (Map.Entry<String, StringBuilder> text : texts.entrySet()) {
             plain.put(text.getKey(), text.getValue().toString());
         }
-        return of(urls, plain, publishers);
+        return of(urls, plain, publishers, title);
     }
 
     /**
@@ -96,20 +113,45 @@ final class SourceNames {
      */
     static Map<String, String> of(Map<String, String> urls, Map<String, String> texts,
                                   Map<String, String> publishers) {
+        return of(urls, texts, publishers, "");
+    }
+
+    /**
+     * @param title the book's title ({@link BookRun.Opening#getTitle}); {@code ""} when the run has none
+     */
+    static Map<String, String> of(Map<String, String> urls, Map<String, String> texts,
+                                  Map<String, String> publishers, String title) {
         Map<String, String> out = new LinkedHashMap<String, String>();
         Map<String, Boolean> words = new LinkedHashMap<String, Boolean>();
+        Set<String> subSites = subSites(urls, texts, publishers);
         for (Map.Entry<String, String> source : urls.entrySet()) {
             String url = source.getValue();
             String name = VisibleAttribution.nameOf(url);
             String host = VisibleAttribution.hostOf(url);
-            if (name.isEmpty() || name.equals(host) || !ONE_WORD.matcher(name).matches()) {
+            if (name.isEmpty() || name.equals(host)) {
                 out.put(source.getKey(), name);
                 continue;
             }
             // a publisher that only repeats the address ("Markus Hahn / energieersparnis.com", "Solaranlage Blog")
-            // says nothing about the name; one that is the name alone keeps it unless the texts count the word
-            // ("eine Solaranlage", never "ein Umweltbundesamt")
+            // says nothing about the name
             String publisher = said(publishers.getOrDefault(source.getKey(), ""), host);
+            if (subSites.contains(host)) {
+                // the site is its subdomain: "Geschichtsbuch Hamburg" of geschichtsbuch.hamburg.de, a site without a
+                // publisher on a hoster's address whose name no text writes ("Domain-Root")
+                out.put(source.getKey(), host);
+                continue;
+            }
+            if (!ONE_WORD.matcher(name).matches()) {
+                out.put(source.getKey(), name);
+                continue;
+            }
+            if (ofSubject(name, title) && usedAsWord(name, urls, texts)) {
+                // the word the book is about: "laut der Hanse" is the league, not hanse.org
+                out.put(source.getKey(), host);
+                continue;
+            }
+            // a publisher that is the name alone keeps it unless the texts count the word ("eine Solaranlage", never
+            // "ein Umweltbundesamt")
             if (!publisher.isEmpty() && publisher.contains(letters(name))
                     && (!publisher.equals(letters(name)) || !counted(name, urls, texts))) {
                 out.put(source.getKey(), name);
@@ -123,6 +165,55 @@ final class SourceNames {
             out.put(source.getKey(), word ? host : name);
         }
         return out;
+    }
+
+    /**
+     * The hosts named by the whole address, one decision per host so that a site keeps one name: a subdomain whose
+     * publisher writes it and the name side by side while the texts of {@link #MIN_HOSTS} sites or more use the name as
+     * a place ("Geschichtsbuch Hamburg" and "in Hamburg"; never "DGUV forum", "Microsoft Learn" or "Apple Support",
+     * whose names no text puts after "in", "nach" or "aus" alone), or a subdomain without a publisher whose name no
+     * text writes ("Domain-Root").
+     */
+    private static Set<String> subSites(Map<String, String> urls, Map<String, String> texts,
+                                        Map<String, String> publishers) {
+        Set<String> out = new HashSet<String>();
+        for (Map.Entry<String, String> source : urls.entrySet()) {
+            String url = source.getValue();
+            String name = VisibleAttribution.nameOf(url);
+            String host = VisibleAttribution.hostOf(url);
+            String sub = name.isEmpty() || name.equals(host) ? "" : subdomain(host, name);
+            if (sub.isEmpty() || out.contains(host)) {
+                continue;
+            }
+            String publisher = said(publishers.getOrDefault(source.getKey(), ""), host);
+            if (!publisher.isEmpty()
+                    ? (publisher.contains(sub + letters(name)) || publisher.contains(letters(name) + sub))
+                    && usedAsPlace(name, urls, texts)
+                    : !written(name, texts)) {
+                out.add(host);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Whether the passages of {@link #MIN_HOSTS} sites or more put the name alone after "in", "nach" or "aus" ("in
+     * Hamburg", "aus Hamburg und Lübeck"; not "in Microsoft Teams", "nach Microsoft-Angaben").
+     */
+    private static boolean usedAsPlace(String name, Map<String, String> urls, Map<String, String> texts) {
+        Pattern asPlace = Pattern.compile("(?<![\\p{L}\\d])(?:in|nach|aus|In|Nach|Aus)\\s+" + Pattern.quote(name)
+                + "(?![\\p{L}\\d]|[.@/-][\\p{L}\\d])(?!\\s+[\\p{Lu}\\d])");
+        Set<String> hosts = new HashSet<String>();
+        for (Map.Entry<String, String> text : texts.entrySet()) {
+            String host = VisibleAttribution.hostOf(urls.getOrDefault(text.getKey(), ""));
+            if (text.getValue() != null && !hosts.contains(host) && asPlace.matcher(text.getValue()).find()) {
+                hosts.add(host);
+                if (hosts.size() >= MIN_HOSTS) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -198,6 +289,60 @@ final class SourceNames {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the name is a word of the book's title, also with an ending ("Hanse" of "Die Geschichte der Hanse",
+     * "Balkonkraftwerk" of "Balkonkraftwerke im Mietrecht").
+     */
+    static boolean ofSubject(String name, String title) {
+        return name != null && !name.isEmpty() && title != null && !title.isEmpty()
+                && Pattern.compile("(?<![\\p{L}\\d])(?iu:" + Pattern.quote(name) + ")(?:s|es|e|en|n)?(?![\\p{L}\\d])")
+                .matcher(title).find();
+    }
+
+    /**
+     * The letters of the subdomains before the site's own label, {@code ""} when there are none or they are short:
+     * "geschichtsbuch" of geschichtsbuch.hamburg.de. A server label (www, www1, www2), a language or country label
+     * (de of de.wikipedia.org, de-de of de-de.facebook.com) and m of a mobile site are no subdomain of their own.
+     */
+    private static String subdomain(String host, String name) {
+        String label = name.toLowerCase(java.util.Locale.ROOT);
+        String[] labels = host.split("\\.");
+        StringBuilder sub = new StringBuilder();
+        for (String one : labels) {
+            if (one.equals(label)) {
+                String out = sub.toString().replaceAll("[^\\p{L}]", "");
+                return out.length() >= 4 ? out : "";
+            }
+            if (!one.matches("(?i)www\\d*|m|[a-z]{2}(?:-[a-z]{2})?")) {
+                sub.append(one.toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Whether a text of the run writes the name as a name, its parts apart or joined, also as the first part of a
+     * compound, not as a part of an address ("Domain-Root", "Domain Root", "WDR-Magazin"; not "domain-root.de").
+     */
+    private static boolean written(String name, Map<String, String> texts) {
+        Pattern it = Pattern.compile("(?<![\\p{L}\\d.@/-])(?iu:" + String.join("[-\\s]?", quoted(name.split("-")))
+                + ")(?![\\p{L}\\d]|[.@/][\\p{L}\\d])");
+        for (String text : texts.values()) {
+            if (text != null && it.matcher(text).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> quoted(String[] parts) {
+        List<String> out = new java.util.ArrayList<String>();
+        for (String part : parts) {
+            out.add(Pattern.quote(part));
+        }
+        return out;
     }
 
     private static String letters(String text) {

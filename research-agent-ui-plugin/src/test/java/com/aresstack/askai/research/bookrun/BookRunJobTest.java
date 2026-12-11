@@ -20,6 +20,7 @@ import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
 import com.aresstack.askai.research.runtime.team.PortMainModelChat;
 import com.aresstack.askai.research.store.ResearchProjectContext;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.Rule;
@@ -379,6 +380,20 @@ public class BookRunJobTest {
         int words = json.getAsJsonObject("buch").get("woerter").getAsInt();
         int cited = json.getAsJsonObject("buch").get("zitierteQuellen").getAsInt();
         assertTrue(words > 0 && cited >= 3);
+        // each cited source with the kind the run gave it, so the sentences can be split by kind of source
+        JsonArray sources = json.getAsJsonObject("buch").getAsJsonArray("quellen");
+        assertEquals(sources.toString(), cited, sources.size());
+        for (int i = 0; i < sources.size(); i++) {
+            JsonObject source = sources.get(i).getAsJsonObject();
+            assertTrue(source.toString(), source.get("adresse").getAsString().startsWith("http"));
+            int tier = source.get("rang").getAsInt();
+            assertTrue(source.toString(), tier >= 1 && tier <= SourceTiers.TIERS);
+            String kind = source.get("quellenart").getAsString();
+            assertEquals(source.toString(), kind.equals("HERSTELLER_HANDEL") || kind.equals("VERBAND"),
+                    source.get("zuschreibungVerlangt").getAsBoolean());
+            assertTrue(source.toString(), Arrays.asList("JA", "NEIN", "UNKLAR", "")
+                    .contains(source.get("eigeninteresse").getAsString()));
+        }
 
         String text = outcome.getText();
         assertTrue(text, text.startsWith("Buchlauf abgeschlossen: „" + ScriptedBookRun.TITLE + "“\nBuch: "
