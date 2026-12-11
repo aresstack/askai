@@ -5463,6 +5463,14 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         discardTransientsAndReconcile(reason, newEpoch);
                     }
                 });
+        // the concept's title: the one the mission quotes, as every later phase already reads it (FrozenConcept)
+        service.setTitleSource(new com.aresstack.askai.research.concept.ConceptBranchService.TitleSource() {
+            public String title() {
+                String mission = currentMission();
+                return mission == null ? null
+                        : com.aresstack.askai.research.plan.ConceptPlanNodes.quotedTitle(mission);
+            }
+        });
     }
 
     /**

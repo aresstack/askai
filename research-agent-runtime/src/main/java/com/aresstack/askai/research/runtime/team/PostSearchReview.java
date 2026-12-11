@@ -30,14 +30,18 @@ public final class PostSearchReview {
     private PostSearchReview() {
     }
 
+    /**
+     * @param material the bounded content of the sources THIS search added ({@code source_review_context}); it
+     *                 goes behind the instruction, the last thing the model reads
+     */
     public static com.aresstack.askai.research.domain.search.PostSearchReviewOutcome run(
-            TeamAgentStateView view, Model model, Emitter emitter, String languageCode) {
+            TeamAgentStateView view, String material, Model model, Emitter emitter, String languageCode) {
         boolean scoping = "scoping".equalsIgnoreCase(view.getPhaseId());
         System.err.println("[manual-search] review state phase=" + view.getPhaseId()
                 + " mode=" + (scoping ? "summary+suggestions" : "summary-only"));
-        TeamAgentResult result = model.internalTurn(scoping
+        TeamAgentResult result = model.internalTurn(TeamAgentPlaybook.withSourceMaterial(scoping
                 ? TeamAgentPlaybook.sourceReviewInstruction()
-                : TeamAgentPlaybook.sourceSummaryInstruction(), view);
+                : TeamAgentPlaybook.sourceSummaryInstruction(), material), view);
         System.err.println("[manual-search] review result=" + result.getStatus());
         if (result.isOk()) {
             emitter.emitResult(result, view.getPhaseId());
