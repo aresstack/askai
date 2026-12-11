@@ -276,4 +276,30 @@ public class ModelProviderPanelTest {
         assertTrue("a task only the provider page knows", OllamaChatPanel.isResearchSlotModel("model-x", ollama,
                 api));
     }
+
+    @Test
+    public void thePageShowsTheEffectiveContextAndWhatTheFileHoldsInVain() throws Exception {
+        Files.write(new File(folder.getRoot(), "model-provider.properties").toPath(),
+                ("provider=openrouter\nopenai.contextTokens.default=16384\nopenrouter.contextToken=16384\n")
+                        .getBytes(StandardCharsets.ISO_8859_1));
+        final ModelProviderSettingsRepository providers = providers();
+        onEdt(() -> {
+            ModelProviderPanel page = panel(providers);
+            assertEquals("131072 tokens per OpenRouter model (openrouter.contextTokens)",
+                    page.effectiveContextText());
+            String hint = page.fileProblemsText();
+            assertTrue(hint, hint.contains("unknown key \"openrouter.contextToken\" is ignored"));
+            assertTrue(hint, hint.contains("openai.contextTokens.default = 16384 applies to the OpenAI-compatible "
+                    + "API only"));
+
+            page.openRouterSection().contextField().setValue(16384);
+            assertEquals("the page shows the value before it is saved",
+                    "16384 tokens per OpenRouter model (openrouter.contextTokens)", page.effectiveContextText());
+            page.save();
+            assertEquals(16384, providers.load().getOpenRouter().getContextTokens());
+
+            page.providerChoice().setSelectedItem(ModelProviderKind.OLLAMA);
+            assertEquals("set per model on the Ollama model page (num_ctx)", page.effectiveContextText());
+        });
+    }
 }

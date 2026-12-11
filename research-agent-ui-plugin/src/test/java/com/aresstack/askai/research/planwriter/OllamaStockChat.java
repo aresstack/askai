@@ -1,5 +1,6 @@
 package com.aresstack.askai.research.planwriter;
 
+import com.aresstack.askai.research.stockchat.OpenRouterStockWire;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
@@ -67,7 +68,7 @@ public final class OllamaStockChat implements MainModelChat {
 
     @Override
     public String modelName() {
-        return model;
+        return OpenRouterStockWire.shownName(model);
     }
 
     /** The body as sent; package-private for the sample test. */
@@ -106,18 +107,26 @@ public final class OllamaStockChat implements MainModelChat {
         calls.incrementAndGet();
         long began = System.currentTimeMillis();
         try {
-            HttpURLConnection connection = (HttpURLConnection) URI.create(url + "/api/chat").toURL().openConnection();
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
-            connection.setConnectTimeout(timeoutMillis);
-            connection.setReadTimeout(timeoutMillis);
-            connection.setRequestProperty("Content-Type", "application/json");
-            try (OutputStream stream = connection.getOutputStream()) {
-                stream.write(body(messages, temperature, maxOutputTokens, schemaJson, json).toString()
-                        .getBytes(StandardCharsets.UTF_8));
+            int status;
+            String text;
+            if (OpenRouterStockWire.active()) { // -Daskai.stock.anbieter=openrouter: many calls at once
+                OpenRouterStockWire.Answer routed = OpenRouterStockWire.post(body(messages, temperature, maxOutputTokens, schemaJson, json), timeoutMillis);
+                status = routed.status;
+                text = routed.text;
+            } else {
+                HttpURLConnection connection = (HttpURLConnection) URI.create(url + "/api/chat").toURL().openConnection();
+                connection.setRequestMethod("POST");
+                connection.setDoOutput(true);
+                connection.setConnectTimeout(timeoutMillis);
+                connection.setReadTimeout(timeoutMillis);
+                connection.setRequestProperty("Content-Type", "application/json");
+                try (OutputStream stream = connection.getOutputStream()) {
+                    stream.write(body(messages, temperature, maxOutputTokens, schemaJson, json).toString()
+                            .getBytes(StandardCharsets.UTF_8));
+                }
+                status = connection.getResponseCode();
+                text = read(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
             }
-            int status = connection.getResponseCode();
-            String text = read(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
             if (status != 200) {
                 failures.incrementAndGet();
                 return MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,

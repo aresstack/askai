@@ -611,8 +611,8 @@ public class PlanSectionWriterStockTest {
 
         JsonObject result = run(settings, writer, checker);
 
-        result.addProperty("modell", model);
-        result.addProperty("pruefModell", checker == null ? "" : checkModel);
+        result.addProperty("modell", com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model));
+        result.addProperty("pruefModell", checker == null ? "" : com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(checkModel));
         result.addProperty("numCtx", context == null ? "omit" : String.valueOf(context));
         JsonObject calls = new JsonObject();
         calls.add("schreiber", calls(writer));

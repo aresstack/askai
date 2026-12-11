@@ -221,4 +221,78 @@ public class ModelProviderSettingsRepositoryTest {
         assertEquals(ModelProviderSettings.DEFAULT_RETRIES, loaded.getRetries());
         assertEquals(ModelProviderKind.OPENAI_COMPATIBLE, ModelProviderKind.fromKey(" OpenAI-Compatible "));
     }
+
+    private void writeFile(String text) throws IOException {
+        Files.write(new File(folder.getRoot(), ModelProviderSettingsRepository.FILE_NAME).toPath(),
+                text.getBytes(StandardCharsets.ISO_8859_1));
+    }
+
+    @Test
+    public void theApiContextUnderOpenRouterIsReportedAndTheEffectiveContextNamed() throws IOException {
+        // A14 (11 Dec): meant 16384 for OpenRouter, but the key belongs to the API; the run planned with 131072
+        writeFile("provider=openrouter\nopenai.contextTokens.default=16384\n");
+        ModelProviderSettingsRepository repository = repository();
+
+        ModelProviderSettings settings = repository.load();
+        assertEquals(OpenRouterSettings.DEFAULT_CONTEXT_TOKENS, settings.getOpenRouter().getContextTokens());
+        assertEquals(Collections.singletonList("openai.contextTokens.default = 16384 applies to the "
+                + "OpenAI-compatible API only; OpenRouter plans with openrouter.contextTokens = 131072"),
+                repository.problems());
+        assertEquals("131072 tokens per OpenRouter model (openrouter.contextTokens)",
+                ModelProviderSettingsRepository.effectiveContext(settings));
+
+        writeFile("provider=openrouter\nopenrouter.contextTokens=16384\n# padding so the stamp changes\n");
+        assertEquals(16384, repository.load().getOpenRouter().getContextTokens());
+        assertTrue("the right key takes effect without a word", repository.problems().isEmpty());
+        assertEquals("16384 tokens per OpenRouter model (openrouter.contextTokens)",
+                ModelProviderSettingsRepository.effectiveContext(repository.load()));
+    }
+
+    @Test
+    public void unknownKeysAndBadNumbersAreReportedWithoutAnySecret() throws IOException {
+        String pasted = "sk-or-v1-0123456789abcdef0123456789abcdef";
+        writeFile("provider=openrouter\nopenrouter.contextToken=16384\nopenrouter.capacity=acht\n"
+                + "openrouter.apiKey=" + KEY + "\n" + pasted + "\n");
+        java.io.ByteArrayOutputStream log = new java.io.ByteArrayOutputStream();
+        java.io.PrintStream before = System.err;
+        System.setErr(new java.io.PrintStream(log, true, "UTF-8"));
+        java.util.List<String> problems;
+        ModelProviderSettings settings;
+        try {
+            ModelProviderSettingsRepository repository = repository();
+            settings = repository.load();
+            problems = repository.problems();
+        } finally {
+            System.setErr(before);
+        }
+        assertEquals(OpenRouterSettings.DEFAULT_CAPACITY, settings.getOpenRouter().getCapacity());
+        assertEquals(3, problems.size());
+        assertTrue(problems.toString(), problems.contains("\"openrouter.capacity\" is not a whole number: "
+                + OpenRouterSettings.DEFAULT_CAPACITY + " is used"));
+        assertTrue(problems.toString(), problems.contains("unknown key \"openrouter.contextToken\" is ignored "
+                + "(context keys: openai.contextTokens.default and openai.model.<model>.contextTokens for the "
+                + "OpenAI-compatible API, openrouter.contextTokens for OpenRouter)"));
+        assertTrue(problems.toString(), problems.contains("unknown key \"sk-... (" + pasted.length()
+                + " characters)\" is ignored"));
+        String logged = new String(log.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(logged, logged.contains("[model-port] model-provider.properties: unknown key "
+                + "\"openrouter.contextToken\""));
+        for (String secret : new String[]{pasted, KEY, "0123456789abcdef"}) {
+            assertFalse("never in the log", logged.contains(secret));
+            assertFalse("never in the settings hint", problems.toString().contains(secret));
+        }
+    }
+
+    @Test
+    public void aFileWrittenByAskAiHasNoProblemsAndKeepsTheOpenRouterContext() throws IOException {
+        ModelProviderSettingsRepository repository = repository();
+        repository.save(ModelProviderSettings.defaults().withProvider(ModelProviderKind.OPENROUTER)
+                .withOpenRouter(OpenRouterSettings.defaults().withContextTokens(16384)));
+
+        ModelProviderSettings loaded = repository().load();
+        assertEquals(16384, loaded.getOpenRouter().getContextTokens());
+        ModelProviderSettingsRepository again = repository();
+        again.load();
+        assertTrue(String.valueOf(again.problems()), again.problems().isEmpty());
+    }
 }

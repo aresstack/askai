@@ -33,6 +33,11 @@ import java.time.Clock;
  * {@code kapazitaet} (1: the concurrent calls the model takes; more only where the endpoint runs them, as Ollama with
  * {@code OLLAMA_NUM_PARALLEL} or a cloud service), {@code auffuellen} (false). Output in {@code out}: {@code fragen.json}, {@code fragen.md},
  * {@code ergebnis.json}, {@code buch.md}, {@code bericht.txt}. Nothing of a stock goes into the repository.
+ * <p>On OpenRouter ({@code -Daskai.stock.anbieter=openrouter}, key in the environment variable {@code OPENROUTER})
+ * the chat calls run there, {@code kapazitaet} of e.g. 8 at once; {@code gemma4:12b} runs as the shown substitute
+ * {@code google/gemma-4-26b-a4b-it}, {@code -Daskai.stock.openrouter.modell=<id>} picks one model for every call
+ * ({@link com.aresstack.askai.research.stockchat.OpenRouterStockWire}). The embeddings ({@code einbettung}) stay on
+ * Ollama at {@code url}.</p>
  */
 public class BookRunStockTest {
 
@@ -89,9 +94,9 @@ public class BookRunStockTest {
                 line -> System.out.println("[book] " + line)).run(stock.fence, stock.basket, stock);
 
         JsonObject run = new JsonObject();
-        run.addProperty("modell", model);
-        run.addProperty("schreibModell", writerModel);
-        run.addProperty("pruefModell", checkModel);
+        run.addProperty("modell", com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model));
+        run.addProperty("schreibModell", com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(writerModel));
+        run.addProperty("pruefModell", "aus".equals(checkModel) ? checkModel : com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(checkModel));
         run.addProperty("einbettung", embedModel);
         run.addProperty("numCtx", numCtx);
         run.addProperty("zielWoerter", stock.targetWords);

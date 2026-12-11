@@ -63,6 +63,7 @@ final class OpenAiResponseReader {
             JsonObject chunk = object(payload);
             failOnError(chunk);
             JsonObject choice = firstChoice(chunk);
+            failOnChoiceError(choice);
             if (choice != null) {
                 JsonObject delta = child(choice, "delta");
                 if (delta == null) {
@@ -88,6 +89,7 @@ final class OpenAiResponseReader {
         if (choice == null) {
             throw new ProviderException("the answer contains no choices", false);
         }
+        failOnChoiceError(choice);
         JsonObject message = child(choice, "message");
         if (message != null) {
             read(message);
@@ -320,6 +322,30 @@ final class OpenAiResponseReader {
             throw new ProviderException("the service reported an error: "
                     + OpenAiCompatibleModelProvider.shorten(message == null ? "unknown" : message), false);
         }
+    }
+
+    /**
+     * An error the service reports on the choice instead of the whole answer: OpenRouter sends a failed generation
+     * as HTTP 200 with {@code choices[0].error} and/or {@code finish_reason: "error"}, also mid-stream. Such an
+     * answer is no completion, whatever content arrived before it.
+     */
+    private static void failOnChoiceError(JsonObject choice) throws ProviderException {
+        if (choice == null) {
+            return;
+        }
+        JsonElement error = choice.get("error");
+        boolean hasError = error != null && !error.isJsonNull();
+        if (!hasError && !"error".equals(text(choice, "finish_reason"))) {
+            return;
+        }
+        String message = null;
+        if (hasError && error.isJsonObject()) {
+            message = text(error.getAsJsonObject(), "message");
+        } else if (hasError && error.isJsonPrimitive()) {
+            message = error.getAsString();
+        }
+        throw new ProviderException("the service reported an error: "
+                + OpenAiCompatibleModelProvider.shorten(message == null ? "generation failed" : message), false);
     }
 
     private static JsonObject object(String json) throws ProviderException {

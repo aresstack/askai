@@ -180,8 +180,15 @@ public final class LocalInferenceConfigurationSnapshotProvider
                 // user's default model, nothing shipped), so hasInference() holds in every research session, with
                 // or without a chat model.
                 String slot = com.aresstack.askai.modelport.ModelPortSettings.DEFAULT_SLOT;
-                return modelProviders == null ? modelPortSettings.load().resolveModel(slot)
-                        : modelProviders.load().resolveModel(slot, modelPortSettings.load());
+                String ollama = modelPortSettings.load().resolveModel(slot);
+                if (modelProviders == null) {
+                    return ollama;
+                }
+                String chosen = modelProviders.load().resolveModel(slot, modelPortSettings.load());
+                // OpenRouter: the descriptor only opens the session; each call is resolved per slot by the port,
+                // which names a slot OpenRouter cannot serve itself. A default without an OpenRouter model must not
+                // close every role, so the Ollama default stands in.
+                return chosen.isEmpty() && modelProviders.load().usesOpenRouter() ? ollama : chosen;
             }
 
             @Override

@@ -57,7 +57,10 @@ public class ResearchProjectContextPersistenceTest {
         ProductiveResearchSessionResources first = resources(context);
         assertTrue(first.dispatch(ResearchCommandType.START).isAccepted());
         assertTrue(first.dispatch(ResearchCommandType.SUBMIT_SCOPE).isAccepted()); // C5: -> RESEARCH/WAITING
-        assertTrue(first.dispatch(ResearchCommandType.START_RESEARCH).isAccepted());
+        // SUBMIT_SCOPE chains START_RESEARCH on the engine's worker; a manual START_RESEARCH raced it and was
+        // refused whenever the chain ran first (seen under CI load). Wait for the chain instead.
+        assertTrue("the chained START_RESEARCH must run", first.transitions().awaitEffects(10000L));
+        assertEquals(ResearchStateIds.RUNNING, first.currentState().getStateId());
         assertTrue(first.dispatch(ResearchCommandType.REQUEST_EVIDENCE_REVIEW).isAccepted());
         assertEquals(ResearchStateIds.WAITING_APPROVAL, first.currentState().getStateId());
         String pendingApproval = first.currentState().getPendingApprovalId();

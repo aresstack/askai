@@ -344,7 +344,7 @@ public class PageNoiseStockTest {
         }
         JsonObject result = counts(checked, labels, marks, run, settings, millis);
         result.add("aussageFeld", statementField(marks.logFile(), checked, labels));
-        result.addProperty("modell", model);
+        result.addProperty("modell", com.aresstack.askai.research.stockchat.OpenRouterStockWire.shownName(model));
         result.addProperty("fassung", PageNoiseCheck.VERSION);
         result.addProperty("sprache", corpus.language);
         write(dir, result);
