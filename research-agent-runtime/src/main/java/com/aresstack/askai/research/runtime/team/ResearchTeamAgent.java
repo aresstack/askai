@@ -245,10 +245,23 @@ public final class ResearchTeamAgent {
         return result;
     }
 
-    /** The post-search review: an internal turn with the review's own answer budget and window (plan 4.2). */
+    /**
+     * The post-search review: an internal turn with the review's own answer budget and window (plan 4.2). An answer
+     * that repeats an earlier answer of the conversation ({@link RepeatedAnswer}) gets one second try with a note;
+     * a second repeat is an unusable answer, so the user sees the neutral acknowledgement instead of the same
+     * paragraph again (a live run showed one paragraph after seven different searches).
+     */
     public synchronized TeamAgentResult reviewTurn(String instruction, TeamAgentStateView state) {
         TeamAgentResult result = internalTurn(instruction, state, null, reviewBudget(state.getPhaseId()),
                 HistoryWindow.REVIEW_WINDOW_TOKENS);
+        if (result.isOk() && repeatsAnEarlierAnswer(result)) {
+            System.err.println("[team-agent] review answer repeats an earlier answer; one second try");
+            result = internalTurn(instruction + "\n\n" + TeamAgentPlaybook.repeatedReviewNote(), state, null,
+                    reviewBudget(state.getPhaseId()), HistoryWindow.REVIEW_WINDOW_TOKENS);
+            if (result.isOk() && repeatsAnEarlierAnswer(result)) {
+                result = TeamAgentResult.unusableAnswer("the review repeated an earlier answer twice");
+            }
+        }
         if (result.isOk()) {
             // The review is its own turn: its answer is real conversation, never a tool round of a chat turn.
             turnFinalIndex = -1;
@@ -256,6 +269,10 @@ public final class ResearchTeamAgent {
             recordFinal(state, result.getOutput());
         }
         return result;
+    }
+
+    private boolean repeatsAnEarlierAnswer(TeamAgentResult result) {
+        return RepeatedAnswer.repeats(result.getOutput().getAssistantMessage(), RepeatedAnswer.visibleAnswers(history));
     }
 
     private TeamAgentResult internalTurn(String instruction, TeamAgentStateView state, String requiredActionType,

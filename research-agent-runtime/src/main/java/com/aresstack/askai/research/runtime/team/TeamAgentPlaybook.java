@@ -544,8 +544,8 @@ public final class TeamAgentPlaybook {
      * suggestions to explore the gaps/next angles they reveal. Never echoed to the user as a message.
      */
     public static String sourceReviewInstruction() {
-        return "A web search just finished and added new research sources (their content is in the "
-                + "research context above). Review them, then in assistantMessage report the SUBSTANCE, in "
+        return "A web search just finished and added new research sources (their content follows this "
+                + "instruction). Review them, then in assistantMessage report the SUBSTANCE, in "
                 + "a natural, human tone:\n"
                 + "Every statement you make must come from the source material below. It carries each "
                 + "source's title, where it was found and a bounded piece of its actual text — work from "
@@ -576,8 +576,8 @@ public final class TeamAgentPlaybook {
      * suggestions (the yellow chips exist only in the scoping workspace). Never echoed as a user message.
      */
     public static String sourceSummaryInstruction() {
-        return "A web search just finished and added new research sources (their content is in the "
-                + "research context above). Review them, then in assistantMessage report what the NEW "
+        return "A web search just finished and added new research sources (their content follows this "
+                + "instruction). Review them, then in assistantMessage report what the NEW "
                 + "material contributes, in a natural, human tone:\n"
                 + "Every statement you make must come from the source material below. It carries each "
                 + "source's title, where it was found and a bounded piece of its actual text — work from "
@@ -592,6 +592,27 @@ public final class TeamAgentPlaybook {
                 + "— it must be genuinely open, NOT something specific and NEVER a closed yes/no question.\n"
                 + "Do NOT manufacture or inflate surprises or corrections that did not happen. Respond with "
                 + "the JSON object only.";
+    }
+
+    /**
+     * A review instruction with the material of THIS search behind it. The material used to travel in the research
+     * context, in front of the conversation; the review then read its own earlier answers last, closest to the
+     * instruction, and a live run got the same paragraph after seven different searches although every search's
+     * material was different. Behind the instruction it is the last thing the model reads, where the instruction
+     * says it is ("the source material below").
+     */
+    public static String withSourceMaterial(String instruction, String material) {
+        String text = material == null ? "" : material.trim();
+        return instruction + "\n\nSource material of THIS search (only the sources it added):\n"
+                + (text.isEmpty() ? "(no readable material: say so plainly)" : text);
+    }
+
+    /** The one second try when a review answer repeated an earlier answer of the conversation. */
+    public static String repeatedReviewNote() {
+        return "Your answer repeated an earlier message of this conversation almost word for word. That earlier "
+                + "message was about other sources. Report only what the source material of THIS search says, "
+                + "in your own new words; when it adds nothing to what was said before, say so in one sentence "
+                + "and name what it covers.";
     }
 
     /**
