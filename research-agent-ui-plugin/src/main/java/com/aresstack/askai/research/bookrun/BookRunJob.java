@@ -856,7 +856,8 @@ public final class BookRunJob {
                 + "Belegprüfung bemessen ihre Aufrufe danach."
                 // a binding below the minimum is known but not used: say so, the user may have mistyped it
                 : models.contextTokens > 0 ? "Kontext des Forschungsmodells: " + String.format(Locale.GERMANY, "%,d",
-                models.contextTokens) + " Tokens laut seiner Bindung, zu klein zum Bemessen; Fragen und Belegprüfung "
+                models.contextTokens) + (models.contextTokens == 1 ? " Token" : " Tokens")
+                + " laut seiner Bindung, zu klein zum Bemessen; Fragen und Belegprüfung "
                 + "bemessen ihre Aufrufe nach der Voreinstellung von " + tokens + " Tokens."
                 : "Kontext des Forschungsmodells: unbekannt; Fragen und Belegprüfung bemessen ihre Aufrufe nach der "
                 + "Voreinstellung von " + tokens + " Tokens.")
@@ -907,7 +908,8 @@ public final class BookRunJob {
     static String keptVerdictsLine(int verdicts) {
         // the number the check takes is known only once it has read: a text no longer among the passages of its
         // question (its source left the basket) keeps its verdict for a later run but is not taken now
-        return "Zum letzten Lauf liegen " + count(verdicts, "Urteil", "Urteile") + " der Belegprüfung vor (dasselbe "
+        return "Zum letzten Lauf " + (verdicts == 1 ? "liegt " : "liegen ") + count(verdicts, "Urteil", "Urteile")
+                + " der Belegprüfung vor (dasselbe "
                 + "Modell, dieselben Vorgaben): Sie übernimmt die Urteile zu Texten, die noch unter den Passagen "
                 + "ihrer Frage stehen, und fragt das Modell nur nach Texten ohne Urteil.";
     }
