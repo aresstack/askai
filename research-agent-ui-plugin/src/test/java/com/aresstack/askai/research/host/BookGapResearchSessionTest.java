@@ -117,6 +117,22 @@ public class BookGapResearchSessionTest {
         throw new AssertionError("no chat message starting with \"" + start + "\" in " + fx.host.infos);
     }
 
+    /** The gate message after /finish-sources: the first chat message since {@code from} that names /approve. */
+    private static String awaitGate(Fx fx, int from) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 60000L;
+        while (System.currentTimeMillis() < deadline) {
+            synchronized (fx.host.infos) {
+                for (int i = from; i < fx.host.infos.size(); i++) {
+                    if (fx.host.infos.get(i).contains("(/approve)")) {
+                        return fx.host.infos.get(i);
+                    }
+                }
+            }
+            Thread.sleep(20L);
+        }
+        throw new AssertionError("no gate message since " + from + " in " + fx.host.infos);
+    }
+
     private static int infoCount(Fx fx) {
         synchronized (fx.host.infos) {
             return fx.host.infos.size();
@@ -445,12 +461,11 @@ public class BookGapResearchSessionTest {
     /**
      * A7 of round 4: after a follow-up research, /finish-sources said in English that nodes had "no covering sources
      * yet" and that "planned queries have not run (the search plan was stopped). Request changes to search for them",
-     * under the German summary that had just said "/finish-sources und /approve". The gate now says in German what
-     * the plan measures and what "Request changes" would start; once another search ran since, the plan's own
-     * message holds again.
+     * under the German summary that had just said "/finish-sources und /approve". The gate (package C's, 4baa0a78)
+     * now leads to the approval and names the stopped plan's searches as not part of the follow-up research.
      */
     @Test
-    public void theGateAfterAFollowUpResearchSaysWhatThePlanMeasuresAndWhatRequestChangesStarts() throws Exception {
+    public void theGateAfterAFollowUpResearchLeadsToTheApprovalAndNamesTheStoppedPlansSearches() throws Exception {
         Fx fx = sessionWithApprovedSources();
         writeResult(fx, question("F001", "Braucht eine Zisterne eine Genehmigung der Gemeinde?", "NACHRECHERCHE", 0, 0));
         fx.session.setBookGapPlannerChat(null);
@@ -467,36 +482,21 @@ public class BookGapResearchSessionTest {
             pending += entry.getStatus() == SearchPlanEntry.Status.PENDING ? 1 : 0;
         }
         assertTrue("the seed plan's queries wait: the fixture has some", pending > 0);
+        assertTrue(queue.outcome().isAfterFollowUp());
         int before = infoCount(fx);
 
         assertHandled(fx.session.executeCommand("finish-sources", ""));
-        String gate = awaitInfoStarting(fx, "Nach der Nachrecherche: ", before);
-        assertTrue(gate, gate.contains(pending + (pending == 1 ? " Suche des früheren Suchplans lief nie; „Request "
-                + "changes“ setzt den Suchplan mit ihr fort. " : " Suchen des früheren Suchplans liefen nie; „Request "
-                + "changes“ setzt den Suchplan mit ihnen fort. ")));
-        assertTrue(gate, gate.endsWith("Was die Nachrecherche brachte, nennt ihre Zusammenfassung; passen die neuen "
-                + "Quellen, gib sie mit /approve frei."));
-        if (!queue.outcome().getUncovered().isEmpty()) {
-            assertTrue(gate, gate.contains("Er zählt nur Quellen aus den geplanten Suchen eines Themas; die Suchen der "
-                    + "Nachrecherche gehören zu keinem Thema und zählen dort nicht."));
-        }
+        String gate = awaitGate(fx, before);
+        assertTrue(gate, gate.contains(pending + (pending == 1 ? " geplante Suche des angehaltenen Suchplans lief "
+                + "nicht; sie gehört nicht zur Nachrecherche (/research-book-gaps). " : " geplante Suchen des "
+                + "angehaltenen Suchplans liefen nicht; sie gehören nicht zur Nachrecherche (/research-book-gaps). ")));
+        assertTrue(gate, gate.contains("Gib die Quellen frei (/approve); /start-book-run schreibt das Buch dann mit "
+                + "ihnen neu und nennt die Fragen, die offen bleiben."));
+        assertFalse(gate, gate.contains("Nachrecherche hält"));
         Thread.sleep(200L);
         assertFalse("not the plan's English line beside it: " + fx.host.infos,
                 anyInfoStarting(fx, "1 node", before) || anyInfoStarting(fx, pending + " planned", before)
                         || anyInfoStarting(fx, "1 planned", before));
-
-        // another search since the research began: the plan's own message
-        FollowUpSearches.Recorded record = FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx)));
-        java.io.File result = OpenQuestions.file(projectDir(fx));
-        String basis = result.lastModified() + ":" + result.length();
-        assertNotNull(com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(record, basis,
-                queue.entriesInOrder(), queue.outcome(), pending, 0));
-        assertNull("a newer book run", com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(
-                record, basis + "0", queue.entriesInOrder(), queue.outcome(), pending, 0));
-        queue.addPriority("priority-later", com.aresstack.askai.research.state.oo.ResearchStateIds.RESEARCH,
-                "Zisterne Genehmigung Gemeinde Satzung", "Changes requested: Satzung");
-        assertNull(com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(record, basis,
-                queue.entriesInOrder(), queue.outcome(), pending + 1, 0));
     }
 
     /**
@@ -730,7 +730,8 @@ public class BookGapResearchSessionTest {
         assertFalse(FollowUpSearches.recordFile(projectDir(fx)).exists());
         assertFalse(anyInfoStarting(fx, "Nachrecherche: 2 Suchen"));
         assertEquals("the Sources stay open, as /reopen-sources leaves them", "research/running", phase(fx));
-        assertEquals("rejected: The search plan is not running.", slash(fx, "/stop-search-plan"));
+        assertEquals("the reply speaks the session's German", "rejected: Der Suchplan läuft nicht.",
+                slash(fx, "/stop-search-plan"));
 
         // the command works again
         fx.session.setBookGapPlannerChat(null);
@@ -879,19 +880,15 @@ public class BookGapResearchSessionTest {
         }
         int gateFrom = infoCount(fx);
         assertHandled(fx.session.executeCommand("finish-sources", ""));
-        String gate = awaitInfoStarting(fx, "Nach der Nachrecherche: ", gateFrom);
+        String gate = awaitGate(fx, gateFrom);
         assertTrue(gate, gate.contains("Die Quellengrenze der Nachrecherche hält 1 ihrer Suchen zurück; sie läuft "
                 + "erst, wenn „Sources for the Sources phase“ höher steht und der Suchplan weiterläuft. "));
+        assertFalse("the held search is not named as one that did not run: " + gate,
+                gate.contains("Suche der Nachrecherche lief nicht"));
+        assertFalse("no comment search runs it: " + gate, gate.contains("offene Suche der Nachrecherche"));
         if (older > 0) {
-            assertTrue(gate, gate.contains(older + (older == 1 ? " Suche des früheren Suchplans lief nie; „Request "
-                    + "changes“ setzt den Suchplan mit ihr fort. " : " Suchen des früheren Suchplans liefen nie; "
-                    + "„Request changes“ setzt den Suchplan mit ihnen fort. ")));
-        } else {
-            assertFalse(gate, gate.contains("früheren Suchplans"));
+            assertTrue(gate, gate.contains("des angehaltenen Suchplans"));
         }
-        assertFalse(gate, gate.contains("zurückgehaltenen"));
-        assertTrue(gate, gate.endsWith("Was die Nachrecherche brachte, nennt ihre Zusammenfassung; passen die neuen "
-                + "Quellen, gib sie mit /approve frei."));
     }
 
     /**
@@ -960,12 +957,6 @@ public class BookGapResearchSessionTest {
         }
         fx.session.stopSearchPlan();
 
-        // the gate names the late line beside the summary
-        java.io.File result = OpenQuestions.file(projectDir(fx));
-        String gate = com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(after,
-                result.lastModified() + ":" + result.length(), new ArrayList<SearchPlanEntry>(), null, 1, 0);
-        assertTrue(gate, gate.endsWith("Was die Nachrecherche brachte, nennen ihre Zusammenfassung und die Zeilen "
-                + "„Nachrecherche, nachträglich“; passen die neuen Quellen, gib sie mit /approve frei."));
         assertEquals("Nachrecherche, nachträglich: Die zurückgehaltene Suche zu F009 ist gelaufen: keine neue Quelle.",
                 com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.lateLine("F009",
                         SearchPlanEntry.Status.DONE, 0));

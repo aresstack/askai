@@ -1545,7 +1545,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                             return; // written once per transition id, also across a recovery re-run
                         }
                         String id = "phase-divider-" + transition.getId();
-                        sink.appendInfoMessage(id, phaseDividerText(transition)
+                        sink.appendInfoMessage(id, phaseDividerText(transition, playbook.isGerman())
                                 + conceptRevisionSuffix(transition));
                         journal.attribute(id, transition.getTo().getPhaseId());
                         // the approval of the sources opens the way to the book run, and only a typed command
@@ -1577,7 +1577,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         }
                         // the user's note, posted as the user's message — it starts NO model turn
                         String id = "change-note-" + transition.getId();
-                        sink.appendUserMessage(id, "Changes requested: " + transition.getComment());
+                        sink.appendUserMessage(id, (playbook.isGerman() ? "Änderungen verlangt: "
+                                : "Changes requested: ") + transition.getComment());
                         journal.attribute(id, transition.getTo().getPhaseId());
                         journal.markShown(key);
                         persistJournalNow();
@@ -1615,61 +1616,170 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     static final String EFFECT_GATE_COVERAGE = "search-plan-gate-coverage";
 
     /**
-     * The gate message from the plan's outcome ({@link com.aresstack.askai.research.plan.SearchPlanQueue#outcome()}):
-     * the nodes without their sources, the nodes whose evidence the last cycle check found thin (and whether it
-     * stayed thin after the bounded further cycles), the planned queries that never ran and the page workers'
-     * suggestions kept for another research cycle ({@code null} when all is well).
+     * The gate message from the plan's outcome ({@link com.aresstack.askai.research.plan.SearchPlanQueue#outcome()}),
+     * in English, with every pending entry counted as the plan's own.
      */
     static String gateCoverageText(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
                                    int pendingQueries) {
-        boolean stayedThin = outcome.getReason()
-                == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.STAYED_THIN;
-        return gateCoverageText(outcome.getUncovered(), outcome.getThin(),
-                stayedThin ? Math.max(0, outcome.getDeepeningCycles()) : -1, pendingQueries,
-                outcome.getUnsearchedQueries());
+        return gateCoverageText(outcome, pendingQueries, 0, false);
     }
 
     /**
-     * The gate message ({@code null} when all is well). A node without its sources is named as such; a node with its
-     * sources but a finding in the last cycle check is named thin with what the check found; the page workers'
-     * suggestions kept for another research cycle are named as kept, never as a shortcoming. "Request changes to
-     * search for them" closes the message only while a node lacks its sources or planned queries did not run.
+     * The gate message from the plan's outcome ({@link com.aresstack.askai.research.plan.SearchPlanQueue#outcome()}) in
+     * the session's language: the nodes without their sources, the nodes no cycle check looked at, the nodes whose
+     * evidence the last cycle check found thin (and whether it stayed thin after the bounded further cycles), the
+     * planned queries that never ran, the follow-up research's searches still pending and the page workers'
+     * suggestions kept for another research cycle ({@code null} when all is well).
      *
-     * @param uncovered         the uncovered nodes in concept order
-     * @param thin              the uncovered nodes that have their sources, each with what the last cycle check found
-     *                          ("15 distinct passages, threshold 16" or the finding); every other uncovered node
-     *                          lacks its sources
-     * @param stayedThinAfter   the further research cycles after which the thin nodes stayed thin when the plan ended
-     *                          there ({@link com.aresstack.askai.research.plan.SearchPlanQueue.Reason#STAYED_THIN}),
-     *                          {@code -1} otherwise
-     * @param pendingQueries    the planned queries that did not run (the plan was stopped)
-     * @param unsearchedQueries the page workers' suggestions kept for another research cycle, oldest first
+     * @param pendingPlan     the plan's own pending entries
+     * @param pendingFollowUp the pending searches of the follow-up research of a book run (/research-book-gaps)
      */
+    static String gateCoverageText(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
+                                   int pendingPlan, int pendingFollowUp, boolean german) {
+        return gateCoverageText(outcome, pendingPlan, pendingFollowUp, 0, german);
+    }
+
+    /**
+     * The same with the follow-up research's pending searches that the source limit of their phase holds back
+     * ({@code heldFollowUp}, counted among {@code pendingFollowUp}): no run of the plan starts them until the user
+     * raises the limit, so the message promises them to no comment search.
+     */
+    static String gateCoverageText(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
+                                   int pendingPlan, int pendingFollowUp, int heldFollowUp, boolean german) {
+        boolean stayedThin = outcome.getReason()
+                == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.STAYED_THIN;
+        return gateCoverageText(outcome.getUncovered(), outcome.getThin(german), outcome.getUnchecked(),
+                stayedThin ? Math.max(0, outcome.getDeepeningCycles()) : -1, pendingPlan, pendingFollowUp,
+                heldFollowUp, outcome.getUnsearchedQueries(), outcome.isAfterFollowUp(), outcome.getCheckBefore(),
+                outcome.getReason() == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.PHASE_CAP, german);
+    }
+
+    /** The English gate message without unchecked nodes and without a follow-up research. */
     static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
                                    int stayedThinAfter, int pendingQueries,
                                    java.util.List<String> unsearchedQueries) {
+        return gateCoverageText(uncovered, thin, java.util.Collections.<String>emptyList(), stayedThinAfter,
+                pendingQueries, 0, unsearchedQueries, false, false, false);
+    }
+
+    /** The gate message with {@code checkBefore} meaning: the follow-up research brought sources after the check. */
+    static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                                   java.util.List<String> unchecked, int stayedThinAfter, int pendingQueries,
+                                   int pendingFollowUp, java.util.List<String> unsearchedQueries,
+                                   boolean afterFollowUp, boolean checkBefore, boolean german) {
+        return gateCoverageText(uncovered, thin, unchecked, stayedThinAfter, pendingQueries, pendingFollowUp,
+                unsearchedQueries, afterFollowUp, checkBefore ? com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore.FOLLOW_UP
+                        : com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore.NONE, false, german);
+    }
+
+    /**
+     * The gate message ({@code null} when all is well), in German or English. A node is named as without its sources
+     * only when a cycle check of the evidence ran and has nothing on it; a node whose own searches did not bring its
+     * sources and that no check looked at is "not checked yet" (sources from other searches, the follow-up research's
+     * among them, may cover it: the live run of 11 Dec cited 18 to 35 sources per chapter of four themes the gate
+     * called without sources). A node with a finding of the last check is named thin with what the check found; the
+     * page workers' suggestions kept for another research cycle are named as kept, never as a shortcoming. "Request
+     * changes to search for them" closes the message only while a node lacks its sources or planned queries did not
+     * run, and never after the follow-up research of a book run: its summary leads to the approval, and the stopped
+     * plan's searches are only named.
+     *
+     * @param uncovered         the uncovered nodes in concept order
+     * @param thin              the uncovered nodes with a finding of the last cycle check, each with what it found
+     *                          ("15 distinct passages, threshold 16" or the finding) in the message's language
+     * @param unchecked         the uncovered nodes without their sources that no cycle check looked at
+     * @param stayedThinAfter   the further research cycles after which the thin nodes stayed thin when the plan ended
+     *                          there ({@link com.aresstack.askai.research.plan.SearchPlanQueue.Reason#STAYED_THIN}),
+     *                          {@code -1} otherwise
+     * @param pendingQueries    the plan's own planned queries that did not run (the plan was stopped)
+     * @param pendingFollowUp   the follow-up research's searches still pending
+     * @param unsearchedQueries the page workers' suggestions kept for another research cycle, oldest first
+     * @param afterFollowUp     whether the follow-up research of a book run came after the plan's own searches
+     * @param before            which searches without a node brought sources after the last cycle check (the
+     *                          follow-up research, or others such as a gate comment's): what that check found is
+     *                          named as from before them
+     * @param capReached        whether the Sources phase reached its source limit: no further search of it runs, so
+     *                          the message advises none
+     */
+    static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                                   java.util.List<String> unchecked, int stayedThinAfter, int pendingQueries,
+                                   int pendingFollowUp, java.util.List<String> unsearchedQueries,
+                                   boolean afterFollowUp, com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore before,
+                                   boolean capReached, boolean german) {
+        return gateCoverageText(uncovered, thin, unchecked, stayedThinAfter, pendingQueries, pendingFollowUp, 0,
+                unsearchedQueries, afterFollowUp, before, capReached, german);
+    }
+
+    /**
+     * The same with the follow-up research's pending searches that the source limit of their phase holds back.
+     *
+     * @param heldFollowUp of {@code pendingFollowUp}, those the follow-up research's own source limit holds back:
+     *                     they run only once "Sources for the Sources phase" is higher (review of PR #297: a comment
+     *                     search alone runs the plan, and the same limit holds them back again)
+     */
+    static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                                   java.util.List<String> unchecked, int stayedThinAfter, int pendingQueries,
+                                   int pendingFollowUp, int heldFollowUp, java.util.List<String> unsearchedQueries,
+                                   boolean afterFollowUp, com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore before,
+                                   boolean capReached, boolean german) {
+        int held = Math.max(0, Math.min(heldFollowUp, pendingFollowUp));
+        int openFollowUp = Math.max(0, pendingFollowUp - held);
+        boolean checkBefore = before != null && before != com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore.NONE;
+        boolean beforeFollowUp = before == com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore.FOLLOW_UP;
+        String beforeWhat = german ? (beforeFollowUp ? "vor der Nachrecherche" : "vor späteren Suchen")
+                : beforeFollowUp ? "before the follow-up research" : "before later searches";
         java.util.Map<String, String> thinNodes = thin == null
                 ? java.util.Collections.<String, String>emptyMap() : thin;
+        java.util.List<String> notChecked = new ArrayList<String>();
         List<String> noSources = new ArrayList<String>();
         if (uncovered != null) {
             for (String node : uncovered) {
-                if (!thinNodes.containsKey(node)) {
+                if (thinNodes.containsKey(node)) {
+                    continue;
+                }
+                if (unchecked != null && unchecked.contains(node)) {
+                    notChecked.add(node);
+                } else {
                     noSources.add(node);
                 }
             }
         }
         int unsearched = unsearchedQueries == null ? 0 : unsearchedQueries.size();
-        if (noSources.isEmpty() && thinNodes.isEmpty() && pendingQueries <= 0 && unsearched <= 0) {
+        if (noSources.isEmpty() && notChecked.isEmpty() && thinNodes.isEmpty() && pendingQueries <= 0
+                && pendingFollowUp <= 0 && unsearched <= 0) {
             return null;
         }
         StringBuilder text = new StringBuilder();
         if (!noSources.isEmpty()) {
-            text.append(noSources.size() == 1 ? "1 node has" : noSources.size() + " nodes have")
-                    .append(" no covering sources yet: ");
-            for (int i = 0; i < noSources.size(); i++) {
-                text.append(i > 0 ? ", " : "").append(noSources.get(i));
+            int n = noSources.size();
+            if (checkBefore) {
+                text.append(german ? "Bei der letzten Zyklusprüfung, " + beforeWhat + ", " + (n == 1
+                        ? "hatte 1 Thema" : "hatten " + n + " Themen") + " keine deckenden Quellen: "
+                        : "At the last cycle check, " + beforeWhat + ", " + (n == 1 ? "1 node" : n
+                        + " nodes") + " had no covering sources: ");
+            } else {
+                text.append(german ? (n == 1 ? "1 Thema hat" : n + " Themen haben") + " noch keine deckenden Quellen: "
+                        : (n == 1 ? "1 node has" : n + " nodes have") + " no covering sources yet: ");
             }
-            text.append(". ");
+            text.append(String.join(", ", noSources)).append(". ");
+        }
+        if (!notChecked.isEmpty()) {
+            int n = notChecked.size();
+            boolean one = n == 1;
+            if (german) {
+                text.append("Noch nicht geprüft ").append(one ? "ist 1 Thema: " : "sind " + n + " Themen: ")
+                        .append(String.join(", ", notChecked)).append(". ")
+                        .append(one ? "Seine eigenen geplanten Suchen brachten" : "Ihre eigenen geplanten Suchen brachten")
+                        .append(" noch nicht genug Quellen, und es liegt keine Zyklusprüfung ")
+                        .append(one ? "seiner" : "ihrer").append(" Belege vor; Quellen aus anderen Suchen können ")
+                        .append(one ? "es" : "sie").append(" decken. ");
+            } else {
+                text.append(one ? "1 node is" : n + " nodes are").append(" not checked yet: ")
+                        .append(String.join(", ", notChecked)).append(". ").append(one ? "Its" : "Their")
+                        .append(" own planned searches have not brought enough sources, and there is no cycle check")
+                        .append(" of ").append(one ? "its" : "their")
+                        .append(" evidence; sources from other searches may cover ").append(one ? "it" : "them")
+                        .append(". ");
+            }
         }
         if (!thinNodes.isEmpty()) {
             StringBuilder names = new StringBuilder();
@@ -1678,140 +1788,149 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         .append(node.getValue().isEmpty() ? "" : " (" + node.getValue() + ")");
             }
             int count = thinNodes.size();
-            if (stayedThinAfter >= 0) {
+            if (checkBefore) {
+                text.append(german ? "Die letzte Zyklusprüfung, " + beforeWhat + ", fand zu dünne Belege bei "
+                        + (count == 1 ? "1 Thema: " : count + " Themen: ")
+                        : "The last cycle check, " + beforeWhat + ", found thin evidence for "
+                        + (count == 1 ? "1 node: " : count + " nodes: ")).append(names).append(". ");
+            } else if (stayedThinAfter >= 0 && german) {
+                text.append("Die Belege blieben ").append(stayedThinAfter <= 0 ? "ohne weiteren Zyklus"
+                        : "nach " + (stayedThinAfter == 1 ? "1 weiteren Zyklus" : stayedThinAfter + " weiteren Zyklen"))
+                        .append(" zu dünn bei ").append(count == 1 ? "1 Thema: " : count + " Themen: ").append(names)
+                        .append(". Der Buchlauf nennt ").append(count == 1 ? "seine" : "ihre")
+                        .append(" offenen Fragen; /research-book-gaps recherchiert sie. ");
+            } else if (stayedThinAfter >= 0) {
                 text.append("Evidence stayed thin ").append(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome
                         .furtherCycles(stayedThinAfter)).append(" for ")
                         .append(count == 1 ? "1 node: " : count + " nodes: ").append(names)
                         .append(". The book run lists its open questions; /research-book-gaps researches them. ");
+            } else if (german) {
+                text.append("Die letzte Zyklusprüfung fand zu dünne Belege bei ")
+                        .append(count == 1 ? "1 Thema: " : count + " Themen: ").append(names).append(". ");
             } else {
-                text.append(count == 1 ? "1 node has its sources, but its evidence is"
-                        : count + " nodes have their sources, but their evidence is")
-                        .append(" thin at the last cycle check: ").append(names).append(". ");
+                text.append("The last cycle check found thin evidence for ")
+                        .append(count == 1 ? "1 node: " : count + " nodes: ").append(names).append(". ");
             }
+        }
+        if (checkBefore && (!noSources.isEmpty() || !thinNodes.isEmpty())) {
+            text.append(german ? (beforeFollowUp ? "Keine Zyklusprüfung hat die Quellen der Nachrecherche bisher"
+                    + " gesehen. " : "Keine Zyklusprüfung hat die Quellen der späteren Suchen bisher gesehen. ")
+                    : beforeFollowUp ? "No cycle check has seen the follow-up research's sources yet. "
+                    : "No cycle check has seen the later searches' sources yet. ");
         }
         if (pendingQueries > 0) {
-            text.append(pendingQueries == 1 ? "1 planned query has" : pendingQueries + " planned queries have")
-                    .append(" not run (the search plan was stopped). ");
-        }
-        if (unsearched > 0) {
-            text.append(unsearched == 1 ? "1 further search the page workers suggested is"
-                    : unsearched + " further searches the page workers suggested are")
-                    .append(" kept for another research cycle and").append(unsearched == 1 ? " was" : " were")
-                    .append(" not run: ");
-            for (int i = 0; i < Math.min(unsearched, GATE_NAMED_SUGGESTIONS); i++) {
-                text.append(i > 0 ? ", " : "").append('"').append(unsearchedQueries.get(i)).append('"');
-            }
-            text.append(unsearched > GATE_NAMED_SUGGESTIONS ? " and " + (unsearched - GATE_NAMED_SUGGESTIONS)
-                    + " more. " : ". ");
-        }
-        return text.append(!noSources.isEmpty() || pendingQueries > 0
-                ? "Request changes to search for them, or approve the sources as they are."
-                : "Approve the sources, or request changes naming the searches you want run.").toString();
-    }
-
-    /**
-     * The gate message right after an ended follow-up research of the book run ({@code null} when the last research
-     * was another one, {@code ""} when there is nothing to say). A7 of round 4: after /research-book-gaps and
-     * /finish-sources the gate said in English "4 nodes have no covering sources yet … 82 planned queries have not run
-     * (the search plan was stopped). Request changes to search for them", under the German summary that had just said
-     * "/finish-sources und /approve"; all four chapters were answered from 18 to 35 sources. The plan's coverage counts
-     * only the sources of a node's own planned searches, the follow-up's searches belong to no node, and its bounded
-     * run leaves the older plan's pending searches standing.
-     */
-    private String bookGapGate(com.aresstack.askai.research.plan.SearchPlanQueue queue) throws Exception {
-        com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
-        if (resources == null || resources.getProjectContext() == null) {
-            return null;
-        }
-        java.io.File projectDir = resources.getProjectContext().getProjectDirectory();
-        com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record = readBookGapRecord(projectDir);
-        if (record == null) {
-            return null;
-        }
-        java.io.File result = new java.io.File(new java.io.File(projectDir,
-                com.aresstack.askai.research.bookrun.BookRunJob.FOLDER),
-                com.aresstack.askai.research.bookrun.OpenQuestions.FILE);
-        String basis = result.isFile() ? result.lastModified() + ":" + result.length() : "";
-        java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> entries = queue.entriesInOrder();
-        int older = 0;
-        int held = 0;
-        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries) {
-            if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING) {
-                // a follow-up search the source limit held back is the research's own, not the older plan's
-                if (entry.getId().startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.BOOK_GAP_PREFIX)) {
-                    held++;
-                } else {
-                    older++;
-                }
+            boolean one = pendingQueries == 1;
+            if (capReached) {
+                text.append(german ? (one ? "1 geplante Suche lief" : pendingQueries + " geplante Suchen liefen")
+                        + " nicht: die Quellengrenze der Quellenphase ist erreicht. "
+                        : (one ? "1 planned query has" : pendingQueries + " planned queries have")
+                        + " not run: the source limit of the Sources phase is reached. ");
+            } else if (afterFollowUp) {
+                // the count holds the search a stop cancelled while it ran ("did not run", never "never ran"); the
+                // order of the stop and the follow-up's start is not told (the follow-up may have come first)
+                text.append(german ? (one ? "1 geplante Suche" : pendingQueries + " geplante Suchen")
+                        + " des angehaltenen Suchplans " + (one ? "lief" : "liefen") + " nicht; "
+                        + (one ? "sie gehört" : "sie gehören") + " nicht zur Nachrecherche (/research-book-gaps). "
+                        : (one ? "1 planned query" : pendingQueries + " planned queries")
+                        + " of the stopped search plan did not run; " + (one ? "it is" : "they are")
+                        + " not part of the follow-up research (/research-book-gaps). ");
+            } else {
+                text.append(german ? (one ? "1 geplante Suche lief" : pendingQueries + " geplante Suchen liefen")
+                        + " nicht (der Suchplan wurde angehalten). "
+                        : (one ? "1 planned query has" : pendingQueries + " planned queries have")
+                        + " not run (the search plan was stopped). ");
             }
         }
-        return bookGapGateText(record, basis, entries, queue.outcome(), older, held);
-    }
-
-    /**
-     * The gate message after an ended follow-up research, in German like the research's own summary.
-     *
-     * @param basis   the mark of the last book run's result now ({@code ""} when there is none)
-     * @param entries the plan's entries
-     * @param pending the pending entries of the plan that are not the follow-up research's
-     * @param held    the follow-up research's own searches its source limit held back (still pending)
-     * @return {@code null} when the record is not of an ended follow-up research for that result, or when a search
-     * outside it was planned or brought a source since it began; {@code ""} when there is nothing to say
-     */
-    static String bookGapGateText(com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
-                                  String basis,
-                                  java.util.Collection<com.aresstack.askai.research.plan.SearchPlanEntry> entries,
-                                  com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome, int pending,
-                                  int held) {
-        if (record == null || !record.isFinished() || !record.getAborted().isEmpty() || basis == null
-                || basis.isEmpty() || !basis.equals(record.getBasis())) {
-            return null;
-        }
-        long began;
-        try {
-            began = java.time.Instant.parse(record.getTime()).toEpochMilli();
-        } catch (RuntimeException unreadable) {
-            return null;
-        }
-        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries) {
-            if (!entry.getId().startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.BOOK_GAP_PREFIX)
-                    && (entry.getCreatedAtMillis() >= began || entry.getLastSourceAtMillis() >= began)) {
-                return null; // another search since: the plan's own message holds
-            }
-        }
-        java.util.List<String> uncovered = outcome == null ? java.util.Collections.<String>emptyList()
-                : outcome.getUncovered();
-        int unsearched = outcome == null ? 0 : outcome.getUnsearchedQueries().size();
-        if (uncovered.isEmpty() && pending <= 0 && unsearched <= 0 && held <= 0) {
-            return "";
-        }
-        StringBuilder text = new StringBuilder("Nach der Nachrecherche: ");
-        if (!uncovered.isEmpty()) {
-            text.append("Der Suchplan hält ").append(uncovered.size() == 1 ? "1 Thema" : uncovered.size() + " Themen")
-                    .append(" für nicht abgedeckt (").append(String.join(", ", uncovered)).append("). Er zählt nur "
-                    + "Quellen aus den geplanten Suchen eines Themas; die Suchen der Nachrecherche gehören zu keinem "
-                    + "Thema und zählen dort nicht. ");
+        if (openFollowUp > 0) {
+            boolean one = openFollowUp == 1;
+            text.append(german ? (one ? "1 Suche der Nachrecherche lief" : openFollowUp
+                    + " Suchen der Nachrecherche liefen") + " nicht. "
+                    : (one ? "1 search of the follow-up research" : openFollowUp
+                    + " searches of the follow-up research") + " did not run. ");
         }
         if (held > 0) {
-            // the plan runs a held search only below the limit: „Request changes“ alone does not run it
-            text.append("Die Quellengrenze der Nachrecherche hält ").append(held == 1 ? "1 ihrer Suchen zurück; sie "
-                    + "läuft" : held + " ihrer Suchen zurück; sie laufen").append(" erst, wenn „Sources for the "
-                    + "Sources phase“ höher steht und der Suchplan weiterläuft. ");
-        }
-        if (pending > 0) {
-            text.append(pending == 1 ? "1 Suche des früheren Suchplans lief nie" : pending + " Suchen des früheren "
-                    + "Suchplans liefen nie").append("; „Request changes“ setzt den Suchplan mit ")
-                    .append(pending == 1 ? "ihr" : "ihnen").append(" fort. ");
+            boolean one = held == 1;
+            text.append(german ? "Die Quellengrenze der Nachrecherche hält " + (one ? "1 ihrer Suchen zurück; sie läuft"
+                    : held + " ihrer Suchen zurück; sie laufen") + " erst, wenn „Sources for the Sources phase“ höher "
+                    + "steht und der Suchplan weiterläuft. "
+                    : "The follow-up research's source limit holds back " + (one ? "1 of its searches; it runs"
+                    : held + " of its searches; they run") + " only once \"Sources for the Sources phase\" is higher "
+                    + "and the search plan runs on. ");
         }
         if (unsearched > 0) {
-            text.append(unsearched == 1 ? "1 weitere Suche, die die Seitenleser vorschlugen, liegt"
-                    : unsearched + " weitere Suchen, die die Seitenleser vorschlugen, liegen")
-                    .append(" für eine weitere Runde bereit. ");
+            boolean one = unsearched == 1;
+            if (german) {
+                text.append(one ? "1 weitere Suche, die beim Lesen der Seiten vorgeschlagen wurde, bleibt"
+                        : unsearched + " weitere Suchen, die beim Lesen der Seiten vorgeschlagen wurden, bleiben")
+                        .append(" für einen weiteren Zyklus liegen und ").append(one ? "lief" : "liefen")
+                        .append(" nicht: ");
+            } else {
+                text.append(one ? "1 further search the page workers suggested is"
+                        : unsearched + " further searches the page workers suggested are")
+                        .append(" kept for another research cycle and").append(one ? " was" : " were")
+                        .append(" not run: ");
+            }
+            for (int i = 0; i < Math.min(unsearched, GATE_NAMED_SUGGESTIONS); i++) {
+                text.append(i > 0 ? ", " : "").append(german ? "„" : "\"").append(unsearchedQueries.get(i))
+                        .append(german ? "“" : "\"");
+            }
+            int more = unsearched - GATE_NAMED_SUGGESTIONS;
+            text.append(more > 0 ? (german ? " und " + more + " weitere. " : " and " + more + " more. ") : ". ");
         }
-        return text.append(record.getLateSearches() > 0 ? "Was die Nachrecherche brachte, nennen ihre Zusammenfassung "
-                + "und die Zeilen „Nachrecherche, nachträglich“; passen die neuen Quellen, gib sie mit /approve frei."
-                : "Was die Nachrecherche brachte, nennt ihre Zusammenfassung; passen die neuen Quellen, gib sie mit "
-                + "/approve frei.").toString();
+        if (afterFollowUp) {
+            // the follow-up research's summary leads to the approval; the stopped plan's searches are only named
+            text.append(german ? "Gib die Quellen frei (/approve); /start-book-run schreibt das Buch dann mit ihnen neu"
+                    + " und nennt die Fragen, die offen bleiben."
+                    : "Approve the sources (/approve); /start-book-run then writes the book again with them and"
+                    + " lists the questions that stay open.");
+            if (capReached) {
+                // no search of the Sources phase runs any more: none is advised
+            } else if (pendingQueries > 0 && openFollowUp > 0) {
+                // only a comment starts a search (a priority entry, after the follow-up's own priority entries),
+                // and that runs the whole plan after it; a search its source limit holds back stays held
+                text.append(german ? " Verlangst du Änderungen mit einer Suche als Kommentar (/request-changes …),"
+                        + " laufen zuerst " + (openFollowUp == 1 ? "die offene Suche"
+                        : "die " + openFollowUp + " offenen Suchen") + " der Nachrecherche, dann deine und danach"
+                        + " der angehaltene Suchplan (" + count(pendingQueries, "Suche", "Suchen") + ")."
+                        : " Requesting changes with a search as the comment (/request-changes …) runs the "
+                        + (openFollowUp == 1 ? "open search" : openFollowUp + " open searches")
+                        + " of the follow-up research first, then yours, then the stopped search plan ("
+                        + pendingQueries + (pendingQueries == 1 ? " query)." : " queries)."));
+            } else if (pendingQueries > 0) {
+                // only a comment starts a search (the priority entry), and that runs the whole plan after it
+                text.append(german ? " Verlangst du Änderungen mit einer Suche als Kommentar (/request-changes …),"
+                        + " läuft sie und danach auch der angehaltene Suchplan weiter ("
+                        + count(pendingQueries, "Suche", "Suchen") + ")."
+                        : " Requesting changes with a search as the comment (/request-changes …) runs it and then"
+                        + " resumes the stopped search plan too (" + pendingQueries
+                        + (pendingQueries == 1 ? " query)." : " queries)."));
+            }
+            return text.toString();
+        }
+        if (capReached) {
+            return text.append(german ? "In der Quellenphase läuft keine weitere Suche mehr; gib die Quellen frei"
+                    + " (/approve)." : "No further search runs in the Sources phase; approve the sources (/approve).")
+                    .toString();
+        }
+        boolean themes = !noSources.isEmpty() || !notChecked.isEmpty();
+        if (german) {
+            // only a comment starts a search (the priority entry; the whole plan runs after it)
+            return text.append(themes
+                    ? "Verlange Änderungen mit einer Suche als Kommentar (/request-changes …), um nach ihnen zu"
+                    + " suchen, oder gib die Quellen so frei (/approve)."
+                    : pendingQueries > 0
+                    ? "Verlange Änderungen mit einer Suche als Kommentar (/request-changes …), damit der Suchplan"
+                    + " weiterläuft, oder gib die Quellen so frei (/approve)."
+                    : "Gib die Quellen frei (/approve) oder verlange Änderungen (/request-changes) und nenne die"
+                    + " Suchen, die laufen sollen.").toString();
+        }
+        return text.append(themes
+                ? "Request changes with a search as the comment (/request-changes …) to search for them, or approve"
+                + " the sources as they are."
+                : pendingQueries > 0
+                ? "Request changes with a search as the comment (/request-changes …) to resume the search plan, or"
+                + " approve the sources as they are."
+                : "Approve the sources, or request changes naming the searches you want run.").toString();
     }
 
     /** The gate line naming the uncovered nodes, or {@code null} when every node is covered (plan PR 14). */
@@ -1845,17 +1964,31 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * that the plan is stopping until the cancelled queries have ended.
      */
     private String searchPlanStillRunningRefusal() {
+        boolean german = playbook.isGerman();
         if (bookGapBusy.get()) {
-            return "the follow-up research (/research-book-gaps) is still planning its searches. Let it finish: "
+            return german ? "Die Nachrecherche (/research-book-gaps) plant noch ihre Suchen. Lass sie fertig werden: "
+                    + "die Suchen laufen als Nächstes, danach lassen sich die Quellen abschließen. /stop-search-plan "
+                    + "bricht sie ab."
+                    : "the follow-up research (/research-book-gaps) is still planning its searches. Let it finish: "
                     + "they run next, then the Sources can be finished. /stop-search-plan cancels it.";
         }
         com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
         if (queue == null || !(queue.isRunning() || queue.hasRunningEntry())) {
             return null;
         }
+        int followUpLeft = queue.leftInBoundedRun();
+        if (followUpLeft >= 0) {
+            // the follow-up research's own run: the plan's other pending searches never run in it
+            return german ? "Die Nachrecherche läuft noch (" + count(followUpLeft, "Suche", "Suchen") + " übrig). "
+                    + "Lass sie fertig werden oder halte sie zuerst an (/stop-search-plan)."
+                    : "the follow-up research is still running (" + followUpLeft + (followUpLeft == 1 ? " search"
+                    : " searches") + " left). Let it finish, or stop it first (/stop-search-plan).";
+        }
         if (!queue.isRunning()) {
             // stopped: only the cancelled queries are still ending (live run 5 read "still running" here)
-            return "the search plan is stopping: its cancelled queries are still ending and go back to pending. "
+            return german ? "Der Suchplan hält gerade an: seine abgebrochenen Suchen enden noch und gehen zurück in "
+                    + "die Warteschlange. Versuch es gleich noch einmal."
+                    : "the search plan is stopping: its cancelled queries are still ending and go back to pending. "
                     + "Try again in a moment.";
         }
         int pending = 0;
@@ -1870,8 +2003,14 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             // the count is a courtesy; the refusal stands
         }
         if (pending == 0 && queue.isReplanning()) {
-            return "the search plan is planning its next research cycle for the uncovered nodes. Let it finish, "
+            return german ? "Der Suchplan plant gerade seinen nächsten Zyklus für die offenen Themen. Lass ihn fertig "
+                    + "werden oder halte den Suchplan zuerst an (/stop-search-plan)."
+                    : "the search plan is planning its next research cycle for the uncovered nodes. Let it finish, "
                     + "or stop the search plan first (/stop-search-plan).";
+        }
+        if (german) {
+            return "Der Suchplan läuft noch (" + count(pending, "geplante Suche", "geplante Suchen") + " übrig). "
+                    + "Lass ihn fertig werden oder halte ihn zuerst an (/stop-search-plan).";
         }
         return "the search plan is still running (" + pending + " planned "
                 + (pending == 1 ? "query" : "queries") + " left). Let it finish, or stop the search plan first "
@@ -1879,11 +2018,44 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     }
 
     /** The pending (never run) entries of the plan. */
-    private static int pendingPlanEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue) {
+    /**
+     * The pending (never run) entries of the plan: those of the follow-up research of a book run
+     * ({@link com.aresstack.askai.research.plan.SearchPlanQueue#BOOK_GAP_PREFIX}), or all the others.
+     */
+    /**
+     * The pending searches of the follow-up research of a book run that the source limit of their phase holds back:
+     * the plan starts them only once "Sources for the Sources phase" is higher than what that phase accepted (the
+     * same check {@link com.aresstack.askai.research.plan.SearchPlanQueue} makes before it starts an entry).
+     */
+    private int heldFollowUpEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue) {
+        try {
+            com.aresstack.askai.research.plan.SearchPlanRecord record = queue.store().loadRecord();
+            java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> entries = queue.entriesInOrder();
+            int limit = com.aresstack.askai.research.host.ResearchRuntimeSettings.loadSearchPlanCaps(hostStateStore)
+                    .phaseSourcesFor(record);
+            int held = 0;
+            for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries) {
+                if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
+                        && entry.getId().startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.BOOK_GAP_PREFIX)
+                        && com.aresstack.askai.research.plan.SearchPlanCoverage.phaseSources(entries,
+                        entry.getPhase()) >= limit) {
+                    held++;
+                }
+            }
+            return held;
+        } catch (com.aresstack.askai.research.transition.CorruptProjectFileException | RuntimeException unreadable) {
+            return 0;
+        }
+    }
+
+    private static int pendingPlanEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue,
+                                          boolean followUp) {
         int pending = 0;
         try {
             for (com.aresstack.askai.research.plan.SearchPlanEntry entry : queue.entriesInOrder()) {
-                if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING) {
+                if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
+                        && entry.getId().startsWith(com.aresstack.askai.research.plan.SearchPlanQueue
+                        .BOOK_GAP_PREFIX) == followUp) {
                     pending++;
                 }
             }
@@ -2248,7 +2420,10 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     }
 
                     public void queriesRejected(final java.util.Map<String, String> rejected) {
-                        final StringBuilder line = new StringBuilder("Search plan: ").append(rejected.size())
+                        final StringBuilder line = playbook.isGerman()
+                                ? new StringBuilder("Suchplan: ").append(count(rejected.size(), "Suche", "Suchen"))
+                                .append(" von der Suchhygiene abgelehnt (Wiederholung, Sperrliste oder Form):")
+                                : new StringBuilder("Search plan: ").append(rejected.size())
                                 .append(rejected.size() == 1 ? " query" : " queries")
                                 .append(" rejected by the search hygiene (repeat, blacklist or form):");
                         for (java.util.Map.Entry<String, String> r : rejected.entrySet()) {
@@ -2459,7 +2634,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     queue.addPriority("priority-" + transition.getId(),
                             com.aresstack.askai.research.state.oo.ResearchStateIds.RESEARCH,
                             com.aresstack.askai.research.plan.SearchPlanQueue.priorityQuery(comment),
-                            "Changes requested: " + comment);
+                            (playbook.isGerman() ? "Änderungen verlangt: " : "Changes requested: ") + comment);
                 } catch (Exception failed) {
                     System.err.println("[search-plan] priority entry not added: " + failed.getMessage());
                     return;
@@ -2476,9 +2651,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
                 final String text;
                 try {
-                    String afterGaps = bookGapGate(queue);
-                    text = afterGaps != null ? (afterGaps.isEmpty() ? null : afterGaps)
-                            : gateCoverageText(queue.outcome(), pendingPlanEntries(queue));
+                    text = gateCoverageText(queue.outcome(), pendingPlanEntries(queue, false),
+                            pendingPlanEntries(queue, true), heldFollowUpEntries(queue), playbook.isGerman());
                 } catch (Exception unreadable) {
                     System.err.println("[search-plan] coverage not read: " + unreadable.getMessage());
                     return;
@@ -3949,6 +4123,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     public void setBookGapPlannerChat(com.aresstack.askai.research.runtime.team.MainModelChat chat) {
         this.bookGapPlannerChat = chat;
         this.bookGapPlannerChatSet = true;
+    }
+
+    /** Whether the session speaks German (its playbook): the language of the replies to its commands. */
+    public boolean speaksGerman() {
+        return playbook.isGerman();
     }
 
     /** Whether the follow-up research is starting right now: planning its searches or about to start them. */
@@ -5552,6 +5731,10 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             if (pin == null) {
                 return "";
             }
+            if (playbook.isGerman()) {
+                return " (Konzeptstand " + pin.getApprovedRevision() + (pin.isNewRevision() ? "" : ", unverändert")
+                        + ")";
+            }
             return " (concept revision " + pin.getApprovedRevision()
                     + (pin.isNewRevision() ? "" : ", unchanged") + ")";
         } catch (com.aresstack.askai.research.transition.CorruptProjectFileException corrupt) {
@@ -5761,6 +5944,43 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /** The persisted phase divider, e.g. "Phase 3: Outline, started by you". */
     static String phaseDividerText(com.aresstack.askai.research.transition.PhaseTransition transition) {
+        return phaseDividerText(transition, false);
+    }
+
+    /** The phase divider in German or English ("Phase 3: Gliederung, von dir gestartet"). */
+    static String phaseDividerText(com.aresstack.askai.research.transition.PhaseTransition transition,
+                                   boolean german) {
+        if (german) {
+            String phase = transition.getTo().getPhaseId();
+            String name;
+            int number;
+            if (com.aresstack.askai.research.state.oo.ResearchStateIds.SCOPING.equals(phase)) {
+                number = 1;
+                name = "Konzept";
+            } else if (com.aresstack.askai.research.state.oo.ResearchStateIds.RESEARCH.equals(phase)) {
+                number = 2;
+                name = "Quellen";
+            } else if (com.aresstack.askai.research.state.oo.ResearchStateIds.OUTLINE.equals(phase)) {
+                number = 3;
+                name = "Gliederung";
+            } else {
+                number = 4;
+                name = "Dokument";
+            }
+            String by;
+            switch (transition.getActor()) {
+                case USER:
+                    by = "von dir";
+                    break;
+                case BOT:
+                    by = "von einem Bot";
+                    break;
+                default:
+                    by = "von der App";
+            }
+            String verb = transition.getCommand().name().startsWith("REOPEN_") ? "wieder geöffnet" : "gestartet";
+            return "Phase " + number + ": " + name + ", " + by + " " + verb;
+        }
         String phase = transition.getTo().getPhaseId();
         String name;
         int number;
@@ -6273,15 +6493,18 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             }
             if ("team_query".equals(event.getTitle())) {
                 String rejected = event.getPublicMessage() == null ? "" : event.getPublicMessage().trim();
+                boolean german = playbook.isGerman();
                 notePlanActivity(rejected.isEmpty()
-                        ? "Worker suggests search: " + event.getText()
+                        ? (german ? "Vorschlag beim Lesen: „" + event.getText() + "“"
+                        : "Worker suggests search: " + event.getText())
+                        : german ? "Verworfene Suche „" + event.getText() + "“: " + rejected
                         : "Dropped search \"" + event.getText() + "\": " + rejected);
                 planQueue.onTeamQuery(event.getTechnicalDetail(), event.getText(), event.getPublicMessage());
                 return;
             }
             // Plan PR 14: a planned query posts no chat line of its own; its lifecycle feeds the ONE progress
             // bubble of the plan instead (live run 5: the chat showed nothing for minutes).
-            notePlanActivity(planActivityLine(event));
+            notePlanActivity(planActivityLine(event, playbook.isGerman()));
             planQueue.onSearchEvent(event.getTechnicalDetail(), event.getTitle(), planEventDetail(event),
                     event.getPublicMessage().trim().endsWith(" keywords"));
             return;
@@ -10387,8 +10610,16 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         return (newline < 0 ? text : text.substring(0, newline)).trim();
     }
 
-    /** The visible line of a planned query's lifecycle event ("" for none). */
+    /** The visible line of a planned query's lifecycle event ("" for none), in English. */
     static String planActivityLine(ResearchBackendEvent event) {
+        return planActivityLine(event, false);
+    }
+
+    /**
+     * The visible line of a planned query's lifecycle event ("" for none) in the session's language. A search the
+     * user's stop cancelled (reason CANCELLED) is named stopped, never failed.
+     */
+    static String planActivityLine(ResearchBackendEvent event, boolean german) {
         String kind = event.getTitle() == null ? "" : event.getTitle();
         String text = planEventDetail(event);
         text = text == null ? "" : text.replaceAll("\\s+", " ").trim();
@@ -10396,10 +10627,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return "";
         }
         if ("failed".equals(kind)) {
-            return "Search failed: " + text;
+            if ("CANCELLED".equals(text)) {
+                return german ? "Suche angehalten" : "Search stopped";
+            }
+            String said = event.getText() == null ? "" : event.getText().trim();
+            // German: the mapper's own sentence for the reason ("Websuche technisch fehlgeschlagen. …")
+            return german ? (said.isEmpty() ? "Suche fehlgeschlagen: " + text : said) : "Search failed: " + text;
         }
         if (com.aresstack.askai.research.plan.SearchPlanQueue.TEAM_NOTE_KIND.equals(kind)) {
-            return "Worker: " + text;
+            return (german ? "Seitenleser: " : "Worker: ") + text;
         }
         return text;
     }
@@ -10420,25 +10656,41 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             public PhaseProgressBubble.Text get() {
                 com.aresstack.askai.research.plan.SearchPlanProgress progress = planQueue.progress(
                         java.util.Collections.<String>emptyList());
-                return new PhaseProgressBubble.Text(progress.title(), progress.body());
+                boolean german = playbook.isGerman();
+                return new PhaseProgressBubble.Text(progress.title(german), progress.body(german));
             }
         });
     }
 
     /** UI thread: closes the plan's bubble with a short summary of the ended plan. */
     private void finishPlanProgress(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome) {
-        planProgress.finish(planProgressSummary(outcome));
+        planProgress.finish(planProgressSummary(outcome, playbook.isGerman()));
     }
 
     /** The bubble's closing line, e.g. "12 queries · 17 sources from 9 domains · 2 cycles". */
     static String planProgressSummary(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome) {
+        return planProgressSummary(outcome, false);
+    }
+
+    /** The bubble's closing line in German or English ("12 Suchen · 17 Quellen aus 9 Domains · 2 Zyklen"). */
+    static String planProgressSummary(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
+                                      boolean german) {
         if (outcome == null) {
             return "";
         }
+        if (german) {
+            boolean bounded = outcome.getReason()
+                    == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.ENTRIES_DONE;
+            return count(outcome.getQueriesRun(), "Suche", "Suchen") + " · "
+                    + count(outcome.getSources(), "Quelle", "Quellen") + " aus "
+                    + count(outcome.getDomains(), "Domain", "Domains")
+                    + (bounded ? "" : " · " + count(outcome.getCycles(), "Zyklus", "Zyklen"));
+        }
+        boolean bounded = outcome.getReason() == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.ENTRIES_DONE;
         return outcome.getQueriesRun() + (outcome.getQueriesRun() == 1 ? " query" : " queries")
                 + " · " + outcome.getSources() + (outcome.getSources() == 1 ? " source" : " sources")
                 + " from " + outcome.getDomains() + (outcome.getDomains() == 1 ? " domain" : " domains")
-                + " · " + outcome.getCycles() + (outcome.getCycles() == 1 ? " cycle" : " cycles");
+                + (bounded ? "" : " · " + outcome.getCycles() + (outcome.getCycles() == 1 ? " cycle" : " cycles"));
     }
 
     /** Close the bubble with the confirmed results — never leave it thinking past the turn. */

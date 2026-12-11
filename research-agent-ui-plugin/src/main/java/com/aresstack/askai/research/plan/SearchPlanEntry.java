@@ -198,6 +198,15 @@ public final class SearchPlanEntry {
         return task.getCreatedAtMillis();
     }
 
+    /** When it ran to its end ({@link Status#DONE} or {@link Status#FAILED}), 0 while it has not. */
+    public long getEndedAtMillis() {
+        Status status = getStatus();
+        if ((status != Status.DONE && status != Status.FAILED) || task.getTransitions().isEmpty()) {
+            return 0L;
+        }
+        return task.getTransitions().get(task.getTransitions().size() - 1).getAtMillis();
+    }
+
     // ---- next versions -----------------------------------------------------------------------------------
 
     SearchPlanEntry started(String requestId, long atMillis) {

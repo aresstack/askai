@@ -192,6 +192,40 @@ public final class SearchPlanProgress {
     public static SearchPlanProgress of(SearchPlanRecord record, Map<String, SearchPlanEntry> entries,
                                         SearchPlanCoverage.Caps caps, int openPages, boolean replanning,
                                         List<String> activity) {
+        return of(record, entries, caps, openPages, replanning, activity, null);
+    }
+
+    /**
+     * Projects the plan, or with {@code only} the entries of a bounded run ({@link SearchPlanQueue#runOnly}, the
+     * follow-up research of a book run): their searches and sources alone, without the nodes, cycles and held
+     * searches of the plan, whose other pending entries never run in it.
+     */
+    public static SearchPlanProgress of(SearchPlanRecord record, Map<String, SearchPlanEntry> entries,
+                                        SearchPlanCoverage.Caps caps, int openPages, boolean replanning,
+                                        List<String> activity, java.util.Collection<String> only) {
+        if (only != null) {
+            List<String> runningQueries = new ArrayList<String>();
+            int doneCount = 0;
+            int totalCount = 0;
+            Set<String> accepted = new HashSet<String>();
+            for (String id : only) {
+                SearchPlanEntry entry = entries == null ? null : entries.get(id);
+                if (entry == null || entry.getStatus() == SearchPlanEntry.Status.SKIPPED) {
+                    continue;
+                }
+                totalCount++;
+                if (entry.getStatus() == SearchPlanEntry.Status.DONE
+                        || entry.getStatus() == SearchPlanEntry.Status.FAILED) {
+                    doneCount++;
+                } else if (entry.getStatus() == SearchPlanEntry.Status.RUNNING) {
+                    runningQueries.add(entry.getQuery());
+                }
+                accepted.addAll(entry.getAcceptedSourceIds());
+            }
+            return new SearchPlanProgress(doneCount, totalCount, runningQueries, accepted.size(),
+                    Math.max(0, openPages), 0, 0, 0, 0, false,
+                    activity == null ? Collections.<String>emptyList() : activity, 0);
+        }
         List<String> runningQueries = new ArrayList<String>();
         int doneCount = 0;
         int totalCount = 0;
@@ -243,6 +277,23 @@ public final class SearchPlanProgress {
 
     /** The bubble title: what runs right now. */
     public String title() {
+        return title(false);
+    }
+
+    /** The bubble title in German or English. */
+    public String title(boolean german) {
+        if (german) {
+            if (replanning) {
+                return "Der Suchplan plant Zyklus " + (cycle + 1) + " …";
+            }
+            if (running.isEmpty()) {
+                return "Quellenphase: wartet auf die nächste Suche …";
+            }
+            if (running.size() == 1) {
+                return "Sucht: " + running.get(0);
+            }
+            return running.size() + " Suchen laufen parallel";
+        }
         if (replanning) {
             return "Planning research cycle " + (cycle + 1) + " …";
         }
@@ -260,6 +311,30 @@ public final class SearchPlanProgress {
      * page worker searches held for the next cycle when there are any.
      */
     public String counters() {
+        return counters(false);
+    }
+
+    /** The counter line in German or English ("3/12 Suchen · 17 Quellen · 2/5 Themen mit Quellen · Zyklus 1/3"). */
+    public String counters(boolean german) {
+        if (german) {
+            StringBuilder line = new StringBuilder();
+            line.append(done).append('/').append(total).append(" Suchen");
+            line.append(" · ").append(sources).append(sources == 1 ? " Quelle" : " Quellen");
+            if (openPages > 0) {
+                line.append(" · ").append(openPages).append(openPages == 1 ? " Seite offen" : " Seiten offen");
+            }
+            if (nodes > 0) {
+                line.append(" · ").append(coveredNodes).append('/').append(nodes).append(" Themen mit Quellen");
+            }
+            if (cycles > 0) {
+                line.append(" · Zyklus ").append(Math.min(cycle, cycles)).append('/').append(cycles);
+            }
+            if (held > 0) {
+                line.append(" · ").append(held).append(held == 1 ? " Vorschlag" : " Vorschläge")
+                        .append(" für den nächsten Zyklus zurückgehalten");
+            }
+            return line.toString();
+        }
         StringBuilder line = new StringBuilder();
         line.append(done).append('/').append(total).append(" queries");
         line.append(" · ").append(sources).append(sources == 1 ? " source" : " sources");
@@ -281,10 +356,15 @@ public final class SearchPlanProgress {
 
     /** The bubble body: counters, the running queries, then the latest team activity. */
     public String body() {
-        StringBuilder text = new StringBuilder(counters());
+        return body(false);
+    }
+
+    /** The bubble body in German or English; the team's activity lines stay as the team wrote them. */
+    public String body(boolean german) {
+        StringBuilder text = new StringBuilder(counters(german));
         if (running.size() > 1) {
             for (String query : running) {
-                text.append("\n- Searching: ").append(query);
+                text.append(german ? "\n- Sucht: " : "\n- Searching: ").append(query);
             }
         }
         for (String line : activity) {

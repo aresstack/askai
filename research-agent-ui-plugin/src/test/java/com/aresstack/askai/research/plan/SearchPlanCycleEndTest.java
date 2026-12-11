@@ -104,6 +104,283 @@ public class SearchPlanCycleEndTest {
         assertFalse(SearchPlanCoverage.covered(null, EvidenceGaps.Gaps.NONE));
     }
 
+    /**
+     * The analysis assigns passages to a node by what they say, not by the search that found their source: a node the
+     * cycle check finds enough is covered although its own searches brought nothing (the follow-up research of a book
+     * run and the root's searches have no node of their own).
+     */
+    @Test
+    public void aNodeTheCycleCheckFindsEnoughIsCoveredWhateverSearchFoundItsSources() {
+        SearchPlanCoverage.NodeCoverage none = new SearchPlanCoverage.NodeCoverage("b",
+                SearchPlanCoverage.State.EXHAUSTED, new HashSet<String>(), new HashSet<String>(), 2, false, false);
+        SearchPlanCoverage.NodeCoverage waiting = new SearchPlanCoverage.NodeCoverage("b",
+                SearchPlanCoverage.State.OPEN, new HashSet<String>(), new HashSet<String>(), 1, false, true);
+        EvidenceGaps.Gaps enough = EvidenceGaps.of(PlanQueueHarness.analysis("snap", PlanQueueHarness.ok("b", 20)),
+                Collections.singletonList("b"), Collections.<SearchPlanEntry>emptyList(),
+                Collections.<String>emptyList(), 3, 3, BAR);
+        EvidenceGaps.Gaps thin = EvidenceGaps.of(PlanQueueHarness.analysis("snap", PlanQueueHarness.ok("b", 15)),
+                Collections.singletonList("b"), Collections.<SearchPlanEntry>emptyList(),
+                Collections.<String>emptyList(), 3, 3, BAR);
+        assertTrue(SearchPlanCoverage.covered(none, enough));
+        assertTrue(SearchPlanCoverage.hasItsSources(none, enough));
+        assertTrue(SearchPlanCoverage.coveredAtBoundary(none, enough));
+        assertFalse("a search of it still waits", SearchPlanCoverage.coveredAtBoundary(waiting, enough));
+        assertFalse(SearchPlanCoverage.covered(none, thin));
+        assertFalse("no check: its own searches decide", SearchPlanCoverage.covered(none, EvidenceGaps.Gaps.NONE));
+        assertFalse(SearchPlanCoverage.covered(none, null));
+        assertFalse(SearchPlanCoverage.hasItsSources(none, EvidenceGaps.Gaps.NONE));
+        assertTrue(SearchPlanCoverage.checked(enough));
+        assertFalse(SearchPlanCoverage.checked(EvidenceGaps.Gaps.NONE));
+        assertFalse(SearchPlanCoverage.checked(null));
+        assertFalse("the source counts are no check of the evidence", SearchPlanCoverage.checked(
+                new EvidenceGaps.Gaps(EvidenceGaps.SOURCE_COUNTS, Collections.<String, List<String>>emptyMap(),
+                        Collections.<String>emptyList(), Collections.<String>emptyList(),
+                        Collections.singletonList("b"), Collections.<String>emptyList())));
+    }
+
+    @Test
+    public void aNodeWhoseOwnSearchFoundNothingButWhoseEvidenceTheCheckFindsEnoughIsNotPlannedAgain()
+            throws Exception {
+        h.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                PlanQueueHarness.node("b", "Beta", "Beta Grundlagen")), new HashMap<String, List<String>>());
+        h.found("Alpha Grundlagen", Arrays.asList("a1", "a2", "a3", "a4")); // its passages are on Beta too
+        h.analyses.put(1, PlanQueueHarness.analysis("snap-1", PlanQueueHarness.ok("a", 20),
+                PlanQueueHarness.ok("b", 18)));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete(); // Beta's search finds nothing
+        assertFalse(coverageOf("b").hasItsSources());
+        assertTrue("Beta is covered by the check: no next cycle", h.plannerRequests.isEmpty());
+        assertTrue(h.cycleChecks.isEmpty());
+        assertEquals(1, h.outcomes.size());
+        assertEquals(SearchPlanQueue.Reason.COVERED, h.outcomes.get(0).getReason());
+        assertTrue(queue.outcome().getUncovered().isEmpty());
+        assertNull(ResearchAgentSessionGateAccess.gate(queue.outcome(), h.pending(), 0, true));
+    }
+
+    @Test
+    public void aNodeWhoseOwnSearchFoundNothingAndWhoseEvidenceTheCheckFindsThinIsPlannedAgainAndNamedThin()
+            throws Exception {
+        h.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                PlanQueueHarness.node("b", "Beta", "Beta Grundlagen")), new HashMap<String, List<String>>());
+        h.found("Alpha Grundlagen", Arrays.asList("a1", "a2", "a3", "a4"));
+        h.analyses.put(1, PlanQueueHarness.analysis("snap-1", PlanQueueHarness.ok("a", 20),
+                PlanQueueHarness.ok("b", 6)));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete();
+        assertEquals(1, h.plannerRequests.size());
+        assertEquals("b", h.plannerRequests.get(0).getNodes().get(0).getId());
+        assertEquals("the check assigns passages of 8 sources from 8 domains to Beta: its evidence is thin",
+                Collections.singletonMap("Beta", SearchPlanQueue.CycleCheck.Kind.THIN_EVIDENCE),
+                h.cycleChecks.get(0).getOpen());
+        assertEquals("every node has its sources by the check: deepening is counted", 1,
+                h.store.loadRecord().getSourcedSinceCycle());
+        h.complete(); // cycle 2's first search for Beta runs: the user stops it
+        h.stopDuringSearch();
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertEquals(Collections.singletonList("Beta"), outcome.getUncovered());
+        assertTrue("the check looked at it", outcome.getUnchecked().isEmpty());
+        assertEquals(Collections.singletonMap("Beta", "6 distinct passages, threshold 16"), outcome.getThin());
+        assertEquals(Collections.singletonMap("Beta", "6 verschiedene Passagen, Schwelle 16"), outcome.getThin(true));
+        assertEquals("Die letzte Zyklusprüfung fand zu dünne Belege bei 1 Thema: Beta (6 verschiedene Passagen,"
+                + " Schwelle 16). 2 geplante Suchen liefen nicht (der Suchplan wurde angehalten). Verlange Änderungen mit einer Suche als Kommentar (/request-changes …), damit der Suchplan weiterläuft, oder gib die Quellen so frei (/approve).",
+                ResearchAgentSessionGateAccess.gate(outcome, h.pending(), 0, true));
+    }
+
+    @Test
+    public void aNodeTheCheckFoundWithoutMaterialIsNamedWithoutCoveringSources() throws Exception {
+        betaWithoutOwnSources(new EvidenceGaps.NodeEvidence("b", EvidenceGaps.Status.MISSING, 0, 0, 0,
+                Collections.<String>emptyList()));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete();
+        assertEquals(Collections.singletonMap("Beta", SearchPlanQueue.CycleCheck.Kind.FEW_SOURCES),
+                h.cycleChecks.get(0).getOpen());
+        h.complete();
+        h.stopDuringSearch();
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertEquals(Collections.singletonList("Beta"), outcome.getUncovered());
+        assertTrue(outcome.getThin().isEmpty());
+        assertTrue(outcome.getUnchecked().isEmpty());
+        assertEquals("1 Thema hat noch keine deckenden Quellen: Beta. 2 geplante Suchen liefen nicht (der Suchplan"
+                + " wurde angehalten). Verlange Änderungen mit einer Suche als Kommentar (/request-changes …), um nach ihnen zu suchen, oder gib die Quellen so frei (/approve).",
+                ResearchAgentSessionGateAccess.gate(outcome, h.pending(), 0, true));
+    }
+
+    /**
+     * The follow-up research's searches have no node: what the last cycle check found before they brought sources is
+     * named as from before them, and the gate leads to the approval.
+     */
+    @Test
+    public void afterTheFollowUpBroughtSourcesTheLastChecksFindingsAreNamedAsFromBeforeIt() throws Exception {
+        betaWithoutOwnSources(new EvidenceGaps.NodeEvidence("b", EvidenceGaps.Status.MISSING, 0, 0, 0,
+                Collections.<String>emptyList()));
+        h.found("Beta Nachrecherche", Arrays.asList("n1", "n2", "n3"));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete();
+        h.complete();
+        h.stopDuringSearch(); // cycle 2 for Beta, stopped
+        String followUp = queue.addPriority(SearchPlanQueue.BOOK_GAP_PREFIX + "r-1", "nachrecherche",
+                "Beta Nachrecherche", "Nachrecherche F01");
+        assertTrue(queue.runOnly(Collections.singletonList(followUp)));
+        assertEquals(1, queue.leftInBoundedRun());
+        SearchPlanProgress progress = queue.progress(Collections.<String>emptyList());
+        assertEquals("the follow-up's run counts its own search only", 1, progress.getTotal());
+        assertEquals("0/1 Suchen · 0 Quellen", progress.counters(true));
+        assertEquals("Sucht: Beta Nachrecherche", progress.title(true));
+        h.complete();
+        assertEquals(-1, queue.leftInBoundedRun());
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertTrue(outcome.isAfterFollowUp());
+        assertTrue(outcome.isCheckBeforeFollowUp());
+        assertEquals("Bei der letzten Zyklusprüfung, vor der Nachrecherche, hatte 1 Thema keine deckenden Quellen:"
+                + " Beta. Keine Zyklusprüfung hat die Quellen der Nachrecherche bisher gesehen. 2 geplante Suchen des"
+                + " angehaltenen Suchplans liefen nicht; sie gehören nicht zur Nachrecherche (/research-book-gaps). Gib die"
+                + " Quellen frei (/approve); /start-book-run schreibt das Buch dann mit ihnen neu und nennt die Fragen,"
+                + " die offen bleiben. Verlangst du Änderungen mit einer Suche als Kommentar (/request-changes …),"
+                + " läuft sie und danach auch der angehaltene Suchplan weiter (2 Suchen).",
+                ResearchAgentSessionGateAccess.gate(outcome, h.pending(), 0, true));
+        assertEquals("At the last cycle check, before the follow-up research, 1 node had no covering sources: Beta."
+                + " No cycle check has seen the follow-up research's sources yet. 2 planned queries of the stopped"
+                + " search plan did not run; they are not part of the follow-up research (/research-book-gaps). Approve the"
+                + " sources (/approve); /start-book-run then writes the book again with them and lists the questions"
+                + " that stay open. Requesting changes with a search as the comment (/request-changes …) runs it and"
+                + " then resumes the stopped search plan too (2 queries).",
+                ResearchAgentSessionGateAccess.gate(outcome, h.pending(), 0, false));
+        Map<String, String> thin = Collections.singletonMap("Beta", "6 verschiedene Passagen, Schwelle 16");
+        assertEquals("Die letzte Zyklusprüfung, vor der Nachrecherche, fand zu dünne Belege bei 1 Thema: Beta (6"
+                + " verschiedene Passagen, Schwelle 16). Keine Zyklusprüfung hat die Quellen der Nachrecherche bisher"
+                + " gesehen. 1 geplante Suche des angehaltenen Suchplans lief nicht; sie gehört nicht zur Nachrecherche (/research-book-gaps). Gib die Quellen frei (/approve); /start-book-run schreibt das Buch dann mit"
+                + " ihnen neu und nennt die Fragen, die offen bleiben. Verlangst du Änderungen mit einer Suche als"
+                + " Kommentar (/request-changes …), läuft sie und danach auch der angehaltene Suchplan weiter (1"
+                + " Suche).", ResearchAgentSessionGateAccess.gate(Collections.singletonList("Beta"), thin,
+                Collections.<String>emptyList(), 3, 1, 0, Collections.<String>emptyList(), true, true, true));
+    }
+
+    /** A follow-up stopped in its first search counts as after the plan: the stopped plan's searches are not advised. */
+    @Test
+    public void aFollowUpStoppedInItsFirstSearchStillLeadsToTheApproval() throws Exception {
+        alphaAndBeta();
+        h.analyses.put(1, PlanQueueHarness.analysis("snap-1", PlanQueueHarness.ok("a", 15),
+                PlanQueueHarness.ok("b", 20)));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete();
+        h.complete();
+        h.stopDuringSearch(); // cycle 2 for Alpha, stopped
+        List<String> ids = Arrays.asList(
+                queue.addPriority(SearchPlanQueue.BOOK_GAP_PREFIX + "r-1", "nachrecherche", "Alpha N1", "F01"),
+                queue.addPriority(SearchPlanQueue.BOOK_GAP_PREFIX + "r-2", "nachrecherche", "Alpha N2", "F02"));
+        assertTrue(queue.runOnly(ids));
+        h.stopDuringSearch(); // the follow-up's first search, stopped: both stay pending
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertTrue(outcome.isAfterFollowUp());
+        assertFalse("it brought no source", outcome.isCheckBeforeFollowUp());
+        int followUp = 0;
+        for (SearchPlanEntry entry : h.store.loadEntries().values()) {
+            if (entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)
+                    && entry.getStatus() == SearchPlanEntry.Status.PENDING) {
+                followUp++;
+            }
+        }
+        assertEquals(2, followUp);
+        String gate = ResearchAgentSessionGateAccess.gate(outcome, h.pending() - followUp, followUp, true);
+        assertTrue(gate, gate.contains(" 2 Suchen der Nachrecherche liefen nicht. Gib die Quellen frei (/approve)"));
+        assertFalse(gate, gate.contains("Verlange Änderungen"));
+        // a comment search runs after the follow-up's own pending searches (both are priority entries)
+        assertTrue(gate, gate.contains(" Verlangst du Änderungen mit einer Suche als Kommentar (/request-changes …),"
+                + " laufen zuerst die 2 offenen Suchen der Nachrecherche, dann deine und danach der angehaltene"
+                + " Suchplan (2 Suchen)."));
+
+        // review of PR #297: a search the follow-up research's source limit holds back stays held when the plan runs
+        // on, so the message promises it to no comment search and says what lets it run
+        String oneHeld = ResearchAgentSessionGateAccess.gate(outcome, h.pending() - followUp, followUp, 1, true);
+        assertTrue(oneHeld, oneHeld.contains(" 1 Suche der Nachrecherche lief nicht. Die Quellengrenze der "
+                + "Nachrecherche hält 1 ihrer Suchen zurück; sie läuft erst, wenn „Sources for the Sources phase“ "
+                + "höher steht und der Suchplan weiterläuft. Gib die Quellen frei (/approve)"));
+        assertTrue(oneHeld, oneHeld.contains(" laufen zuerst die offene Suche der Nachrecherche, dann deine und danach"
+                + " der angehaltene Suchplan (2 Suchen)."));
+        String allHeld = ResearchAgentSessionGateAccess.gate(outcome, h.pending() - followUp, followUp, 2, true);
+        assertTrue(allHeld, allHeld.contains("Die Quellengrenze der Nachrecherche hält 2 ihrer Suchen zurück; sie "
+                + "laufen erst, wenn „Sources for the Sources phase“ höher steht und der Suchplan weiterläuft. "));
+        assertFalse(allHeld, allHeld.contains("Suchen der Nachrecherche liefen nicht"));
+        assertTrue(allHeld, allHeld.endsWith(" Verlangst du Änderungen mit einer Suche als Kommentar "
+                + "(/request-changes …), läuft sie und danach auch der angehaltene Suchplan weiter (2 Suchen)."));
+        String english = ResearchAgentSessionGateAccess.gate(outcome, h.pending() - followUp, followUp, 1, false);
+        assertTrue(english, english.contains("The follow-up research's source limit holds back 1 of its searches; it "
+                + "runs only once \"Sources for the Sources phase\" is higher and the search plan runs on. "));
+    }
+
+    /** The last cycle check is kept with the plan: a reopened session reads it, not the source counts alone. */
+    @Test
+    public void aReopenedSessionReadsTheLastCycleCheckOfThePlan() throws Exception {
+        betaWithoutOwnSources(PlanQueueHarness.ok("b", 18));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete();
+        assertEquals(SearchPlanQueue.Reason.COVERED, h.outcomes.get(0).getReason());
+        assertTrue(h.store.lastCheckFile().isFile());
+        SearchPlanQueue reopened = h.queue(caps().withDeepeningCycles(3), BAR);
+        assertTrue("Beta stays covered by the check", reopened.outcome().getUncovered().isEmpty());
+        assertNull(ResearchAgentSessionGateAccess.gate(reopened.outcome(), h.pending(), 0, true));
+        // a damaged file counts as no check: Beta is then not checked yet, never without sources
+        com.aresstack.askai.research.transition.AtomicFiles.write(h.store.lastCheckFile(), "{not json");
+        SearchPlanQueue damaged = h.queue(caps().withDeepeningCycles(3), BAR);
+        assertEquals(Collections.singletonList("Beta"), damaged.outcome().getUnchecked());
+    }
+
+    @Test
+    public void theLastCycleCheckSurvivesItsJson() {
+        EvidenceGaps.Gaps gaps = EvidenceGaps.of(PlanQueueHarness.analysis("snap-9", PlanQueueHarness.ok("a", 20),
+                PlanQueueHarness.ok("b", 6), new EvidenceGaps.NodeEvidence("c", EvidenceGaps.Status.MISSING, 0, 0, 0,
+                        Collections.<String>emptyList())), Arrays.asList("a", "b", "c"),
+                Collections.<SearchPlanEntry>emptyList(), Collections.<String>emptyList(), 3, 3, BAR);
+        EvidenceGaps.Gaps back = EvidenceGaps.Gaps.fromJson(com.google.gson.JsonParser.parseString(gaps.toJson())
+                .getAsJsonObject());
+        assertEquals(gaps.getAnalysisId(), back.getAnalysisId());
+        assertEquals(gaps.getEvidenceByNode(), back.getEvidenceByNode());
+        assertEquals(gaps.getCoveredNodes(), back.getCoveredNodes());
+        assertEquals(gaps.getWeakNodes(), back.getWeakNodes());
+        for (String node : Arrays.asList("a", "b", "c", "x")) {
+            assertEquals(node, gaps.getDistinctPassages(node), back.getDistinctPassages(node));
+            assertEquals(node, gaps.getSources(node), back.getSources(node));
+            assertEquals(node, gaps.getDomains(node), back.getDomains(node));
+        }
+        assertEquals(8, back.getSources("b"));
+        assertEquals(-1, back.getSources("x"));
+    }
+
+    @Test
+    public void theFollowUpResearchCountsAsLastOnlyWhileNoSearchOfThePlanRanAfterIt() throws Exception {
+        alphaAndBeta();
+        h.analyses.put(1, PlanQueueHarness.analysis("snap-1", PlanQueueHarness.ok("a", 20),
+                PlanQueueHarness.ok("b", 20)));
+        h.found("Nachrecherche Alpha", Collections.singletonList("n1"));
+        h.found("Alpha eigene Suche", Collections.singletonList("a9"));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.completeAll(4);
+        assertFalse(queue.outcome().isAfterFollowUp());
+        String followUp = queue.addPriority(SearchPlanQueue.BOOK_GAP_PREFIX + "r-1", "nachrecherche",
+                "Nachrecherche Alpha", "Nachrecherche F01");
+        assertTrue(queue.runOnly(Collections.singletonList(followUp)));
+        h.completeAll(2);
+        assertTrue(queue.outcome().isAfterFollowUp());
+        assertTrue(SearchPlanQueue.followUpAfterPlan(h.store.loadEntries().values()));
+        String own = queue.add("a", "Alpha eigene Suche");
+        assertTrue(queue.runOnly(Collections.singletonList(own)));
+        h.completeAll(2);
+        assertFalse("a search of the plan ran after it", queue.outcome().isAfterFollowUp());
+    }
+
     @Test
     public void aNodeWithItsSourcesAndAWeakFindingIsUncoveredForTheNextCycleTheOutcomeAndTheGateAlike()
             throws Exception {
@@ -132,9 +409,8 @@ public class SearchPlanCycleEndTest {
         assertEquals(Collections.singletonList("Alpha"), outcome.getWeak());
         assertEquals(Collections.singletonMap("Alpha", "15 distinct passages, threshold 16"), outcome.getThin());
         assertEquals(SearchPlanQueue.Reason.BUDGET, outcome.getReason());
-        assertEquals("1 node has its sources, but its evidence is thin at the last cycle check: Alpha (15 distinct"
-                + " passages, threshold 16). 1 planned query has not run (the search plan was stopped). Request"
-                + " changes to search for them, or approve the sources as they are.",
+        assertEquals("The last cycle check found thin evidence for 1 node: Alpha (15 distinct"
+                + " passages, threshold 16). 1 planned query has not run (the search plan was stopped). Request changes with a search as the comment (/request-changes …) to resume the search plan, or approve the sources as they are.",
                 ResearchAgentSessionGateAccess.gate(outcome, h.pending()));
 
         // the node itself has its sources: only the finding of the cycle check uncovers it
@@ -462,7 +738,7 @@ public class SearchPlanCycleEndTest {
         String gate = ResearchAgentSessionGateAccess.gate(now, h.pending());
         assertFalse(gate, gate.contains("stayed thin"));
         assertFalse(gate, gate.contains("/research-book-gaps"));
-        assertTrue(gate, gate.startsWith("1 node has its sources, but its evidence is thin at the last cycle check:"
+        assertTrue(gate, gate.startsWith("The last cycle check found thin evidence for 1 node:"
                 + " Alpha (15 distinct passages, threshold 16)."));
     }
 
@@ -568,7 +844,7 @@ public class SearchPlanCycleEndTest {
     @Test
     public void theGateNamesThinNodesNodesWithoutSourcesAndTheHeldSuggestionsNeutrally() {
         Map<String, String> thin = Collections.singletonMap("Entstehung", "15 distinct passages, threshold 16");
-        assertEquals("1 node has its sources, but its evidence is thin at the last cycle check: Entstehung (15"
+        assertEquals("The last cycle check found thin evidence for 1 node: Entstehung (15"
                         + " distinct passages, threshold 16). Approve the sources, or request changes naming the"
                         + " searches you want run.",
                 ResearchAgentSessionGateAccess.gate(Collections.singletonList("Entstehung"), thin, -1, 0,
@@ -581,10 +857,10 @@ public class SearchPlanCycleEndTest {
         Map<String, String> two = new LinkedHashMap<String, String>();
         two.put("Alpha", "15 distinct passages, threshold 16");
         two.put("Gamma", "THIN: 3 distinct passages from 2 sources");
-        assertEquals("1 node has no covering sources yet: Beta. 2 nodes have their sources, but their evidence is"
-                        + " thin at the last cycle check: Alpha (15 distinct passages, threshold 16), Gamma (THIN: 3"
-                        + " distinct passages from 2 sources). Request changes to search for them, or approve the"
-                        + " sources as they are.",
+        assertEquals("1 node has no covering sources yet: Beta. The last cycle check found thin evidence for 2"
+                        + " nodes: Alpha (15 distinct passages, threshold 16), Gamma (THIN: 3"
+                        + " distinct passages from 2 sources). Request changes with a search as the"
+                        + " comment (/request-changes …) to search for them, or approve the sources as they are.",
                 ResearchAgentSessionGateAccess.gate(Arrays.asList("Alpha", "Beta", "Gamma"), two, -1, 0,
                         Collections.<String>emptyList()));
         assertEquals("1 further search the page workers suggested is kept for another research cycle and was not"
@@ -594,11 +870,49 @@ public class SearchPlanCycleEndTest {
                         Collections.<String, String>emptyMap(), -1, 0, Collections.singletonList("Alpha Kosten")));
         assertEquals("2 planned queries have not run (the search plan was stopped). 4 further searches the page"
                         + " workers suggested are kept for another research cycle and were not run: \"a\", \"b\", \"c\""
-                        + " and 1 more. Request changes to search for them, or approve the sources as they are.",
+                        + " and 1 more. Request changes with a search as the comment (/request-changes …) to resume the search plan, or approve the sources as they are.",
                 ResearchAgentSessionGateAccess.gate(Collections.<String>emptyList(),
                         Collections.<String, String>emptyMap(), -1, 2, Arrays.asList("a", "b", "c", "d")));
         assertNull(ResearchAgentSessionGateAccess.gate(Collections.<String>emptyList(),
                 Collections.<String, String>emptyMap(), -1, 0, Collections.<String>emptyList()));
+    }
+
+    @Test
+    public void theGateSpeaksGermanInAGermanSession() {
+        Map<String, String> thin = Collections.singletonMap("Entstehung", "15 verschiedene Passagen, Schwelle 16");
+        List<String> none = Collections.<String>emptyList();
+        assertEquals("Die letzte Zyklusprüfung fand zu dünne Belege bei 1 Thema: Entstehung (15 verschiedene"
+                        + " Passagen, Schwelle 16). Gib die Quellen frei (/approve) oder verlange Änderungen"
+                        + " (/request-changes) und nenne die Suchen, die laufen sollen.",
+                ResearchAgentSessionGateAccess.gate(Collections.singletonList("Entstehung"), thin, none, -1, 0, 0,
+                        none, false, true));
+        assertEquals("Die Belege blieben nach 3 weiteren Zyklen zu dünn bei 1 Thema: Entstehung (15 verschiedene"
+                        + " Passagen, Schwelle 16). Der Buchlauf nennt seine offenen Fragen; /research-book-gaps"
+                        + " recherchiert sie. Gib die Quellen frei (/approve) oder verlange Änderungen"
+                        + " (/request-changes) und nenne die Suchen, die laufen sollen.",
+                ResearchAgentSessionGateAccess.gate(Collections.singletonList("Entstehung"), thin, none, 3, 0, 0,
+                        none, false, true));
+        assertEquals("1 Thema hat noch keine deckenden Quellen: Beta. Noch nicht geprüft ist 1 Thema: Gamma. Seine"
+                        + " eigenen geplanten Suchen brachten noch nicht genug Quellen, und es liegt keine"
+                        + " Zyklusprüfung seiner Belege vor; Quellen aus anderen Suchen können es decken. 1 geplante"
+                        + " Suche lief nicht (der Suchplan wurde angehalten). 4 weitere Suchen, die beim Lesen der"
+                        + " Seiten vorgeschlagen wurden, bleiben für einen weiteren Zyklus liegen und liefen nicht:"
+                        + " „a“, „b“, „c“ und 1 weitere. Verlange Änderungen mit einer Suche als Kommentar"
+                        + " (/request-changes …), um nach ihnen zu suchen, oder gib die Quellen so frei (/approve).",
+                ResearchAgentSessionGateAccess.gate(Arrays.asList("Beta", "Gamma"),
+                        Collections.<String, String>emptyMap(), Collections.singletonList("Gamma"), -1, 1, 0,
+                        Arrays.asList("a", "b", "c", "d"), false, true));
+        assertEquals("2 Suchen der Nachrecherche liefen nicht. Gib die Quellen frei (/approve); /start-book-run"
+                        + " schreibt das Buch dann mit ihnen neu und nennt die Fragen, die offen bleiben.",
+                ResearchAgentSessionGateAccess.gate(none, Collections.<String, String>emptyMap(), none, -1, 0, 2,
+                        none, true, true));
+        assertEquals("2 searches of the follow-up research did not run. Approve the sources (/approve);"
+                        + " /start-book-run then writes the book again with them and lists the questions that stay"
+                        + " open.",
+                ResearchAgentSessionGateAccess.gate(none, Collections.<String, String>emptyMap(), none, -1, 0, 2,
+                        none, true, false));
+        assertNull(ResearchAgentSessionGateAccess.gate(none, Collections.<String, String>emptyMap(), none, -1, 0, 0,
+                none, true, true));
     }
 
     @Test
@@ -621,6 +935,10 @@ public class SearchPlanCycleEndTest {
         assertEquals("15 distinct passages, threshold 16", SearchPlanQueue.thinDetail(gaps, "b", both));
         assertEquals("REDUNDANT: 20 passages but only 4 distinct, from 9 sources",
                 SearchPlanQueue.thinDetail(gaps, "c", both));
+        assertEquals("15 verschiedene Passagen, Schwelle 16; zu wenig aus den bevorzugten Quellen",
+                SearchPlanQueue.thinDetailGerman(gaps, "a", both));
+        assertEquals("15 verschiedene Passagen, Schwelle 16", SearchPlanQueue.thinDetailGerman(gaps, "b", both));
+        assertEquals("4 verschiedene Passagen, viel Wiederholung", SearchPlanQueue.thinDetailGerman(gaps, "c", both));
         assertEquals(-1, EvidenceGaps.Gaps.NONE.getDistinctPassages("a"));
     }
 
@@ -629,6 +947,227 @@ public class SearchPlanCycleEndTest {
                 Collections.singletonList("WEAK: only 15 distinct passages, the plan researches a node until 16")),
                 Collections.<String>emptyList(), Collections.<String>emptyList(), Collections.<String>emptyList(),
                 Collections.singletonList(nodeId), Collections.singletonMap(nodeId, 15));
+    }
+
+    /**
+     * A boundary whose analysis has not settled plans from the source counts as before, but forgets no node a check
+     * found enough: Beta (no own sources, enough by the check of boundary 1) stays covered and is not planned again.
+     * No finding of the old check decides there (it never saw cycle 2): Alpha, thin at boundary 1, now has its own
+     * sources and no finding, so the plan ends covered and claims no thin evidence it did not check.
+     */
+    @Test
+    public void aBoundaryWithoutASettledAnalysisForgetsNoNodeTheLastCheckCovered() throws Exception {
+        betaWithoutOwnSources(PlanQueueHarness.ok("b", 18));
+        h.analyses.put(1, PlanQueueHarness.analysis("snap-1", PlanQueueHarness.ok("a", 15),
+                PlanQueueHarness.ok("b", 18))); // no analysis at boundary 2
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete(); // boundary 1: Alpha thin, Beta enough by the check
+        assertEquals(1, h.plannerRequests.size());
+        h.completeAll(10); // cycle 2 for Alpha up to boundary 2
+        assertEquals("no cycle 3", 1, h.plannerRequests.size());
+        assertEquals(1, h.outcomes.size());
+        assertEquals(SearchPlanQueue.Reason.COVERED, h.outcomes.get(0).getReason());
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertTrue(outcome.getUncovered().isEmpty());
+        assertTrue(outcome.getThin().isEmpty());
+        assertTrue(h.store.loadLastCheck().contains(EvidenceGaps.SOURCE_COUNTS));
+        SearchPlanQueue reopened = h.queue(caps().withDeepeningCycles(3), BAR);
+        assertTrue("Beta stays covered after a restart", reopened.outcome().getUncovered().isEmpty());
+    }
+
+    /**
+     * A node a real check passes over (the book's frame is no theme of the analysis) and whose own searches did not
+     * bring its sources is without covering sources, not "not checked yet": no check will ever look at it.
+     */
+    @Test
+    public void aNodeARealCheckPassesOverIsNamedWithoutSources() throws Exception {
+        h.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                PlanQueueHarness.node("b", "Beta", "Beta Grundlagen")), new HashMap<String, List<String>>());
+        h.found("Alpha Grundlagen", Arrays.asList("a1", "a2", "a3", "a4"));
+        h.analyses.put(1, PlanQueueHarness.analysis("snap-1", PlanQueueHarness.ok("a", 20)));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete(); // boundary 1: the check knows Alpha only
+        h.stopDuringSearch();
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertEquals(Collections.singletonList("Beta"), outcome.getUncovered());
+        assertTrue(outcome.getUnchecked().isEmpty());
+        String gate = ResearchAgentSessionGateAccess.gate(outcome, h.pending(), 0, true);
+        assertTrue(gate, gate.startsWith("1 Thema hat noch keine deckenden Quellen: Beta. "));
+    }
+
+    /** At the source limit of the Sources phase no search of it runs: the gate advises none and names the limit. */
+    @Test
+    public void atThePhasesSourceLimitTheGateAdvisesNoSearch() {
+        List<String> none = Collections.emptyList();
+        String de = ResearchAgentSessionGateAccess.gate(Collections.singletonList("Beta"),
+                Collections.<String, String>emptyMap(), none, -1, 3, 0, none, false,
+                SearchPlanQueue.CheckBefore.NONE, true, true);
+        assertEquals("1 Thema hat noch keine deckenden Quellen: Beta. 3 geplante Suchen liefen nicht: die"
+                + " Quellengrenze der Quellenphase ist erreicht. In der Quellenphase läuft keine weitere Suche mehr;"
+                + " gib die Quellen frei (/approve).", de);
+        String en = ResearchAgentSessionGateAccess.gate(Collections.singletonList("Beta"),
+                Collections.<String, String>emptyMap(), none, -1, 3, 0, none, true,
+                SearchPlanQueue.CheckBefore.NONE, true, false);
+        assertTrue(en, en.contains("3 planned queries have not run: the source limit of the Sources phase is"
+                + " reached."));
+        assertFalse(en, en.contains("/request-changes"));
+        // without the limit, a plan stopped with no theme open asks to resume it, not to search "for them"
+        String resume = ResearchAgentSessionGateAccess.gate(none, Collections.<String, String>emptyMap(), none, -1,
+                1, 0, none, false, SearchPlanQueue.CheckBefore.NONE, false, true);
+        assertEquals("1 geplante Suche lief nicht (der Suchplan wurde angehalten). Verlange Änderungen mit einer"
+                + " Suche als Kommentar (/request-changes …), damit der Suchplan weiterläuft, oder gib die Quellen so"
+                + " frei (/approve).", resume);
+    }
+
+    /** A review that ends after the user stopped the plan changes nothing: the boundary it served was abandoned. */
+    @Test
+    public void aReviewThatEndsAfterAStopKeepsNothing() throws Exception {
+        alphaAndBeta();
+        alphaStaysThin(1);
+        final SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete(); // boundary 1: snap-1 kept, cycle 2 for Alpha
+        assertTrue(h.store.loadLastCheck().contains("snap-1"));
+        queue.setGapReview(new SearchPlanQueue.GapReview() {
+            public EvidenceGaps.Gaps atCycleBoundary(java.util.Collection<String> active,
+                                                     java.util.Collection<SearchPlanEntry> entries) {
+                return atCycleBoundary(active, entries, BAR);
+            }
+
+            @Override
+            public EvidenceGaps.Gaps atCycleBoundary(java.util.Collection<String> active,
+                                                     java.util.Collection<SearchPlanEntry> entries,
+                                                     CoverageQuality bar) {
+                queue.stop(); // the user stops while the review waits for the analysis
+                return EvidenceGaps.of(PlanQueueHarness.analysis("snap-late", PlanQueueHarness.ok("a", 30),
+                        PlanQueueHarness.ok("b", 30)), active, entries, Collections.<String>emptyList(), 3, 3, bar);
+            }
+        }, new java.util.concurrent.Executor() {
+            public void execute(Runnable command) {
+                command.run();
+            }
+        });
+        h.completeAll(10); // cycle 2 ends: the boundary's review comes back after the stop
+        String kept = h.store.loadLastCheck();
+        assertTrue(kept, kept.contains("snap-1"));
+        assertFalse(kept, kept.contains("snap-late"));
+        assertEquals(Collections.singletonList("Alpha"), queue.outcome().getUncovered());
+    }
+
+    /**
+     * A gate comment's search (no node) that brought sources after the last check: what that check found is named as
+     * from before the later searches, not as the state now.
+     */
+    @Test
+    public void aCommentSearchAfterTheLastCheckMarksItsFindingsAsFromBefore() throws Exception {
+        betaWithoutOwnSources(new EvidenceGaps.NodeEvidence("b", EvidenceGaps.Status.MISSING, 0, 0, 0,
+                Collections.<String>emptyList()));
+        h.found("Beta Förderprogramme", Arrays.asList("b5", "b6", "b7"));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete(); // boundary 1: Beta MISSING, cycle 2 for Beta
+        h.stopDuringSearch();
+        assertEquals(SearchPlanQueue.CheckBefore.NONE, queue.outcome().getCheckBefore());
+        String gate = ResearchAgentSessionGateAccess.gate(queue.outcome(), h.pending(), 0, true);
+        assertTrue(gate, gate.startsWith("1 Thema hat noch keine deckenden Quellen: Beta. "));
+        queue.addPriority("priority-t1", "research", "Beta Förderprogramme", "Changes requested: Beta Förderprogramme");
+        queue.run();
+        h.complete(); // the comment's search runs first and brings three sources
+        h.stopDuringSearch(); // then the plan's next search, stopped
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertEquals(SearchPlanQueue.CheckBefore.LATER_SEARCHES, outcome.getCheckBefore());
+        assertFalse(outcome.isCheckBeforeFollowUp());
+        String after = ResearchAgentSessionGateAccess.gate(outcome, h.pending(), 0, true);
+        assertTrue(after, after.startsWith("Bei der letzten Zyklusprüfung, vor späteren Suchen, hatte 1 Thema keine"
+                + " deckenden Quellen: Beta. Keine Zyklusprüfung hat die Quellen der späteren Suchen bisher gesehen. "));
+        String english = ResearchAgentSessionGateAccess.gate(outcome, h.pending(), 0, false);
+        assertTrue(english, english.startsWith("At the last cycle check, before later searches, 1 node had no covering"
+                + " sources: Beta. No cycle check has seen the later searches' sources yet. "));
+    }
+
+    /**
+     * A node with a finding but without its sources (one source, as the cycle line's "too few sources") is named
+     * without covering sources, and the gate advises searching for it.
+     */
+    @Test
+    public void aNodeWithAFindingButTooFewSourcesIsNamedWithoutCoveringSourcesAndSearchedFor() throws Exception {
+        betaWithoutOwnSources(new EvidenceGaps.NodeEvidence("b", EvidenceGaps.Status.UNCONFIRMED, 5, 4, 1, 1,
+                Collections.<String>emptyList()));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete(); // boundary 1: Beta UNCONFIRMED from one source
+        assertEquals(Collections.singletonMap("Beta", SearchPlanQueue.CycleCheck.Kind.FEW_SOURCES),
+                h.cycleChecks.get(0).getOpen());
+        h.stopDuringSearch();
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertEquals(Collections.singletonList("Beta"), outcome.getUncovered());
+        assertTrue(outcome.getThin().isEmpty());
+        assertTrue(outcome.getUnchecked().isEmpty());
+        String gate = ResearchAgentSessionGateAccess.gate(outcome, h.pending(), 0, true);
+        assertTrue(gate, gate.startsWith("1 Thema hat noch keine deckenden Quellen: Beta. "));
+        assertTrue(gate, gate.contains("Verlange Änderungen mit einer Suche als Kommentar (/request-changes …), um"
+                + " nach ihnen zu suchen"));
+    }
+
+    /** A theme whose base query a concept change renewed after the check is one the check never looked at. */
+    @Test
+    public void aThemeRenewedSinceTheCheckIsNotCoveredByIt() throws Exception {
+        betaWithoutOwnSources(PlanQueueHarness.ok("b", 18));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.complete();
+        h.complete();
+        assertTrue(queue.outcome().getUncovered().isEmpty());
+        assertTrue(queue.overview(), queue.overview().contains("- Beta: covered"));
+        h.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                PlanQueueHarness.node("b", "Beta", "Beta Förderung")), new HashMap<String, List<String>>());
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertEquals(Collections.singletonList("Beta"), outcome.getUnchecked());
+        assertEquals(Collections.singletonList("Beta"), outcome.getUncovered());
+        SearchPlanQueue reopened = h.queue(caps().withDeepeningCycles(3), BAR);
+        assertEquals("the kept file says the same", Collections.singletonList("Beta"),
+                reopened.outcome().getUnchecked());
+    }
+
+    /** A follow-up research dropped before it searched (cancelled while planned) is no follow-up after the plan. */
+    @Test
+    public void aFollowUpDroppedBeforeItSearchedDoesNotCountAsAfterThePlan() throws Exception {
+        alphaAndBeta();
+        h.analyses.put(1, PlanQueueHarness.analysis("snap-1", PlanQueueHarness.ok("a", 20),
+                PlanQueueHarness.ok("b", 20)));
+        SearchPlanQueue queue = h.queue(caps().withDeepeningCycles(3), BAR);
+        queue.run();
+        h.completeAll(4);
+        String followUp = queue.addPriority(SearchPlanQueue.BOOK_GAP_PREFIX + "r-1", "nachrecherche",
+                "Nachrecherche Alpha", "Nachrecherche F01");
+        assertTrue(queue.outcome().isAfterFollowUp());
+        assertTrue(queue.drop(followUp, "Nachrecherche abgebrochen"));
+        assertFalse("nothing of it searched", queue.outcome().isAfterFollowUp());
+        assertFalse(SearchPlanQueue.followUpAfterPlan(h.store.loadEntries().values()));
+    }
+
+    /**
+     * Alpha's base query brings four sources, Beta's finds nothing; the check of boundary 1 finds Alpha enough and
+     * Beta as {@code beta} says.
+     */
+    private void betaWithoutOwnSources(EvidenceGaps.NodeEvidence beta) throws Exception {
+        h.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                PlanQueueHarness.node("b", "Beta", "Beta Grundlagen")), new HashMap<String, List<String>>());
+        h.found("Alpha Grundlagen", Arrays.asList("a1", "a2", "a3", "a4"));
+        h.analyses.put(1, PlanQueueHarness.analysis("snap-1", PlanQueueHarness.ok("a", 20), beta));
+    }
+
+    /** The coverage of one node as the plan reads it now. */
+    private SearchPlanCoverage.NodeCoverage coverageOf(String nodeId) throws Exception {
+        return SearchPlanCoverage.of(h.store.loadRecord(), h.store.loadEntries().values(), caps(), sourcesOf())
+                .get(nodeId);
     }
 
     /** The harness' domains as the coverage reads them. */
