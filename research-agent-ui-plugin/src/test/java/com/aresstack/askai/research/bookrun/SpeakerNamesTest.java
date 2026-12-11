@@ -3,6 +3,7 @@ package com.aresstack.askai.research.bookrun;
 import org.junit.Test;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
@@ -102,8 +103,8 @@ public class SpeakerNamesTest {
         sources.put(35, new AttributionStyle.Source(BETRIEBSRAT + "/it", "", true, 3, "betriebsrat.com"));
         AttributionStyle style = new AttributionStyle(sources);
         assertEquals("Laut betriebsrat.com regelt die Betriebsvereinbarung die Einführung und Anwendung der Systeme "
-                        + "[34]. betriebsrat.com gibt zudem an, dass die Betriebsvereinbarung als Rechtsgrundlage dient "
-                        + "[35].",
+                        + "[34]. Betriebsrat.com gibt zudem an, dass die Betriebsvereinbarung als Rechtsgrundlage "
+                        + "dient [35].",
                 style.paragraph("Laut Betriebsrat regelt die Betriebsvereinbarung die Einführung und Anwendung der "
                         + "Systeme [34]. Die Betriebsrat gibt zudem an, dass die Betriebsvereinbarung als "
                         + "Rechtsgrundlage dient [35]."));
@@ -141,21 +142,21 @@ public class SpeakerNamesTest {
     }
 
     /**
-     * The books of 11.12.2026 show the writer the speaker at the end of the sentence (", so …"). The style leaves such a
-     * speaker as written: "so" opens an example as often ("so Standort", "so Berlin", "so Verbände"), and four checks
-     * found no rule without a model that tells the two apart well enough to put a name or a bracket in. The site's own
-     * word after ", so" becomes the name the book gives it only at the end of the sentence, not before a list or a
-     * noun phrase.
+     * The books of 11.12.2026 show the writer the speaker at the end of the sentence (", so …"); round 4 ended 63 and
+     * 44 sentences so, and the style read none of them. "so" opens an example as often ("so Standort", "so Verbände"),
+     * which a review of that day found no rule to tell apart in general. So the style reads such words as a speaker
+     * only where they are a name (a capital inside a word, a second word in capitals, a source of the book), a role in
+     * the singular ("so der Hersteller") or what the cited passage names as the one who speaks. An example stays as
+     * written and is not counted; a list or a noun phrase after "so" is no speaker at all.
      */
     @Test
-    public void aSpeakerAtTheEndOfTheSentenceStaysAsWritten() {
+    public void aSpeakerAtTheEndOfTheSentenceIsReadOnlyWhereItNamesSomebody() {
         AttributionStyle style = balcony(true);
         for (String same : new String[]{
-                "Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung, so die HTW Berlin [29].",
                 "Ein Balkonkraftwerk ist wetterfest, so ein Anbieter [7].",
-                "Ein Mikrowechselrichter sitzt direkt am Modul [17], so der Hersteller.",
                 "Mehrere Faktoren bestimmen den Ertrag, so Standort [29].",
                 "Die neue Norm betrifft mehrere Akteure, so Verbände [5].",
+                "Die neue Norm betrifft mehrere Akteure, so die Hersteller [17].",
                 "Mehrere Anlagen sind möglich, so Solaranlage, Balkonkraftwerk und Windrad [33].",
                 "Kleine Anlagen lohnen sich schneller, so das Balkonkraftwerk mit 800 Watt [7]."}) {
             assertEquals(same, style.paragraph(same));
@@ -163,6 +164,23 @@ public class SpeakerNamesTest {
         assertEquals(0, style.quotesCredited());
         assertEquals(0, style.speakersNamed());
         assertEquals(0, style.sitesNamed());
+        assertEquals("an example after \"so\" is not counted", 0, style.speakersLeft());
+        // a name the cited passage quotes, with its group behind it or before it
+        assertEquals("Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung, so die HTW Berlin "
+                        + "(zitiert nach n-tv.de) [29].",
+                style.paragraph("Wie hoch der Ertrag ausfällt, bestimmen vor allem Standort und Ausrichtung, so die "
+                        + "HTW Berlin [29]."));
+        assertEquals("Der Ertrag hängt vor allem vom Standort ab [29], so HTW Berlin (zitiert nach n-tv.de).",
+                style.paragraph("Der Ertrag hängt vor allem vom Standort ab [29], so HTW Berlin."));
+        assertEquals(2, style.quotesCredited());
+        // the role in the singular of a maker's own page: the maker
+        assertEquals("Ein Mikrowechselrichter sitzt direkt am Modul [17], so Ecoflow.",
+                style.paragraph("Ein Mikrowechselrichter sitzt direkt am Modul [17], so der Hersteller."));
+        assertEquals(1, style.speakersNamed());
+        // a name the passage does not give the word: seen and counted, the text as written
+        String left = "Ein Mikrowechselrichter ist wetterfest, so SolarEdge [17].";
+        assertEquals(left, style.paragraph(left));
+        assertEquals(1, style.speakersLeft());
         assertEquals("In Berlin amortisiert sich eine Anlage meist in drei bis fünf Jahren, so solaranlage.blog [33].",
                 style.paragraph("In Berlin amortisiert sich eine Anlage meist in drei bis fünf Jahren, so Solaranlage "
                         + "[33]."));
@@ -173,6 +191,7 @@ public class SpeakerNamesTest {
         assertEquals("In Berlin amortisiert sich eine Anlage in fünf Jahren, so solaranlage.blog. [33]",
                 style.paragraph("In Berlin amortisiert sich eine Anlage in fünf Jahren, so Solaranlage. [33]"));
         assertEquals(3, style.sitesNamed());
+        assertEquals(1, style.speakersLeft());
     }
 
     /**
@@ -273,12 +292,12 @@ public class SpeakerNamesTest {
                 + "Verarbeitung eine Rechtsgrundlage.");
         council.get(35).cites("Der Betriebsrat hat ein Mitbestimmungsrecht bei technischen Einrichtungen.");
         AttributionStyle works = new AttributionStyle(council);
-        assertEquals("betriebsrat.com betont zudem, dass die Betriebsvereinbarung als Rechtsgrundlage dient [35].",
+        assertEquals("Betriebsrat.com betont zudem, dass die Betriebsvereinbarung als Rechtsgrundlage dient [35].",
                 works.paragraph("Die Betriebsrat betont zudem, dass die Betriebsvereinbarung als Rechtsgrundlage "
                         + "dient [35]."));
-        assertEquals("betriebsrat.com erklärt, die Betriebsvereinbarung diene als Rechtsgrundlage [35].",
+        assertEquals("Betriebsrat.com erklärt, die Betriebsvereinbarung diene als Rechtsgrundlage [35].",
                 works.paragraph("Die Betriebsrat erklärt, die Betriebsvereinbarung diene als Rechtsgrundlage [35]."));
-        assertEquals("betriebsrat.com empfiehlt, die Einführung in einer Betriebsvereinbarung zu regeln [35].",
+        assertEquals("Betriebsrat.com empfiehlt, die Einführung in einer Betriebsvereinbarung zu regeln [35].",
                 works.paragraph("Die Betriebsrat empfiehlt, die Einführung in einer Betriebsvereinbarung zu regeln "
                         + "[35]."));
         for (String same : new String[]{
@@ -549,6 +568,152 @@ public class SpeakerNamesTest {
             assertEquals(passage, "Laut Hersteller hält der Speicher 6000 Ladezyklen (zitiert nach Priwatt) [8].",
                     new AttributionStyle(sources, true).paragraph("Laut Hersteller hält der Speicher 6000 Ladezyklen "
                             + "[8]."));
+        }
+    }
+
+    private static final String NTV_TESTS = "https://www.n-tv.de/energieeffizienz/balkonkraftwerk";
+    private static final String BALKON_SOLAR = "https://balkon.solar/news/2025/11/14/neue-steckersolar-norm/";
+    private static final String EMA = "https://ema-energiewelt.de/wissen/vde-ar-n-4105-2026-aenderungen-fristen";
+    private static final String GUIDE = "https://balkonkraftwerkguide.de/wechselrichter-800-watt/";
+    private static final String VERGLEICH = "https://solaranbieter-vergleich.com/balkonkraftwerk-monitoring";
+    private static final String BMWK = "https://www.bundeswirtschaftsministerium.de/Redaktion/DE/Downloads/S-T/"
+            + "solarpaket-im-ueberblick.pdf";
+    private static final String FACHHANDEL = "https://www.balkonkraftwerk-fachhandel.de/blog/balkonkraftwerk-anmelden";
+    private static final String MIETERBUND = "https://www.mieterbund.de/balkonkraftwerk";
+
+    /** The two books of round 4 (11.12.2026) with the numbers of their lists; the passages are written for the test. */
+    private static AttributionStyle roundFour() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(2, new AttributionStyle.Source(FACHHANDEL, "", true, 3, "Balkonkraftwerk-Fachhandel"));
+        sources.put(4, new AttributionStyle.Source(REGIONAL, "", true, 3, "Regional-Photovoltaik"));
+        sources.put(17, new AttributionStyle.Source(GUIDE, "", true, 3, "Balkonkraftwerkguide"));
+        sources.put(22, new AttributionStyle.Source(BALKON_SOLAR, "", false, 2, "balkon.solar"));
+        sources.put(23, new AttributionStyle.Source(MIETERBUND, "Deutscher Mieterbund", false, 2, "Mieterbund"));
+        sources.put(30, new AttributionStyle.Source(VERGLEICH, "", true, 3, "Solaranbieter-Vergleich"));
+        sources.put(32, new AttributionStyle.Source(BMWK, "Bundesministerium für Wirtschaft und Klimaschutz (BMWK)",
+                false, 1, "bundeswirtschaftsministerium.de"));
+        sources.put(38, new AttributionStyle.Source(EMA, "EMA Energiewelt", false, 2));
+        sources.put(58, new AttributionStyle.Source(NTV_TESTS, "", false, 2, "n-tv.de"));
+        sources.get(2).cites("Ins Marktstammdatenregister gehört die Leistung der Anlage. Gegebenenfalls ist auch "
+                + "ein Speicher einzutragen.");
+        sources.get(17).cites("Bei Änderungen an der Elektroinstallation sollte eine Fachkraft prüfen.");
+        sources.get(22).cites("„Alle geeigneten Montagesysteme brauchen einen statischen Nachweis.“\nQuelle, "
+                + "Newsletter von MachdeinStrom.de: https://example.org/newsletter");
+        sources.get(30).cites("Bei Hitze drosselt der Wechselrichter die Leistung, um sich zu schützen.");
+        sources.get(32).cites("Die Inbetriebnahme von Balkon-PV soll möglichst unkompliziert sein.");
+        sources.get(38).cites("Laut VDE FNN braucht ein Gerät mit mehr als 2 kWp eine Elektrofachkraft.");
+        sources.get(58).cites("Wie hoch der Ertrag ausfällt, hängt vor allem von Standort, Ausrichtung und "
+                + "Verschattung ab. (Quelle: HTW Berlin)");
+        return new AttributionStyle(sources);
+    }
+
+    /**
+     * Round 4 (package A, 11.12.2026): "Laut HTW Berlin … [58]" where n-tv.de credits the university in a line
+     * "(Quelle: HTW Berlin)", "Laut MachdeinStrom.de … [22]" where balkon.solar credits a newsletter so, and "Der VDE
+     * FNN stellt jedoch klar, dass …" (a verb of saying the style did not know) got no "zitiert nach".
+     */
+    @Test
+    public void aCreditLineAndAVerbOfMakingClearAreQuoted() {
+        AttributionStyle style = roundFour();
+        assertEquals("Laut HTW Berlin hängt der Ertrag vor allem von der Ausrichtung und dem Standort ab (zitiert nach "
+                        + "n-tv.de) [58].",
+                style.paragraph("Laut HTW Berlin hängt der Ertrag vor allem von der Ausrichtung und dem Standort ab "
+                        + "[58]."));
+        assertEquals("Laut MachdeinStrom.de schreibt die Produktnorm vor, dass alle geeigneten Montagesysteme einen "
+                        + "statischen Nachweis haben müssen (zitiert nach balkon.solar) [22].",
+                style.paragraph("Laut MachdeinStrom.de schreibt die Produktnorm vor, dass alle geeigneten "
+                        + "Montagesysteme einen statischen Nachweis haben müssen [22]."));
+        assertEquals("Der VDE FNN stellt jedoch klar, dass ein Gerät mit mehr als 2 kWp eine Elektrofachkraft "
+                        + "erfordert (zitiert nach EMA Energiewelt) [38].",
+                style.paragraph("Der VDE FNN stellt jedoch klar, dass ein Gerät mit mehr als 2 kWp eine "
+                        + "Elektrofachkraft erfordert [38]."));
+        assertEquals(3, style.quotesCredited());
+        // a thing the passage only names stays a thing: seen, counted, the text as written
+        String register = "Gegebenenfalls ist auch ein Speicher anzugeben, laut Marktstammdatenregister [2].";
+        assertEquals(register, style.paragraph(register));
+        assertEquals(3, style.quotesCredited());
+        assertEquals(1, style.speakersLeft());
+        // "stellt … klar" only before what it says: an object without a comma says nothing
+        String object = "Der VDE FNN stellt die Regeln klar und einfach dar [38].";
+        assertEquals(object, style.paragraph(object));
+    }
+
+    /** "so laut" of round 4 and of the B2 runs: two frames for one speaker; "so laut wie" is loudness. */
+    @Test
+    public void soBeforeLautGoesAndLoudnessStays() {
+        AttributionStyle style = roundFour();
+        assertEquals("Gegebenenfalls ist auch ein Speicher anzugeben, laut Marktstammdatenregister [2].",
+                style.paragraph("Gegebenenfalls ist auch ein Speicher anzugeben, so laut Marktstammdatenregister "
+                        + "[2]."));
+        assertEquals("Die Anlage muss den Brandschutz erfüllen, laut Balkonkraftwerk-Fachhandel [2].",
+                style.paragraph("Die Anlage muss den Brandschutz erfüllen, so laut Balkonkraftwerk-Fachhandel [2]."));
+        for (String same : new String[]{
+                "Der Wechselrichter brummt, so laut wie ein Kühlschrank [2].",
+                "Der Lüfter ist so laut, dass er stört [2].",
+                "Der Lüfter läuft, so laut er auch ist, nur bei Hitze [2]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+    }
+
+    /** The second book of round 4: "der Balkonwerkguide" of balkonkraftwerkguide.de, "Solanbieter-Vergleich". */
+    @Test
+    public void aMisspeltNameOfACitedSourceIsPutRight() {
+        AttributionStyle style = roundFour();
+        assertEquals("Zudem empfiehlt der Balkonkraftwerkguide bei Änderungen an der Elektroinstallation eine "
+                        + "fachliche Prüfung [17].",
+                style.paragraph("Zudem empfiehlt der Balkonwerkguide bei Änderungen an der Elektroinstallation eine "
+                        + "fachliche Prüfung [17]."));
+        assertEquals("Ein Wechselrichter kann laut Solaranbieter-Vergleich bei Hitze die Leistung reduzieren [30].",
+                style.paragraph("Ein Wechselrichter kann laut Solanbieter-Vergleich bei Hitze die Leistung reduzieren "
+                        + "[30]."));
+        for (String same : new String[]{
+                // a word of the cited passage, a word of fewer than eight letters, another last three letters
+                "Bei Änderungen an der Elektroinstallation prüft eine Fachkraft [17].",
+                "Ein Balkonkraftwerk braucht einen Wechselrichter [17].",
+                "Der Solarvergleich zeigt große Unterschiede [30].",
+                // the name of the source written right, and a name close to a source the sentence does not cite
+                "Laut Solaranbieter-Vergleich drosselt der Wechselrichter bei Hitze [30].",
+                "Laut Solanbieter-Vergleich drosselt der Wechselrichter bei Hitze [58]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        List<AttributionStyle.Change> changes = style.changes();
+        assertEquals(2, changes.size());
+        assertEquals(AttributionStyle.SPELLING, changes.get(0).kinds.get(0));
+    }
+
+    /** "Das Bundeswirtschaftsministerium erklärt" of round 4 became "bundeswirtschaftsministerium.de erklärt". */
+    @Test
+    public void aHostAtTheStartOfASentenceBeginsWithACapital() {
+        AttributionStyle style = roundFour();
+        assertEquals("Bundeswirtschaftsministerium.de erklärt, dass die Inbetriebnahme möglichst unkompliziert sein "
+                        + "soll [32].",
+                style.paragraph("Das Bundeswirtschaftsministerium erklärt, dass die Inbetriebnahme möglichst "
+                        + "unkompliziert sein soll [32]."));
+        // a sentence the writer began small, and one the style does not change, stay as they are
+        String small = "n-tv.de nennt den Standort als wichtigsten Faktor [58].";
+        assertEquals(small, style.paragraph(small));
+    }
+
+    /**
+     * "laut [n]" of the first B4 run on bkw1 (11.12.2026): the marker where the speaker's name belongs. The name of the
+     * group's source goes before the group; without a name behind it, the one source by its name, several as
+     * "mehreren Quellen".
+     */
+    @Test
+    public void aMarkerInThePlaceOfTheSpeakerGetsTheName() {
+        AttributionStyle style = roundFour();
+        assertEquals("Während für Wohnungseigentümer laut mehreren Quellen [4, 23] ein grundsätzlicher Anspruch "
+                        + "besteht, darf die Zustimmung für Mieter laut Mieterbund [23] nicht grundlos verwehrt "
+                        + "werden, wobei laut Regional-Photovoltaik [4] Mieter einen erleichterten Anspruch haben.",
+                style.paragraph("Während für Wohnungseigentümer laut [4, 23] ein grundsätzlicher Anspruch besteht, "
+                        + "darf die Zustimmung für Mieter laut [23] nicht grundlos verwehrt werden, wobei laut [4] "
+                        + "Regional-Photovoltaik Mieter einen erleichterten Anspruch haben."));
+        for (String same : new String[]{
+                // the speaker's own article, a name that is no source of the group, a passage the book does not know
+                "Laut [23] einer Umfrage wollen viele Mieter ein Balkonkraftwerk.",
+                "Laut [4] Verbraucherzentrale lohnt sich die Anlage.",
+                "Laut [?] ist die Anlage erlaubt."}) {
+            assertEquals(same, style.paragraph(same));
         }
     }
 }

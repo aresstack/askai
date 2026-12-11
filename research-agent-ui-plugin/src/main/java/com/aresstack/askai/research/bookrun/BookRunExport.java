@@ -1,6 +1,7 @@
 package com.aresstack.askai.research.bookrun;
 
 import com.aresstack.askai.research.domain.basket.SourceBasket;
+import com.aresstack.askai.research.missionreport.MissionReport;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.planwriter.TextShape;
 import com.aresstack.askai.research.planwriter.VisibleAttribution;
@@ -89,8 +90,12 @@ public final class BookRunExport {
     /** The legal spaces a source can come from that are not the book's; the EU's law holds in each of them. */
     private static final List<String> COUNTRIES = Arrays.asList("DE", "AT", "CH", "ANDERE");
 
-    /** The book and what the export counted while it made it. */
-    public static final class Book {
+    /**
+     * The book and what the export counted while it made it, with where it prints each sentence of the written
+     * sections ({@link MissionReport.BookPlaces}): the mission report lists sentences as the sentence check judged
+     * them, and a reader finds them in the book under the book's numbers, restyled or not at all.
+     */
+    public static final class Book implements MissionReport.BookPlaces {
         private final String markdown;
         private final int figureNotes;
         private final int singleSourceQuestions;
@@ -98,6 +103,8 @@ public final class BookRunExport {
         private final Map<String, String> headingsById;
         private final Map<String, String> headingsByTitle;
         private final List<AttributionChange> changes;
+        private final Map<String, MissionReport.BookPlace> places;
+        private final Map<String, Integer> numbers;
 
         Book(String markdown, int figureNotes, int singleSourceQuestions) {
             this(markdown, figureNotes, singleSourceQuestions, new Weaknesses());
@@ -122,6 +129,19 @@ public final class BookRunExport {
         /** @param changes every sentence whose naming of a source the export changed, in the order of the book */
         Book(String markdown, int figureNotes, int singleSourceQuestions, Weaknesses weaknesses,
              Map<String, String> headingsById, Map<String, String> headingsByTitle, List<AttributionChange> changes) {
+            this(markdown, figureNotes, singleSourceQuestions, weaknesses, headingsById, headingsByTitle, changes,
+                    Collections.<String, MissionReport.BookPlace>emptyMap(), Collections.<String, Integer>emptyMap());
+        }
+
+        /**
+         * @param places  where the book prints each sentence of the written sections, by {@link #key}
+         * @param numbers the number the book gives each source it cites, by the source's id
+         */
+        Book(String markdown, int figureNotes, int singleSourceQuestions, Weaknesses weaknesses,
+             Map<String, String> headingsById, Map<String, String> headingsByTitle, List<AttributionChange> changes,
+             Map<String, MissionReport.BookPlace> places, Map<String, Integer> numbers) {
+            this.places = Collections.unmodifiableMap(new LinkedHashMap<String, MissionReport.BookPlace>(places));
+            this.numbers = Collections.unmodifiableMap(new LinkedHashMap<String, Integer>(numbers));
             this.changes = Collections.unmodifiableList(new ArrayList<AttributionChange>(changes));
             this.markdown = markdown;
             this.figureNotes = figureNotes;
@@ -172,6 +192,30 @@ public final class BookRunExport {
         /** The answered questions the book lists as answered from one independent source only. */
         public int getSingleSourceQuestions() {
             return singleSourceQuestions;
+        }
+
+        /**
+         * Where the book prints a sentence of a written section, the sentence as the section holds it (as the
+         * sentence check and the mission report read it): the section's number and heading and the sentence with
+         * the book's numbers and the style's changes; left out where the export does not print it (not covered, or
+         * pointing back at a sentence that is not); "not found" where the export's form of it is not in the book
+         * word for word, which is said rather than guessed.
+         */
+        @Override
+        public MissionReport.BookPlace placeOf(String sectionId, String sentence) {
+            MissionReport.BookPlace place = places.get(key(sectionId, sentence));
+            return place == null ? MissionReport.BookPlace.notFound("") : place;
+        }
+
+        /** The number the book gives a source in its list, 0 when the book cites it nowhere. */
+        @Override
+        public int numberOf(String sourceId) {
+            Integer number = numbers.get(sourceId);
+            return number == null ? 0 : number;
+        }
+
+        static String key(String sectionId, String sentence) {
+            return sectionId + "\n" + flat(sentence);
         }
     }
 
@@ -381,6 +425,7 @@ public final class BookRunExport {
         int figureNotes = 0;
         Weaknesses weaknesses = new Weaknesses();
         List<AttributionChange> changes = new ArrayList<AttributionChange>();
+        Map<String, MissionReport.BookPlace> places = new LinkedHashMap<String, MissionReport.BookPlace>();
         StringBuilder contents = new StringBuilder();
         StringBuilder body = new StringBuilder();
         for (int c = 0; c < chapterTitles.size(); c++) {
@@ -446,6 +491,8 @@ public final class BookRunExport {
                     changes.add(new AttributionChange(label + " " + host.getTitle(), change.before, change.after,
                             change.kinds, cited));
                 }
+                places(places, unit, texts, label + " „" + host.getTitle() + "“", styled.toString(), style.changes(),
+                        numbers);
                 figureNotes += style.figureNotes();
                 weaknesses.sitesNamed += style.sitesNamed();
                 weaknesses.speakersNamed += style.speakersNamed();
@@ -505,8 +552,67 @@ public final class BookRunExport {
         for (Map.Entry<String, String> entry : labelsByTitle.entrySet()) {
             printedByTitle.put(entry.getKey(), headings.get(entry.getValue()));
         }
+        for (WrittenSection section : notWritten) {
+            for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(section.getText())) {
+                String key = Book.key(section.getSectionId(), sentence.getText());
+                if (!places.containsKey(key)) {
+                    places.put(key, MissionReport.BookPlace.notPrinted(""));
+                }
+            }
+        }
         return new Book(out.toString(), figureNotes, single.size(), weaknesses, printedById, printedByTitle,
-                changes);
+                changes, places, numbers);
+    }
+
+    /**
+     * Where the book prints each sentence of the sections of one printed unit, the sentence as the section holds it:
+     * not at all where the export left it out ({@link #withoutUncovered}); else in the form the export gives it, its
+     * markers in the book's numbers ({@link #renumber}, {@link #articles}) and the style's change of it where there
+     * is one, found word for word in the printed unit; "not found" where that form is not there.
+     *
+     * @param section the number and heading of the unit: {@code 2.1 „Heading“}
+     * @param printed the unit as the book prints it
+     * @param numbers the book's numbers so far; not changed (a sentence left out may cite a source the book does not)
+     */
+    private static void places(Map<String, MissionReport.BookPlace> places, List<WrittenSection> unit,
+                               Map<String, String> texts, String section, String printed,
+                               List<AttributionStyle.Change> changes, Map<String, Integer> numbers) {
+        String book = flat(printed);
+        Map<String, String> restyled = new LinkedHashMap<String, String>();
+        for (AttributionStyle.Change change : changes) {
+            String before = flat(change.before);
+            if (!restyled.containsKey(before)) {
+                restyled.put(before, flat(change.after));
+            }
+        }
+        Map<String, Integer> fixed = new LinkedHashMap<String, Integer>(numbers);
+        for (WrittenSection member : unit) {
+            // the sentences the export kept, read by the same splitter as those of the section
+            Set<String> kept = new HashSet<String>();
+            String text = texts.get(member.getSectionId());
+            for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(text)) {
+                kept.add(sentence.getText());
+            }
+            for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(member.getText())) {
+                String key = Book.key(member.getSectionId(), sentence.getText());
+                if (places.containsKey(key)) {
+                    continue;
+                }
+                if (!kept.contains(sentence.getText())) {
+                    places.put(key, MissionReport.BookPlace.notPrinted(section));
+                    continue;
+                }
+                String form = flat(articles(renumber(sentence.getText(), member.getCitations(), fixed)));
+                String shown = restyled.containsKey(form) ? restyled.get(form) : form;
+                places.put(key, book.contains(shown) ? MissionReport.BookPlace.printed(section, shown)
+                        : MissionReport.BookPlace.notFound(section));
+            }
+        }
+    }
+
+    /** A text on one line: the sentence check reads a line break inside a paragraph as a blank. */
+    private static String flat(String text) {
+        return text == null ? "" : text.replace('\n', ' ');
     }
 
     // ------------------------------------------------------------------------------------------------ the frame

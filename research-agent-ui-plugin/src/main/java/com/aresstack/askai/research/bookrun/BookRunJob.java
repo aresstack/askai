@@ -9,6 +9,7 @@ import com.aresstack.askai.agent.model.port.resource.SlotBinding;
 import com.aresstack.askai.research.domain.basket.SourceBasket;
 import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
 import com.aresstack.askai.research.knowledge.EmbeddingPort;
+import com.aresstack.askai.research.missionreport.MissionReport;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.inference.ResearchModelSlots;
@@ -1105,6 +1106,51 @@ public final class BookRunJob {
     }
 
     /**
+     * The sentences the mission report counts as claims of a maker, trader or association stated as a fact, for
+     * {@code buch.alsTatsache} of {@code ergebnis.json}: as many as it counts ({@code bericht.saetze.alsTatsache}), in
+     * the order of the text. Each as the sentence check judged it, with its section, where the book prints it (with
+     * the book's numbers, or not at all) and the passages the claim comes from with their sources as the run rated
+     * them. The mission report's own JSON holds no sentence text; this list is where the sentences stand.
+     *
+     * @param profiles the run's source ratings by source id, for the self-interest of each source
+     */
+    static JsonArray statedAsFact(MissionReport report, MissionReport.BookPlaces book,
+                                  Map<String, SourceRating> profiles) {
+        JsonArray lines = new JsonArray();
+        for (MissionReport.FactLine line : report.getStatedAsFactLines()) {
+            MissionReport.BookPlace place = book.placeOf(line.getSectionId(), line.getSentence());
+            JsonObject entry = new JsonObject();
+            entry.addProperty("abschnittId", line.getSectionId());
+            entry.addProperty("abschnitt", line.getSectionTitle());
+            entry.addProperty("abschnittImBuch", place.getSection());
+            entry.addProperty("satz", line.getSentence());
+            // empty while printed: the export's form of the sentence was not found in the book word for word
+            entry.addProperty("satzImBuch", place.getSentence());
+            entry.addProperty("gedruckt", place.isPrinted());
+            entry.addProperty("urteil", line.getVerdict() == null ? "" : line.getVerdict().name());
+            JsonArray sources = new JsonArray();
+            for (MissionReport.FactSource source : line.getSources()) {
+                SourceRating profile = profiles == null ? null : profiles.get(source.getSourceId());
+                boolean rated = profile != null && profile.isOk();
+                JsonObject s = new JsonObject();
+                s.addProperty("marke", source.getMarker());
+                s.addProperty("passageId", source.getPassageId());
+                s.addProperty("quelleId", source.getSourceId());
+                s.addProperty("nummerImBuch", book.numberOf(source.getSourceId()));
+                s.addProperty("adresse", !source.getAddress().isEmpty() ? source.getAddress()
+                        : profile == null || profile.getAddress() == null ? "" : profile.getAddress());
+                s.addProperty("quellenart", source.getKind());
+                s.addProperty("eigeninteresse", rated && profile.getSelfInterest() != null
+                        ? profile.getSelfInterest().name() : "");
+                sources.add(s);
+            }
+            entry.add("quellen", sources);
+            lines.add(entry);
+        }
+        return lines;
+    }
+
+    /**
      * What the evidence check read of one question, into its line of {@code ergebnis.json}: the context-sized calls,
      * the passages, the model's attempts and why the reading stopped; nothing for a question it did not read.
      */
@@ -1565,8 +1611,9 @@ public final class BookRunJob {
         }
         out.files.put(QUESTIONS, questions.toString());
 
-        // bericht.txt: the mission report, then the questions line by line
-        StringBuilder report = new StringBuilder(result.getReport().text(ZoneId.systemDefault()));
+        // bericht.txt: the mission report, then the questions line by line; a sentence it lists as a claim stated as
+        // a fact says where the book prints it
+        StringBuilder report = new StringBuilder(result.getReport().text(ZoneId.systemDefault(), book));
         report.append("\n\nFragen des Buchs\n");
         for (BookRun.QuestionLine line : result.getQuestionLines()) {
             report.append("- ").append(line.getQuestion().getId()).append(' ').append(line.getState()).append(": ")
@@ -1673,6 +1720,7 @@ public final class BookRunJob {
             sources.add(source);
         }
         figures.add("quellen", sources);
+        figures.add("alsTatsache", statedAsFact(result.getReport(), book, profiles));
         json.add("buch", figures);
         JsonObject covered = new JsonObject();
         for (Map.Entry<BookRun.QuestionLine.State, Integer> state : states.entrySet()) {
