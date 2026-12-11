@@ -469,16 +469,31 @@ public final class ChatWorkspaceHostPanel extends JPanel implements WorkspaceMod
     }
 
     private String tabOrGlobal(String shortName, String globalKey, String fallback) {
-        if (hostState == null) {
+        return tabOrGlobal(hostState, activeChatSessionId, shortName, globalKey, fallback);
+    }
+
+    /**
+     * The interaction mode a chat tab will get when it becomes active: its own persisted mode, else the global
+     * default, exactly as {@link #setActiveChatSession} restores it. Lets a tab decide before the plugin catalog
+     * is ready (at app start the shared agent session is not active yet) and for a tab that is not visible.
+     */
+    public static String persistedInteractionMode(WorkspaceStateStore state, String chatSessionId) {
+        return tabOrGlobal(state, chatSessionId, "interactionMode", STATE_INTERACTION_MODE,
+                WorkspaceModeEntry.YAPPING_ID);
+    }
+
+    private static String tabOrGlobal(WorkspaceStateStore state, String chatSessionId, String shortName,
+                                      String globalKey, String fallback) {
+        if (state == null) {
             return fallback;
         }
-        if (activeChatSessionId != null) {
-            String tabValue = hostState.get("chat." + activeChatSessionId + "." + shortName, null);
+        if (chatSessionId != null) {
+            String tabValue = state.get("chat." + chatSessionId + "." + shortName, null);
             if (tabValue != null) {
                 return tabValue;
             }
         }
-        return hostState.get(globalKey, fallback);
+        return state.get(globalKey, fallback);
     }
 
     /** Persist a mode value both TAB-LOCAL (the active tab) and as the GLOBAL default for new tabs. */

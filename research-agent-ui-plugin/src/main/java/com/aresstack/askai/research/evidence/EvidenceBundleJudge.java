@@ -46,8 +46,10 @@ import java.util.function.Consumer;
  * <p>The size of a bundle follows the model's context, not a fixed number: passages are added while the prompt and the
  * answer for them fit into {@link Options#getContextTokens()} (estimated at {@link Options#getCharsPerToken()}
  * characters per token) and the answer stays within {@link Options#getMaxAnswerTokens()}, so a very large context
- * does not put hundreds of passages into one answer; a passage longer than {@link Options#getPassageChars()} is cut. A question with more
- * candidates than one call holds gets several calls. A verdict on the same question and the same text is reused, a
+ * does not put hundreds of passages into one answer; a passage longer than {@link Options#getPassageChars()} is cut.
+ * How much a question reads still follows the context ({@link #fitting(EvidenceJudge.Question, List, int)}): the
+ * answer bound only splits that reading into more calls. A question with more candidates than one call holds gets
+ * several calls. A verdict on the same question and the same text is reused, a
  * page leftover ({@link #useNoise}) is not asked. A call without an answer is made once more; an answer that misses
  * passages gets one repair for the missing ones; an answer that is unusable as a whole (cut off, empty, no JSON) is
  * never asked again as it was but split in two halves. A passage still without a verdict is FEHLER, never KEIN, and
@@ -396,21 +398,23 @@ public final class EvidenceBundleJudge {
     }
 
     /**
-     * The first of the given candidates, in their order, that fit one bundle of this question: what one call can judge
-     * when the candidates are ranked and the context window, not a fixed number, decides how many.
+     * The first of the given candidates, in their order, that fit one context-sized call of this question: what one
+     * call could read when the candidates are ranked and the context window, not a fixed number, decides how many.
      */
     public List<Candidate> fitting(EvidenceJudge.Question question, List<Candidate> ranked) {
-        List<List<Candidate>> bundles = bundles(question, ranked);
-        return bundles.isEmpty() ? Collections.<Candidate>emptyList() : bundles.get(0);
+        return fitting(question, ranked, 1);
     }
 
     /**
-     * The first of the given candidates, in their order, that fit {@code calls} bundles of this question: what that
-     * many calls can judge when the candidates are ranked.
+     * The first of the given candidates, in their order, that fit {@code calls} context-sized calls of this question:
+     * how much a question reads, decided by the context window. {@link #judge} asks them in as many calls as the
+     * bound on one answer ({@link Options#getMaxAnswerTokens()}) needs, so that bound splits the reading but never
+     * shrinks it (with the bound alone, a run on a 131,072-token binding read 102 instead of about 800 candidates
+     * per question and found a twelfth of the direct evidence).
      */
     public List<Candidate> fitting(EvidenceJudge.Question question, List<Candidate> ranked, int calls) {
         List<Candidate> out = new ArrayList<Candidate>();
-        List<List<Candidate>> bundles = bundles(question, ranked);
+        List<List<Candidate>> bundles = bundles(question, ranked, Integer.MAX_VALUE);
         for (int i = 0; i < bundles.size() && i < Math.max(1, calls); i++) {
             out.addAll(bundles.get(i));
         }
@@ -419,14 +423,18 @@ public final class EvidenceBundleJudge {
 
     /**
      * The candidates split into bundles whose prompt and answer fit the context and whose answer stays within
-     * {@link Options#getMaxAnswerTokens()}; at least one passage each.
+     * {@link Options#getMaxAnswerTokens()}; at least one passage each. One bundle is one call.
      */
     List<List<Candidate>> bundles(EvidenceJudge.Question question, List<Candidate> ask) {
+        return bundles(question, ask, Math.max(1, options.getMaxAnswerTokens() / options.getAnswerTokensPerPassage()));
+    }
+
+    /** The candidates split into bundles that fit the context and hold at most {@code perCall} passages each. */
+    private List<List<Candidate>> bundles(EvidenceJudge.Question question, List<Candidate> ask, int perCall) {
         int fixedChars = (int) (FIXED_PROMPT_TOKENS * options.getCharsPerToken())
                 + fence.describe(german, MISSION_CHARS).length() + question.getText().length();
         int budget = (int) (options.getContextTokens() * options.getCharsPerToken()) - fixedChars;
         int answerChars = (int) (options.getAnswerTokensPerPassage() * options.getCharsPerToken());
-        int perCall = Math.max(1, options.getMaxAnswerTokens() / options.getAnswerTokensPerPassage());
         List<List<Candidate>> out = new ArrayList<List<Candidate>>();
         List<Candidate> current = new ArrayList<Candidate>();
         int used = 0;

@@ -95,10 +95,11 @@ public final class BookRunJob {
     /** The time limit of one model call: the one the stock runs of the book run were made with. */
     public static final Duration CALL_TIMEOUT = Duration.ofSeconds(900);
     /**
-     * The calls of the evidence check per question. Two since the review of the second real book (10.12.2026): with
-     * one call a question read about 33 passages and the book reached 64 % of its length, because the writer had
-     * too little direct evidence; the second call reads the next nearest passages. It costs one more call of the
-     * research model per pursued question and changes nothing else unless evidence is found.
+     * How many context-sized calls of the evidence check a question reads. Two since the review of the second real
+     * book (10.12.2026): with one call a question read about 33 passages and the book reached 64 % of its length,
+     * because the writer had too little direct evidence; the second call reads the next nearest passages. The
+     * reading is asked in as many calls as the bound on one answer needs (EvidenceBundleJudge), so on a binding with
+     * a large context a question gets more, shorter calls, never a smaller reading.
      */
     static final int EVIDENCE_CALLS = 2;
     /** The most calls at once the components of the run take ({@link PlanSectionWriter.Options}). */
@@ -883,8 +884,9 @@ public final class BookRunJob {
      */
     static String settingsReport(BookRun.Settings settings) {
         return "\nEinstellungen des Laufs\n- " + (settings.isMissionLed()
-                ? "Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun). Aufrufe der Belegprüfung "
-                + "je Frage: " + settings.getEvidenceCalls() + "."
+                ? "Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun). Belegprüfung je Frage: "
+                + "die nächsten Passagen, die " + settings.getEvidenceCalls() + " Aufrufe im Kontext fassen, gefragt "
+                + "in Aufrufen mit begrenzter Antwort."
                 : "Vom Korb geführt (Fragen aus den Gruppen der Passagen); die Zahl der Aufrufe der Belegprüfung je "
                 + "Frage gilt hier nicht.")
                 + " Kontext, nach dem die Bündel der Belegprüfung bemessen sind: "
