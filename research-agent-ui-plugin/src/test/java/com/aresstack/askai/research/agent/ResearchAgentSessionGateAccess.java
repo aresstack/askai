@@ -29,7 +29,8 @@ public final class ResearchAgentSessionGateAccess {
     public static String afterGaps(com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
                                    String basis,
                                    java.util.Collection<com.aresstack.askai.research.plan.SearchPlanEntry> entries,
-                                   com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome, int pending) {
-        return ResearchAgentSession.bookGapGateText(record, basis, entries, outcome, pending);
+                                   com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome, int pending,
+                                   int held) {
+        return ResearchAgentSession.bookGapGateText(record, basis, entries, outcome, pending, held);
     }
 }

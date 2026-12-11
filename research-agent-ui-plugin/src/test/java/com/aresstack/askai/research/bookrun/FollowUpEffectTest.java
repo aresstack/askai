@@ -733,8 +733,8 @@ public class FollowUpEffectTest {
         assertTrue(text, text.contains("\nÜbrige Fragen: 2 von 3 haben ihren Stand geändert, 1 nur die Zahl ihrer "
                 + "Quellen"));
         assertTrue(text, text.contains(".\n- F002 „" + COSTS + "“: vorher beantwortet aus 1 Quelle, jetzt ohne "
-                + "direkten Beleg.\n- F004 „" + SIZE + "“: vorher beantwortet aus 2 Quellen, jetzt nur mit Hinweisen."
-                + "\nQuellen der Nachrecherche:"));
+                + "direkten Beleg (vom Auftrag verlangt).\n- F004 „" + SIZE + "“: vorher beantwortet aus 2 Quellen, "
+                + "jetzt nur mit Hinweisen.\nQuellen der Nachrecherche:"));
         assertFalse("F003 changed only its count of sources: " + text, text.contains("- F003"));
         JsonArray moved = effect.toJson().getAsJsonArray("uebrigeMitNeuemStand");
         assertEquals(2, moved.size());
@@ -748,13 +748,17 @@ public class FollowUpEffectTest {
         // the chat names as many as it names searched questions; the report all
         String one = effect.text(1);
         assertTrue(one, one.contains("\n- F002 „" + COSTS + "“: vorher beantwortet aus 1 Quelle, jetzt ohne direkten "
-                + "Beleg.\n- … und 1 weitere in bericht.txt.\n"));
+                + "Beleg (vom Auftrag verlangt).\n- … und 1 weitere in bericht.txt.\n"));
 
         // a question that lost its answer but kept direct evidence the book does not use, and one now outside
         assertEquals("1 direkter Beleg aus 1 Quelle, im Buch nicht beantwortet",
                 FollowUpEffect.Moved.state("NACHRECHERCHE", 1, 1));
         assertEquals("außerhalb des Weidezauns", FollowUpEffect.Moved.state("AUSSERHALB", 0, 0));
         assertEquals("beantwortet", FollowUpEffect.Moved.state("BEANTWORTET", 0, 0));
+        // a mandatory question and an open one without evidence read apart (after a new outline one can become the
+        // other, and the line must name a direction)
+        assertEquals("ohne direkten Beleg (vom Auftrag verlangt)", FollowUpEffect.Moved.state("NACHRECHERCHE", 0, 0));
+        assertEquals("ohne direkten Beleg", FollowUpEffect.Moved.state("OFFEN", 0, 0));
     }
 
     /**
@@ -781,5 +785,74 @@ public class FollowUpEffectTest {
                 Collections.<String>emptySet(), new FollowUpEffect.Evidence(verdicts, readings(), null,
                         Collections.<String, java.util.Set<String>>emptyMap())).text(FollowUpEffect.CHAT_LINES);
         assertTrue(anew, anew.contains("(die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb;"));
+    }
+
+    /**
+     * Review of A11: a page of a search's request that became evidence only after the research ended (fetched in full
+     * later) is that search's when the next run counts: its question's own source, counted with its searches.
+     */
+    @Test
+    public void aSourceOfASearchsRequestThatCameLaterCountsAsThatSearchs() throws Exception {
+        JsonObject first = search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1");
+        JsonArray requests = new JsonArray();
+        requests.add("r1");
+        first.add("anfragen", requests);
+        File folder = folder(first);
+        addIds(folder, "quellenVorher", "old1");
+        List<BookRun.QuestionLine> lines = Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 2, 2),
+                line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 2, 1),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 3, 2));
+        FollowUpEffect.Evidence evidence = new FollowUpEffect.Evidence(Arrays.asList(
+                direct("F001", "p1", "s1", "Die DIN 1989 regelt Zisternen."),
+                direct("F001", "p2", "late1", "Die Satzung der Gemeinde verlangt eine Anzeige.")), readings(), null,
+                Collections.<String, java.util.Set<String>>emptyMap());
+        java.util.Map<String, String> requestOf = new java.util.HashMap<String, String>();
+        requestOf.put("late1", "r1");
+        requestOf.put("s1", "r1");
+        requestOf.put("old1", "r1"); // there before the research: never the search's
+        FollowUpEffect effect = FollowUpEffect.read(folder).after(lines, true,
+                new HashSet<String>(Arrays.asList("old1", "s1", "late1")), Collections.<String>emptySet(), evidence,
+                requestOf);
+        assertEquals(2, effect.getEntries().get(0).getByFound());
+        assertEquals("both are its own search's", 2, effect.getEntries().get(0).getOwn());
+        String text = effect.text(FollowUpEffect.CHAT_LINES);
+        assertTrue(text, text.contains("(1 Suche, 2 neue Quellen; neue direkte Belege aus 2 Quellen der Nachrecherche, "
+                + "alle aus der Suche zu dieser Frage)."));
+        assertTrue("no source without a search: " + text, text.endsWith("\nQuellen der Nachrecherche: 2 im Korb "
+                + "dieses Laufs."));
+
+        // without the requests in the record the same page counts as one no search counted
+        FollowUpEffect older = FollowUpEffect.read(folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1")))
+                .after(lines, true, new HashSet<String>(Arrays.asList("old1", "s1", "late1")),
+                        Collections.<String>emptySet(), evidence, requestOf);
+        assertEquals("no snapshot either: only what the search named", 1, older.getEntries().get(0).getByFound());
+    }
+
+    /**
+     * Review of A10: the check credits a text to the source it asked first; when the question's own search found
+     * another source with the same text, the evidence is still its own search's.
+     */
+    @Test
+    public void aTextItsOwnSearchBroughtIsItsOwnWhicheverCarrierTheCheckCredited() throws Exception {
+        File folder = folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"),
+                search("e2", "F002", COSTS, "EINE_QUELLE", 1, "s3"));
+        String shared = "Die DIN 1989 regelt Zisternen.";
+        java.util.Map<String, java.util.Set<String>> carriers = new java.util.HashMap<String,
+                java.util.Set<String>>();
+        carriers.put(com.aresstack.askai.research.memory.PassageText.key(shared),
+                new HashSet<String>(Arrays.asList("s1", "s3")));
+        FollowUpEffect effect = FollowUpEffect.read(folder).after(Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 2, 1),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 3, 2)), true,
+                new HashSet<String>(Arrays.asList("s1", "s3")), Collections.<String>emptySet(),
+                new FollowUpEffect.Evidence(Arrays.asList(direct("F001", "p3", "s3", shared)), readings(), null,
+                        carriers));
+        assertEquals(1, effect.getEntries().get(0).getByFound());
+        assertEquals("s3 was asked first, but s1 of its own search carries the text", 1,
+                effect.getEntries().get(0).getOwn());
     }
 }

@@ -433,6 +433,14 @@ public class FollowUpSearchesTest {
         FollowUpSearches.Recorded done = FollowUpSearches.Recorded.read(write(file, recorded.finished(null, "",
                 2_000L, Arrays.asList("q-9"))));
         assertEquals(Collections.singleton("q-9"), done.getFurtherSources());
+        assertNull("no request named", done.getSearches().get(0).getRequestIds());
+        Map<String, FollowUpSearches.EntryResult> results = new LinkedHashMap<String, FollowUpSearches.EntryResult>();
+        results.put("nachrecherche-x-1", new FollowUpSearches.EntryResult("DONE", Arrays.asList("q-7"), "", "")
+                .withRequests(Arrays.asList("r1", " ", "r2", "r1")));
+        FollowUpSearches.Recorded withRequests = FollowUpSearches.Recorded.read(write(file, recorded.finished(
+                results, "", 2_000L, Collections.<String>emptyList())));
+        assertEquals("every request that ran for it, once each", Arrays.asList("r1", "r2"),
+                withRequests.getSearches().get(0).getRequestIds());
         assertEquals("kept at the end", 2, done.getSourcesBefore().size());
         assertTrue(done.isFinished());
         assertEquals(Collections.emptySet(), FollowUpSearches.Recorded.read(write(file, recorded.finished(null, "",

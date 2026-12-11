@@ -233,10 +233,36 @@ public final class FollowUpEffect {
         private int sum;
         /** The sources by id; {@code null} once a search does not name them. */
         private Set<String> ids = new LinkedHashSet<String>();
+        /** The search requests that ran for its searches, as far as the record names them. */
+        private final Set<String> requests = new LinkedHashSet<String>();
 
         Searched(Line before, OpenQuestions.Kind kind) {
             this.before = before;
             this.kind = kind;
+        }
+
+        /** The search requests that ran for it, as far as the record names them. */
+        Set<String> requests() {
+            return requests;
+        }
+
+        /**
+         * The same with further sources of its requests (they became evidence after the research ended, A11 of round
+         * 4); the copy counts them as found by its searches.
+         */
+        Searched with(Set<String> more) {
+            Searched copy = new Searched(before, kind);
+            copy.searches = searches;
+            copy.held = held;
+            copy.skipped = skipped;
+            copy.ended = ended;
+            copy.sum = sum + more.size();
+            copy.ids = ids == null ? null : new LinkedHashSet<String>(ids);
+            if (copy.ids != null) {
+                copy.ids.addAll(more);
+            }
+            copy.requests.addAll(requests);
+            return copy;
         }
 
         void add(FollowUpSearches.RecordedSearch search) {
@@ -257,6 +283,9 @@ public final class FollowUpEffect {
                 ids = null;
             } else if (ids != null) {
                 ids.addAll(search.getSourceIds());
+            }
+            if (search.getRequestIds() != null) {
+                requests.addAll(search.getRequestIds());
             }
         }
 
@@ -379,7 +408,7 @@ public final class FollowUpEffect {
             for (SourceBasket.SourceRef ref : basket.getSourcesWithoutPassages()) {
                 notSplit.add(ref.getSourceId());
             }
-            return after(lines, kept, basketIds, notSplit, evidence);
+            return after(lines, kept, basketIds, notSplit, evidence, basket.getSearchRequests());
         }
 
         FollowUpEffect after(List<BookRun.QuestionLine> lines, boolean kept, Set<String> basketIds,
@@ -396,9 +425,43 @@ public final class FollowUpEffect {
          */
         FollowUpEffect after(List<BookRun.QuestionLine> lines, boolean kept, Set<String> basketIds,
                              Set<String> notSplit, Evidence evidence) {
+            return after(lines, kept, basketIds, notSplit, evidence, Collections.<String, String>emptyMap());
+        }
+
+        /**
+         * What this run made of them.
+         *
+         * @param requestOf per source of the basket the search request it came from: a source of a search's request
+         *                  that became evidence only after the research ended is that search's
+         */
+        FollowUpEffect after(List<BookRun.QuestionLine> lines, boolean kept, Set<String> basketIds,
+                             Set<String> notSplit, Evidence evidence, Map<String, String> requestOf) {
+            // a source of a search's request that became evidence after the research ended (fetched in full later,
+            // A11 of round 4) is that search's: its question's own and the follow-up's
+            List<Searched> searched = new ArrayList<Searched>();
+            Set<String> late = new LinkedHashSet<String>();
+            for (Searched question : this.searched) {
+                Set<String> more = new LinkedHashSet<String>();
+                if (question.ids() != null && !question.requests().isEmpty()) {
+                    for (Set<String> ids : java.util.Arrays.asList(basketIds, notSplit)) {
+                        for (String id : ids) {
+                            String request = requestOf.get(id);
+                            if (request != null && question.requests().contains(request)
+                                    && !question.ids().contains(id) && (before == null || !before.contains(id))) {
+                                more.add(id);
+                            }
+                        }
+                    }
+                }
+                late.addAll(more);
+                searched.add(more.isEmpty() ? question : question.with(more));
+            }
             // the follow-up's sources: what its searches counted, and what the basket gained since it began (a source
             // found over a link counts for no search of it, A11 of round 4: it carried 12 of 19 citations of a section)
             Set<String> found = sources == null ? null : new LinkedHashSet<String>(sources);
+            if (found != null) {
+                found.addAll(late);
+            }
             Set<String> withoutSearch = new LinkedHashSet<String>();
             if (found != null && before != null) {
                 for (Set<String> ids : java.util.Arrays.asList(basketIds, notSplit)) {
@@ -411,12 +474,16 @@ public final class FollowUpEffect {
             }
             if (found != null) {
                 for (String id : found) {
-                    if (!bySearch(id)) {
+                    if (!bySearch(searched, id)) {
                         withoutSearch.add(id);
                     }
                 }
             }
-            Map<String, Set<String>> attributed = attributed(evidence.verdicts, found, evidence.carriers);
+            Map<String, Map<String, Set<String>>> credit = credited(evidence.verdicts, found, evidence.carriers);
+            Map<String, Set<String>> attributed = new HashMap<String, Set<String>>();
+            for (Map.Entry<String, Map<String, Set<String>>> question : credit.entrySet()) {
+                attributed.put(question.getKey(), question.getValue().keySet());
+            }
             boolean attributable = found != null && evidence.known;
             Map<String, BookRun.QuestionLine> byId = new HashMap<String, BookRun.QuestionLine>();
             Map<String, BookRun.QuestionLine> byWording = new HashMap<String, BookRun.QuestionLine>();
@@ -434,12 +501,15 @@ public final class FollowUpEffect {
                 BookRun.QuestionLine now = find(question.before, kept, byId, byWording);
                 String id = now == null ? "" : now.getQuestion().getId();
                 boolean known = attributable && now != null && judged(now, evidence, attributed);
-                Set<String> credited = attributed.getOrDefault(id, Collections.<String>emptySet());
+                Map<String, Set<String>> credited = credit.getOrDefault(id,
+                        Collections.<String, Set<String>>emptyMap());
                 int own = -1;
                 if (known && question.ids() != null) {
+                    // a credited source is the question's own when its searches brought the text: the check credits
+                    // a text to the source it asked first, whichever of its carriers that is
                     own = 0;
-                    for (String source : credited) {
-                        own += question.ids().contains(source) ? 1 : 0;
+                    for (Set<String> carriers : credited.values()) {
+                        own += Collections.disjoint(carriers, question.ids()) ? 0 : 1;
                     }
                 }
                 entries.add(new Entry(question, now, known ? credited.size() : -1, own,
@@ -507,7 +577,7 @@ public final class FollowUpEffect {
         }
 
         /** Whether a search of the follow-up counted the source. */
-        private boolean bySearch(String id) {
+        private static boolean bySearch(List<Searched> searched, String id) {
             for (Searched question : searched) {
                 if (question.ids() != null && question.ids().contains(id)) {
                     return true;
@@ -551,6 +621,20 @@ public final class FollowUpEffect {
         static Map<String, Set<String>> attributed(List<EvidenceVerdict> verdicts, Set<String> found,
                                                    Map<String, Set<String>> carriersOfText) {
             Map<String, Set<String>> out = new HashMap<String, Set<String>>();
+            for (Map.Entry<String, Map<String, Set<String>>> question : credited(verdicts, found, carriersOfText)
+                    .entrySet()) {
+                out.put(question.getKey(), new LinkedHashSet<String>(question.getValue().keySet()));
+            }
+            return out;
+        }
+
+        /**
+         * {@link #attributed} with, per credited source, the carriers of the texts credited to it: the sources that
+         * carry them in the basket (all of them the follow-up's).
+         */
+        static Map<String, Map<String, Set<String>>> credited(List<EvidenceVerdict> verdicts, Set<String> found,
+                                                              Map<String, Set<String>> carriersOfText) {
+            Map<String, Map<String, Set<String>>> out = new HashMap<String, Map<String, Set<String>>>();
             if (found == null || found.isEmpty()) {
                 return out;
             }
@@ -579,10 +663,11 @@ public final class FollowUpEffect {
                 carriers.add(verdict.getSourceId());
             }
             for (Map.Entry<String, Map<String, Set<String>>> question : texts.entrySet()) {
-                Set<String> adding = new LinkedHashSet<String>();
+                Map<String, Set<String>> adding = new LinkedHashMap<String, Set<String>>();
                 for (Map.Entry<String, Set<String>> text : question.getValue().entrySet()) {
                     if (found.containsAll(text.getValue())) {
-                        adding.add(credited.get(question.getKey() + "\n" + text.getKey()));
+                        adding.computeIfAbsent(credited.get(question.getKey() + "\n" + text.getKey()),
+                                k -> new LinkedHashSet<String>()).addAll(text.getValue());
                     }
                 }
                 if (!adding.isEmpty()) {
@@ -687,6 +772,10 @@ public final class FollowUpEffect {
             }
             if ("NUR_HINWEISE".equals(name)) {
                 return "nur mit Hinweisen";
+            }
+            if ("NACHRECHERCHE".equals(name) && direct == 0) {
+                // apart from OFFEN: after a new outline a question can change between the two, and both have none
+                return "ohne direkten Beleg (vom Auftrag verlangt)";
             }
             if ("AUSSERHALB".equals(name)) {
                 return "außerhalb des Weidezauns";

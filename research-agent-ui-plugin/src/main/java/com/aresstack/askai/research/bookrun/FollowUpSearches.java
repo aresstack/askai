@@ -914,8 +914,17 @@ public final class FollowUpSearches {
                         sources = -1;
                     }
                 }
+                List<String> requests = null;
+                if (s.has("anfragen") && s.get("anfragen").isJsonArray()) {
+                    requests = new ArrayList<String>();
+                    for (com.google.gson.JsonElement id : s.getAsJsonArray("anfragen")) {
+                        if (id.isJsonPrimitive() && !id.getAsString().trim().isEmpty()) {
+                            requests.add(id.getAsString().trim());
+                        }
+                    }
+                }
                 out.add(new RecordedSearch(text(s, "eintrag"), text(s, "frage"), text(s, "frageText"),
-                        text(s, "art"), text(s, "stand"), sources, ids));
+                        text(s, "art"), text(s, "stand"), sources, ids).withRequests(requests));
             }
             return out;
         }
@@ -1031,6 +1040,21 @@ public final class FollowUpSearches {
         public List<String> getSourceIds() {
             return sourceIds;
         }
+
+        private List<String> requests;
+
+        RecordedSearch withRequests(List<String> ids) {
+            this.requests = ids == null ? null : java.util.Collections.unmodifiableList(new ArrayList<String>(ids));
+            return this;
+        }
+
+        /**
+         * The search requests that ran for it (its entry and the ones that replaced it, each run of them); a source of
+         * one of them that becomes evidence later belongs to it. {@code null} when the record does not name them.
+         */
+        public List<String> getRequestIds() {
+            return requests;
+        }
     }
 
     /** What one plan entry of a follow-up search came to. */
@@ -1041,6 +1065,18 @@ public final class FollowUpSearches {
         final String ranAs;
         /** The accepted sources by id; {@code null} when only their number is known. */
         final List<String> sourceIds;
+        /** The search requests that ran for it; {@code null} when not known. */
+        private List<String> requests;
+
+        /**
+         * This result with the search requests that ran for its search: the next book run counts a source of one of
+         * them that became evidence after the research ended as this search's.
+         */
+        public EntryResult withRequests(Collection<String> ids) {
+            this.requests = ids == null ? null : java.util.Collections.unmodifiableList(new ArrayList<String>(
+                    clean(ids)));
+            return this;
+        }
 
         public EntryResult(String status, int sources, String note) {
             this(status, sources, note, "");
@@ -1086,6 +1122,13 @@ public final class FollowUpSearches {
             }
             if (!ranAs.isEmpty()) {
                 search.addProperty("liefAls", ranAs);
+            }
+            if (requests != null) {
+                JsonArray ids = new JsonArray();
+                for (String id : requests) {
+                    ids.add(id);
+                }
+                search.add("anfragen", ids);
             }
         }
     }

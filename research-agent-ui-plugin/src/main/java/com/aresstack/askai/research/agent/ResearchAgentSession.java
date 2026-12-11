@@ -1732,7 +1732,20 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 com.aresstack.askai.research.bookrun.BookRunJob.FOLDER),
                 com.aresstack.askai.research.bookrun.OpenQuestions.FILE);
         String basis = result.isFile() ? result.lastModified() + ":" + result.length() : "";
-        return bookGapGateText(record, basis, queue.entriesInOrder(), queue.outcome(), pendingPlanEntries(queue));
+        java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> entries = queue.entriesInOrder();
+        int older = 0;
+        int held = 0;
+        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries) {
+            if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING) {
+                // a follow-up search the source limit held back is the research's own, not the older plan's
+                if (entry.getId().startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                    held++;
+                } else {
+                    older++;
+                }
+            }
+        }
+        return bookGapGateText(record, basis, entries, queue.outcome(), older, held);
     }
 
     /**
@@ -1740,13 +1753,16 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      *
      * @param basis   the mark of the last book run's result now ({@code ""} when there is none)
      * @param entries the plan's entries
+     * @param pending the pending entries of the plan that are not the follow-up research's
+     * @param held    the follow-up research's own searches its source limit held back (still pending)
      * @return {@code null} when the record is not of an ended follow-up research for that result, or when a search
      * outside it was planned or brought a source since it began; {@code ""} when there is nothing to say
      */
     static String bookGapGateText(com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
                                   String basis,
                                   java.util.Collection<com.aresstack.askai.research.plan.SearchPlanEntry> entries,
-                                  com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome, int pending) {
+                                  com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome, int pending,
+                                  int held) {
         if (record == null || !record.isFinished() || !record.getAborted().isEmpty() || basis == null
                 || basis.isEmpty() || !basis.equals(record.getBasis())) {
             return null;
@@ -1766,7 +1782,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         java.util.List<String> uncovered = outcome == null ? java.util.Collections.<String>emptyList()
                 : outcome.getUncovered();
         int unsearched = outcome == null ? 0 : outcome.getUnsearchedQueries().size();
-        if (uncovered.isEmpty() && pending <= 0 && unsearched <= 0) {
+        if (uncovered.isEmpty() && pending <= 0 && unsearched <= 0 && held <= 0) {
             return "";
         }
         StringBuilder text = new StringBuilder("Nach der Nachrecherche: ");
@@ -1776,10 +1792,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     + "Quellen aus den geplanten Suchen eines Themas; die Suchen der Nachrecherche gehören zu keinem "
                     + "Thema und zählen dort nicht. ");
         }
+        if (held > 0) {
+            text.append(held == 1 ? "1 Suche der Nachrecherche hielt ihre Quellengrenze zurück. "
+                    : held + " Suchen der Nachrecherche hielt ihre Quellengrenze zurück. ");
+        }
         if (pending > 0) {
             text.append(pending == 1 ? "1 Suche des früheren Suchplans lief nie" : pending + " Suchen des früheren "
                     + "Suchplans liefen nie").append("; „Request changes“ setzt den Suchplan mit ")
-                    .append(pending == 1 ? "ihr" : "ihnen").append(" fort. ");
+                    .append(pending == 1 ? "ihr" : "ihnen").append(held > 0 ? " und den zurückgehaltenen" : "")
+                    .append(" fort. ");
         }
         if (unsearched > 0) {
             text.append(unsearched == 1 ? "1 weitere Suche, die die Seitenleser vorschlugen, liegt"
@@ -4483,7 +4504,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     // by id: the next book run tells by them whether the found sources reached its basket
                     results.put(chain.getKey(), new com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult(
                             entry.getStatus().name(), added.getBySearch().get(chain.getKey()), entry.getNote(),
-                            entry.getId().equals(chain.getKey()) ? "" : entry.getId()));
+                            entry.getId().equals(chain.getKey()) ? "" : entry.getId())
+                            .withRequests(requestsOf(chain.getValue())));
                 }
                 try {
                     writeBookGapFile(projectDir, record.finished(results, "", System.currentTimeMillis(),
@@ -4535,13 +4557,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         for (java.util.Map.Entry<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chain
                 : chains.entrySet()) {
             accepted.put(chain.getKey(), sources(chain.getValue()));
-            java.util.Set<String> ran = new java.util.LinkedHashSet<String>();
-            for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain.getValue()) {
-                if (entry.getRequestId() != null && !entry.getRequestId().isEmpty()) {
-                    ran.add(entry.getRequestId());
-                }
-            }
-            requests.put(chain.getKey(), ran);
+            requests.put(chain.getKey(), requestsOf(chain.getValue()));
         }
         java.util.Map<String, String> evidence = new java.util.LinkedHashMap<String, String>();
         com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
@@ -4739,6 +4755,19 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             }
         }
         return ran != null ? ran : chain.get(chain.size() - 1);
+    }
+
+    /**
+     * Every search request that ran for one search of the follow-up research: each run of each of its entries (a
+     * stopped or failed run is put back and runs again under a new request).
+     */
+    private static java.util.Set<String> requestsOf(
+            java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain) {
+            out.addAll(entry.getRequestIds());
+        }
+        return out;
     }
 
     /** The sources every entry of one search accepted. */

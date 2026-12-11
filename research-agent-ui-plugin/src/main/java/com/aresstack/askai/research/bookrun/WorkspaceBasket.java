@@ -99,6 +99,8 @@ public final class WorkspaceBasket {
     private final SourceBasket basket;
     private final Stock reader;
     private final List<SourceBasket.SourceRef> withoutPassages;
+    /** Per source of the basket (with passages or without) the search request it came from, where it names one. */
+    private Map<String, String> requests = Collections.emptyMap();
 
     private WorkspaceBasket(String title, String language, ResearchFence fence, int[] words, SourceBasket basket,
                             Stock reader, List<SourceBasket.SourceRef> withoutPassages) {
@@ -242,8 +244,17 @@ public final class WorkspaceBasket {
                     + " Die Quellen müssen zuerst verarbeitet (in Passagen zerlegt) sein; warte, bis die "
                     + "Verarbeitung abgeschlossen ist, und starte dann erneut.", null);
         }
-        return new WorkspaceBasket("", language(language, languages), fence, lengthWords(scope),
+        WorkspaceBasket out = new WorkspaceBasket("", language(language, languages), fence, lengthWords(scope),
                 new SourceBasket(in), new Stock(read), Collections.unmodifiableList(without));
+        Map<String, String> requests = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, ResearchSourceRecord> entry : counted.entrySet()) {
+            String request = entry.getValue().getSearchRequestId();
+            if (request != null && !request.trim().isEmpty()) {
+                requests.put(entry.getKey(), request.trim());
+            }
+        }
+        out.requests = Collections.unmodifiableMap(requests);
+        return out;
     }
 
     /**
@@ -309,8 +320,19 @@ public final class WorkspaceBasket {
 
     /** This basket under a title the user gave the book. */
     public WorkspaceBasket withTitle(String bookTitle) {
-        return new WorkspaceBasket(bookTitle == null ? "" : bookTitle.trim(), language, fence,
+        WorkspaceBasket out = new WorkspaceBasket(bookTitle == null ? "" : bookTitle.trim(), language, fence,
                 new int[]{requestedMinWords, targetWords, requestedMaxWords}, basket, reader, withoutPassages);
+        out.requests = requests;
+        return out;
+    }
+
+    /**
+     * Per source of the basket (with passages or still without) the search request it came from, where its record
+     * names one: a source a follow-up search's request brought in after the search ended counts as that search's
+     * ({@link FollowUpEffect}).
+     */
+    public Map<String, String> getSearchRequests() {
+        return requests;
     }
 
     /** The language of the book: {@code "de"} or {@code "en"}. */

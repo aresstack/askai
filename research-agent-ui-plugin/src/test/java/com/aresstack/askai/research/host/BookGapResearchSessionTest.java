@@ -300,6 +300,9 @@ public class BookGapResearchSessionTest {
         for (FollowUpSearches.RecordedSearch search : ended.getSearches()) {
             assertNotNull("every ended search names its sources: " + search.getEntry(), search.getSourceIds());
             foundIds.addAll(search.getSourceIds());
+            // and the requests that ran for it, so the next run can join a page of them fetched in full later
+            assertFalse("every search that ran names its requests: " + search.getEntry(),
+                    search.getRequestIds() == null || search.getRequestIds().isEmpty());
         }
         assertEquals(new java.util.LinkedHashSet<String>(java.util.Arrays.asList(sourceId,
                 "src-nachrecherche-spaet")), foundIds);
@@ -474,13 +477,13 @@ public class BookGapResearchSessionTest {
         java.io.File result = OpenQuestions.file(projectDir(fx));
         String basis = result.lastModified() + ":" + result.length();
         assertNotNull(com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(record, basis,
-                queue.entriesInOrder(), queue.outcome(), pending));
+                queue.entriesInOrder(), queue.outcome(), pending, 0));
         assertNull("a newer book run", com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(
-                record, basis + "0", queue.entriesInOrder(), queue.outcome(), pending));
+                record, basis + "0", queue.entriesInOrder(), queue.outcome(), pending, 0));
         queue.addPriority("priority-later", com.aresstack.askai.research.state.oo.ResearchStateIds.RESEARCH,
                 "Zisterne Genehmigung Gemeinde Satzung", "Changes requested: Satzung");
         assertNull(com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.afterGaps(record, basis,
-                queue.entriesInOrder(), queue.outcome(), pending + 1));
+                queue.entriesInOrder(), queue.outcome(), pending + 1, 0));
     }
 
     /**
@@ -903,6 +906,26 @@ public class BookGapResearchSessionTest {
         assertFalse(queue.isRunning());
         assertFalse("the plan's English outcome is not posted beside it",
                 anyInfoStarting(fx, "Follow-up searches finished", before));
+
+        // review of the gate after a follow-up research: the held-back search is the research's own, not the older
+        // plan's
+        int older = 0;
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            older += entry.getStatus() == SearchPlanEntry.Status.PENDING
+                    && !entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX) ? 1 : 0;
+        }
+        int gateFrom = infoCount(fx);
+        assertHandled(fx.session.executeCommand("finish-sources", ""));
+        String gate = awaitInfoStarting(fx, "Nach der Nachrecherche: ", gateFrom);
+        assertTrue(gate, gate.contains("1 Suche der Nachrecherche hielt ihre Quellengrenze zurück. "));
+        if (older > 0) {
+            assertTrue(gate, gate.contains(older + (older == 1 ? " Suche des früheren Suchplans lief nie; „Request "
+                    + "changes“ setzt den Suchplan mit ihr und den zurückgehaltenen fort. " : " Suchen des früheren "
+                    + "Suchplans liefen nie; „Request changes“ setzt den Suchplan mit ihnen und den zurückgehaltenen "
+                    + "fort. ")));
+        } else {
+            assertFalse(gate, gate.contains("früheren Suchplans"));
+        }
     }
 
     /** The host's settings, in memory. */

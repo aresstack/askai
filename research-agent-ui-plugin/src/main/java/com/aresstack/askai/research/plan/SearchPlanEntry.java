@@ -169,6 +169,20 @@ public final class SearchPlanEntry {
         return lastReceipt(REQUEST);
     }
 
+    /**
+     * Every search request id of this entry, oldest first: an entry a stop or a failed run put back runs again under
+     * a new request ({@code ""}-free, without repeats).
+     */
+    public List<String> getRequestIds() {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        for (TaskReceipt receipt : task.getReceipts()) {
+            if (REQUEST.equals(receipt.getToolName()) && !receipt.getReceipt().trim().isEmpty()) {
+                out.add(receipt.getReceipt().trim());
+            }
+        }
+        return new java.util.ArrayList<String>(out);
+    }
+
     /** The ranking note of the last run (empty when the chosen ranking was used). */
     public String getNote() {
         if (task.getState() == TaskState.FAILED || task.getState() == TaskState.CANCELED) {
