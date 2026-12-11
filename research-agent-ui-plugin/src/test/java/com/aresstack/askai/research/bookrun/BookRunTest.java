@@ -648,8 +648,15 @@ public class BookRunTest {
                 + settings.getBundleContextTokens() + " Tokens.\n\nBelege nach Art der Quelle\n- "));
         assertTrue(report, report.contains(named + BookRunJob.duplicatesReport(result.getDuplicates())
                 + BookRunJob.unprintedReport(result.getSections()) + BookRunJob.packReport(result.getSections())));
-        assertTrue("every written section says what its writer was given",
-                BookRunJob.packReport(result.getSections()).contains("\n- Zusammen: direkte Belege "));
+        String pack = BookRunJob.packReport(result.getSections());
+        assertTrue(pack, pack.contains("\n- Zusammen: direkte Belege "));
+        for (WrittenSection section : result.getSections()) {
+            if (section.getStatus() != WrittenSection.Status.OHNE_STOFF && !section.getCounts().isEmpty()) {
+                assertTrue("every written section says what its writer was given: " + section.getSectionId(),
+                        section.getCounts().containsKey("belegeAnSchreiber")
+                                && pack.contains("- " + section.getSectionId() + " „" + section.getTitle() + "“: "));
+            }
+        }
         assertTrue(report, report.contains(BookRunJob.singleSourceReport(json.get("prozentangabenMitQuellenzusatz")
                 .getAsInt(), json.get("fragenAusEinerQuelle").getAsInt()) + "\nTextschwächen\n"));
         assertTrue(report, report.endsWith(BookRunJob.weaknessReport(result.getSections(), BookRunExport.book("",

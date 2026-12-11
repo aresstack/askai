@@ -34,6 +34,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
@@ -748,8 +749,81 @@ public class PlanSectionWriterTest {
 
         PlanSectionWriter.Prepared all = PlanSectionWriter.prepare(section, "", PassageLookup.of(passages),
                 options().withPassagesPerCall(0));
-        assertEquals("a writer that sees all keeps the plan's order", 15, given(all).size());
-        assertEquals(Arrays.asList(1, 2, 3, 4, 5, 6), all.assignment.getKeyPointPassages().get(0).subList(0, 6));
+        assertEquals(15, given(all).size());
+        assertEquals("a writer that sees all keeps the plan's order", Collections.singletonList(Arrays.asList(1, 2,
+                3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)), all.assignment.getKeyPointPassages());
+        PlanSectionWriter.Prepared off = PlanSectionWriter.prepare(section, "", PassageLookup.of(passages),
+                options().withReadingOrder(false));
+        assertEquals("switched off (a check that reads by nearness alone): the plan's order",
+                Collections.singletonList(Arrays.asList(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)),
+                off.assignment.getKeyPointPassages());
+        assertEquals(0, off.handed().get("ersteStufeAnSchreiber").intValue());
+    }
+
+    /**
+     * A long section's question is split into two halves written in two parts (every second passage). The halves
+     * are ordered as one question: its stronger half (10 of the 20 the two parts read) stays, the five authorities
+     * behind it take seats, and the norm body whose first passage is among the stronger half takes none. Ordered
+     * half by half, the second half's norm body took a seat in the first half again and the fifth authority fell
+     * out. The passages are made up.
+     */
+    @Test
+    public void theHalvesOfALongSectionsQuestionAreOrderedAsOneQuestion() {
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        for (int i = 1; i <= 30; i++) {
+            boolean norm = i == 2 || i == 11;
+            boolean authority = i >= 13 && i <= 21 && i % 2 == 1;
+            passages.add(hosted("d" + i, norm ? "norm.example" : authority ? "amt" + i + ".example"
+                    : "shop" + (i % 2) + ".example", norm ? "GESETZ_NORM" : authority ? "BEHOERDE_UNFALLVERSICHERUNG"
+                    : "HERSTELLER_HANDEL"));
+            evidence.add(ev("d" + i, "quelle-d" + i, "q1"));
+        }
+        SectionPlan.Section section = section("s4", "Lärm", 900, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+
+        PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "", PassageLookup.of(passages),
+                options());
+
+        assertEquals("two halves, two parts", 2, prepared.assignment.getKeyPoints().size());
+        assertEquals(15, prepared.assignment.getKeyPointPassages().get(0).size());
+        assertEquals(15, prepared.assignment.getKeyPointPassages().get(1).size());
+        assertEquals("the 10 strongest, the 5 authorities, then the next 5", Arrays.asList(1, 2, 3, 4, 5, 6, 7, 8, 9,
+                10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21), new ArrayList<Integer>(new TreeSet<Integer>(
+                given(prepared))));
+        Map<String, Integer> counts = prepared.handed();
+        assertEquals("both parts count", 20, counts.get("belegeAnSchreiber").intValue());
+        assertEquals(7, counts.get("ersteStufe").intValue());
+        assertEquals(7, counts.get("ersteStufeAnSchreiber").intValue());
+    }
+
+    /**
+     * A passage that answers two questions can move the cut when the order changes: measured on the plan's order the
+     * first question reads 3 of its passages, on the new order only 2. The order is made again on the reach the new
+     * order gives, so the authority's seat stays inside the cut. The passages are made up.
+     */
+    @Test
+    public void theCutIsMeasuredAgainWhenAPassageOfTwoQuestionsMovesIt() {
+        List<PassageLookup.Passage> passages = Arrays.asList(hosted("a1", "shop1.example", "HERSTELLER_HANDEL"),
+                hosted("b1", "shop2.example", "HERSTELLER_HANDEL"), hosted("s", "presse.example", "FACHPRESSE"),
+                hosted("a3", "shop1.example", "HERSTELLER_HANDEL"),
+                hosted("a4", "amt.example", "BEHOERDE_UNFALLVERSICHERUNG"),
+                hosted("b3", "uni.example", "WISSENSCHAFT"));
+        SectionPlan.Section section = section("s5", "Lärm", 400, Arrays.asList(ev("a1", "quelle-a1", "q1"),
+                ev("b1", "quelle-b1", "q2"), ev("s", "quelle-s", "q1", "q2"), ev("a3", "quelle-a3", "q1"),
+                ev("a4", "quelle-a4", "q1"), ev("b3", "quelle-b3", "q2")),
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Arrays.asList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT), q("q2", Q2, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+
+        PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "", PassageLookup.of(passages),
+                options().withPassagesPerCall(4));
+
+        assertEquals(Arrays.asList(Arrays.asList(1, 5, 3, 4), Arrays.asList(2, 6, 3)),
+                prepared.assignment.getKeyPointPassages());
+        assertEquals("the authority and the university are given", Arrays.asList(1, 2, 5, 6), given(prepared));
     }
 
     /**
@@ -818,6 +892,18 @@ public class PlanSectionWriterTest {
                 prepared.assignment.getKeyPointPassages());
         assertTrue(given(prepared).contains(12));
         assertFalse("the lead is not given", given(prepared).contains(13));
+        assertEquals(10, prepared.handed().get("belegeAnSchreiber").intValue());
+
+        PlanSectionWriter.Prepared small = PlanSectionWriter.prepare(section("s6", "Lärm", 400,
+                Arrays.asList(ev("c1", "quelle-c1", "q1"), ev("c2", "quelle-c2", "q1")),
+                Collections.singletonList(ev("c12", "quelle-c12", "q1")),
+                Collections.singletonList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList()), "", PassageLookup.of(passages), options());
+        assertEquals("the authority's lead is given", Arrays.asList(1, 2, 3), given(small));
+        Map<String, Integer> counts = small.handed();
+        assertEquals("a lead is no evidence", 2, counts.get("belegeAnSchreiber").intValue());
+        assertEquals(0, counts.get("ersteStufe").intValue());
+        assertEquals(0, counts.get("ersteStufeAnSchreiber").intValue());
     }
 
     // --------------------------------------------------------------------------------------------- writing
