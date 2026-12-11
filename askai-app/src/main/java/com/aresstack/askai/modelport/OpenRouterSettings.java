@@ -146,6 +146,11 @@ public final class OpenRouterSettings {
                 fallbacks, contextTokens);
     }
 
+    public OpenRouterSettings withContextTokens(int value) {
+        return new OpenRouterSettings(baseUrl, encryptedKey, capacity, slotModels, modelMap, quantizations,
+                providerOrder, allowFallbacks, value);
+    }
+
     public OpenRouterSettings withModelMap(Map<String, String> map) {
         return new OpenRouterSettings(baseUrl, encryptedKey, capacity, slotModels, map, quantizations,
                 providerOrder, allowFallbacks, contextTokens);

@@ -63,6 +63,8 @@ final class OpenRouterSection extends JPanel {
     private final JLabel keyState = new JLabel(" ");
     private final JSpinner capacity = ComicControls.spinner(new SpinnerNumberModel(
             OpenRouterSettings.DEFAULT_CAPACITY, 1, 256, 1));
+    private final JSpinner context = ComicControls.spinner(new SpinnerNumberModel(
+            OpenRouterSettings.DEFAULT_CONTEXT_TOKENS, 512, 4_194_304, 1024));
     private final JTextField quantizations = ComicControls.textField(24);
     private final JTextField order = ComicControls.textField(24);
     private final JCheckBox fallbacks = ComicControls.checkBox("Other services when the preferred ones fail", true);
@@ -108,6 +110,9 @@ final class OpenRouterSection extends JPanel {
                 keyRow);
         row = addRow(form, constraints, row, " ", keyState);
         row = addRow(form, constraints, row, "Concurrent calls per model on OpenRouter", capacity);
+        context.setToolTipText("The context the research tasks plan a call with on OpenRouter (never sent). "
+                + "Stored as openrouter.contextTokens; the API's context field does not apply here.");
+        row = addRow(form, constraints, row, "Context per OpenRouter model (tokens, planning only)", context);
         quantizations.setToolTipText("e.g. int4 to stay close to Ollama's Q4 files; empty = any. Values: int4, "
                 + "int8, fp4, fp6, fp8, fp16, bf16, fp32");
         row = addRow(form, constraints, row, "Only these quantizations (comma-separated, empty = any)",
@@ -152,6 +157,7 @@ final class OpenRouterSection extends JPanel {
         key.setText("");
         keyState.setText(keyStateText(openRouter.hasStoredKey(), repository.hasOpenRouterKey()));
         capacity.setValue(openRouter.getCapacity());
+        context.setValue(openRouter.getContextTokens());
         quantizations.setText(String.join(", ", openRouter.getQuantizations()));
         order.setText(String.join(", ", openRouter.getProviderOrder()));
         fallbacks.setSelected(openRouter.isAllowFallbacks());
@@ -180,8 +186,23 @@ final class OpenRouterSection extends JPanel {
             models.put(text(slots.getValueAt(row, 0)), text(slots.getValueAt(row, MODEL_COLUMN)));
         }
         return current.withCapacity(((Number) capacity.getValue()).intValue()).withSlotModels(models)
+                .withContextTokens(contextTokens())
                 .withRouting(OpenRouterSettings.parseList(quantizations.getText()),
                         OpenRouterSettings.parseList(order.getText()), fallbacks.isSelected());
+    }
+
+    /** The context entered for OpenRouter (tokens). */
+    int contextTokens() {
+        return ((Number) context.getValue()).intValue();
+    }
+
+    JSpinner contextField() {
+        return context;
+    }
+
+    /** Calls {@code listener} whenever the OpenRouter context field changes. */
+    void onContextChange(Runnable listener) {
+        context.addChangeListener(event -> listener.run());
     }
 
     /** The typed key (the caller clears it); empty = keep the stored one or the environment variable. */
@@ -196,7 +217,7 @@ final class OpenRouterSection extends JPanel {
     }
 
     void setFieldsEnabled(boolean enabled) {
-        for (Component field : Arrays.<Component>asList(key, capacity, quantizations, order, fallbacks, table)) {
+        for (Component field : Arrays.<Component>asList(key, capacity, context, quantizations, order, fallbacks, table)) {
             field.setEnabled(enabled);
         }
     }

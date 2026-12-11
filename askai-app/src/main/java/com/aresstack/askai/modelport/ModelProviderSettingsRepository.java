@@ -9,8 +9,14 @@ import java.io.OutputStreamWriter;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Properties;
 import java.util.TreeMap;
 
@@ -48,6 +54,12 @@ public final class ModelProviderSettingsRepository {
     private static final String OR_ORDER = "openrouter.provider.order";
     private static final String OR_FALLBACKS = "openrouter.provider.allowFallbacks";
     private static final String OR_CONTEXT = "openrouter.contextTokens";
+    /** The keys read as they are; the prefixed per-slot, per-role, per-model and map keys are matched apart. */
+    private static final Set<String> PLAIN_KEYS = new HashSet<String>(Arrays.asList(PROVIDER, API_BASE_URL, API_KEY,
+            API_CAPACITY, API_CONTEXT, CONNECT_TIMEOUT, READ_TIMEOUT, RETRIES, KEEPASS_ENTRY, OR_BASE_URL, OR_KEY,
+            OR_CAPACITY, OR_QUANTIZATIONS, OR_ORDER, OR_FALLBACKS, OR_CONTEXT));
+    private static final String CONTEXT_KEYS_HINT = " (context keys: " + API_CONTEXT + " and " + API_MODEL + "<model>"
+            + API_MODEL_CONTEXT_SUFFIX + " for the OpenAI-compatible API, " + OR_CONTEXT + " for OpenRouter)";
 
     private static ModelProviderSettingsRepository shared;
 
@@ -56,6 +68,7 @@ public final class ModelProviderSettingsRepository {
     private final java.util.function.Function<String, String> environment;
     private long cachedStamp = Long.MIN_VALUE;
     private ModelProviderSettings cached;
+    private List<String> problems = Collections.emptyList();
 
     public ModelProviderSettingsRepository(File file) {
         this(file, new ApiKeyVault(new File(file.getAbsoluteFile().getParentFile(), KEY_FILE_NAME)),
@@ -95,10 +108,50 @@ public final class ModelProviderSettingsRepository {
         if (cached != null && stamp == cachedStamp) {
             return cached;
         }
-        ModelProviderSettings loaded = stamp == -1L ? ModelProviderSettings.defaults() : read();
+        List<String> found = new ArrayList<String>();
+        ModelProviderSettings loaded = stamp == -1L ? ModelProviderSettings.defaults() : read(found);
+        problems = Collections.unmodifiableList(found);
+        for (String problem : found) {
+            System.err.println("[model-port] " + file.getName() + ": " + problem);
+        }
         cached = loaded;
         cachedStamp = stamp;
         return loaded;
+    }
+
+    /**
+     * What the provider file holds that does not take effect: unknown keys, numbers that are not whole numbers (their
+     * default applies) and a context set for the other API than the chosen one. Empty when all is read as written.
+     * Each entry names keys and numbers only, never the value of a key that could hold a secret. The same lines go
+     * to the log once per change of the file.
+     */
+    public synchronized List<String> problems() {
+        load();
+        return problems;
+    }
+
+    /**
+     * The context (tokens) the port plans a research call with under the chosen provider, and where it comes from;
+     * for Ollama it is set per model on the model-port page.
+     */
+    public static String effectiveContext(ModelProviderSettings settings) {
+        return effectiveContext(settings.getProvider(), settings.getApiContextTokens(),
+                settings.getApiModelContextTokens().size(), settings.getOpenRouter().getContextTokens());
+    }
+
+    /** As {@link #effectiveContext(ModelProviderSettings)}, for values not saved yet (the settings page). */
+    public static String effectiveContext(ModelProviderKind provider, int apiContext, int apiModelsWithOwnContext,
+                                          int openRouterContext) {
+        switch (provider) {
+            case OPENROUTER:
+                return openRouterContext + " tokens per OpenRouter model (" + OR_CONTEXT + ")";
+            case OPENAI_COMPATIBLE:
+                return apiContext + " tokens per API model (" + API_CONTEXT + ")"
+                        + (apiModelsWithOwnContext == 0 ? ""
+                        : ", " + apiModelsWithOwnContext + " model(s) with their own value");
+            default:
+                return "set per model on the Ollama model page (num_ctx)";
+        }
     }
 
     public synchronized void save(ModelProviderSettings settings) throws IOException {
@@ -252,7 +305,7 @@ public final class ModelProviderSettingsRepository {
                 : fromEnvironment.trim().toCharArray();
     }
 
-    private ModelProviderSettings read() {
+    private ModelProviderSettings read(List<String> problems) {
         Properties properties = new Properties();
         try {
             Reader in = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8);
@@ -285,33 +338,69 @@ public final class ModelProviderSettingsRepository {
                 openRouterMap.put(key.substring(OR_MAP.length()), value);
             } else if (key.startsWith(API_MODEL) && key.endsWith(API_MODEL_CONTEXT_SUFFIX)) {
                 contexts.put(key.substring(API_MODEL.length(), key.length() - API_MODEL_CONTEXT_SUFFIX.length()),
-                        intOr(value, 0));
+                        number(properties, key, 0, problems));
+            } else if (!PLAIN_KEYS.contains(key)) {
+                problems.add("unknown key \"" + shownKey(key) + "\" is ignored"
+                        + (key.toLowerCase(java.util.Locale.ROOT).contains("context") ? CONTEXT_KEYS_HINT : ""));
             }
         }
-        return new ModelProviderSettings(ModelProviderKind.fromKey(properties.getProperty(PROVIDER)),
+        String providerValue = properties.getProperty(PROVIDER);
+        ModelProviderKind kind = ModelProviderKind.fromKey(providerValue);
+        if (providerValue != null && !kind.key().equals(providerValue.trim().toLowerCase(java.util.Locale.ROOT))) {
+            problems.add("unknown provider \"" + providerValue.trim() + "\": Ollama is used");
+        }
+        int apiContext = number(properties, API_CONTEXT, ModelProviderSettings.DEFAULT_API_CONTEXT_TOKENS, problems);
+        int openRouterContext = number(properties, OR_CONTEXT, OpenRouterSettings.DEFAULT_CONTEXT_TOKENS, problems);
+        // AskAI writes both context keys; only a value someone set (not the default) that differs is worth a word
+        if (kind == ModelProviderKind.OPENROUTER && apiContext != ModelProviderSettings.DEFAULT_API_CONTEXT_TOKENS
+                && apiContext != openRouterContext) {
+            problems.add(API_CONTEXT + " = " + apiContext + " applies to the OpenAI-compatible API only; OpenRouter "
+                    + "plans with " + OR_CONTEXT + " = " + openRouterContext);
+        }
+        if (kind == ModelProviderKind.OPENAI_COMPATIBLE
+                && openRouterContext != OpenRouterSettings.DEFAULT_CONTEXT_TOKENS && apiContext != openRouterContext) {
+            problems.add(OR_CONTEXT + " = " + openRouterContext + " applies to OpenRouter only; the API plans with "
+                    + API_CONTEXT + " = " + apiContext);
+        }
+        return new ModelProviderSettings(kind,
                 properties.getProperty(API_BASE_URL, ""), properties.getProperty(API_KEY, ""),
-                intOr(properties.getProperty(API_CAPACITY), ModelProviderSettings.DEFAULT_API_CAPACITY),
-                slotModels,
-                intOr(properties.getProperty(API_CONTEXT), ModelProviderSettings.DEFAULT_API_CONTEXT_TOKENS),
-                contexts,
-                intOr(properties.getProperty(CONNECT_TIMEOUT), ModelProviderSettings.DEFAULT_CONNECT_TIMEOUT_SECONDS),
-                intOr(properties.getProperty(READ_TIMEOUT), ModelProviderSettings.DEFAULT_READ_TIMEOUT_SECONDS),
-                intOr(properties.getProperty(RETRIES), ModelProviderSettings.DEFAULT_RETRIES),
+                number(properties, API_CAPACITY, ModelProviderSettings.DEFAULT_API_CAPACITY, problems),
+                slotModels, apiContext, contexts,
+                number(properties, CONNECT_TIMEOUT, ModelProviderSettings.DEFAULT_CONNECT_TIMEOUT_SECONDS, problems),
+                number(properties, READ_TIMEOUT, ModelProviderSettings.DEFAULT_READ_TIMEOUT_SECONDS, problems),
+                number(properties, RETRIES, ModelProviderSettings.DEFAULT_RETRIES, problems),
                 properties.getProperty(KEEPASS_ENTRY, ""), roleModels,
                 new OpenRouterSettings(properties.getProperty(OR_BASE_URL, OpenRouterModels.BASE_URL),
                         properties.getProperty(OR_KEY, ""),
-                        intOr(properties.getProperty(OR_CAPACITY), OpenRouterSettings.DEFAULT_CAPACITY),
+                        number(properties, OR_CAPACITY, OpenRouterSettings.DEFAULT_CAPACITY, problems),
                         openRouterSlots, openRouterMap,
                         OpenRouterSettings.parseList(properties.getProperty(OR_QUANTIZATIONS, "")),
                         OpenRouterSettings.parseList(properties.getProperty(OR_ORDER, "")),
                         !"false".equalsIgnoreCase(properties.getProperty(OR_FALLBACKS, "true").trim()),
-                        intOr(properties.getProperty(OR_CONTEXT), OpenRouterSettings.DEFAULT_CONTEXT_TOKENS)));
+                        openRouterContext));
     }
 
-    private static int intOr(String value, int fallback) {
+    /**
+     * A key as the log and the settings show it: a dotted settings name as it is, anything else (a pasted line
+     * without "=", which could be a key itself) cut to its first characters.
+     */
+    static String shownKey(String key) {
+        if (key.length() <= 80 && key.matches("[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z0-9_:/+-]+)+")) {
+            return key;
+        }
+        return key.substring(0, Math.min(3, key.length())) + "... (" + key.length() + " characters)";
+    }
+
+    /** A whole number from the file; a value that is none is reported (by key only) and {@code fallback} used. */
+    private static int number(Properties properties, String key, int fallback, List<String> problems) {
+        String value = properties.getProperty(key);
+        if (value == null) {
+            return fallback;
+        }
         try {
-            return value == null ? fallback : Integer.parseInt(value.trim());
+            return Integer.parseInt(value.trim());
         } catch (NumberFormatException invalid) {
+            problems.add("\"" + key + "\" is not a whole number: " + fallback + " is used");
             return fallback;
         }
     }

@@ -91,6 +91,10 @@ public final class ModelProviderPanel extends JPanel {
     private final JTable slotTable = new JTable(slots);
     private final JComboBox<String> slotModelChoice = ComicControls.comboBox();
     private final JLabel status = new JLabel(" ");
+    /** The context the research tasks plan with under the chosen provider, and its settings key. */
+    private final JLabel effectiveContext = new JLabel(" ");
+    /** What the provider file holds that does not take effect (unknown keys, bad numbers, the other API's context). */
+    private final JLabel fileProblems = new JLabel(" ");
     /** The API's models beside the research slots: chat window, embeddings, reranker (empty = AskAI's choice). */
     private final Map<String, JComboBox<String>> roleModels = new LinkedHashMap<String, JComboBox<String>>();
     /** The API's model ids, as last listed (EDT only). */
@@ -138,6 +142,9 @@ public final class ModelProviderPanel extends JPanel {
         constraints.fill = GridBagConstraints.HORIZONTAL;
         int row = 0;
         addRow(form, constraints, row++, "Provider of the model slots", provider);
+        addRow(form, constraints, row++, "Context the research tasks plan with", effectiveContext);
+        fileProblems.setForeground(new java.awt.Color(0xB0, 0x30, 0x20));
+        addRow(form, constraints, row++, " ", fileProblems);
         addRow(form, constraints, row++, "API key and URL come from", keySource);
         JPanel entryRow = new JPanel(new BorderLayout(6, 0));
         keePassEntry.setEditable(true); // the entry title can be typed before KeePass is connected
@@ -201,6 +208,8 @@ public final class ModelProviderPanel extends JPanel {
         buttons.add(status);
 
         openRouter = new OpenRouterSection(repository, connections, background, ui);
+        openRouter.onContextChange(this::showEffectiveContext);
+        context.addChangeListener(event -> showEffectiveContext());
         JPanel center = new JPanel(new BorderLayout(4, 4));
         center.add(slotPanel, BorderLayout.CENTER);
         center.add(openRouter, BorderLayout.SOUTH);
@@ -254,6 +263,34 @@ public final class ModelProviderPanel extends JPanel {
         }
         openRouter.load(settings, port, names);
         updateEnabled();
+        showFileProblems(repository.problems());
+    }
+
+    private void showFileProblems(List<String> problems) {
+        if (problems.isEmpty()) {
+            fileProblems.setText(" ");
+            fileProblems.setVisible(false);
+            return;
+        }
+        StringBuilder html = new StringBuilder("<html>Not in effect in " + repository.getFile().getName() + ":");
+        for (String problem : problems) {
+            html.append("<br>&bull; ").append(problem.replace("&", "&amp;").replace("<", "&lt;")
+                    .replace(">", "&gt;"));
+        }
+        fileProblems.setText(html.append("</html>").toString());
+        fileProblems.setVisible(true);
+    }
+
+    private void showEffectiveContext() {
+        if (openRouter == null) {
+            return; // still building the page
+        }
+        Object chosen = provider.getSelectedItem();
+        ModelProviderKind kind = chosen instanceof ModelProviderKind ? (ModelProviderKind) chosen
+                : ModelProviderKind.OLLAMA;
+        effectiveContext.setText(ModelProviderSettingsRepository.effectiveContext(kind,
+                ((Number) context.getValue()).intValue(), repository.load().getApiModelContextTokens().size(),
+                openRouter.contextTokens()));
     }
 
     private void fillRole(JComboBox<String> choice, String selected) {
@@ -364,6 +401,7 @@ public final class ModelProviderPanel extends JPanel {
     }
 
     private void updateEnabled() {
+        showEffectiveContext();
         boolean api = provider.getSelectedItem() == ModelProviderKind.OPENAI_COMPATIBLE;
         boolean openRouterChosen = provider.getSelectedItem() == ModelProviderKind.OPENROUTER;
         openRouter.setFieldsEnabled(openRouterChosen);
@@ -526,6 +564,15 @@ public final class ModelProviderPanel extends JPanel {
 
     String statusText() {
         return status.getText();
+    }
+
+    String effectiveContextText() {
+        return effectiveContext.getText();
+    }
+
+    /** The hint on what the provider file holds that does not take effect; " " when nothing. */
+    String fileProblemsText() {
+        return fileProblems.getText();
     }
 
     String keyStateText() {
