@@ -992,6 +992,42 @@ public final class BookRunJob {
     }
 
     /**
+     * What each section held and what its writer was given: the writer of a part sees a few passages of the
+     * section's pack ({@code PlanSectionWriter.Options} passages per call), so a section with 120 texts of direct
+     * evidence is written from 10 or 20 of them. Per section the texts of direct evidence, of them from statute,
+     * authority and science, and the questions with direct evidence, each as held and as given; a section without
+     * an assignment (no passage with a text) is left out.
+     */
+    static String packReport(List<WrittenSection> sections) {
+        StringBuilder lines = new StringBuilder();
+        int[] sums = new int[6];
+        for (WrittenSection section : sections) {
+            Map<String, Integer> counts = section.getCounts();
+            if (!counts.containsKey("belegeAnSchreiber")) {
+                continue;
+            }
+            int[] row = {counts.getOrDefault("belegt", 0), counts.getOrDefault("belegeAnSchreiber", 0),
+                    counts.getOrDefault("ersteStufe", 0), counts.getOrDefault("ersteStufeAnSchreiber", 0),
+                    counts.getOrDefault("fragenMitBeleg", 0), counts.getOrDefault("fragenMitBelegAnSchreiber", 0)};
+            for (int i = 0; i < row.length; i++) {
+                sums[i] += row[i];
+            }
+            lines.append("- ").append(section.getSectionId()).append(" „").append(section.getTitle()).append("“: ")
+                    .append(packLine(row)).append('\n');
+        }
+        if (lines.length() == 0) {
+            return "";
+        }
+        return "\nSchreiberpaket je Abschnitt (im Abschnitt / dem Schreiber gegeben)\n" + lines
+                + "- Zusammen: " + packLine(sums) + "\n";
+    }
+
+    private static String packLine(int[] row) {
+        return "direkte Belege " + row[0] + " / " + row[1] + ", davon aus Gesetz, Behörde und Wissenschaft " + row[2]
+                + " / " + row[3] + "; Fragen mit Beleg " + row[4] + " / " + row[5];
+    }
+
+    /**
      * What the book says from one source only, for the report; the export counts both while it makes the book
      * ({@link BookRunExport.Book}), so the mission report, which is written before, cannot hold them. Printed also
      * with 0: beside "als Tatsache wiedergegeben: 0" a missing line would read as "not looked for".
@@ -1104,6 +1140,7 @@ public final class BookRunJob {
         report.append(staleReport(result.getStalePassages(), basket));
         report.append(duplicatesReport(result.getDuplicates()));
         report.append(unprintedReport(result.getSections()));
+        report.append(packReport(result.getSections()));
         report.append(singleSourceReport(book.getFigureNotes(), book.getSingleSourceQuestions()));
         report.append(weaknessReport(result.getSections(), book.getWeaknesses()));
         return report.toString();

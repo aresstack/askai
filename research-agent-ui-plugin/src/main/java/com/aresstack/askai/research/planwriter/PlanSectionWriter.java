@@ -7,6 +7,8 @@ import com.aresstack.askai.research.missionreport.SentenceLookup;
 import com.aresstack.askai.research.runtime.inference.ResearchModelSlots;
 import com.aresstack.askai.research.runtime.role.ResearchRole;
 import com.aresstack.askai.research.runtime.role.RoleOutput;
+import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
+import com.aresstack.askai.research.runtime.sourcerating.SourceTier;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
@@ -687,6 +689,62 @@ public final class PlanSectionWriter {
             }
             return n;
         }
+
+        /**
+         * What the section held and what its writer was given in all its parts ({@link SectionWriter#boundNumbers}),
+         * by the name of the count: texts of direct evidence ({@code belegt} holds them all), of them from sources of
+         * the first tier ({@link SourceTier}), and the questions with direct evidence; empty without an assignment.
+         */
+        Map<String, Integer> handed() {
+            Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+            if (assignment == null) {
+                return counts;
+            }
+            Set<Integer> given = new HashSet<Integer>();
+            for (List<Integer> part : SectionWriter.boundNumbers(assignment)) {
+                given.addAll(part);
+            }
+            if (!assignment.isBound()) {
+                for (Entry entry : entries) {
+                    given.add(entry.number);
+                }
+            }
+            Set<String> asked = new LinkedHashSet<String>();
+            for (KeyPoint point : keyPoints) {
+                if (!point.questionId.isEmpty()) {
+                    asked.add(point.questionId);
+                }
+            }
+            int direct = 0;
+            int first = 0;
+            int firstGiven = 0;
+            Set<String> answered = new HashSet<String>();
+            Set<String> answeredGiven = new HashSet<String>();
+            for (Entry entry : entries) {
+                if (!entry.direct) {
+                    continue;
+                }
+                boolean seen = given.contains(entry.number);
+                direct += seen ? 1 : 0;
+                boolean firstTier = tierOf(entry.passage) == 1;
+                first += firstTier ? 1 : 0;
+                firstGiven += firstTier && seen ? 1 : 0;
+                for (String id : entry.evidence.getQuestionIds()) {
+                    if (asked.contains(id)) {
+                        answered.add(id);
+                        if (seen) {
+                            answeredGiven.add(id);
+                        }
+                    }
+                }
+            }
+            counts.put("belegeAnSchreiber", direct);
+            counts.put("ersteStufe", first);
+            counts.put("ersteStufeAnSchreiber", firstGiven);
+            counts.put("fragenMitBeleg", answered.size());
+            counts.put("fragenMitBelegAnSchreiber", answeredGiven.size());
+            return counts;
+        }
     }
 
     /**
@@ -911,8 +969,94 @@ public final class PlanSectionWriter {
                 .sourceNames(names)
                 .partContext(options.partContext)
                 .build();
+        // the writer is given a cut of each key point's passages; before it is cut they stand in the order the
+        // evidence check reads a question's candidates
+        List<KeyPoint> ordered = inReadingOrder(points, entries, SectionWriter.boundReach(assignment));
+        List<List<Integer>> reordered = new ArrayList<List<Integer>>();
+        for (KeyPoint point : ordered) {
+            reordered.add(point.passages);
+        }
+        if (!reordered.equals(binding)) {
+            points = ordered;
+            assignment = assignment.toBuilder().keyPointPassages(reordered).build();
+        }
         return new Prepared(section, chapterTitle, entries, points, assignment, gaps, withoutText, contradictions,
                 withoutPassage, leadsLeftOut);
+    }
+
+    /**
+     * The key points with their direct evidence in the order in which the evidence check reads the candidates of a
+     * question ({@link SourceTier#rank}), so the cut the writer is given ({@code reach}, {@link
+     * SectionWriter#boundReach}) is made as the check's reading is: of the direct evidence of a key point the writer
+     * sees, the stronger half stays in the plan's order (the order of the verdicts, which follows the check's
+     * reading), behind it the strongest passage of every further host by tier, then the rest. Contradiction passages
+     * stay first and leads behind the direct evidence. Every key point keeps its own passages, so each question of
+     * the section keeps evidence in the pack; ordered over the whole section, its first question would hold the
+     * stronger half.
+     *
+     * <p>In the book of 11.12.2026 at a context of 131,072 tokens the sections held 13 to 201 texts of direct evidence
+     * and the writer saw the first 10 or 20 of them in the plan's order; the 16 of authorities and norm bodies stood
+     * at places 15 to 178, and none reached the writer.</p>
+     *
+     * @param reach for each key point, how many of its passages the writer is given, measured on the plan's order
+     */
+    static List<KeyPoint> inReadingOrder(List<KeyPoint> points, List<Entry> entries, int[] reach) {
+        Map<Integer, Entry> byNumber = new LinkedHashMap<Integer, Entry>();
+        for (Entry entry : entries) {
+            byNumber.put(entry.number, entry);
+        }
+        List<KeyPoint> out = new ArrayList<KeyPoint>();
+        for (int k = 0; k < points.size(); k++) {
+            KeyPoint point = points.get(k);
+            List<Integer> contradiction = new ArrayList<Integer>();
+            List<Entry> direct = new ArrayList<Entry>();
+            List<Integer> leads = new ArrayList<Integer>();
+            for (Integer n : point.passages) {
+                Entry entry = byNumber.get(n);
+                if (entry == null || entry.contradiction) {
+                    contradiction.add(n);
+                } else if (entry.direct) {
+                    direct.add(entry);
+                } else {
+                    leads.add(n);
+                }
+            }
+            int read = Math.min(direct.size(), (k < reach.length ? reach[k] : 0) - contradiction.size());
+            if (read <= 0 || read >= direct.size()) {
+                out.add(point);
+                continue;
+            }
+            List<Integer> passages = new ArrayList<Integer>(contradiction);
+            for (Entry entry : SourceTier.rank(direct, e -> tierOf(e.passage), e -> seatOf(e.passage),
+                    SourceTier.keptOf(read))) {
+                passages.add(entry.number);
+            }
+            passages.addAll(leads);
+            out.add(new KeyPoint(point.questionId, point.text, passages));
+        }
+        return out;
+    }
+
+    /** The tier of a passage's source by the kind its rating gave it ({@link SourceTier#of}); 2 without one. */
+    static int tierOf(PassageLookup.Passage passage) {
+        String kind = passage == null || passage.getSourceKind() == null ? "" : passage.getSourceKind().trim();
+        for (SourceRating.Kind each : SourceRating.Kind.values()) {
+            if (each.name().equalsIgnoreCase(kind)) {
+                return SourceTier.of(each);
+            }
+        }
+        return SourceTier.of(null);
+    }
+
+    /**
+     * The seat of a passage's source among the hosts, as the evidence check counts them: the host of a web address,
+     * else the source itself.
+     */
+    static String seatOf(PassageLookup.Passage passage) {
+        String url = passage.getSourceUrl() == null ? "" : passage.getSourceUrl().trim().toLowerCase(Locale.ROOT);
+        String host = VisibleAttribution.hostOf(url);
+        boolean web = url.startsWith("http://") || url.startsWith("https://");
+        return web && !host.isEmpty() ? host : "quelle:" + passage.getSourceId();
     }
 
     /** The passages of one side of a contradiction: its source, within the question or topic when asked to. */
@@ -1291,6 +1435,7 @@ public final class PlanSectionWriter {
         counts.put("kernpunkte", prepared.keyPoints.size());
         counts.put("widersprueche", prepared.contradictions);
         counts.put("widerspruchOhneStelle", prepared.contradictionsWithoutPassage);
+        counts.putAll(prepared.handed());
         if (memoryLines >= 0) {
             counts.put("gedaechtnisZeilen", memoryLines);
         }
