@@ -110,7 +110,12 @@ public final class PdfPageReader {
                 throw timedOut(url); // every socket wait is bounded by what is left of the read's budget
             } catch (IOException ex) {
                 requireRunning(url);
-                throw new BrowserException("PDF " + url + " could not be read: " + ex.getMessage(), ex);
+                if (CertificateFailures.javaUnknownIssuer(ex)) {
+                    throw new BrowserException("PDF " + url + ": " + CertificateFailures.javaUnknownIssuerLine(), ex);
+                }
+                String fault = CertificateFailures.otherFaultMessage(ex);
+                throw new BrowserException("PDF " + url + " could not be read: "
+                        + (fault != null ? fault : ex.getMessage()), ex);
             } finally {
                 if (connection != null) {
                     connection.disconnect();

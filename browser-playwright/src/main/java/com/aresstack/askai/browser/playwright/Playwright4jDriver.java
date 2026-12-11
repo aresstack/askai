@@ -2200,7 +2200,17 @@ final class Playwright4jDriver implements PlaywrightDriver {
         if (browserDisconnected || message.contains("has been closed") || message.contains("Target closed")) {
             return new BrowserException(BROWSER_CLOSED_MESSAGE);
         }
-        return new BrowserException(action + ": " + firstLine(ex));
+        return new BrowserException(failureReason(action, ex.getMessage() == null ? ex.toString() : message));
+    }
+
+    /**
+     * The reason a failed browser step reports: the German line for a certificate whose issuer the browser does not
+     * know (its code may stand in the line after the first, Firefox over WebDriver BiDi), else Playwright's first
+     * error line.
+     */
+    static String failureReason(String action, String message) {
+        String certificate = CertificateFailures.browserUnknownIssuerLine(message);
+        return action + ": " + (certificate != null ? certificate : firstLine(message));
     }
 
     private static void closeQuietly(BrowserContext context, Browser browser, Playwright playwright) {
@@ -2226,7 +2236,11 @@ final class Playwright4jDriver implements PlaywrightDriver {
 
     /** Tool errors carry the reason, never a multi-line driver stack trace. */
     private static String firstLine(Throwable ex) {
-        String message = ex.getMessage() == null ? ex.toString() : ex.getMessage();
+        return firstLine(ex.getMessage() == null ? ex.toString() : ex.getMessage());
+    }
+
+    private static String firstLine(String text) {
+        String message = text;
         // Playwright wraps driver errors as "Error {\n  message='...'": the message line is the useful one.
         int wrapped = message.startsWith("Error {") ? message.indexOf("message='") : -1;
         if (wrapped > 0) {
