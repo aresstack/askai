@@ -342,26 +342,12 @@ public class EvidenceRoundsTest {
     }
 
     @Test
-    public void aRoundReadsWholeAnswersAndAsksNoRemainderCall() {
+    public void aRoundLeavesASmallRemainderCallToTheNextRound() {
         Script script = new Script();
         String text = "Welche Pflanzen reinigen das Wasser?";
-        String[] ids = new String[30];
-        for (int i = 0; i < ids.length; i++) {
-            ids[i] = "b" + (i + 1);
-        }
-        Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> ordered = ordered(question("F1", text, ids));
-        EvidenceJudge.Question asked = ordered.keySet().iterator().next();
-        // the smallest context that holds five of these passages in one call; one answer holds two of them
-        EvidenceBundleJudge judge = null;
-        for (int tokens = 1024; judge == null && tokens < 20000; tokens += 16) {
-            EvidenceBundleJudge candidate = new EvidenceBundleJudge(script, FENCE, "de",
-                    EvidenceBundleJudge.Options.defaults().withContextTokens(tokens).withMaxAnswerTokens(320), null);
-            if (candidate.fitting(asked, ordered.get(asked), 1).size() == 5) {
-                judge = candidate;
-            }
-        }
-        assertTrue("the case of this test: a context that holds five passages", judge != null);
-        assertEquals("the case of this test: one answer holds two passages", 2, judge.passagesPerAnswer());
+        Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> ordered = ordered(
+                question("F1", text, numbered("b", 30)));
+        EvidenceBundleJudge judge = holdingFive(script, ordered);
 
         EvidenceRounds.Outcome outcome = new EvidenceRounds(2, 2, 2, 3).read(judge, ordered,
                 Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
@@ -369,24 +355,74 @@ public class EvidenceRoundsTest {
         EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
         assertEquals(EvidenceRounds.End.DECKEL, reading.getEnd());
         assertEquals("the first reading, then one round", 2, reading.getCalls());
-        assertEquals("the first reading as before: the five the context holds, then the round: two whole answers",
+        assertEquals("the first reading as before: the five the context holds; the round: one whole answer",
                 9, reading.getPassages());
-        assertEquals("three calls for the five of the first reading, two for the round, no remainder call", 5,
+        assertEquals("two calls for the five of the first reading, one for the round, no remainder call", 3,
                 script.callsOf(text));
-        assertEquals(5, reading.getModelCalls());
+        assertEquals(3, reading.getModelCalls());
         assertEquals(Arrays.asList("b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9"),
                 passageIds(outcome.getVerdicts()));
     }
 
     @Test
-    public void aRoundIsCutBackToWholeAnswersOnlyWhereTheContextHoldsMoreThanOne() {
-        assertEquals("16,384 tokens: about 58 new texts, one answer 51", 51, EvidenceRounds.wholeAnswers(58, 51));
-        assertEquals("131,072 tokens: nine whole answers", 459, EvidenceRounds.wholeAnswers(460, 51));
-        assertEquals(102, EvidenceRounds.wholeAnswers(102, 51));
-        assertEquals("one answer holds all the context holds", 25, EvidenceRounds.wholeAnswers(25, 51));
-        assertEquals(51, EvidenceRounds.wholeAnswers(51, 51));
-        assertEquals(1, EvidenceRounds.wholeAnswers(1, 51));
-        assertEquals(0, EvidenceRounds.wholeAnswers(0, 51));
+    public void theLastNewTextsOfAQuestionAreReadInOneRoundRemainderOrNot() {
+        Script script = new Script();
+        String text = "Welche Pflanzen reinigen das Wasser?";
+        Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> ordered = ordered(
+                question("F1", text, numbered("b", 10)));
+        EvidenceBundleJudge judge = holdingFive(script, ordered);
+
+        EvidenceRounds.Outcome outcome = new EvidenceRounds(2, 2, 2, 3).read(judge, ordered,
+                Collections.<EvidenceJudge.Question>emptySet(), 1, tierOf, null, null);
+
+        EvidenceRounds.Reading reading = outcome.getReadings().get("F1");
+        assertEquals("all ten read within the cap of two calls", EvidenceRounds.End.KORB_ERSCHOEPFT,
+                reading.getEnd());
+        assertEquals(2, reading.getCalls());
+        assertEquals(10, reading.getPassages());
+        assertEquals(4, script.callsOf(text));
+    }
+
+    @Test
+    public void onlyARemainderOfLessThanHalfAnAnswerIsLeftToTheNextRound() {
+        assertEquals("16,384 tokens: about 58 new texts, one answer 51", 51,
+                EvidenceRounds.withoutSmallRemainder(58, 51));
+        assertEquals("131,072 tokens: nine whole answers", 459, EvidenceRounds.withoutSmallRemainder(460, 51));
+        assertEquals("a remainder of 25 is less than half an answer", 51, EvidenceRounds.withoutSmallRemainder(76, 51));
+        assertEquals("a remainder of 26 is read", 77, EvidenceRounds.withoutSmallRemainder(77, 51));
+        assertEquals("about 24,576 tokens: a second call of 37 is read", 88,
+                EvidenceRounds.withoutSmallRemainder(88, 51));
+        assertEquals(101, EvidenceRounds.withoutSmallRemainder(101, 51));
+        assertEquals(102, EvidenceRounds.withoutSmallRemainder(102, 51));
+        assertEquals("one answer holds all the context holds", 25, EvidenceRounds.withoutSmallRemainder(25, 51));
+        assertEquals(51, EvidenceRounds.withoutSmallRemainder(51, 51));
+        assertEquals(1, EvidenceRounds.withoutSmallRemainder(1, 51));
+        assertEquals(0, EvidenceRounds.withoutSmallRemainder(0, 51));
+        assertEquals("one answer of one passage leaves nothing", 7, EvidenceRounds.withoutSmallRemainder(7, 1));
+    }
+
+    /** Candidate ids {@code prefix1} to {@code prefixN}. */
+    private static String[] numbered(String prefix, int n) {
+        String[] ids = new String[n];
+        for (int i = 0; i < n; i++) {
+            ids[i] = prefix + (i + 1);
+        }
+        return ids;
+    }
+
+    /** The judge with the smallest context that holds five of these passages in one call; one answer holds four. */
+    private static EvidenceBundleJudge holdingFive(Script script,
+                                                   Map<EvidenceJudge.Question, List<EvidenceBundleJudge.Candidate>> ordered) {
+        EvidenceJudge.Question asked = ordered.keySet().iterator().next();
+        for (int tokens = 1024; tokens < 20000; tokens += 16) {
+            EvidenceBundleJudge judge = new EvidenceBundleJudge(script, FENCE, "de",
+                    EvidenceBundleJudge.Options.defaults().withContextTokens(tokens).withMaxAnswerTokens(640), null);
+            if (judge.fitting(asked, ordered.get(asked), 1).size() == 5) {
+                assertEquals("the case of this test: one answer holds four passages", 4, judge.passagesPerAnswer());
+                return judge;
+            }
+        }
+        throw new AssertionError("the case of this test: no context holds exactly five passages");
     }
 
     // ------------------------------------------------------------------------------------------------- helpers
