@@ -1002,6 +1002,7 @@ public final class BookRunJob {
     static String packReport(List<WrittenSection> sections) {
         StringBuilder lines = new StringBuilder();
         int[] sums = new int[6];
+        int[] cut = new int[CONTEXT_COUNTS.length];
         for (WrittenSection section : sections) {
             Map<String, Integer> counts = section.getCounts();
             if (!counts.containsKey("belegeAnSchreiber")) {
@@ -1013,14 +1014,49 @@ public final class BookRunJob {
             for (int i = 0; i < row.length; i++) {
                 sums[i] += row[i];
             }
+            int[] own = new int[CONTEXT_COUNTS.length];
+            for (int i = 0; i < own.length; i++) {
+                own[i] = counts.getOrDefault(CONTEXT_COUNTS[i], 0);
+                cut[i] += own[i];
+            }
             lines.append("- ").append(section.getSectionId()).append(" „").append(section.getTitle()).append("“: ")
-                    .append(packLine(row)).append('\n');
+                    .append(packLine(row)).append(contextLine(own)).append('\n');
         }
         if (lines.length() == 0) {
             return "";
         }
         return "\nSchreiberpaket je Abschnitt (im Abschnitt / dem Schreiber gegeben)\n" + lines
-                + "- Zusammen: " + packLine(sums) + "\n";
+                + "- Zusammen: " + packLine(sums) + contextLine(cut) + "\n";
+    }
+
+    /** The counts of the writer's fit check ({@code PlanSectionWriter.putContextCuts}), in the order of the line. */
+    private static final String[] CONTEXT_COUNTS = {"kontextGekuerzt", "kontextPassagenGekuerzt",
+            "kontextPassagenWeggelassen", "kontextGedaechtnisWeggelassen", "kontextZuGross"};
+
+    /**
+     * What the writer's calls lost to its context, where they lost anything: calls shortened, passages given with a
+     * shorter text, passages left out of a call, memory lines left out, and calls that did not fit even then. A
+     * passage left out stands here, so the writer's pack above never says more than the writer saw unnoticed.
+     */
+    static String contextLine(int[] counts) {
+        if (counts[0] == 0) {
+            return "";
+        }
+        List<String> parts = new ArrayList<String>();
+        parts.add(count(counts[0], "Aufruf", "Aufrufe") + " gekürzt");
+        if (counts[1] > 0) {
+            parts.add(count(counts[1], "Passage", "Passagen") + " mit kürzerem Text");
+        }
+        if (counts[2] > 0) {
+            parts.add(count(counts[2], "Passage", "Passagen") + " weggelassen");
+        }
+        if (counts[3] > 0) {
+            parts.add(count(counts[3], "Gedächtniszeile", "Gedächtniszeilen") + " weggelassen");
+        }
+        if (counts[4] > 0) {
+            parts.add(count(counts[4], "Aufruf passt", "Aufrufe passen") + " trotzdem nicht");
+        }
+        return "; Schreibkontext: " + String.join(", ", parts);
     }
 
     private static String packLine(int[] row) {

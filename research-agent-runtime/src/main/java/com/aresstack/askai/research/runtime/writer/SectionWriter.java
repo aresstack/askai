@@ -41,6 +41,13 @@ import java.util.function.Consumer;
  * repeats a sentence the repair listed (the writer moved its uncited sentences there), are dropped like the gap lines
  * that repeat the text ({@link CitationValidator}). One log line per answer gives its words and errors, so a live run
  * shows what each call and each repair delivered.</p>
+ *
+ * <p>Every call is measured before it is sent ({@link PromptFit}): one that does not fit the writer's context with
+ * its answer budget is shortened (memory lines first, then the longest passage texts down to a floor, then the text
+ * of the earlier parts, then passages that are no key point's first), the log names the call and what was cut, and
+ * the draft carries it ({@link SectionDraft#getContextCuts()}). A first call that still does not fit is sent as it
+ * is; a continuation, repair or top-up that does not fit is not sent. The checks read the passages' full texts:
+ * what the writer saw of a passage is its start, so whatever it took from there stands in the full text too.</p>
  */
 public final class SectionWriter {
 
@@ -52,17 +59,19 @@ public final class SectionWriter {
     private final ClaimSupportCheck claims = new ClaimSupportCheck();
     private final VoiceCheck voice = new VoiceCheck();
     private final Consumer<String> log;
+    private final SentenceVectors sentences;
     private final SentenceSimilarity similarity;
+    private final int contextTokens;
 
     /**
      * @param chat the transport of the {@code phase.draft.writer} slot ({@code ResearchModelSlots.PHASE_DRAFT_WRITER})
      * @param log  receives one line per stripped marker and per extra call; never source text
      */
     public SectionWriter(MainModelChat chat, Consumer<String> log) {
-        this(chat, log, null);
+        this(chat, log, null, 0);
     }
 
-    private SectionWriter(MainModelChat chat, Consumer<String> log, SentenceVectors sentences) {
+    private SectionWriter(MainModelChat chat, Consumer<String> log, SentenceVectors sentences, int contextTokens) {
         if (chat == null) {
             throw new IllegalArgumentException("chat must not be null");
         }
@@ -71,7 +80,36 @@ public final class SectionWriter {
             public void accept(String line) {
             }
         } : log;
+        this.sentences = sentences;
         this.similarity = sentences == null ? SentenceSimilarity.none() : new SentenceSimilarity(sentences, this.log);
+        this.contextTokens = contextTokens;
+    }
+
+    /**
+     * The same writer fitting every call into {@code tokens} of context with its answer budget ({@link PromptFit}):
+     * the context the caller plans its prompts for (the role's context). Where the chat names a smaller context of
+     * its bound model, that one counts. Without it ({@code 0}, the default), the chat's context counts; a chat that
+     * names none gets no check.
+     */
+    public SectionWriter withContext(int tokens) {
+        if (tokens < 0) {
+            throw new IllegalArgumentException("context tokens must be >= 0");
+        }
+        return new SectionWriter(chat, log, sentences, tokens);
+    }
+
+    /** The context the calls of one section are fitted into; 0 = none known, no check. */
+    int context() {
+        int bound;
+        try {
+            bound = Math.max(0, chat.contextTokens());
+        } catch (RuntimeException unknown) {
+            bound = 0;
+        }
+        if (contextTokens <= 0) {
+            return bound;
+        }
+        return bound > 0 ? Math.min(contextTokens, bound) : contextTokens;
     }
 
     /**
@@ -80,7 +118,7 @@ public final class SectionWriter {
      * sentence says the same in other words as carrying ({@link ClaimCarryCheck.Criteria#getMinSimilarity()}).
      */
     public SectionWriter withSentenceVectors(SentenceVectors sentences) {
-        return new SectionWriter(chat, log, sentences);
+        return new SectionWriter(chat, log, sentences, contextTokens);
     }
 
     /** A writer on the host's model port, bound to {@code phase.draft.writer} (falls back to {@code phase.draft}). */
@@ -102,9 +140,12 @@ public final class SectionWriter {
             log.accept("section " + assignment.getSectionId() + ": repeat check against " + book.size()
                     + " sentences of " + assignment.getWrittenSections().size() + " other written sections");
         }
+        int fit = context();
         if (parts.size() == 1 && consecutive(parts.get(0).getPassages())) {
-            return writePart(parts.get(0), written, book);
+            return writePart(parts.get(0), written, book, new Scope(fit,
+                    firstPassages(assignment, 0, 1, parts.get(0).getPassages()), "", null));
         }
+        List<ContextCut> cuts = new ArrayList<ContextCut>();
         StringBuilder text = new StringBuilder();
         Map<Integer, EvidencePassage> citations = new LinkedHashMap<Integer, EvidencePassage>();
         List<ClaimFlag> flags = new ArrayList<ClaimFlag>();
@@ -128,8 +169,11 @@ public final class SectionWriter {
                         planLines(parts, index),
                         soFar(text.toString(), context.getSoFarChars())));
             }
-            SectionDraft draft = writePart(call, written, book);
+            SectionDraft draft = writePart(call, written, book, new Scope(fit,
+                    firstPassages(assignment, index, parts.size(), packed),
+                    parts.size() > 1 ? "part " + (index + 1) + " of " + parts.size() : "", packed));
             calls += draft.getCalls();
+            cuts.addAll(draft.getContextCuts());
             if (hash.isEmpty()) {
                 hash = draft.getPromptHash();
             }
@@ -159,8 +203,89 @@ public final class SectionWriter {
             book.rememberText(draft.getText());
         }
         return new SectionDraft(true, "", text.toString(), new java.util.TreeMap<Integer, EvidencePassage>(citations),
-                flags, gaps, stripped, model, hash, calls, words);
+                flags, gaps, stripped, model, hash, calls, words, cuts);
     }
+
+    /**
+     * The passages of part {@code index} of {@code count} no fit of its calls leaves out ({@link PromptFit}), as the
+     * numbers the part's calls cite ({@code given} in order, from 1): the first passage of each of the part's key
+     * points. A bound section names it (its binding, direct evidence first and in the order the evidence is read);
+     * otherwise it is the given passage that covers most of the key point's content words, the first on a tie.
+     *
+     * @param section the whole section, as {@link #parts} splits it
+     * @param given   the part's passages in the order its calls number them
+     */
+    static Set<Integer> firstPassages(SectionAssignment section, int index, int count, List<EvidencePassage> given) {
+        Set<Integer> keep = new java.util.TreeSet<Integer>();
+        List<String> points = section.getKeyPoints();
+        int from = index * points.size() / Math.max(1, count);
+        int to = (index + 1) * points.size() / Math.max(1, count);
+        Map<Integer, Integer> callNumber = new java.util.HashMap<Integer, Integer>();
+        for (int i = 0; i < given.size(); i++) {
+            callNumber.put(given.get(i).getNumber(), i + 1);
+        }
+        if (section.isBound()) {
+            for (int k = from; k < to; k++) {
+                List<Integer> bound = section.getKeyPointPassages().get(k);
+                if (!bound.isEmpty() && callNumber.containsKey(bound.get(0))) {
+                    keep.add(callNumber.get(bound.get(0)));
+                }
+            }
+            return keep;
+        }
+        ClaimCarryCheck measure = new ClaimCarryCheck(section.getCarry());
+        for (int k = from; k < to; k++) {
+            List<String> words = measure.contentWords(points.get(k));
+            int best = -1;
+            double most = -1;
+            for (int i = 0; i < given.size(); i++) {
+                double cover = measure.overlap(words, measure.stemsOf(given.get(i).getText()));
+                if (cover > most) {
+                    most = cover;
+                    best = i;
+                }
+            }
+            if (best >= 0) {
+                keep.add(best + 1);
+            }
+        }
+        return keep;
+    }
+
+    /** What the calls of one part share: the context, the passages no cut leaves out, the part's name, the cuts. */
+    private static final class Scope {
+        final int context;
+        final Set<Integer> keep;
+        final String part;
+        /** The pack's passages in the order the part's calls number them; null where those are the pack's numbers. */
+        final List<EvidencePassage> packed;
+        final List<ContextCut> cuts = new ArrayList<ContextCut>();
+
+        Scope(int context, Set<Integer> keep, String part, List<EvidencePassage> packed) {
+            this.context = context;
+            this.keep = keep;
+            this.part = part;
+            this.packed = packed;
+        }
+    }
+
+    /**
+     * The call as it goes out ({@link PromptFit}): where it does not fit the context, the log names the call and what
+     * was cut, and the part's draft carries it with the pack's numbers.
+     */
+    private PromptFit.Fitted fit(SectionAssignment a, java.util.function.Function<SectionAssignment,
+            List<ChatMessage>> build, String call, Scope scope) {
+        PromptFit.Fitted fitted = PromptFit.fit(a, build, call, scope.part, scope.context, scope.keep);
+        if (fitted.cut != null) {
+            ContextCut cut = fitted.fits() || FIRST.equals(call) ? fitted.cut : fitted.cut.notSent();
+            cut = scope.packed == null ? cut : cut.inPack(scope.packed);
+            scope.cuts.add(cut);
+            log.accept("section " + a.getSectionId() + ": " + cut.describe());
+        }
+        return fitted;
+    }
+
+    private static final String FIRST = "first";
 
     /**
      * The plan line of every key point of the section as part {@code index} sees it: written by an earlier part,
@@ -207,21 +332,32 @@ public final class SectionWriter {
      * @param book    the same sentences for the near-repeat check; not changed
      */
     SectionDraft writePart(SectionAssignment a, java.util.Set<String> written, RepeatCheck.Memory book) {
-        List<ChatMessage> first = SectionWriterPrompt.first(a);
-        String hash = SectionWriterPrompt.hash(first);
+        return writePart(a, written, book, new Scope(context(), firstPassages(a, 0, 1, a.getPassages()), "", null));
+    }
+
+    private SectionDraft writePart(SectionAssignment a, java.util.Set<String> written, RepeatCheck.Memory book,
+                                   Scope scope) {
+        PromptFit.Fitted first = fit(a, SectionWriterPrompt::first, FIRST, scope);
+        String hash = SectionWriterPrompt.hash(first.messages);
         int[] calls = {0};
         String[] model = {""};
-        String answer = answer(a, first, calls, model);
+        String answer = answer(a, first.messages, calls, model, scope, "continuation");
         if (answer == null) {
             return SectionDraft.failed(lastFailure, hash, calls[0]);
         }
         Checked checked = check(answer, a, written, book);
-        List<ClaimFlag> errors = checked.repairable();
+        final List<ClaimFlag> errors = checked.repairable();
         log.accept("section " + a.getSectionId() + ": answer of " + checked.result.wordCount() + " words (target "
                 + a.getWordsPerCall() + "), " + errors.size() + " citation errors");
         if (!errors.isEmpty()) {
             log.accept("section " + a.getSectionId() + ": one repair for " + errors.size() + " citation errors");
-            String repaired = answer(a, SectionWriterPrompt.repair(a, errors), calls, model);
+            PromptFit.Fitted repair = fit(a, x -> SectionWriterPrompt.repair(x, errors), "repair", scope);
+            String repaired = repair.fits() ? answer(a, repair.messages, calls, model, scope, "repair continuation")
+                    : null;
+            if (!repair.fits()) {
+                log.accept("section " + a.getSectionId() + ": no repair, its call does not fit the writer's "
+                        + "context; the first answer stays");
+            }
             if (repaired != null) {
                 final Set<String> listed = new HashSet<String>();
                 for (ClaimFlag error : errors) {
@@ -245,7 +381,7 @@ public final class SectionWriter {
                 }
             }
         }
-        checked = topUp(a, checked, written, book, calls, model);
+        checked = topUp(a, checked, written, book, calls, model, scope);
         for (String marker : checked.result.getStrippedMarkers()) {
             log.accept("section " + a.getSectionId() + ": stripped unknown marker " + marker + " (k = "
                     + a.getPassages().size() + ")");
@@ -260,7 +396,7 @@ public final class SectionWriter {
         }
         return new SectionDraft(true, "", checked.result.text(), citations, checked.flags(),
                 checked.result.getGaps(), checked.result.getStrippedMarkers(), model[0], hash, calls[0],
-                checked.result.wordCount());
+                checked.result.wordCount(), scope.cuts);
     }
 
     /**
@@ -271,7 +407,7 @@ public final class SectionWriter {
      * top-up, because the written text already carries numbered markers.
      */
     private Checked topUp(SectionAssignment a, Checked checked, java.util.Set<String> written,
-                          RepeatCheck.Memory book, int[] calls, String[] model) {
+                          RepeatCheck.Memory book, int[] calls, String[] model, Scope scope) {
         TopUpCriteria criteria = a.getTopUp();
         if (a.getCitationFormat() == CitationFormat.SENTENCE_TAGS) {
             return checked;
@@ -299,10 +435,14 @@ public final class SectionWriter {
             log.accept("section " + a.getSectionId() + ": top-up " + (round + 1) + " for " + (target - have)
                     + " missing words (" + have + " of " + target + "), " + uncited.size() + " uncited passages"
                     + (byPoints ? ", by key points" : ""));
-            MainModelChatResult more = chat.complete(byPoints
-                            ? SectionWriterPrompt.topUpByKeyPoints(a, text, target - have)
-                            : SectionWriterPrompt.topUp(a, text, uncited, target - have),
-                    TEMPERATURE, a.getAnswerTokens());
+            final int missing = target - have;
+            PromptFit.Fitted call = fit(a, x -> byPoints ? SectionWriterPrompt.topUpByKeyPoints(x, text, missing)
+                    : SectionWriterPrompt.topUp(x, text, shown(uncited, x), missing), "top-up", scope);
+            if (!call.fits()) {
+                log.accept("section " + a.getSectionId() + ": no top-up, its call does not fit the writer's context");
+                break;
+            }
+            MainModelChatResult more = chat.complete(call.messages, TEMPERATURE, a.getAnswerTokens());
             calls[0]++;
             if (!more.isOk()) {
                 break;
@@ -356,10 +496,31 @@ public final class SectionWriter {
         return kept.replaceAll("[ \t]{2,}", " ").trim();
     }
 
+    /** The numbers among {@code numbers} whose passage the call shows (a fit may leave a passage out). */
+    private static List<Integer> shown(List<Integer> numbers, SectionAssignment call) {
+        Set<Integer> there = new HashSet<Integer>();
+        for (EvidencePassage passage : call.getPassages()) {
+            there.add(passage.getNumber());
+        }
+        List<Integer> out = new ArrayList<Integer>();
+        for (Integer n : numbers) {
+            if (there.contains(n)) {
+                out.add(n);
+            }
+        }
+        return out;
+    }
+
     private String lastFailure = "";
 
-    /** One answer: a call and, when it was cut off, exactly one continuation. Null on a failed call. */
-    private String answer(SectionAssignment a, List<ChatMessage> messages, int[] calls, String[] model) {
+    /**
+     * One answer: a call and, when it was cut off, exactly one continuation. Null on a failed call. A continuation
+     * that does not fit the context is not sent: the text up to its last full sentence stays.
+     *
+     * @param continuationCall the continuation's name for the log ("continuation", "repair continuation")
+     */
+    private String answer(SectionAssignment a, List<ChatMessage> messages, int[] calls, String[] model, Scope scope,
+                          String continuationCall) {
         MainModelChatResult result = chat.complete(messages, TEMPERATURE, a.getAnswerTokens());
         calls[0]++;
         if (!result.isOk()) {
@@ -374,8 +535,13 @@ public final class SectionWriter {
         String cut = upToLastFullSentence(text);
         log.accept("section " + a.getSectionId() + ": answer cut off at " + a.getAnswerTokens()
                 + " tokens, one continuation");
-        MainModelChatResult more = chat.complete(SectionWriterPrompt.continuation(a, cut), TEMPERATURE,
-                a.getAnswerTokens());
+        PromptFit.Fitted call = fit(a, x -> SectionWriterPrompt.continuation(x, cut), continuationCall, scope);
+        if (!call.fits()) {
+            log.accept("section " + a.getSectionId() + ": no continuation, its call does not fit the writer's "
+                    + "context; the answer up to its last full sentence stays");
+            return cut;
+        }
+        MainModelChatResult more = chat.complete(call.messages, TEMPERATURE, a.getAnswerTokens());
         calls[0]++;
         if (!more.isOk()) {
             return cut; // the cut text up to its last full sentence stays usable

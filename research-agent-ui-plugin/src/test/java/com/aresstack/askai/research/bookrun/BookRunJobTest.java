@@ -351,6 +351,54 @@ public class BookRunJobTest {
     }
 
     /**
+     * Where the writer's calls did not fit its context and lost text (the fit check per call of 12.12.2026), the
+     * section's line says so: calls shortened, passages with a shorter text, passages left out, memory lines left
+     * out, calls that did not fit even then. A passage the writer never saw does not hide behind the pack's count.
+     */
+    @Test
+    public void theReportSaysWhereTheWritersCallsLostTextToItsContext() {
+        Map<String, Integer> cut = new java.util.LinkedHashMap<String, Integer>();
+        cut.put("belegt", 20);
+        cut.put("belegeAnSchreiber", 20);
+        cut.put("fragenMitBeleg", 1);
+        cut.put("fragenMitBelegAnSchreiber", 1);
+        cut.put("kontextGekuerzt", 2);
+        cut.put("kontextPassagenGekuerzt", 5);
+        cut.put("kontextPassagenWeggelassen", 1);
+        cut.put("kontextGedaechtnisWeggelassen", 3);
+        cut.put("kontextZuGross", 0);
+        Map<String, Integer> fitted = new java.util.LinkedHashMap<String, Integer>(cut);
+        for (String key : Arrays.asList("kontextGekuerzt", "kontextPassagenGekuerzt", "kontextPassagenWeggelassen",
+                "kontextGedaechtnisWeggelassen")) {
+            fitted.remove(key);
+        }
+        fitted.remove("kontextZuGross");
+        Map<String, Integer> tooLarge = new java.util.LinkedHashMap<String, Integer>(fitted);
+        tooLarge.put("kontextGekuerzt", 1);
+        tooLarge.put("kontextZuGross", 1);
+        List<WrittenSection> sections = new ArrayList<WrittenSection>();
+        int i = 0;
+        for (Map<String, Integer> counts : Arrays.asList(cut, fitted, tooLarge)) {
+            i++;
+            sections.add(new WrittenSection("abschnitt-1-" + i, "Teil " + i, "Technik", 400,
+                    WrittenSection.Status.OK, "", "Ein Satz [1].", 3, null, null, null, null, counts, "modell", "hash",
+                    4, 0L, 0L));
+        }
+        String line = "direkte Belege 20 / 20, davon aus Gesetz, Behörde und Wissenschaft 0 / 0; Fragen mit Beleg "
+                + "1 / 1";
+        assertEquals("\nSchreiberpaket je Abschnitt (im Abschnitt / dem Schreiber gegeben)\n"
+                + "- abschnitt-1-1 „Teil 1“: " + line + "; Schreibkontext: 2 Aufrufe gekürzt, 5 Passagen mit kürzerem "
+                + "Text, 1 Passage weggelassen, 3 Gedächtniszeilen weggelassen\n"
+                + "- abschnitt-1-2 „Teil 2“: " + line + "\n"
+                + "- abschnitt-1-3 „Teil 3“: " + line + "; Schreibkontext: 1 Aufruf gekürzt, 1 Aufruf passt trotzdem "
+                + "nicht\n"
+                + "- Zusammen: direkte Belege 60 / 60, davon aus Gesetz, Behörde und Wissenschaft 0 / 0; Fragen mit "
+                + "Beleg 3 / 3; Schreibkontext: 3 Aufrufe gekürzt, 5 Passagen mit kürzerem Text, 1 Passage "
+                + "weggelassen, 3 Gedächtniszeilen weggelassen, 1 Aufruf passt trotzdem nicht\n",
+                BookRunJob.packReport(sections));
+    }
+
+    /**
      * The mission of the second real book asked for 20 to 30 pages; its report said "Verlangt: 9.000 Wörter". The
      * run states the range the scope asks for; the plan keeps its one target, the upper end of the range.
      */

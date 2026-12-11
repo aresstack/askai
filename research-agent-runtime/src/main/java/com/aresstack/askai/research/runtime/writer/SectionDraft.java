@@ -25,10 +25,18 @@ public final class SectionDraft {
     private final String promptHash;
     private final int calls;
     private final int wordCount;
+    private final List<ContextCut> contextCuts;
 
     SectionDraft(boolean ok, String failure, String text, Map<Integer, EvidencePassage> citations,
                  List<ClaimFlag> flags, List<String> gaps, List<String> strippedMarkers, String modelLabel,
                  String promptHash, int calls, int wordCount) {
+        this(ok, failure, text, citations, flags, gaps, strippedMarkers, modelLabel, promptHash, calls, wordCount,
+                Collections.<ContextCut>emptyList());
+    }
+
+    SectionDraft(boolean ok, String failure, String text, Map<Integer, EvidencePassage> citations,
+                 List<ClaimFlag> flags, List<String> gaps, List<String> strippedMarkers, String modelLabel,
+                 String promptHash, int calls, int wordCount, List<ContextCut> contextCuts) {
         this.ok = ok;
         this.failure = failure == null ? "" : failure;
         this.text = text == null ? "" : text;
@@ -40,6 +48,8 @@ public final class SectionDraft {
         this.promptHash = promptHash == null ? "" : promptHash;
         this.calls = calls;
         this.wordCount = wordCount;
+        this.contextCuts = Collections.unmodifiableList(new ArrayList<ContextCut>(
+                contextCuts == null ? Collections.<ContextCut>emptyList() : contextCuts));
     }
 
     static SectionDraft failed(String reason, String promptHash, int calls) {
@@ -102,5 +112,13 @@ public final class SectionDraft {
 
     public int getWordCount() {
         return wordCount;
+    }
+
+    /**
+     * What the fit check took out of the calls that did not fit the writer's context ({@link PromptFit}), one entry
+     * per such call with the section's pack numbers; empty when every call fitted.
+     */
+    public List<ContextCut> getContextCuts() {
+        return contextCuts;
     }
 }

@@ -13,6 +13,7 @@ import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
 import com.aresstack.askai.research.runtime.writer.CitationValidator;
+import com.aresstack.askai.research.runtime.writer.ContextCut;
 import com.aresstack.askai.research.runtime.writer.EvidencePassage;
 import com.aresstack.askai.research.runtime.writer.PartContextCriteria;
 import com.aresstack.askai.research.runtime.writer.SectionAssignment;
@@ -1683,8 +1684,12 @@ public final class PlanSectionWriter {
                     WrittenSection.Status.OHNE_STOFF, "", "", 0, null, prepared.gaps, null, prepared.withoutText,
                     counts, "", "", VERSION, began, clock.millis() - began);
         } else {
-            SectionDraft draft = new SectionWriter(writerChat, log).write(prepared.assignment);
+            // every call measured against the context the prompts are planned for (the Architekt's decision of
+            // 12.12.2026): what does not fit is shortened, and the counts below say what was taken out
+            SectionDraft draft = new SectionWriter(writerChat, log).withContext(CONTEXT_TOKENS)
+                    .write(prepared.assignment);
             counts.put("schreibAufrufe", draft.getCalls());
+            putContextCuts(counts, draft.getContextCuts());
             if (!draft.isOk()) {
                 log.accept("section " + section.getId() + ": the writer failed");
                 result = failed(section, chapterTitle, "Schreiber: " + draft.getFailure(), prepared.gaps,
@@ -1697,6 +1702,34 @@ public final class PlanSectionWriter {
             store.record(result);
         }
         return result;
+    }
+
+    /**
+     * What the writer's fit check took out of the calls that did not fit its context
+     * ({@link SectionWriter#withContext}): the calls shortened, the passages of the pack given to a call with a
+     * shorter text and those left out of a call (each passage once), the memory lines left out (the most of one call)
+     * and the calls that did not fit even then. Nothing when every call fitted, so a report names only sections where
+     * the writer saw less than its pack.
+     */
+    static void putContextCuts(Map<String, Integer> counts, List<ContextCut> cuts) {
+        if (cuts.isEmpty()) {
+            return;
+        }
+        Set<Integer> shortened = new java.util.TreeSet<Integer>();
+        Set<Integer> leftOut = new java.util.TreeSet<Integer>();
+        int memory = 0;
+        int tooLarge = 0;
+        for (ContextCut cut : cuts) {
+            shortened.addAll(cut.getShortened());
+            leftOut.addAll(cut.getLeftOut());
+            memory = Math.max(memory, cut.getMemoryLeftOut());
+            tooLarge += cut.isFits() ? 0 : 1;
+        }
+        counts.put("kontextGekuerzt", cuts.size());
+        counts.put("kontextPassagenGekuerzt", shortened.size());
+        counts.put("kontextPassagenWeggelassen", leftOut.size());
+        counts.put("kontextGedaechtnisWeggelassen", memory);
+        counts.put("kontextZuGross", tooLarge);
     }
 
     private WrittenSection failed(SectionPlan.Section section, String chapterTitle, String failure,
