@@ -453,6 +453,31 @@ public class SpeakerNamesTest {
         assertEquals(0, style.quotesCredited());
     }
 
+    /**
+     * The Hanse books of 11.12.2026: the writer put the word for what it was given in place of the source, "laut der
+     * Passage … [10]" (the third run), "laut den Beschreibungen" and "laut der Beschreibung der Handelsgemeinschaft"
+     * (run 2). One source behind it: its name. A word with its owner behind it, or a group of several sources, stays.
+     */
+    @Test
+    public void aWordForWhatTheWriterWasGivenIsTheCitedSource() {
+        AttributionStyle style = hanse();
+        assertEquals("Die Kaufleute bemühten sich laut Sofatutor um Privilegien beim Handel [11].",
+                style.paragraph("Die Kaufleute bemühten sich laut der Passage um Privilegien beim Handel [11]."));
+        assertEquals("Laut Sofatutor versorgte die Hanse den Osten mit Salz [11].",
+                style.paragraph("Laut den Beschreibungen versorgte die Hanse den Osten mit Salz [11]."));
+        assertEquals("Laut Unserevorfahren schlossen sich Kaufleute aus Lübeck zusammen [2].",
+                style.paragraph("Laut dem zitierten Text schlossen sich Kaufleute aus Lübeck zusammen [2]."));
+        assertEquals(3, style.speakersNamed());
+        for (String same : new String[]{
+                "Laut der Beschreibung der Handelsgemeinschaft versorgte die Hanse den Osten mit Salz [11].",
+                "Laut der Beschreibung von Planet Wissen ruhte der Handel mit Flandern [11].",
+                "Laut einer Quelle aus Lübeck ruhte der Handel mit Flandern [11].",
+                "Laut der Passage schlossen sich Kaufleute zusammen [11, 2]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(3, style.speakersNamed());
+    }
+
     /** What the style cannot tell stays, counted; a subject the source gives the word is quoted. */
     @Test
     public void aSubjectTheSourceGivesTheWordIsQuotedAndAHeadingStays() {

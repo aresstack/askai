@@ -276,9 +276,14 @@ final class AttributionStyle {
     private static final Pattern COLON_QUOTE = Pattern.compile(":\\s*[„\"»“‚]");
     /**
      * The words a writer puts for the cited source itself when it leaves out its name: "laut einer Quelle", "laut einer
-     * Website" (the run of 11.12.2026: "laut einer Quelle … [14]"). One source cited, its name takes their place.
+     * Website" (the run of 11.12.2026: "laut einer Quelle … [14]"), and the words for a part of it the writer was
+     * given: "laut der Passage … [10]", "laut der Beschreibung … [9]", "laut den Beschreibungen" (the Hanse books of
+     * 11.12.2026). One source cited, its name takes their place.
      */
-    private static final Pattern GENERIC = Pattern.compile("Quelle|Webseite|Website|Internetseite|Onlinequelle");
+    private static final Pattern GENERIC = Pattern.compile("(?:Quelle|Webseite|Website|Internetseite|Onlinequelle"
+            + "|Seite|Passage|Beschreibung)(?:n|en)?|Texte?s?");
+    /** Whose part it is, behind the word: "laut der Beschreibung von Planet Wissen", "laut einer Quelle bei X". */
+    private static final Pattern OWNER_BEHIND = Pattern.compile("\\s+(?:von|vom|bei|aus)\\s");
     /** The ending of a role word, taken off before the passages are asked for it. */
     private static final Pattern ROLE_ENDING = Pattern.compile("(?:es|s|n|en)$");
     /** What marks a quotation in a passage. */
@@ -889,8 +894,11 @@ final class AttributionStyle {
             }
             Source source = its.get(0);
             String outside = text.substring(0, speaker.start) + " " + text.substring(speaker.end);
-            if (GENERIC.matcher(speaker.said).matches() && !source.shown().isEmpty() && !usesName(outside, source)) {
-                // "laut einer Quelle [14]": the source the marker names, by its name
+            if (GENERIC.matcher(speaker.said).matches() && !source.shown().isEmpty() && !usesName(outside, source)
+                    && !speaker.attribute && !OWNER_BEHIND.matcher(text).region(speaker.end, text.length())
+                    .lookingAt()) {
+                // "laut einer Quelle [14]", "laut der Passage [10]": the source the marker names, by its name; a word
+                // with its owner behind it ("laut der Beschreibung des Verbands", "… von X") stays
                 text = text.substring(0, speaker.start) + speaker.replacement(source.shown())
                         + text.substring(speaker.end);
                 speakersNamed++;
