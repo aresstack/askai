@@ -3433,6 +3433,17 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * @return {@code null} when the run started, else the German reason why it did not
      */
     public String startBookRun() {
+        return startBookRun(false);
+    }
+
+    /**
+     * Starts the book run as {@link #startBookRun()} does.
+     *
+     * @param fresh whether the run drafts outline and questions anew although mission and fence are unchanged since
+     *              the last finished run ({@code /start-book-run neu}); else it takes that run's
+     * @return {@code null} when the run started, else the German reason why it did not
+     */
+    public String startBookRun(boolean fresh) {
         final com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
         if (disposed || resources == null || resources.isClosed() || resources.getProjectContext() == null) {
             return BOOK_RUN_NO_WORKSPACE;
@@ -3486,7 +3497,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                             }
                         });
                     }
-                });
+                }, fresh);
     }
 
     /**

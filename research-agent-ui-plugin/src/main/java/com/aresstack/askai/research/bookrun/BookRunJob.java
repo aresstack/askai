@@ -299,6 +299,8 @@ public final class BookRunJob {
         /** Whether a call of the run came back with an answer the run can use. */
         volatile boolean everAnswered;
         volatile String position = "Korb wird gelesen";
+        /** Whether the run takes the outline and questions of the last finished run ({@link KeptOutline}). */
+        volatile boolean kept;
 
         /** The wait between two attempts of a model call; {@code null} sleeps. */
         final BookRun.Pause pause;
@@ -526,6 +528,17 @@ public final class BookRunJob {
      */
     public synchronized String start(final ResearchProjectContext project, final String language, Models models,
                                      final Listener listener) {
+        return start(project, language, models, listener, false);
+    }
+
+    /**
+     * Starts a run as {@link #start(ResearchProjectContext, String, Models, Listener)} does.
+     *
+     * @param fresh whether the run drafts outline and questions anew although mission and fence are unchanged since
+     *              the last finished run (the user asked for it); else it takes that run's ({@link KeptOutline})
+     */
+    public synchronized String start(final ResearchProjectContext project, final String language, Models models,
+                                     final Listener listener, final boolean fresh) {
         String running = runningRefusal();
         if (running != null) {
             return running;
@@ -542,7 +555,7 @@ public final class BookRunJob {
         current = run;
         Thread thread = new Thread(new Runnable() {
             public void run() {
-                work(run, project, language, used, listener);
+                work(run, project, language, used, listener, fresh);
             }
         }, "research-book-run");
         thread.setDaemon(true);
@@ -611,7 +624,7 @@ public final class BookRunJob {
     // ------------------------------------------------------------------------------------------------- the run
 
     private void work(final Run run, ResearchProjectContext project, String language, Models models,
-                      final Listener listener) {
+                      final Listener listener, boolean fresh) {
         Outcome outcome = null;
         run.told = () -> say(run, listener, null);
         try {
@@ -628,15 +641,22 @@ public final class BookRunJob {
                     + basket.getRequestedMinWords() + " bis " + basket.getRequestedMaxWords() + ")")
                     : ", kein Umfang vorgegeben") + ".");
             BookRun.Settings settings = settings(basket, models);
+            KeptOutline kept = fresh ? null : kept(folder, basket, settings, models.research.modelName(), run,
+                    listener);
+            if (fresh) {
+                say(run, listener, "Gliederung und Fragen werden auf Wunsch neu aus dem Auftrag entworfen.");
+            }
+            settings = settings.withKeptOutline(kept);
+            run.kept = kept != null;
             BookRun bookRun = new BookRun(run.research, run.writer, run.check, models.embeddings, settings, clock,
                     log, pause).watch(new BookRun.Listener() {
                 public void stepStarted(String step) {
-                    run.position = position(step);
+                    run.position = position(step, run.kept);
                     say(run, listener, run.position + " …");
                 }
 
                 public void stepFinished(BookRun.Step step) {
-                    say(run, listener, done(step));
+                    say(run, listener, done(step, run.kept));
                 }
 
                 public void sectionStarted(int number, int total, String title) {
@@ -751,6 +771,79 @@ public final class BookRunJob {
             log.accept("book run: the listener failed on a progress line: " + failed);
         }
     }
+
+    /**
+     * The outline of the last finished run when this run may take it: mission, fence, language, length, model and
+     * outline request unchanged ({@link KeptOutline#whyNot}). Says in the chat which it is and, when it drafts anew,
+     * why.
+     *
+     * @param model the name of the model that would draft the outline
+     * @return {@code null} when the run drafts outline and questions itself
+     */
+    private KeptOutline kept(File folder, WorkspaceBasket basket, BookRun.Settings settings, String model, Run run,
+                             Listener listener) {
+        if (!settings.isMissionLed() || basket.getFence() == null) {
+            return null;
+        }
+        KeptOutline earlier;
+        try {
+            earlier = KeptOutline.read(folder);
+        } catch (IOException unreadable) {
+            log.accept("book run: the outline of the last run cannot be read: " + unreadable.getMessage());
+            say(run, listener, "Die Gliederung des letzten Buchlaufs ist nicht lesbar: Gliederung und Fragen werden "
+                    + "neu aus dem Auftrag entworfen.");
+            return null;
+        }
+        if (earlier == null) {
+            return null; // no finished run, or one that kept no outline: the run drafts, as every first run
+        }
+        int sections = BookRun.outlineSections(settings.getTargetWords());
+        String why = earlier.whyNot(basket.getFence().basis(), settings.getLanguage(), sections, model,
+                KeptOutline.request(basket.getFence(), settings.getLanguage(), sections));
+        if (!why.isEmpty()) {
+            say(run, listener, why + " Gliederung und Fragen werden neu aus dem Auftrag entworfen.");
+            return null;
+        }
+        say(run, listener, keptLine(earlier));
+        return earlier;
+    }
+
+    /** The line that says a run takes the outline of the last one, and how to have it drafted anew. */
+    static String keptLine(KeptOutline kept) {
+        return "Auftrag und Weidezaun sind seit dem letzten Buchlauf unverändert: Gliederung und Fragen kommen aus "
+                + "diesem Lauf (" + count(kept.questionCount(), "Frage", "Fragen") + " in "
+                + count(kept.getOutline().size(), "Abschnitt", "Abschnitten") + ", dieselben Nummern), die "
+                + "Belegprüfung liest jede Frage im heutigen Korb neu. „/start-book-run neu“ entwirft sie neu.";
+    }
+
+    /** The name of a step as the user reads it: {@link #position(String)}, for a run that keeps an earlier outline. */
+    static String position(String step, boolean kept) {
+        return kept && KEPT_STEPS.containsKey(step) ? position(step).replace(STEPS.get(step), KEPT_STEPS.get(step))
+                : position(step);
+    }
+
+    /** {@link #done(BookRun.Step)} for a run that keeps an earlier outline. */
+    static String done(BookRun.Step step, boolean kept) {
+        String line = done(step);
+        return kept && KEPT_STEPS.containsKey(step.getName()) ? line.replace(STEPS.get(step.getName()),
+                KEPT_STEPS.get(step.getName())) : line;
+    }
+
+    /** The name of the outline step of a run that takes the outline of the last one. */
+    static final String KEPT_OUTLINE = "Gliederung und Fragen aus dem letzten Lauf";
+    /** The name of the check against the fence of such a run: it checks only what the last run could not. */
+    static final String KEPT_CHECK = "Urteile am Weidezaun aus dem letzten Lauf, ungeprüfte Fragen neu geprüft";
+    /** The steps a run that keeps an earlier outline names otherwise. */
+    private static final Map<String, String> KEPT_STEPS = new LinkedHashMap<String, String>();
+
+    static {
+        KEPT_STEPS.put("gliederung", KEPT_OUTLINE);
+        KEPT_STEPS.put("fragenpruefung", KEPT_CHECK);
+    }
+
+    /** The line of the summary of a run that took the outline of the last one. */
+    static final String KEPT_SUMMARY = "Gliederung und Fragen aus dem letzten Lauf übernommen (Auftrag und Weidezaun "
+            + "unverändert, dieselben Nummern); „/start-book-run neu“ entwirft sie neu.";
 
     /** "Schritt 3 von 7: Gliederung und Fragen aus dem Auftrag"; a step the list does not know by its own name. */
     static String position(String step) {
@@ -883,7 +976,9 @@ public final class BookRunJob {
      */
     static String settingsReport(BookRun.Settings settings) {
         return "\nEinstellungen des Laufs\n- " + (settings.isMissionLed()
-                ? "Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun). Belegprüfung je Frage: "
+                ? "Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun"
+                + (settings.getKeptOutline() != null ? ", übernommen aus dem letzten Lauf mit unverändertem Auftrag "
+                + "und Weidezaun" : "") + "). Belegprüfung je Frage: "
                 + "die nächsten Passagen, die " + settings.getEvidenceCalls() + " Aufrufe im Kontext fassen, gefragt "
                 + "in Aufrufen mit begrenzter Antwort."
                 : "Vom Korb geführt (Fragen aus den Gruppen der Passagen); die Zahl der Aufrufe der Belegprüfung je "
@@ -1339,6 +1434,7 @@ public final class BookRunJob {
         run.addProperty("veralteteAuslassen", settings.isStaleDropped());
         run.addProperty("kapazitaet", models.capacity);
         run.addProperty("kontextTokens", models.contextTokens);
+        run.addProperty("gliederungAusLetztemLauf", result.getOpening().isKept());
         run.addProperty("modell", models.research.modelName());
         run.addProperty("schreibModell", models.writer.modelName());
         run.addProperty("pruefModell", models.check.modelName());
@@ -1410,6 +1506,12 @@ public final class BookRunJob {
             lines.add(q);
         }
         json.add("fragen", lines);
+        // the outline and questions with their verdicts, so the next run of this mission and fence can take them
+        KeptOutline keep = settings.isMissionLed() ? KeptOutline.of(result.getOpening(), settings.getLanguage(),
+                BookRun.outlineSections(settings.getTargetWords()), models.research.modelName()) : null;
+        if (keep != null) {
+            json.add(KeptOutline.KEY, keep.toJson());
+        }
         json.add("schritte", steps);
         json.addProperty("aufrufe", calls);
         json.addProperty("fehlgeschlageneAufrufe", failedCalls);
@@ -1433,6 +1535,9 @@ public final class BookRunJob {
                 .append(", ").append(count(cited.size(), "zitierte Quelle", "zitierte Quellen")).append(" von ")
                 .append(basket.getBasket().getSources().size()).append(" im Korb.\n");
         text.append("Fragen: ").append(coverage(states)).append(".\n");
+        if (result.getOpening().isKept()) {
+            text.append(KEPT_SUMMARY).append('\n');
+        }
         text.append("Modellaufrufe: ").append(calls).append(", davon ").append(failedCalls)
                 .append(" fehlgeschlagen.");
         if (embeddingFailures > 0) {
