@@ -835,6 +835,33 @@ public class PlanSectionWriterTest {
     }
 
     /**
+     * The first question's turn on the passage it shares with the second cost nothing against the cap; put in order,
+     * that turn takes a passage of its own and the second question loses its turn with the authority. A cut that
+     * seats fewer hosts of the better tiers than the plan's order keeps the plan's order. The passages are made up.
+     */
+    @Test
+    public void aCutThatSeatsFewerHostsOfTheBetterTiersKeepsThePlansOrder() {
+        List<PassageLookup.Passage> passages = Arrays.asList(hosted("a1", "shop1.example", "HERSTELLER_HANDEL"),
+                hosted("s", "shop2.example", "HERSTELLER_HANDEL"),
+                hosted("b", "amt.example", "BEHOERDE_UNFALLVERSICHERUNG"),
+                hosted("a4", "presse.example", "FACHPRESSE"));
+        SectionPlan.Section section = section("s7", "Lärm", 400, Arrays.asList(ev("a1", "quelle-a1", "q1"),
+                ev("s", "quelle-s", "q1", "q2"), ev("b", "quelle-b", "q2"), ev("a4", "quelle-a4", "q1")),
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Arrays.asList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT), q("q2", Q2, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+
+        PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "", PassageLookup.of(passages),
+                options().withPassagesPerCall(3));
+
+        assertEquals(Arrays.asList(Arrays.asList(1, 2, 4), Arrays.asList(2, 3)),
+                prepared.assignment.getKeyPointPassages());
+        assertEquals("the authority stays in", Arrays.asList(1, 2, 3), given(prepared));
+        assertTrue(PlanSectionWriter.worse(new int[]{0, 3, 3}, new int[]{1, 1, 2}));
+        assertFalse(PlanSectionWriter.worse(new int[]{1, 2, 2}, new int[]{1, 2, 2}));
+    }
+
+    /**
      * Each question of a section keeps evidence in the pack: the cut is ordered per key point, so the 12 passages
      * of the first question do not take the seats of the second, and each question's own further hosts come in
      * behind its own stronger half. Ordered over the whole section, the plan's order (question by question) would

@@ -1008,6 +1008,12 @@ public final class PlanSectionWriter {
                 }
                 reach = now;
             }
+            // a passage of two questions the other question gave for free can make the new cut cost that question
+            // its turn; a cut that seats fewer hosts of the better tiers than the plan's order keeps the plan's order
+            if (assignment != planned && worse(hostsGiven(assignment, entries), hostsGiven(planned, entries))) {
+                points = planOrder;
+                assignment = planned;
+            }
         }
         return new Prepared(section, chapterTitle, entries, points, assignment, gaps, withoutText, contradictions,
                 withoutPassage, leadsLeftOut);
@@ -1109,6 +1115,45 @@ public final class PlanSectionWriter {
             }
         }
         return next;
+    }
+
+    /**
+     * The hosts whose direct evidence the writer is given in all parts of a bound assignment: of the first tier, of
+     * the first two, and all ({@link #seatOf}, {@link #tierOf}).
+     */
+    static int[] hostsGiven(SectionAssignment assignment, List<Entry> entries) {
+        Set<Integer> given = new HashSet<Integer>();
+        for (List<Integer> part : SectionWriter.boundNumbers(assignment)) {
+            given.addAll(part);
+        }
+        Set<String> first = new HashSet<String>();
+        Set<String> better = new HashSet<String>();
+        Set<String> all = new HashSet<String>();
+        for (Entry entry : entries) {
+            if (!entry.direct || !given.contains(entry.number)) {
+                continue;
+            }
+            String seat = seatOf(entry.passage);
+            int tier = tierOf(entry.passage);
+            all.add(seat);
+            if (tier <= 2) {
+                better.add(seat);
+            }
+            if (tier == 1) {
+                first.add(seat);
+            }
+        }
+        return new int[]{first.size(), better.size(), all.size()};
+    }
+
+    /** Whether the hosts given ({@link #hostsGiven}) are fewer than the others', the first tier counting first. */
+    static boolean worse(int[] hosts, int[] than) {
+        for (int i = 0; i < hosts.length; i++) {
+            if (hosts[i] != than[i]) {
+                return hosts[i] < than[i];
+            }
+        }
+        return false;
     }
 
     /** The tier of a passage's source by the kind its rating gave it ({@link SourceTier#of}); 2 without one. */
