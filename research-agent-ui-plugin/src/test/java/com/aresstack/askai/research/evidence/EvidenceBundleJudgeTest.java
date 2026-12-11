@@ -142,14 +142,48 @@ public class EvidenceBundleJudgeTest {
         }
         assertEquals(400, total);
         assertTrue(bundles.size() >= 400 / perCall);
-        assertEquals(2 * perCall, huge.fitting(QUESTION, many, 2).size());
 
         // the bound is a setting: a larger one holds more passages per call, the context still bounds the prompt
         EvidenceBundleJudge wider = judge(new Scripted(m -> null), Options.defaults().withContextTokens(262144)
                 .withMaxAnswerTokens(4 * Options.DEFAULT_MAX_ANSWER_TOKENS));
-        assertEquals(4 * perCall, wider.fitting(QUESTION, many, 1).size());
+        assertEquals(4 * perCall, wider.bundles(QUESTION, many).get(0).size());
         EvidenceBundleJudge small = judge(new Scripted(m -> null), Options.defaults().withContextTokens(4096));
-        assertTrue(small.fitting(QUESTION, many, 1).size() < perCall);
+        assertTrue(small.bundles(QUESTION, many).get(0).size() < perCall);
+    }
+
+    /**
+     * The bound on one answer splits a question's reading into more calls; it must not shrink the reading. How many
+     * candidates a question with a fixed number of calls reads stays decided by the context window, as before the
+     * bound: the live run of 11 Dec with the bound alone read 102 instead of about 800 candidates per question, and
+     * its direct evidence fell from 1,435 to 122.
+     */
+    @Test
+    public void theAnswerBoundSplitsTheReadingButTheContextDecidesHowMuchIsRead() {
+        List<Candidate> many = new ArrayList<Candidate>();
+        for (int i = 1; i <= 2000; i++) {
+            many.add(candidate("p" + i, i + ". " + IN, ""));
+        }
+        Options context = Options.defaults().withContextTokens(32768);
+        EvidenceBundleJudge bounded = judge(new Scripted(m -> null), context);
+        List<List<Candidate>> byContext = judge(new Scripted(m -> null), context.withMaxAnswerTokens(1 << 20))
+                .bundles(QUESTION, many);
+        int twoContextCalls = byContext.get(0).size() + byContext.get(1).size();
+        int perCall = Options.DEFAULT_MAX_ANSWER_TOKENS / Options.DEFAULT_ANSWER_TOKENS_PER_PASSAGE;
+        assertTrue("the context must hold more than two bounded answers here", twoContextCalls > 2 * perCall);
+
+        List<Candidate> read = bounded.fitting(QUESTION, many, 2);
+        assertEquals(twoContextCalls, read.size());
+        assertEquals(many.subList(0, twoContextCalls), read); // the nearest first, as many as the context holds
+        assertEquals(read.subList(0, byContext.get(0).size()), bounded.fitting(QUESTION, many));
+
+        int asked = 0;
+        List<List<Candidate>> calls = bounded.bundles(QUESTION, read);
+        for (List<Candidate> call : calls) {
+            assertTrue(call.size() + " passages in one call", call.size() <= perCall);
+            asked += call.size();
+        }
+        assertEquals(read.size(), asked);
+        assertTrue(calls.size() > 2);
     }
 
     @Test

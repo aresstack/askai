@@ -187,8 +187,9 @@ public final class BookRun {
         }
 
         /**
-         * The calls of the evidence check a question demanded by the mission gets: its candidates are the passages
-         * nearest to it, as many as that many calls hold (at least 1).
+         * The context-sized calls of the evidence check a question demanded by the mission reads: its candidates are
+         * the passages nearest to it, as many as that many calls hold in the context (at least 1); the evidence check
+         * asks them in calls whose answer stays within its bound.
          */
         public Settings withEvidenceCalls(int value) {
             Settings copy = copy();

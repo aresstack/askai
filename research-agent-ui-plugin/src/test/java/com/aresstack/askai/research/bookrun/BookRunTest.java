@@ -636,8 +636,9 @@ public class BookRunTest {
         assertTrue(report, report.contains(named));
         // behind it the blocks the app writes too, down to the last one; of this run nothing went as a repeat
         assertTrue(report, report.contains("\n\nFragen aus dem Korb\n- ") && report.contains("\nEinstellungen des "
-                + "Laufs\n- Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun). Aufrufe der "
-                + "Belegprüfung je Frage: 2. Kontext, nach dem die Bündel der Belegprüfung bemessen sind: "
+                + "Laufs\n- Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und Weidezaun). Belegprüfung je "
+                + "Frage: die nächsten Passagen, die 2 Aufrufe im Kontext fassen, gefragt in Aufrufen mit begrenzter "
+                + "Antwort. Kontext, nach dem die Bündel der Belegprüfung bemessen sind: "
                 + settings.getBundleContextTokens() + " Tokens.\n\nBelege nach Art der Quelle\n- "));
         assertTrue(report, report.contains(named + BookRunJob.duplicatesReport(result.getDuplicates())
                 + BookRunJob.unprintedReport(result.getSections())));

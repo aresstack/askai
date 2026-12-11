@@ -283,8 +283,9 @@ public class BookRunJobTest {
                 "\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: "));
         // what decides how much the run read stands in the report, not only in the figures
         assertTrue(report, report.contains("\nEinstellungen des Laufs\n- Vom Auftrag geführt (Gliederung und Fragen "
-                + "aus Auftrag und Weidezaun). Aufrufe der Belegprüfung je Frage: 2. Kontext, nach dem die Bündel "
-                + "der Belegprüfung bemessen sind: " + EvidenceBundleJudge.Options.defaults().getContextTokens()
+                + "aus Auftrag und Weidezaun). Belegprüfung je Frage: die nächsten Passagen, die 2 Aufrufe im "
+                + "Kontext fassen, gefragt in Aufrufen mit begrenzter Antwort. Kontext, nach dem die Bündel der "
+                + "Belegprüfung bemessen sind: " + EvidenceBundleJudge.Options.defaults().getContextTokens()
                 + " Tokens.\n\nBelege nach Art der Quelle\n- "));
 
         JsonObject json = JsonParser.parseString(read(new File(out, "ergebnis.json"))).getAsJsonObject();
@@ -2102,7 +2103,8 @@ public class BookRunJobTest {
                 ScriptedBookRun.vectors(), 2, 32768));
         assertEquals(32768, ofModel.getBundleContextTokens());
         assertEquals("\nEinstellungen des Laufs\n- Vom Auftrag geführt (Gliederung und Fragen aus Auftrag und "
-                + "Weidezaun). Aufrufe der Belegprüfung je Frage: 2. Kontext, nach dem die Bündel der Belegprüfung "
+                + "Weidezaun). Belegprüfung je Frage: die nächsten Passagen, die 2 Aufrufe im Kontext fassen, "
+                + "gefragt in Aufrufen mit begrenzter Antwort. Kontext, nach dem die Bündel der Belegprüfung "
                 + "bemessen sind: 32768 Tokens.\n", BookRunJob.settingsReport(ofModel));
         assertEquals("\nEinstellungen des Laufs\n- Vom Korb geführt (Fragen aus den Gruppen der Passagen); die Zahl "
                 + "der Aufrufe der Belegprüfung je Frage gilt hier nicht. Kontext, nach dem die Bündel der "
