@@ -431,7 +431,8 @@ public class EvidenceRoundsTest {
         assertEquals("the first reading asked one text in one call", 1, reading.getCalls());
         assertEquals(EvidenceRounds.End.KORB_ERSCHOEPFT, reading.getEnd());
         assertEquals("5 Passagen in 1 Aufruf, 4 Urteile aus dem letzten Lauf, Korb erschöpft", reading.describe());
-        assertEquals(Arrays.asList("a1", "a2", "b1", "b2", "n1"), passageIds(second.getVerdicts()));
+        assertEquals("in the order of the reading: the new text on the nearest candidate first, as without them",
+                Arrays.asList("n1", "a1", "a2", "b1", "b2"), passageIds(second.getVerdicts()));
         assertEquals("every verdict is recorded once", 5, identities(second.getVerdicts()));
         EvidenceRounds.Totals totals = EvidenceRounds.totals(second.getReadings().values());
         assertEquals(4, totals.getKept());
@@ -550,10 +551,46 @@ public class EvidenceRoundsTest {
         assertEquals("the same candidates as without kept verdicts", 3, reading.getPassages());
         assertEquals("only n1 is asked, in one call", 1, reading.getCalls());
         assertEquals(1, script.callsOf("Welche Pflanzen reinigen das Wasser?"));
-        assertEquals(Arrays.asList("a1", "a2", "n1"), passageIds(second.getVerdicts()));
+        assertEquals("in the order of the candidates", Arrays.asList("a1", "n1", "a2"),
+                passageIds(second.getVerdicts()));
         assertEquals(3, identities(second.getVerdicts()));
         assertEquals(2, reading.getKept());
         assertEquals(1, reading.getFresh());
+    }
+
+    /**
+     * Review of A13: the order of the verdicts is the order the writer's pack is cut in, so a question with kept
+     * verdicts gets them back in the order of its candidates (new direct evidence on the nearest candidate first), in
+     * the places its verdicts hold in the list; a question without kept verdicts keeps its order.
+     */
+    @Test
+    public void keptVerdictsStandInTheOrderOfTheReadingAndEachQuestionKeepsItsPlaces() {
+        Object[] f1 = question("F1", "Wie tief muss ein Gartenteich sein?", "a1:Antwort", "a2:Antwort");
+        EvidenceRounds.Outcome first = EvidenceRounds.none().read(judge(new Script()), ordered(f1),
+                Collections.<EvidenceJudge.Question>emptySet(), 2, tierOf, null, null);
+
+        Object[] f1now = question("F1", "Wie tief muss ein Gartenteich sein?", "n1:Antwort=neu", "a1:Antwort",
+                "a2:Antwort");
+        Object[] f2 = question("F2", "Wie groß muss ein Gartenteich sein?", "c1:Antwort=gross", "c2");
+        EvidenceRounds.Outcome second = EvidenceRounds.none().read(judge(new Script()), ordered(f1now, f2),
+                Collections.<EvidenceJudge.Question>emptySet(), 3, first.getVerdicts(), tierOf, null, null);
+        List<String> ids = passageIds(second.getVerdicts());
+        assertEquals(2, second.getReadings().get("F1").getKept());
+        assertEquals("F1 in the order of its candidates", Arrays.asList("n1", "a1", "a2"), only(ids, "n1", "a1",
+                "a2"));
+        assertEquals("F2 as read", Arrays.asList("c1", "c2"), only(ids, "c1", "c2"));
+        assertEquals("F1's verdicts hold the first places, where its kept verdicts were recorded",
+                Arrays.asList("n1", "a1", "a2", "c1", "c2"), ids);
+    }
+
+    private static List<String> only(List<String> ids, String... keep) {
+        List<String> out = new ArrayList<String>();
+        for (String id : ids) {
+            if (Arrays.asList(keep).contains(id)) {
+                out.add(id);
+            }
+        }
+        return out;
     }
 
     /** Candidate ids {@code prefix1} to {@code prefixN}. */

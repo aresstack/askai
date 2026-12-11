@@ -855,6 +855,10 @@ public final class BookRunJob {
         return (models.contextTokens >= MIN_CONTEXT_TOKENS
                 ? "Kontext des Forschungsmodells: " + tokens + " Tokens (aus seiner Bindung); Fragen und "
                 + "Belegprüfung bemessen ihre Aufrufe danach."
+                // a binding below the minimum is known but not used: say so, the user may have mistyped it
+                : models.contextTokens > 0 ? "Kontext des Forschungsmodells: " + String.format(Locale.GERMANY, "%,d",
+                models.contextTokens) + " Tokens laut seiner Bindung, zu klein zum Bemessen; Fragen und Belegprüfung "
+                + "bemessen ihre Aufrufe nach der Voreinstellung von " + tokens + " Tokens."
                 : "Kontext des Forschungsmodells: unbekannt; Fragen und Belegprüfung bemessen ihre Aufrufe nach der "
                 + "Voreinstellung von " + tokens + " Tokens.")
                 + " " + settings.getEvidenceRounds().describe(settings.getEvidenceCalls());
@@ -902,9 +906,11 @@ public final class BookRunJob {
 
     /** The line that says the check takes the verdicts of the last run. */
     static String keptVerdictsLine(int verdicts) {
-        return "Die Belegprüfung übernimmt " + count(verdicts, "Urteil", "Urteile") + " des letzten Laufs (dasselbe "
-                + "Modell, dieselben Vorgaben) für Texte, die noch unter den Passagen ihrer Frage stehen, und fragt "
-                + "das Modell nur nach Texten ohne Urteil.";
+        // the number the check takes is known only once it has read: a text no longer among the passages of its
+        // question (its source left the basket) keeps its verdict for a later run but is not taken now
+        return "Zum letzten Lauf liegen " + count(verdicts, "Urteil", "Urteile") + " der Belegprüfung vor (dasselbe "
+                + "Modell, dieselben Vorgaben): Sie übernimmt die Urteile zu Texten, die noch unter den Passagen "
+                + "ihrer Frage stehen, und fragt das Modell nur nach Texten ohne Urteil.";
     }
 
     /** The end of a line that says why the check takes no verdicts of the last run. */
