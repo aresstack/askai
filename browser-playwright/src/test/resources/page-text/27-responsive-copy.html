@@ -1,0 +1,14 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Zwei Fassungen</title></head><body>
+<main><h2>Häufige Fragen</h2>
+<button aria-expanded="false" aria-controls="mobil">Alle Fragen anzeigen</button>
+<div id="mobil" hidden>
+<h3><button aria-expanded="false" aria-controls="m1">Wie hoch ist die Grenze?</button></h3><div id="m1" hidden><p>Die Grenze liegt bei 800 Watt Wechselrichterleistung.</p></div>
+<h3><button aria-expanded="false" aria-controls="m2">Wer meldet die Anlage an?</button></h3><div id="m2" hidden><p>Der Betreiber meldet die Anlage selbst im Register an.</p></div>
+</div>
+<div class="breit">
+<h3><button aria-expanded="false" aria-controls="d1">Wie hoch ist die Grenze?</button></h3><div id="d1" hidden><p>Die Grenze liegt bei 800 Watt Wechselrichterleistung.</p></div>
+<h3><button aria-expanded="false" aria-controls="d2">Wer meldet die Anlage an?</button></h3><div id="d2" hidden><p>Der Betreiber meldet die Anlage selbst im Register an.</p></div>
+</div>
+</main>
+<script type="application/json" id="expect">{"contains":["Wie hoch ist die Grenze?\nDie Grenze liegt bei 800 Watt Wechselrichterleistung.","Wer meldet die Anlage an?\nDer Betreiber meldet die Anlage selbst im Register an."],"once":["Die Grenze liegt bei 800 Watt Wechselrichterleistung.","Der Betreiber meldet die Anlage selbst im Register an."],"folds":2}</script>
+</body></html>
