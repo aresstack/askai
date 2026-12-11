@@ -117,6 +117,43 @@ public class SourceNamesTest {
         assertEquals("verbraucherzentrale.de", SourceNames.of(urls, texts).get("s40"));
     }
 
+    @Test
+    public void aPublisherThatOnlyRepeatsTheAddressKeepsNoWordOfTheLanguage() {
+        // the confirmation run of 11 Dec printed "laut Energieersparnis" and "laut Solaranlage": the source rating
+        // gave the address as publisher, and the guard above took that for the site's own name
+        Map<String, String> urls = new LinkedHashMap<String, String>();
+        Map<String, String> texts = new LinkedHashMap<String, String>();
+        add(urls, texts, "s5", "https://energieersparnis.com/2026/05/31/balkonkraftwerk-steckersolar",
+                "Die Energieersparnis eines Balkonkraftwerks hängt vom Eigenverbrauch ab.");
+        add(urls, texts, "s34", "https://solaranlage.blog/photovoltaik-berlin/balkonkraftwerk-berlin",
+                "Eine Solaranlage auf dem Balkon amortisiert sich in Berlin meist nach wenigen Jahren.");
+        add(urls, texts, "s2", "https://regional-photovoltaik.de/balkonkraftwerk",
+                "Die Energieersparnis ist hoch. Eine kleine Solaranlage liefert 300 bis 2.000 kWh.");
+        add(urls, texts, "s7", "https://balkonkraftwerk.blog/anmeldung-recht/mastr",
+                "Ein Balkonkraftwerk wird im Marktstammdatenregister angemeldet.");
+        add(urls, texts, "s9", "https://www.balkonstrom.com/blogs/news/regeln",
+                "Ein Balkonkraftwerk darf 800 Watt einspeisen.");
+        add(urls, texts, "s60", "https://www.umweltbundesamt.de/balkonkraftwerk",
+                "Das Umweltbundesamt rechnet mit einer Einsparung von 100 Euro im Jahr.");
+        add(urls, texts, "s61", "https://www.tagesschau.de/balkonkraftwerk",
+                "Laut dem Umweltbundesamt spart ein Balkonkraftwerk Strom; das Umweltbundesamt rät zu 800 Watt.");
+        Map<String, String> publishers = new LinkedHashMap<String, String>();
+        publishers.put("s5", "Markus Hahn / energieersparnis.com");
+        publishers.put("s34", "Solaranlage Blog");
+        publishers.put("s7", "balkonkraftwerk.blog");
+        publishers.put("s2", "Regional-Photovoltaik");
+        publishers.put("s60", "Umweltbundesamt");
+        Map<String, String> names = SourceNames.of(urls, texts, publishers);
+        assertEquals("energieersparnis.com", names.get("s5"));
+        assertEquals("solaranlage.blog", names.get("s34"));
+        assertEquals("balkonkraftwerk.blog", names.get("s7"));
+        assertEquals("a publisher that is the name alone keeps a name no text counts", "Umweltbundesamt",
+                names.get("s60"));
+        publishers.put("s34", "Solaranlage");
+        assertEquals("a publisher that is the name alone does not keep a word the texts count",
+                "solaranlage.blog", SourceNames.of(urls, texts, publishers).get("s34"));
+    }
+
     private static void add(Map<String, String> urls, Map<String, String> texts, String id, String url, String text) {
         urls.put(id, url);
         texts.put(id, text);

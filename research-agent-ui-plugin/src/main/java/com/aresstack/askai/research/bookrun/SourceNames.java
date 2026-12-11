@@ -37,6 +37,9 @@ final class SourceNames {
      * Articles and determiners before an English noun; not "an", a German preposition ("Anfrage an EcoFlow"), and not
      * "that", a conjunction ("said that Garmin will").
      */
+    /** A German determiner that counts what follows: only a word of the language takes it. */
+    private static final String COUNTING = "(?iu:ein|eine|einem|einen|einer|eines|kein|keine|keinem|keinen|keiner"
+            + "|keines|jede|jedem|jeden|jeder|jedes)";
     private static final String ENGLISH_DETERMINER = "(?iu:the|a|this|every|its|their|our)";
     /** A German adjective with its ending, not a preposition that ends so ("unter", "neben"). */
     private static final String ADJECTIVE = "(?!(?:unter|über|hinter|neben|gegen|wegen|zwischen|außer|entgegen)\\s)"
@@ -103,8 +106,12 @@ final class SourceNames {
                 out.put(source.getKey(), name);
                 continue;
             }
-            String publisher = publishers.getOrDefault(source.getKey(), "");
-            if (publisher != null && letters(publisher).contains(letters(name))) {
+            // a publisher that only repeats the address ("Markus Hahn / energieersparnis.com", "Solaranlage Blog")
+            // says nothing about the name; one that is the name alone keeps it unless the texts count the word
+            // ("eine Solaranlage", never "ein Umweltbundesamt")
+            String publisher = said(publishers.getOrDefault(source.getKey(), ""), host);
+            if (!publisher.isEmpty() && publisher.contains(letters(name))
+                    && (!publisher.equals(letters(name)) || !counted(name, urls, texts))) {
                 out.put(source.getKey(), name);
                 continue;
             }
@@ -120,11 +127,36 @@ final class SourceNames {
 
     /** Whether the passages of {@link #MIN_HOSTS} sites or more use the name as a word of the language. */
     static boolean usedAsWord(String name, Map<String, String> urls, Map<String, String> texts) {
+        return usedWith(GERMAN_DETERMINER, name, urls, texts);
+    }
+
+    /** Whether the passages of {@link #MIN_HOSTS} sites or more count the name ("eine Solaranlage", "jedes Balkonkraftwerk"). */
+    private static boolean counted(String name, Map<String, String> urls, Map<String, String> texts) {
+        return usedWith(COUNTING, name, urls, texts);
+    }
+
+    /**
+     * The letters of what a publisher says beyond the source's address: {@code ""} for none or for the address
+     * alone, spelled out or in words.
+     */
+    private static String said(String publisher, String host) {
+        if (publisher == null || publisher.isBlank()) {
+            return "";
+        }
+        String rest = host.isEmpty() ? publisher
+                : publisher.replaceAll("(?iu)(?:https?://)?(?:www\\.)?" + Pattern.quote(host), " ");
+        String out = letters(rest);
+        return out.equals(letters(host)) ? "" : out;
+    }
+
+    private static boolean usedWith(String determiner, String name, Map<String, String> urls,
+                                    Map<String, String> texts) {
         // between the determiner and the name only adjectives ("eine kleine Solaranlage"), no preposition: "Die von
         // EcoFlow entwickelte App" uses the brand as a name; an English determiner takes the word itself
         String name0 = "(?iu:" + Pattern.quote(name) + ")(?:s|es|e|en|n)?(?![\\p{L}\\d.@/-])(?!\\s+[\\p{Lu}\\d])";
-        Pattern asWord = Pattern.compile("(?<![\\p{L}\\d])(?:" + GERMAN_DETERMINER + "\\s+(?:" + ADJECTIVE
-                + "\\s+){0,2}|" + ENGLISH_DETERMINER + "\\s+)" + name0);
+        Pattern asWord = Pattern.compile("(?<![\\p{L}\\d])(?:" + determiner + "\\s+(?:" + ADJECTIVE
+                + "\\s+){0,2}|" + (determiner.equals(COUNTING) ? "(?iu:a|an|every)" : ENGLISH_DETERMINER) + "\\s+)"
+                + name0);
         Set<String> hosts = new HashSet<String>();
         for (Map.Entry<String, String> text : texts.entrySet()) {
             String host = VisibleAttribution.hostOf(urls.getOrDefault(text.getKey(), ""));
