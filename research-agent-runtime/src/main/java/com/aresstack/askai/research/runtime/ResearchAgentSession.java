@@ -2009,20 +2009,22 @@ public final class ResearchAgentSession {
         if (teamAgent == null) {
             return com.aresstack.askai.research.domain.search.PostSearchReviewOutcome.FAILED;
         }
-        final com.aresstack.askai.research.runtime.team.TeamAgentStateView view =
-                readStateView(ctx).withSources(readReviewContext(ctx, capturedThrough));
+        // the research context keeps the bounded overview; this search's material goes behind the instruction
+        final com.aresstack.askai.research.runtime.team.TeamAgentStateView view = readStateView(ctx);
+        final String material = readReviewContext(ctx, capturedThrough);
         // Serialised with chat turns (PR 17): the review never interleaves with a turn's tool rounds.
         return teamAgent.exclusively(new java.util.function.Supplier<
                 com.aresstack.askai.research.domain.search.PostSearchReviewOutcome>() {
             public com.aresstack.askai.research.domain.search.PostSearchReviewOutcome get() {
-                return runPostSearchReview(ctx, view);
+                return runPostSearchReview(ctx, view, material);
             }
         });
     }
 
     private com.aresstack.askai.research.domain.search.PostSearchReviewOutcome runPostSearchReview(
-            final AgentOutput ctx, com.aresstack.askai.research.runtime.team.TeamAgentStateView view) {
-        return com.aresstack.askai.research.runtime.team.PostSearchReview.run(view,
+            final AgentOutput ctx, com.aresstack.askai.research.runtime.team.TeamAgentStateView view,
+            String material) {
+        return com.aresstack.askai.research.runtime.team.PostSearchReview.run(view, material,
                 new com.aresstack.askai.research.runtime.team.PostSearchReview.Model() {
                     public com.aresstack.askai.research.runtime.team.TeamAgentResult internalTurn(
                             String instruction,
