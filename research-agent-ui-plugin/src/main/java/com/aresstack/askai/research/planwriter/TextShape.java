@@ -41,7 +41,10 @@ public final class TextShape {
             + "|acht|neun|zehn|elf|zwölf|zwanzig|dreißig|vierzig|fünfzig|sechzig|siebzig|achtzig|neunzig|hundert"
             + "|tausend|und|einhalb|anderthalb|eineinhalb)+|millionen|million|milliarden|milliarde|two|three|four|five"
             + "|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
-            + "|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)");
+            + "|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|one|eins)");
+    /** The article that is also the number one: a figure where the parts before give one ("bei einem bis fünf"). */
+    private static final Pattern ONE = Pattern.compile("(?<![\\p{L}])(?iu:ein|eine|einem|einen|einer|eines|one|a)"
+            + "(?![\\p{L}])");
     private static final Pattern NO_NUMBER_WORD = Pattern.compile("(?iu:(?:ein|und|sech|sieb)+)");
 
     /** A sentence that opens so points back at the one before it. */
@@ -49,7 +52,19 @@ public final class TextShape {
             "^[\"'„“”»«(]*(?:Dies(?:e|er|es|em|en)?|Dabei|This|These)(?![\\p{L}\\p{N}])");
     /** The same in an English book: "This", "These", "Those", "Such" as its first word ("Such as" lists). */
     private static final Pattern POINTS_BACK_ENGLISH = Pattern.compile(
-            "^[\"'“”(]*(?:This|These|Those|Such(?!\\s+as(?![\\p{L}])))(?![\\p{L}\\p{N}])");
+            "^[\"'“”(]*(?:(?:This|These)" + "(?!\\s+(?:year|years|month|months|week|weeks|day|days|morning|evening"
+            + "|century|decade|time)(?![\\p{L}]))|Those(?!\\s+(?:who|which|that|of)(?![\\p{L}]))"
+            + "|Such(?!\\s+as(?![\\p{L}])))(?![\\p{L}\\p{N}])");
+    /** What the start of an English book's sentence points back with plainly: "This", "These". */
+    private static final Pattern POINTS_BACK_ENGLISH_PLAINLY = Pattern.compile(
+            "^[\"'“”(]*(?:This|These)(?!\\s+(?:year|years|month|months|week|weeks|day|days|morning|evening"
+            + "|century|decade|time)(?![\\p{L}]))(?![\\p{L}\\p{N}])");
+    /** Words only a German sentence has: a sentence without them is not asked for German pointing words. */
+    private static final Pattern GERMAN = Pattern.compile("(?<![\\p{L}])(?:der|das|den|dem|des|und|ist|sind|wird"
+            + "|werden|nicht|eine|einen|einem|auch|sich|für|mit|von|zu|auf|bei|oder)(?![\\p{L}])");
+    /** Words only an English sentence has. */
+    private static final Pattern ENGLISH = Pattern.compile("(?<![\\p{L}])(?:the|and|of|is|are|was|were|with|for"
+            + "|to|on|by|that|which|if|when|its|their|can|may|must)(?![\\p{L}])");
     /**
      * The same further in, plainly: "dies", "dabei", "hierbei" or "dadurch" as a word of its own before the first comma
      * ("Nach Angaben eines Anbieters gilt dies für …", "… werden dabei insbesondere …"). A sentence that points back
@@ -77,15 +92,22 @@ public final class TextShape {
                     + "|[Ss]olche(?:r|s|m|n)?|[Dd]erartige(?:r|s|m|n)?|[Jj]ene(?:r|s|m|n)?)(?![\\p{L}\\p{N}-])");
     /** The pointing words of an English book further in: "this" (not of a time: "this year"), "these", "those", "such". */
     private static final Pattern BACK_WORD_ENGLISH = Pattern.compile("(?<![\\p{L}\\p{N}-])(?:[Tt]his(?!\\s+(?:year"
-            + "|month|week|day|morning|evening|century|decade|time)(?![\\p{L}]))|[Tt]hese|[Tt]hose"
+            + "|years|month|months|week|weeks|day|days|morning|evening|century|decade|time)(?![\\p{L}]))|[Tt]hese"
+            // "those who …", "those of …", "than those": they say whom they mean
+            + "|(?<!than\\s)[Tt]hose(?!\\s+(?:who|which|that|of)(?![\\p{L}]))"
             + "|[Ss]uch(?!\\s+as(?![\\p{L}])))(?![\\p{L}\\p{N}-])");
     /**
      * After "dabei" or "dadurch": the clause they announce ("hilft dabei, Kabel zu prüfen", "dadurch gekennzeichnet,
      * dass …"). The word then points forward, not back.
      */
-    private static final Pattern ANNOUNCED = Pattern.compile("^[^,.;:]*,\\s*(?:(?:dass|ob|indem)(?![\\p{L}])"
-            // a clause with "zu" that is not one of purpose ("um … zu", "ohne … zu")
-            + "|(?!(?:um|ohne|anstatt|statt)\\s)[^,.;:]*(?<![\\p{L}])zu\\s+\\p{Ll})");
+    private static final Pattern ANNOUNCED = Pattern.compile("^(?:\\s+\\p{Ll}+)?\\s*,\\s*(?:(?:dass|ob|indem)"
+            + "(?![\\p{L}])"
+            // an infinitive with "zu" that closes the clause, not one of purpose ("um … zu", "ohne … zu"): "Kabel zu
+            // prüfen", "Verschattung auszugleichen"
+            + "|(?!(?:um|ohne|anstatt|statt)\\s)[^,;:]*(?:(?<![\\p{L}])zu\\s+\\p{Ll}+|\\p{Ll}+zu\\p{Ll}{2,})"
+            + "(?:en|ern|eln)\\s*(?:\\[[^\\]]*\\]\\s*)?(?:[,.;:!?]|$))");
+    /** An impersonal "es" before the comma: "Es ist dabei wichtig, …" points back ("in doing so"). */
+    private static final Pattern IMPERSONAL = Pattern.compile("(?<![\\p{L}])[Ee]s(?![\\p{L}])");
     /** After "solche" or "derartige": a noun and the relative clause that says which ("solche Anlagen, die …"). */
     private static final Pattern RELATIVE = Pattern.compile("^(?:\\s+[^\\s,.;:]+){1,2}\\s*,\\s*(?:der|die|das|denen"
             + "|deren|dessen|welche|welcher|welches|welchen|welchem)(?![\\p{L}])");
@@ -105,10 +127,21 @@ public final class TextShape {
             "hersteller", "herstellers", "anbieter", "anbieters", "händler", "händlers", "verband", "verbands",
             "verbandes", "quelle", "quellen", "angibt", "betont", "erklärt", "berichtet", "schreibt", "according",
             "states", "reports"));
-    /** Words that set one part against another or limit it: a part with one says something else. */
+    /** Words that set a part against the ones before: a part with one says something else. */
     private static final Pattern CONTRAST = Pattern.compile("(?<![\\p{L}])(?iu:dagegen|hingegen|jedoch|aber|während"
-            + "|anders|nicht|kein|keine|keinen|keinem|keiner|nur|lediglich|statt|sondern|gegensatz|außer|ohne"
-            + "|whereas|however|but|not|only|unlike|except|without)(?![\\p{L}])");
+            + "|anders|statt|sondern|gegensatz|unterschied|wohingegen|wogegen|demgegenüber|whereas|however|but|unlike"
+            + "|while|whilst|contrast|instead)(?![\\p{L}])");
+    /** Words that limit what a part says: a part with one the parts before lack says something else. */
+    private static final Pattern LIMIT = Pattern.compile("(?<![\\p{L}])(?iu:nicht|kein|keine|keinen|keinem|keiner"
+            + "|nur|lediglich|außer|ohne|not|no|only|except|without)(?![\\p{L}])");
+    /**
+     * The start of a sentence that sets its parts against each other: a clause of contrast ("Während ein Gerät …
+     * [1], …", "Whereas …"), or a limit ("Ohne Speicher … [1], mit Speicher … [2]"); not "Während des Betriebs
+     * wandelt …", where "während" is a preposition.
+     */
+    private static final Pattern OPENS_CONTRAST = Pattern.compile("^[\"'„“(]*(?:(?:Während|While|Whilst|Whereas"
+            + "|Unlike|Anders\\s+als|Im\\s+Gegensatz)(?!\\s+(?:des|der|dem|eines|einer|einem)\\s+\\p{Lu}\\p{L}*\\s+\\p{Ll})"
+            + "|Ohne|Nur|Nicht|Kein|Keine|Lediglich|Without|Only|Not)(?![\\p{L}])");
     /** Words that carry no content of their own. */
     private static final Set<String> FUNCTION_WORDS = new HashSet<String>(Arrays.asList(
             "aber", "alle", "allem", "allen", "aller", "alles", "also", "auch", "beim", "bereits", "damit", "dabei",
@@ -137,7 +170,8 @@ public final class TextShape {
     private static final Pattern TAG_WITH_PARTICLE = Pattern.compile(",\\s*so\\s+"
             // the first word after "so" is no verb: a whole clause ("so gibt der Hersteller an", "so fallen Kosten
             // an") is grammatical
-            + "(?!(?!(?:der|die|das|den|dem|des)\\s)\\p{Ll}+\\s)"
+            + "(?!(?!(?:der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines|einige|einigen|viele|vielen|mehrere"
+            + "|mehreren)\\s)\\p{Ll}+\\s)"
             + "(?:[^\\s,;\\[\\]]+\\s+){1,3}?(?:an|aus|fest|hin|hervor|mit|dar)\\s*(?=[,.;:!?]|$)");
     /**
      * A subordinate clause at the start of a sentence; "Während", "Da" and "Damit" are left out, they open main
@@ -149,7 +183,9 @@ public final class TextShape {
     private static final Set<String> AUXILIARIES = new HashSet<String>(Arrays.asList("ist", "sind", "war", "waren",
             "hat", "haben", "hatte", "hatten", "wird", "werden", "wurde", "wurden", "kann", "können", "konnte",
             "konnten", "muss", "müssen", "musste", "mussten", "darf", "dürfen", "soll", "sollen", "sollte", "sollten",
-            "will", "wollen", "mag", "möchte", "möchten", "gibt", "gilt", "geht", "sei", "seien", "wäre", "wären"));
+            "will", "wollen", "mag", "möchte", "möchten", "gibt", "gilt", "geht", "sei", "seien", "wäre", "wären",
+            "würde", "würden", "könnte", "könnten", "müsste", "müssten", "dürfte", "dürften", "wollte", "wollten",
+            "durfte", "durften", "möge", "mochte", "hätte", "hätten"));
     private static final Set<String> ARTICLES = new HashSet<String>(Arrays.asList("der", "die", "das", "den", "dem",
             "des", "ein", "eine", "einen", "einem", "einer", "eines"));
     /** Lowercase words with a verb's ending that are no finite verb. */
@@ -162,7 +198,9 @@ public final class TextShape {
             "vorwiegend", "überwiegend", "entsprechend", "abhängig", "unabhängig", "bestehenden", "geltenden",
             "seit", "laut", "statt", "anstatt", "samt", "entgegen", "direkt", "erneut", "insgesamt", "derzeit",
             "zusammen", "inzwischen", "einen", "selten", "sofort", "vielleicht", "leicht", "recht", "zumindest",
-            "weiterhin", "mittlerweile", "zunehmend", "ausreichend", "jeweils", "monatlich", "jährlich", "täglich"));
+            "weiterhin", "mittlerweile", "zunehmend", "ausreichend", "jeweils", "monatlich", "jährlich", "täglich",
+            "fast", "fest", "konkret", "seinerzeit", "nebst", "sonst", "meisten", "letzten", "ersten", "besten",
+            "neuesten", "weitesten", "höchsten", "spätesten", "frühesten"));
 
     private TextShape() {
     }
@@ -172,7 +210,13 @@ public final class TextShape {
      * {@link #POINTS_BACK_INSIDE}): it keeps that one in the book, and it cannot open a section.
      */
     public static boolean pointsBack(String sentence) {
-        return pointsBack(sentence, true);
+        return pointsBack(sentence, !english(sentence));
+    }
+
+    /** Whether a sentence is English: it has English words and none that only German has. */
+    static boolean english(String sentence) {
+        String t = sentence == null ? "" : sentence;
+        return !GERMAN.matcher(t).find() && ENGLISH.matcher(t).find();
     }
 
     /**
@@ -193,12 +237,17 @@ public final class TextShape {
      */
     public static boolean pointsBackPlainly(String sentence) {
         String t = sentence == null ? "" : sentence;
+        if (english(t)) {
+            // "dies" is an English verb
+            return POINTS_BACK_ENGLISH_PLAINLY.matcher(t).find();
+        }
         return POINTS_BACK.matcher(t).find() || pointsAt(t, BACK_WORD_PLAIN);
     }
 
     /**
      * Whether one of the pointing words stands before the first comma and points back: not "dabei" or "dadurch" that
-     * announce the clause after the comma ({@link #ANNOUNCED}), not "solche" or "derartige" before a relative clause
+     * announce the clause after the comma right behind them or their verb ({@link #ANNOUNCED}: "hilft dabei, … zu
+     * prüfen", "dadurch gekennzeichnet, dass"), not "solche" or "derartige" before a relative clause
      * ({@link #RELATIVE}).
      */
     private static boolean pointsAt(String sentence, Pattern words) {
@@ -207,7 +256,8 @@ public final class TextShape {
         while (word.find()) {
             String found = word.group().toLowerCase(Locale.ROOT);
             String rest = sentence.substring(word.end());
-            if ((found.equals("dabei") || found.equals("dadurch")) && ANNOUNCED.matcher(rest).find()) {
+            if ((found.equals("dabei") || found.equals("dadurch")) && ANNOUNCED.matcher(rest).find()
+                    && !IMPERSONAL.matcher(sentence.substring(0, word.start())).find()) {
                 continue;
             }
             if ((found.startsWith("solch") || found.startsWith("derartig")) && RELATIVE.matcher(rest).find()) {
@@ -221,8 +271,9 @@ public final class TextShape {
     /**
      * Whether a sentence says one statement several times, once per source: of its parts that end in a marker, a later
      * one has {@link #CONTENT_LETTERS}-letter content words of its own, at least half of them ({@link #RESTATE_PERCENT})
-     * already said by the parts before, no figure the parts before lack (a number as a word counts: "drei"), and no
-     * word in it or before it that sets the parts against each other ("dagegen", "nicht", "nur", "Während"). Who
+     * already said by the parts before, no figure the parts before lack (a number as a word counts: "drei"), no word
+     * in it that sets it against them ("dagegen", "aber", "while"), no limit the parts before lack ("nicht", "nur",
+     * "ohne"), and the sentence does not open with a contrast or a limit ("Während ein …", "Ohne Speicher …"). Who
      * speaks is no content ("laut Regional-Photovoltaik").
      */
     public static boolean restates(String sentence) {
@@ -232,14 +283,20 @@ public final class TextShape {
         }
         Set<String> earlier = new LinkedHashSet<String>();
         Set<String> earlierFigures = new HashSet<String>();
-        // a contrast anywhere before sets the parts against each other ("Während … [1], … [2]")
-        boolean contrast = false;
+        Set<String> earlierLimits = new HashSet<String>();
+        // a sentence that opens with a contrast or a limit sets its parts against each other ("Während … [1], … [2]")
+        boolean opposed = OPENS_CONTRAST.matcher(sentence).find();
         for (int i = 0; i < parts.size(); i++) {
             String part = parts.get(i);
             Set<String> content = content(part);
             Set<String> figures = figures(part);
-            contrast |= CONTRAST.matcher(part).find();
-            if (i > 0 && !content.isEmpty() && earlierFigures.containsAll(figures) && !contrast) {
+            if (!earlierFigures.isEmpty() && ONE.matcher(SPEAKER.matcher(part).replaceAll(" ")).find()) {
+                // where the parts before give a figure, "einem" may be the number one ("laut einem Händler" is not)
+                figures.add("1");
+            }
+            Set<String> limits = words(LIMIT, part);
+            boolean against = opposed || CONTRAST.matcher(part).find() || !earlierLimits.containsAll(limits);
+            if (i > 0 && !content.isEmpty() && earlierFigures.containsAll(figures) && !against) {
                 int held = 0;
                 for (String word : content) {
                     held += occurs(word, earlier) ? 1 : 0;
@@ -250,8 +307,18 @@ public final class TextShape {
             }
             earlier.addAll(content);
             earlierFigures.addAll(figures);
+            earlierLimits.addAll(limits);
         }
         return false;
+    }
+
+    private static Set<String> words(Pattern pattern, String part) {
+        Set<String> out = new HashSet<String>();
+        Matcher m = pattern.matcher(part);
+        while (m.find()) {
+            out.add(m.group().toLowerCase(Locale.ROOT));
+        }
+        return out;
     }
 
     /**
@@ -270,8 +337,10 @@ public final class TextShape {
         }
         String[] words = clause.group(1).trim().split("\\s+");
         String last = words[words.length - 1].replaceAll("[^\\p{L}]", "");
-        if (finite(last) || AUXILIARIES.contains(last)) {
-            // the clause ends in its verb, as a subordinate clause does ("Wenn die Anlage seit 2024 betrieben wird")
+        if (AUXILIARIES.contains(last) || preterite(last)) {
+            // the clause ends in its verb, as a subordinate clause does ("Wenn die Anlage seit 2024 betrieben wird",
+            // "Weil der Betreiber fast den gesamten Strom selbst verbrauchte"); a verb of the present at the end is
+            // not asked for, an adjective ends so as often ("effizient", "ungern")
             return false;
         }
         // the verb, an article, a noun and at least one word more before the comma
@@ -327,6 +396,12 @@ public final class TextShape {
             }
         }
         return out;
+    }
+
+    /** A verb of the past at the end of a clause: "verbrauchte", "einreichten"; not an adverb ("selten"). */
+    private static boolean preterite(String word) {
+        return word.length() >= 5 && Character.isLowerCase(word.codePointAt(0)) && !NO_FINITE.contains(word)
+                && (word.endsWith("te") || word.endsWith("ten"));
     }
 
     private static boolean finite(String word) {

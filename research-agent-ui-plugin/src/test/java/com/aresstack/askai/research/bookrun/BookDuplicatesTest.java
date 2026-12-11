@@ -217,6 +217,12 @@ public class BookDuplicatesTest {
         assertEquals(plain, BookRunExport.withoutUncovered(apart));
         assertEquals(Collections.singletonList(again), droppedSentences(BookDuplicates.drop(Arrays.asList(apart,
                 later))));
+        // where the unprinted sentence ends its paragraph, the one that opens the next and points back goes with it
+        WrittenSection across = section("abschnitt-1-2", "Umweltsensorik in Wearables", detects + "\n\n" + leads,
+                map(3, "p-sensor", 4, "p-studie"), Collections.singletonList(uncovered));
+        assertEquals("", BookRunExport.withoutUncovered(across));
+        BookDuplicates.Result acrossResult = BookDuplicates.drop(Arrays.asList(across, later));
+        assertTrue(droppedSentences(acrossResult).toString(), acrossResult.getDropped().isEmpty());
     }
 
     /** Two sections, one sentence each from the same passage: the later one is not taken out. */

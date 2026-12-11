@@ -275,6 +275,9 @@ public final class BookDuplicates {
             List<String> removed = new ArrayList<String>();
             boolean changed = false;
             String[] raws = section.getText().split("\\n\\s*\\n");
+            // whether the last sentence of the paragraph before goes unprinted: a sentence that opens the next one and
+            // points back goes with it, as the export takes it out ({@link BookRunExport#withoutUncovered})
+            boolean lastUnprinted = false;
             for (int p = 0; p < raws.length; p++) {
                 String raw = raws[p];
                 List<CitationValidator.Sentence> sentences = CitationValidator.sentencesOf(raw);
@@ -286,8 +289,10 @@ public final class BookDuplicates {
                 boolean[] unprinted = new boolean[sentences.size()];
                 for (int i = 0; i < unprinted.length; i++) {
                     String text = sentences.get(i).getText();
-                    unprinted[i] = uncovered.contains(text.trim()) || (i > 0 && unprinted[i - 1] && pointsBack(text));
+                    unprinted[i] = uncovered.contains(text.trim())
+                            || ((i > 0 ? unprinted[i - 1] : lastUnprinted) && pointsBack(text));
                 }
+                lastUnprinted = unprinted.length > 0 && unprinted[unprinted.length - 1];
                 List<Seen> seenHere = new ArrayList<Seen>();
                 List<String> kept = new ArrayList<String>();
                 List<Dropped> droppedHere = new ArrayList<Dropped>();

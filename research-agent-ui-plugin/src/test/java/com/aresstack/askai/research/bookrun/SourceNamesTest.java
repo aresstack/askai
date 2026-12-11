@@ -74,6 +74,24 @@ public class SourceNamesTest {
         assertEquals("Sicherearbeit", names.get("s20"));
     }
 
+    /** The second review of 11.12.2026: a preposition or a conjunction before a brand makes it no word. */
+    @Test
+    public void aBrandBehindAPrepositionOrAConjunctionStaysAName() {
+        Map<String, String> urls = new LinkedHashMap<String, String>();
+        Map<String, String> texts = new LinkedHashMap<String, String>();
+        add(urls, texts, "s43", "https://www.ecoflow.com/de/blog/mikrowechselrichter",
+                "Auf unsere Anfrage an EcoFlow hin bestätigte das Unternehmen die Leistung.");
+        add(urls, texts, "s44", "https://www.priwatt.de/blog/speicher",
+                "Der Händler verwies auf Fragen an Ecoflow zur Kompatibilität.");
+        add(urls, texts, "s40", "https://www.garmin.com/en-US/venu",
+                "The company said that Garmin will ship the watch in spring.");
+        add(urls, texts, "s41", "https://www.wareable.com/garmin/venu-review",
+                "Analysts expect that Garmin keeps its lead.");
+        Map<String, String> names = SourceNames.of(urls, texts);
+        assertEquals("Ecoflow", names.get("s43"));
+        assertEquals("Garmin", names.get("s40"));
+    }
+
     private static void add(Map<String, String> urls, Map<String, String> texts, String id, String url, String text) {
         urls.put(id, url);
         texts.put(id, text);

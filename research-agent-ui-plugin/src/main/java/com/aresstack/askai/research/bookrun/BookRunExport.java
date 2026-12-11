@@ -582,7 +582,8 @@ public final class BookRunExport {
      * ({@link WrittenSection.Mark.Kind#NICHT_GEDECKT}): no passage the sentence cites carries it, and the writer's one
      * attempt to write it again did not help. The mark stays in the section and in the mission report. A sentence
      * without a marker of its own stays: it is the text that joins the others. A sentence that follows in the same
-     * paragraph and points back ({@link BookDuplicates#pointsBack}: it opens with "Dies", "Diese", "Dabei", or
+     * paragraph, or opens the next one where it ends the paragraph, and points back ({@link BookDuplicates#pointsBack}:
+     * it opens with "Dies", "Diese", "Dabei", or
      * "dies", "dabei", "hierbei" or "dadurch" stands before its first comma, as behind a speaker: "Nach Angaben des
      * Herstellers ermöglicht dies …") goes with the one it points at: alone it would say "this" of the sentence
      * before, which is another one now. The repeats are taken out by the same reading ({@link BookDuplicates#drop}).
@@ -599,12 +600,17 @@ public final class BookRunExport {
             }
             int end = blanks(text, at + mark.getSentence().length());
             int paragraphEnd = text.indexOf("\n\n", end);
-            for (CitationValidator.Sentence next : CitationValidator.sentencesOf(text.substring(end,
-                    paragraphEnd < 0 ? text.length() : paragraphEnd))) {
-                if (!BookDuplicates.pointsBack(next.getText()) || !text.startsWith(next.getText(), end)) {
-                    break;
+            end = pointingBack(text, end, paragraphEnd < 0 ? text.length() : paragraphEnd);
+            if (paragraphEnd >= 0 && text.substring(end, paragraphEnd).trim().isEmpty()) {
+                // the paragraph ends with it: the sentences that open the next one and point back go with it too
+                int next = paragraphEnd;
+                while (next < text.length() && Character.isWhitespace(text.charAt(next))) {
+                    next++;
                 }
-                end = blanks(text, end + next.getText().length());
+                int nextEnd = text.indexOf("\n\n", next);
+                int cut = pointingBack(text, next, nextEnd < 0 ? text.length() : nextEnd);
+                text = text.substring(0, at) + text.substring(end, next) + text.substring(cut);
+                continue;
             }
             text = text.substring(0, at) + text.substring(end);
         }
@@ -615,6 +621,21 @@ public final class BookRunExport {
             }
         }
         return out.toString();
+    }
+
+    /**
+     * The place behind the sentences from {@code from} up to {@code limit} that point back plainly
+     * ({@link BookDuplicates#pointsBack}), one after the other; {@code from} when the first does not.
+     */
+    private static int pointingBack(String text, int from, int limit) {
+        int end = from;
+        for (CitationValidator.Sentence next : CitationValidator.sentencesOf(text.substring(from, limit))) {
+            if (!BookDuplicates.pointsBack(next.getText()) || !text.startsWith(next.getText(), end)) {
+                break;
+            }
+            end = blanks(text, end + next.getText().length());
+        }
+        return end;
     }
 
     /** The place behind the blanks that follow {@code from} in a line. */

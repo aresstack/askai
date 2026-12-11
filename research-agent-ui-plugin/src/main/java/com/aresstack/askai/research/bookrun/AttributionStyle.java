@@ -218,9 +218,16 @@ final class AttributionStyle {
      */
     private static final String SAYS = "(?:(?:gibt|gab|führt|führte|teilt|teilte)\\s+"
             // not a subject behind the verb: "Zudem gibt der Hersteller an" has its speaker there, not in front
-            + "(?!(?:der|die|das|ein|eine|er|sie|es|man)\\s)(?:[^\\s,;.\\[\\]]+\\s+){0,10}?"
+            + "(?:(?!(?:der|die|das|ein|eine|er|sie|es|man)\\s)[^\\s,;.\\[\\]]+\\s+){0,10}?"
             + "(?:an|aus|mit)|betont|betonte|erklärt|erklärte|erläutert|erläuterte|schreibt|schrieb|berichtet"
             + "|berichtete|sagt|sagte|empfiehlt|empfahl|rät|riet)(?![\\p{L}])";
+    /**
+     * Behind a speaker: its verb of saying and what it says, after a comma or a colon ("gibt an, dass", "erklärt, die
+     * Anlage diene", "empfiehlt zudem, … zu regeln", "betont:"). An object without a comma ("gibt 800 Watt an das Netz
+     * ab", "teilt seine Zustimmung mit") says nothing.
+     */
+    private static final String OPENS_WHAT_IT_SAYS = "(?=\\s+(?:" + ADVERB + "\\s+)?" + SAYS + "(?:\\s+" + ADVERB
+            + ")?\\s*[,:]";
     /** A name of up to three words in capitals: "Verbraucherzentrale", "HTW Berlin". */
     private static final String NAME_PHRASE = "\\p{Lu}[\\p{L}\\d&.'’-]*(?:\\s+\\p{Lu}[\\p{L}\\d&.'’-]*){0,2}";
     /**
@@ -230,14 +237,21 @@ final class AttributionStyle {
      */
     private static final Pattern FRAMED = Pattern.compile(NO_WORD_BEFORE + "((?:(?:[Nn]ach|[Ll]aut)\\s+" + SAID
             + "|[Ll]aut|[Gg]emäß)(?:\\s+(?:von|vom))?)\\s+(?:(?:dem|der|den|des|einem|einer|eines|eine|ein)\\s+)?"
-            + "(?:\\p{Ll}[\\p{L}-]*(?:e|en|er|es|em)\\s+)?(" + NAME_PHRASE + ")"
+            + "(?:\\p{Ll}[\\p{L}-]*(?:e|en|er|es|em)\\s+)?(?!" + SAID + "(?![\\p{L}]))(" + NAME_PHRASE + ")"
             + "((?:\\s+(?:eines|einer|des|der)\\s+(?:\\p{Ll}[\\p{L}-]*\\s+)?\\p{Lu}[\\p{L}\\d-]*)?)");
     /** A speaker as the subject of a verb of saying that opens what it says: "Die Verbraucherzentrale gibt an, dass". */
-    private static final Pattern SUBJECT = Pattern.compile("^(?:(?:Die|Der|Das)\\s+)?(" + NAME_PHRASE + ")(?=\\s+(?:"
-            + ADVERB + "\\s+)?" + SAYS + "\\s*(?:,\\s*dass|:))");
+    private static final Pattern SUBJECT = Pattern.compile("^(?:(?:Die|Der|Das)\\s+)?(" + NAME_PHRASE + ")"
+            + OPENS_WHAT_IT_SAYS + ")");
     /** The words of a role a writer may put in place of a name: "einem Anbieter", "des Herstellers". */
     private static final Pattern ROLE_WORD = Pattern.compile("^(?:Hersteller|Anbieter|Händler|Verkäufer|Vertreiber"
             + "|Verband|Verbände|Verbänden)(?:s|es|n|en)?$");
+    /**
+     * A law or a rule by its short name or its kind: a short name with small letters inside and the G, V or VO of a
+     * law ("BetrVG", "ArbSchG", "BaustellV"), one in capitals that ends so ("DSGVO", "BDSG", "BGB"); not "TÜV" or
+     * "DGUV", who speak.
+     */
+    private static final Pattern STATUTE = Pattern.compile("\\p{Lu}+\\p{Ll}+\\p{L}*(?:G|V|VO)|\\p{Lu}*(?:GVO|SG|VO|GB)"
+            + "|\\p{L}*(?:gesetz|Gesetz|verordnung|Verordnung|richtlinie|Richtlinie|norm|Norm)(?:es|s|en)?");
     /** The ending of a role word, taken off before the passages are asked for it. */
     private static final Pattern ROLE_ENDING = Pattern.compile("(?:es|s|n|en)$");
     /** What marks a quotation in a passage. */
@@ -409,7 +423,7 @@ final class AttributionStyle {
         if (!VisibleAttribution.reported(sentence)) {
             return false;
         }
-        for (String name : source.mentions) {
+        for (String name : source.spokenNames()) {
             if (Pattern.compile(NO_WORD_BEFORE + "(?iu:" + Pattern.quote(name) + ")(?:e?s)?" + NO_WORD_AFTER)
                     .matcher(sentence).find()) {
                 return true;
@@ -500,16 +514,22 @@ final class AttributionStyle {
         String to = Matcher.quoteReplacement(source.renamed);
         // the subject of a verb of saying only where what it says follows: "Das Balkonkraftwerk gibt 800 Watt an das
         // Hausnetz ab" and "Der Betriebsrat teilt seine Zustimmung mit" speak of the thing, not of the site
-        String says = "(?=\\s+(?:" + ADVERB + "\\s+)?" + SAYS + "\\s*(?:,\\s*dass|:))";
+        String says = OPENS_WHAT_IT_SAYS + ")";
+        // a word with an attribute is the body, not the site: "laut dem Betriebsrat des Unternehmens"
+        String alone = "(?!\\s+(?:des|der|eines|einer)\\s)";
+        // with its article the word is the thing ("Der Betriebsrat erklärt, dass er …"); with another one the site
+        // ("Die Betriebsrat gibt an"), as the article the passages put before the word says
+        String article = articleOf(source.name);
+        String others = article.isEmpty() ? "[Dd]er|[Dd]ie|[Dd]as" : String.join("|", otherArticles(article));
         String text = sentence;
         String[][] rules = {
                 {NO_WORD_BEFORE + "([Ll]aut|[Gg]emäß)\\s+(?:(?:dem|der|den|des|einem|einer|eines|eine|ein)\\s+)?"
-                        + name, "$1 " + to},
+                        + name + alone, "$1 " + to},
                 {NO_WORD_BEFORE + "((?:[Nn]ach|[Ll]aut)\\s+" + SAID + ")\\s+(?:von\\s+(?:dem\\s+|einem\\s+)?|vom\\s+|des\\s+"
-                        + "|der\\s+|eines\\s+|einer\\s+)" + name, "$1 von " + to},
-                {NO_WORD_BEFORE + "(?:[Dd]er|[Dd]ie|[Dd]as)\\s+" + name + says, to},
+                        + "|der\\s+|eines\\s+|einer\\s+)" + name + alone, "$1 von " + to},
+                {NO_WORD_BEFORE + "(?:" + others + ")\\s+" + name + says, to},
                 {"^" + name + says, to},
-                {"(,\\s*so)\\s+(?:(?:der|die|das)\\s+)?" + name, "$1 " + to}};
+                {"(,\\s*so)\\s+(?:(?:der|die|das)\\s+)?" + name + alone, "$1 " + to}};
         for (String[] rule : rules) {
             Matcher m = Pattern.compile(rule[0]).matcher(text);
             StringBuffer out = new StringBuffer();
@@ -520,6 +540,41 @@ final class AttributionStyle {
             text = m.appendTail(out).toString();
         }
         return text;
+    }
+
+    /**
+     * The article the passages of the book's sources put before a word as its subject, "der", "die" or "das", the one
+     * they use most; {@code ""} when they use none.
+     */
+    private String articleOf(String word) {
+        Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+        Pattern before = Pattern.compile(NO_WORD_BEFORE + "([Dd]er|[Dd]ie|[Dd]as)\\s+(?iu:" + Pattern.quote(word) + ")"
+                + NO_HOST_AFTER);
+        for (Source source : sources.values()) {
+            Matcher m = before.matcher(source.passages);
+            while (m.find()) {
+                counts.merge(m.group(1).toLowerCase(Locale.ROOT), 1, Integer::sum);
+            }
+        }
+        String best = "";
+        int most = 0;
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            if (entry.getValue() > most) {
+                best = entry.getKey();
+                most = entry.getValue();
+            }
+        }
+        return best;
+    }
+
+    private static List<String> otherArticles(String article) {
+        List<String> out = new ArrayList<String>();
+        for (String one : new String[]{"der", "die", "das"}) {
+            if (!one.equals(article)) {
+                out.add("[" + Character.toUpperCase(one.charAt(0)) + one.charAt(0) + "]" + one.substring(1));
+            }
+        }
+        return out;
     }
 
     /**
@@ -639,12 +694,6 @@ final class AttributionStyle {
             if (namesAny(speaker.said, all)) {
                 continue;
             }
-            if (siteWord(speaker.said)) {
-                // "Laut Balkonkraftwerk" of a book that calls balkonkraftwerk.blog by its host: a site named by its
-                // word, not one the cited source quotes
-                speakersLeft++;
-                continue;
-            }
             Matcher group = GROUP.matcher(text);
             if (!group.find(speaker.end)) {
                 continue;
@@ -670,8 +719,16 @@ final class AttributionStyle {
                 continue;
             }
             String first = speaker.said.split("\\s+")[0];
-            // a role the passage itself gives the word ("Der Verband VDE empfiehlt …" on a seller's site): quoted
-            boolean roleSpeaks = speaker.role && speaks(passages, ROLE_ENDING.matcher(first).replaceAll(""));
+            if (!speaker.role && statute(first)) {
+                // a law or a rule is no speaker: "laut BetrVG", "gemäß der DSGVO"
+                continue;
+            }
+            // a role the passage itself gives the word: quoted. On a site with an interest of its own only a role with
+            // a name that is not the site's ("Der Verband VDE empfiehlt …" on a seller's site), not its own words
+            // ("Wir empfehlen, nur Geräte eines zertifizierten Anbieters zu kaufen")
+            String role = ROLE_ENDING.matcher(first).replaceAll("");
+            boolean roleSpeaks = speaker.role && (source.ownInterest ? roleWithOtherName(passages, role, source)
+                    : speaks(passages, role));
             if (speaker.role && source.ownInterest && !speaker.attribute && !usesName(outside, source)
                     && !roleSpeaks) {
                 // "laut einem Anbieter" of a maker's own site: the maker, by its name
@@ -680,8 +737,10 @@ final class AttributionStyle {
                 speakersNamed++;
                 continue;
             }
+            // the site's own word of a source the book calls by its host ("Laut Verbraucherzentrale", "Laut
+            // Balkonkraftwerk") is quoted only where a passage names it as its speaker: "laut Verbraucherzentrale"
             boolean quoted = speaker.role ? roleSpeaks || !source.ownInterest && QUOTATION.matcher(passages).find()
-                    : speaks(passages, first);
+                    : siteWord(speaker.said) ? namedAsSpeaker(passages, first) : speaks(passages, first);
             if (quoted) {
                 int end = group.start();
                 while (end > 0 && text.charAt(end - 1) == ' ') {
@@ -752,11 +811,52 @@ final class AttributionStyle {
      */
     private static boolean speaks(String passages, String word) {
         for (String one : PASSAGE_SENTENCE.split(passages)) {
-            if (holds(one, word) && (QUOTATION.matcher(one).find() || VisibleAttribution.reported(one))) {
+            // a quotation with its speaker is reported ("„…“, sagt der Verband"); a term in quotation marks is not
+            if (holds(one, word) && VisibleAttribution.reported(one)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Whether a sentence of the passages has the word as its speaker ({@link #speakers}): "laut Verbraucherzentrale". */
+    private static boolean namedAsSpeaker(String passages, String word) {
+        String w = letters(word);
+        for (String one : PASSAGE_SENTENCE.split(passages)) {
+            for (Speaker speaker : speakers(one)) {
+                String said = letters(speaker.said.split("\\s+")[0]);
+                if (!w.isEmpty() && said.startsWith(w) && said.length() - w.length() <= 2) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether a reported sentence of the passages names the role with a name behind it that is not the source's own
+     * ("Der Verband VDE empfiehlt …").
+     */
+    private static boolean roleWithOtherName(String passages, String role, Source source) {
+        Pattern named = Pattern.compile(NO_WORD_BEFORE + "(?iu:" + Pattern.quote(role) + ")(?:s|es|n|en|e)?\\s+("
+                + NAME_PHRASE + ")");
+        for (String one : PASSAGE_SENTENCE.split(passages)) {
+            if (!VisibleAttribution.reported(one)) {
+                continue;
+            }
+            Matcher m = named.matcher(one);
+            while (m.find()) {
+                if (!namesAny(m.group(1), Collections.singletonList(source))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether a word names a law or a rule: "BetrVG", "DSGVO", "BDSG", "Arbeitsschutzgesetz", "Richtlinie". */
+    private static boolean statute(String word) {
+        return STATUTE.matcher(word.replaceAll("[^\\p{L}]", "")).matches();
     }
 
     /** Whether a speaker is the site's own name of a source the book calls by its host: the word, not a speaker. */

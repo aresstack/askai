@@ -1997,6 +1997,14 @@ public class PlanSectionWriterTest {
         assertEquals(1, written.count("formZurueck"));
         assertEquals(0, written.count("formBehoben"));
         assertEquals(0, written.count("ueberarbeitet"));
+
+        // at the end of the section it would stand without its full stop
+        drafts.put("Überwachung", next + " " + twice);
+        WrittenSection last = new PlanSectionWriter(writer(drafts, rewrites), checker(said), lookup(),
+                new SentenceVerdicts(), null, options().withAttributionTail(false), CLOCK, null)
+                .write(plan(watch()), watch());
+        assertEquals(next + " " + twice, last.getText());
+        assertEquals(0, last.count("ueberarbeitet"));
     }
 
     /** A source the run names by its host where its site's own name is a word: the prompt gives the host. */

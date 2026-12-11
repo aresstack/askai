@@ -33,8 +33,11 @@ final class SourceNames {
             + "|kein|keine|keinem|keinen|keiner|keines|jede|jedem|jeden|jeder|jedes|diese|diesem|diesen|dieser|dieses"
             + "|ihr|ihre|ihrem|ihren|ihrer|ihres|sein|seine|seinem|seinen|seiner|seines|unser|unsere|unserem|unseren"
             + "|unserer|unseres)";
-    /** Articles and determiners before an English noun. */
-    private static final String ENGLISH_DETERMINER = "(?iu:the|a|an|this|that|every|its|their|our)";
+    /**
+     * Articles and determiners before an English noun; not "an", a German preposition ("Anfrage an EcoFlow"), and not
+     * "that", a conjunction ("said that Garmin will").
+     */
+    private static final String ENGLISH_DETERMINER = "(?iu:the|a|this|every|its|their|our)";
     /** A German adjective with its ending, not a preposition that ends so ("unter", "neben"). */
     private static final String ADJECTIVE = "(?!(?:unter|über|hinter|neben|gegen|wegen|zwischen|außer|entgegen)\\s)"
             + "\\p{Ll}[\\p{L}-]*(?:e|en|er|es|em)";

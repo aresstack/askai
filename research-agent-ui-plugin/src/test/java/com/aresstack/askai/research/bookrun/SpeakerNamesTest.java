@@ -192,4 +192,82 @@ public class SpeakerNamesTest {
         String quoted = "Die Verbraucherzentrale gibt an, dass sich ein Balkonkraftwerk nach drei Jahren rechnet [34].";
         assertEquals(quoted, balcony(false).paragraph(quoted));
     }
+    /**
+     * The second review of 11.12.2026: a site whose word is a speaker the cited source quotes, a role of a maker's
+     * own site that its pages only use as a word, the verb behind a name, the article the word goes with, a statute
+     * and an amount of information that are no speakers, and a role that is somebody's.
+     */
+    @Test
+    public void theSecondReviewKeepsWhatIsNoSpeakerAndNamesWhatIs() {
+        // a site of the consumer advice centre in the list does not keep inoutic.de from quoting the centre
+        Map<Integer, AttributionStyle.Source> withCentre = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        withCentre.put(34, new AttributionStyle.Source(INOUTIC, "", true, 3, "Inoutic"));
+        withCentre.put(40, new AttributionStyle.Source("https://www.verbraucherzentrale.de/balkonkraftwerk", "", false,
+                2, "verbraucherzentrale.de"));
+        withCentre.get(34).cites("Ohne Speicher rechnet sich ein Balkonkraftwerk laut Verbraucherzentrale nach drei "
+                + "bis fünf Jahren.");
+        withCentre.get(40).cites("Die Verbraucherzentrale rät zu einem Balkonkraftwerk mit 800 Watt.");
+        AttributionStyle centre = new AttributionStyle(withCentre);
+        assertEquals("Die Verbraucherzentrale gibt an, dass sich ein Balkonkraftwerk nach drei bis fünf Jahren "
+                        + "rechnet (zitiert nach Inoutic) [34].",
+                centre.paragraph("Die Verbraucherzentrale gibt an, dass sich ein Balkonkraftwerk nach drei bis fünf "
+                        + "Jahren rechnet [34]."));
+
+        // a maker's site that speaks of sellers in general is the one that speaks
+        Map<Integer, AttributionStyle.Source> maker = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        maker.put(17, new AttributionStyle.Source(ECOFLOW, "", true, 3, "Ecoflow"));
+        maker.get(17).cites("Viele Anbieter werben mit dem Begriff „steckerfertig“. Wir empfehlen, nur Geräte eines "
+                + "zertifizierten Anbieters zu kaufen. Der Hersteller betont zudem, dass das Gerät wetterfest ist. "
+                + "Das Display zeigt den „Ladestand“ an.");
+        AttributionStyle ecoflow = new AttributionStyle(maker);
+        assertEquals("Laut Ecoflow sollten nur zertifizierte Geräte gekauft werden [17].",
+                ecoflow.paragraph("Laut einem Anbieter sollten nur zertifizierte Geräte gekauft werden [17]."));
+        for (String same : new String[]{
+                // the subject behind the verb, also with "auch" between
+                "Zudem gibt auch der Hersteller an, dass das Gerät wetterfest ist [17].",
+                // a device whose word the passage quotes is no speaker
+                "Das Display gibt an, dass der Akku leer ist [17]."}) {
+            assertEquals(same, ecoflow.paragraph(same));
+        }
+
+        // the works council site: the verb of saying behind its word, the article its pages give the word
+        Map<Integer, AttributionStyle.Source> council = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        council.put(34, new AttributionStyle.Source(BETRIEBSRAT, "", true, 3, "betriebsrat.com"));
+        council.put(35, new AttributionStyle.Source(BETRIEBSRAT + "/it", "", true, 3, "betriebsrat.com"));
+        council.get(34).cites("Der Betriebsrat hat nach dem BetrVG ein Mitbestimmungsrecht. Laut DSGVO braucht jede "
+                + "Verarbeitung eine Rechtsgrundlage.");
+        council.get(35).cites("Der Betriebsrat hat ein Mitbestimmungsrecht bei technischen Einrichtungen.");
+        AttributionStyle works = new AttributionStyle(council);
+        assertEquals("betriebsrat.com betont zudem, dass die Betriebsvereinbarung als Rechtsgrundlage dient [35].",
+                works.paragraph("Die Betriebsrat betont zudem, dass die Betriebsvereinbarung als Rechtsgrundlage "
+                        + "dient [35]."));
+        assertEquals("betriebsrat.com erklärt, die Betriebsvereinbarung diene als Rechtsgrundlage [35].",
+                works.paragraph("Die Betriebsrat erklärt, die Betriebsvereinbarung diene als Rechtsgrundlage [35]."));
+        assertEquals("betriebsrat.com empfiehlt, die Einführung in einer Betriebsvereinbarung zu regeln [35].",
+                works.paragraph("Die Betriebsrat empfiehlt, die Einführung in einer Betriebsvereinbarung zu regeln "
+                        + "[35]."));
+        for (String same : new String[]{
+                // the word with the article its pages give it is the works council
+                "Der Betriebsrat erklärt, dass er der Einführung nicht zustimmt [34].",
+                // a statute is no speaker the site quotes
+                "Laut BetrVG muss der Betriebsrat zustimmen [34].",
+                "Gemäß der DSGVO dürfen Daten nur mit einer Rechtsgrundlage verarbeitet werden [34].",
+                // the works council of somebody is no site
+                "Laut dem Betriebsrat des Unternehmens ist die Maßnahme unzulässig [34].",
+                "Nach Angaben des Betriebsrats der Firma wurde die Einführung abgelehnt [34]."}) {
+            assertEquals(same, works.paragraph(same));
+        }
+        assertEquals(0, works.quotesCredited());
+
+        // "Angaben" alone names nobody
+        AttributionStyle style = balcony(true);
+        for (String same : new String[]{
+                "Laut eigenen Angaben sind 800 Watt erlaubt [1].",
+                "Laut Angaben auf der Website sind 800 Watt erlaubt [1].",
+                "Laut Angaben sind 800 Watt erlaubt [1]."}) {
+            assertEquals(same, style.paragraph(same));
+        }
+        assertEquals(0, style.quotesCredited());
+        assertEquals(0, style.sitesNamed());
+    }
 }

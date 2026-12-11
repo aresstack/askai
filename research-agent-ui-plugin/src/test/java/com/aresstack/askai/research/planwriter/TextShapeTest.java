@@ -171,4 +171,79 @@ public class TextShapeTest {
         assertFalse(TextShape.pointsBack("In this year the limit rose to 800 watts [2].", false));
         assertFalse(TextShape.pointsBack(CLAIM, false));
     }
+    /** The second review of 11.12.2026: what the fixes of the first one must not lose, and what they missed. */
+    @Test
+    public void theFixesKeepTheWeaknessesAndMissNoVariant() {
+        // a reference back that "dabei" or "dadurch" makes although a clause follows
+        for (String back : new String[]{
+                "Dadurch ist es möglich, den Strom selbst zu nutzen [3].",
+                "Dadurch steigt der Eigenverbrauch so stark, dass sich die Anlage nach fünf Jahren lohnt [3].",
+                "Dadurch kann der Betreiber prüfen, ob die Anlage läuft [3].",
+                "Es ist dabei wichtig, die Kabel regelmäßig zu prüfen [36].",
+                "Der Wechselrichter wird dabei sehr warm, wenn die Sonne zu stark scheint [3]."}) {
+            assertTrue(back, TextShape.pointsBack(back));
+            assertTrue(back, TextShape.pointsBackPlainly(back));
+        }
+        // "dabei" that announces an infinitive of one word, or one behind a figure or an abbreviation
+        for (String ahead : new String[]{
+                "Ein Optimierer hilft dabei, Verschattung auszugleichen [3].",
+                "Ein Speicher hilft dabei, jährlich rund 1.200 kWh Solarstrom selbst zu nutzen [3].",
+                "Regelmäßige Checks helfen laut dem Ratgeber dabei, z. B. defekte Kabel frühzeitig zu erkennen [36]."}) {
+            assertFalse(ahead, TextShape.pointsBack(ahead));
+            assertFalse(ahead, TextShape.pointsBackPlainly(ahead));
+        }
+
+        // a limit or a "während" that belongs to the claim does not hide a repeat
+        assertTrue(TextShape.restates("Der Wechselrichter darf nur 800 Watt einspeisen [1] und laut einem Händler "
+                + "höchstens 800 Watt ins Hausnetz einspeisen [2]."));
+        assertTrue(TextShape.restates("Der Wechselrichter ist ohne Zweifel das Herzstück der Anlage [1], das "
+                + "Herzstück des Balkonkraftwerks [2, 3] und das technische Herzstück jedes Balkonkraftwerks [4]."));
+        assertTrue(TextShape.restates("Während des Betriebs wandelt der Wechselrichter den Gleichstrom der Module in "
+                + "Wechselstrom um [1], wobei laut Balkonkraftwerk aus dem Gleichstrom Wechselstrom gemacht wird [7]."));
+        assertTrue(TextShape.restates("Mieter haben laut dem Gesetz einen Anspruch auf Zustimmung [1], der aber nicht "
+                + "für Denkmäler gilt [2], und Mieter haben laut Verbraucherzentrale einen Anspruch auf Zustimmung [3]."));
+        // English contrasts, and the value one
+        for (String two : new String[]{
+                "While a small plant feeds its power into the home grid [1], a large plant feeds its power into the "
+                        + "public grid [2].",
+                "A small plant feeds its power into the home grid [1], while a large plant feeds its power into the "
+                        + "public grid [2].",
+                "A small plant feeds its power into the home grid [1]; in contrast, a large plant feeds its power "
+                        + "into the public grid [2].",
+                "The inverter switches off within ten seconds [1], and according to Acme the inverter switches off "
+                        + "within one second [2].",
+                "Die Amortisationszeit liegt laut Verbraucherzentrale bei drei bis fünf Jahren [34], laut Reduco bei "
+                        + "einem bis fünf Jahren [26].",
+                "Die Anlage hat laut Hersteller zwei Module [1], laut Händler ein Modul [2]."}) {
+            assertFalse(two, TextShape.restates(two));
+        }
+
+        // blends with a speaker of an indefinite article, or a clause that ends in an adjective
+        assertTrue(TextShape.blended("Die Anlage kann an der Fassade hängen, so ein Anbieter an, dass auch Dächer "
+                + "infrage kommen [29]."));
+        assertTrue(TextShape.blended("Obwohl der Vermieter verweigert die Zustimmung nur ungern, müssen Mieter einen "
+                + "Antrag stellen [24]."));
+        assertTrue(TextShape.blended("Wenn der Wechselrichter wandelt den Strom effizient, steigt der Ertrag [3]."));
+        // a clause that ends in a verb of the past
+        for (String good : new String[]{
+                "Weil der Betreiber fast den gesamten Strom selbst verbrauchte, sank die Stromrechnung [3].",
+                "Wenn der Betreiber fast den gesamten Strom selbst nutzen würde, sänke die Stromrechnung [3].",
+                "Nachdem der Mieter seinerzeit den Antrag beim Vermieter einreichte, kam die Antwort schnell [24].",
+                "Bevor der Betreiber fest den Stecker der Anlage einsteckte, prüfte er das Kabel [2]."}) {
+            assertFalse(good, TextShape.blended(good));
+        }
+
+        // English words that say whom they mean, and a sentence that tells its language itself
+        for (String plain : new String[]{
+                "This year the legal limit for balcony plants rose to 800 watts [2].",
+                "Those who rent need the landlord's consent before installing a balcony plant [24].",
+                "The costs of a balcony plant are far lower than those of a roof plant [3]."}) {
+            assertFalse(plain, TextShape.pointsBack(plain, false));
+        }
+        String dies = "If the battery dies, the inverter switches off within seconds [1].";
+        assertFalse(TextShape.pointsBack(dies));
+        assertFalse(TextShape.pointsBackPlainly(dies));
+        assertTrue(TextShape.pointsBack("A refusal of this consent is only allowed for serious reasons [24]."));
+        assertTrue(TextShape.pointsBack(REFUSAL));
+    }
 }

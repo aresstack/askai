@@ -139,6 +139,9 @@ public final class PlanSectionWriter {
             + "which no reader knows: name the kind of source (a maker, an authority, a study) or its site, never a "
             + "letter";
     /** The finding for one statement strung together once per source ({@link TextShape#restates}). */
+    /** The end of a sentence: its stop, and a closing quotation mark or bracket behind it. */
+    private static final Pattern ENDS_A_SENTENCE = Pattern.compile(
+            "[.!?…][\"'“”»)]*$");
     static final String RESTATE_FINDING = "the sentence says one thing several times, once for each source: say it "
             + "once and cite all the passages that say it together, like [1, 2]";
     /** The finding for the first sentence of a section that points back ({@link TextShape#pointsBack}). */
@@ -1366,6 +1369,10 @@ public final class PlanSectionWriter {
             String fresh = answer == null ? null : parseSentence(answer);
             if (reason == null) {
                 reason = invalid(fresh, old, sentence.getCited());
+            }
+            if (reason == null && !ENDS_A_SENTENCE.matcher(fresh.trim()).find()) {
+                // without its full stop it would run into the next sentence, or end the section without one
+                reason = "ohne Satzzeichen am Ende";
             }
             if (reason == null && !letter && letterLabel(fresh)) {
                 reason = "nennt eine Quelle mit einem Buchstaben";

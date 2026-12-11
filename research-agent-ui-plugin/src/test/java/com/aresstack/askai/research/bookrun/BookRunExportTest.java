@@ -714,6 +714,10 @@ public class BookRunExportTest {
         WrittenSection chain = section("abschnitt-1-1", "Technologien und Sensortypen", "Biometrische Sensoren",
                 warns + " " + this1 + " " + there + " " + after, marks, cite(1, "bsi"));
         assertEquals(after, BookRunExport.withoutUncovered(chain));
+        // where it ends its paragraph, the sentence that opens the next one and points back goes with it
+        WrittenSection ending = section("abschnitt-1-1", "Technologien und Sensortypen", "Biometrische Sensoren",
+                before + " " + warns + "\n\n" + this1 + " " + after, marks, cite(1, "bsi"));
+        assertEquals(before + "\n\n" + after, BookRunExport.withoutUncovered(ending));
     }
 
     /**
