@@ -669,6 +669,7 @@ public final class BookRunJob {
                     + basket.getRequestedMinWords() + " bis " + basket.getRequestedMaxWords() + ")")
                     : ", kein Umfang vorgegeben") + ".");
             BookRun.Settings settings = settings(basket, models);
+            say(run, listener, startLine(settings, models));
             KeptOutline kept = fresh ? null : kept(folder, basket, settings, models, run, listener);
             if (fresh) {
                 say(run, listener, "Gliederung und Fragen werden auf Wunsch neu aus dem Auftrag entworfen.");
@@ -841,6 +842,21 @@ public final class BookRunJob {
         }
         say(run, listener, keptLine(earlier));
         return earlier;
+    }
+
+    /**
+     * The line at the start of a run that says what context the calls of the questions and of the evidence check are
+     * cut for and how the check reads (round 4 of 11.12.2026: a setting under a key the provider does not read left
+     * the context at 131,072 tokens, and nothing showed it until the report; 17 minutes were lost).
+     */
+    static String startLine(BookRun.Settings settings, Models models) {
+        String tokens = String.format(Locale.GERMANY, "%,d", settings.getBundleContextTokens());
+        return (models.contextTokens >= MIN_CONTEXT_TOKENS
+                ? "Kontext des Forschungsmodells: " + tokens + " Tokens (aus seiner Bindung); Fragen und "
+                + "Belegprüfung bemessen ihre Aufrufe danach."
+                : "Kontext des Forschungsmodells: unbekannt; Fragen und Belegprüfung bemessen ihre Aufrufe nach der "
+                + "Voreinstellung von " + tokens + " Tokens.")
+                + " " + settings.getEvidenceRounds().describe(settings.getEvidenceCalls());
     }
 
     /** The line that says a run takes the outline of the last one, and how to have it drafted anew. */

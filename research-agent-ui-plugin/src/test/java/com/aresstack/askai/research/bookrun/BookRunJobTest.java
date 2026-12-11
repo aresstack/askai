@@ -2548,6 +2548,37 @@ public class BookRunJobTest {
                 + "(ohne Modellaufruf, Einbettung: 2 von 3 Versuchen fehlgeschlagen, 0 s)"));
     }
 
+    /**
+     * Round 4 of 11.12.2026: a setting under a key the provider does not read left the context at 131,072 tokens, and
+     * nothing showed it until the report. The run says at its start what context its calls are cut for and how the
+     * evidence check reads.
+     */
+    @Test
+    public void theStartOfARunSaysTheContextOfItsCallsAndHowTheCheckReads() throws Exception {
+        MainModelChat model = ScriptedBookRun.model();
+        WorkspaceBasket basket = WorkspaceBasket.read(workspace(), "de");
+        BookRun.Settings told = BookRunJob.settings(basket, new BookRunJob.Models(model, model, null,
+                ScriptedBookRun.vectors(), 1, 16384));
+        String rule = "Belegprüfung je Frage in Runden: zuerst die nächsten Passagen, die 2 Aufrufe im Kontext "
+                + "fassen, dann je Runde ein weiterer Aufruf mit noch nicht geprüften Texten, bis die Frage 6 direkte "
+                + "Belege aus 3 Quellen (eine davon der ersten oder zweiten Stufe) hat, höchstens 6 Aufrufe je Frage; "
+                + "gefragt in Aufrufen mit begrenzter Antwort.";
+        assertEquals("Kontext des Forschungsmodells: 16.384 Tokens (aus seiner Bindung); Fragen und Belegprüfung "
+                + "bemessen ihre Aufrufe danach. " + rule, BookRunJob.startLine(told, new BookRunJob.Models(model,
+                model, null, ScriptedBookRun.vectors(), 1, 16384)));
+        BookRunJob.Models silent = new BookRunJob.Models(model, model, null, ScriptedBookRun.vectors(), 1, 0);
+        assertEquals("Kontext des Forschungsmodells: unbekannt; Fragen und Belegprüfung bemessen ihre Aufrufe nach "
+                + "der Voreinstellung von 8.192 Tokens. " + rule,
+                BookRunJob.startLine(BookRunJob.settings(basket, silent), silent));
+
+        // a whole run says it before the outline
+        Heard heard = finishedRun(folderWorkspace("workspace-start"), new Counting(), false);
+        List<String> lines = new ArrayList<String>(heard.lines);
+        int start = lines.indexOf("Kontext des Forschungsmodells: unbekannt; Fragen und Belegprüfung bemessen ihre "
+                + "Aufrufe nach der Voreinstellung von 8.192 Tokens. " + rule);
+        assertTrue(lines.toString(), start > 0 && lines.get(start - 1).startsWith("Korb: "));
+    }
+
     @Test
     public void capacityContextAndModelComeFromTheSlotThePlatformResolvesTheResearchRoleTo() {
         // the port's view lists the slots the user sees: phase.research, not the evidence judge's sub-slot
