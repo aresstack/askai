@@ -629,20 +629,23 @@ public class PlanSectionWriterTest {
 
     /**
      * Package C puts a section's direct evidence into the order in which the evidence check reads it before the
-     * writer's cut (PR 296, 11.12.2026). Fourteen seller passages of one host and ten of ten further hosts: the new
-     * order gives the later part ten seller passages, each with its note on the speaker, and the note still takes its
-     * room from its passage's text, so prompt and answer of that part stay inside the writer's context of 8,192 tokens
-     * as in the plan's order.
+     * writer's cut (PR 296, 11.12.2026). Twenty seller passages of one Austrian host, ten of them short, and ten full
+     * ones of ten further Austrian hosts: the plan's order gives the later part the short ones, the reading order the
+     * full ones, each with its notes on the speaker and on another legal space. With only the speaker's note taken
+     * from the text that part came to 8,250 tokens of 8,192 (the review of the merge); every note takes its room from
+     * its passage's text now, so it stays inside the writer's context (8,088 when this was written; the brief's lines
+     * on speakers and on the legal space leave less room for lines of the writing memory than a pack without them).
      */
     @Test
-    public void tenSellerPassagesInTheReadingOrderStayInsideTheWritersContext() throws Exception {
+    public void sellerPassagesTheReadingOrderSeatsStayInsideTheWritersContext() throws Exception {
         PlanSectionWriter.Options options = options();
-        int perCall = options.getPassagesPerCall();
         List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
-        for (int i = 1; i <= 2 * perCall + 4; i++) {
-            String host = i <= perCall + 4 ? "solarhaendler-1" : "solarhaendler-" + i;
-            passages.add(new PassageLookup.Passage("d" + i, "quelle-" + i, "https://www." + host + ".de/ratgeber-" + i,
-                    "Passage " + i + ". " + filler(options), "HERSTELLER_HANDEL", ""));
+        for (int i = 1; i <= 30; i++) {
+            String host = i <= 20 ? "photovoltaik-fachhandel-wien.at" : "solarhaendler-" + i + ".at";
+            String text = i <= 10 || i > 20 ? "Passage " + i + ". " + filler(options)
+                    : "Passage " + i + ". Sensoren messen Lärm im Betrieb.";
+            passages.add(new PassageLookup.Passage("d" + i, "quelle-" + i, "https://www." + host + "/seite-" + i, text,
+                    "HERSTELLER_HANDEL", "AT"));
         }
         SectionPlan.Section section = sellerSection(passages, options);
         List<List<Integer>> read = SectionWriter.boundNumbers(PlanSectionWriter.prepare(section, "Technik",
@@ -650,13 +653,51 @@ public class PlanSectionWriterTest {
         List<List<Integer>> planned = SectionWriter.boundNumbers(PlanSectionWriter.prepare(section, "Technik",
                 PassageLookup.of(passages), options.withReadingOrder(false)).assignment);
         assertFalse("the reading order moves the cut: " + read + " vs " + planned, read.equals(planned));
-        assertEquals(read.toString(), perCall, read.get(read.size() - 1).size());
 
-        LaterPart part = laterPart(passages, options);
-        assertEquals(part.prompt, perCall, part.prompt.split(java.util.regex.Pattern.quote("a maker or seller speaks"),
-                -1).length - 1);
-        assertTrue("prompt and answer of the later part: " + part.tokens + " of " + PlanSectionWriter.CONTEXT_TOKENS,
-                part.tokens <= PlanSectionWriter.CONTEXT_TOKENS - 150);
+        LaterPart inReading = laterPart(passages, options);
+        LaterPart inPlan = laterPart(passages, options.withReadingOrder(false));
+        assertTrue("the reading order gives the later part the full passages: " + inReading.tokens + " vs "
+                + inPlan.tokens, inReading.tokens > inPlan.tokens + 1000);
+        assertTrue("prompt and answer of the later part: " + inReading.tokens + " of "
+                + PlanSectionWriter.CONTEXT_TOKENS, inReading.tokens <= PlanSectionWriter.CONTEXT_TOKENS);
+    }
+
+    /**
+     * The line on speakers goes with a passage whose note says who speaks: where the reading order (or the plan's cut)
+     * leaves every seller's passage out of what the writer is given, the brief has no such line (the review of the
+     * merge of PR 296).
+     */
+    @Test
+    public void noSpeakerLineWhereTheCutLeavesNoSellersPassage() throws Exception {
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        for (int i = 1; i <= 5; i++) {
+            passages.add(hosted("p" + i, "presse.example", "FACHPRESSE"));
+        }
+        for (int i = 6; i <= 10; i++) {
+            passages.add(hosted("p" + i, "shop" + i + ".example", "HERSTELLER_HANDEL"));
+        }
+        for (int i = 11; i <= 15; i++) {
+            passages.add(hosted("p" + i, "amt" + i + ".example", "BEHOERDE_UNFALLVERSICHERUNG"));
+        }
+        for (PassageLookup.Passage p : passages) {
+            evidence.add(ev(p.getPassageId(), p.getSourceId(), "q1"));
+        }
+        SectionPlan.Section section = section("s1", "Lärm", 400, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        Scripted writer = new Scripted(m -> MainModelChatResult.ok("Tempo 30 senkt den Lärm [1]."));
+        new PlanSectionWriter(writer, null, PassageLookup.of(passages), new SentenceVerdicts(), null, options(), CLOCK,
+                null).write(plan(section), section);
+        String prompt = prompts(writer).get(0);
+        assertFalse(prompt, prompt.contains("speaks: name it"));
+        assertFalse("no note, no speaker line", prompt.contains(PlanSectionWriter.SPEAKER_LINE_DE.trim()));
+        // in the plan's order the cut gives the writer the sellers, with the line
+        Scripted planned = new Scripted(m -> MainModelChatResult.ok("Tempo 30 senkt den Lärm [1]."));
+        new PlanSectionWriter(planned, null, PassageLookup.of(passages), new SentenceVerdicts(), null,
+                options().withReadingOrder(false), CLOCK, null).write(plan(section), section);
+        assertTrue(prompts(planned).get(0).contains(PlanSectionWriter.SPEAKER_LINE_DE.trim()));
     }
 
     /** Prompt and answer of the first call of a section's second part, from two full packs of the given kind. */

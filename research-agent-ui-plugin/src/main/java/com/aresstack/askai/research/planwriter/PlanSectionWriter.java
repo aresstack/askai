@@ -569,8 +569,14 @@ public final class PlanSectionWriter {
          * ({@link #spelled}), or its host where two sites of the pack share the name; set by {@link #prepare}.
          */
         String shown = "";
-        /** The length of the note on a speaker ({@link #interestNote}), which its passage's text makes room for. */
-        int interestChars;
+        /**
+         * The length of what the passage's note says beyond {@link #NOTE_DIRECT}: the lead's note, the note on a
+         * speaker ({@link #interestNote}), on another legal space ({@link #legalNote}) and on a contradiction; its
+         * passage's text makes room for it ({@link #roomForNote}).
+         */
+        int extraChars;
+        /** Whether the note says who speaks ({@link #interestNote}). */
+        boolean speaks;
 
         Entry(SectionPlan.Evidence evidence, boolean direct, PassageLookup.Passage passage, String text) {
             this.evidence = evidence;
@@ -912,18 +918,22 @@ public final class PlanSectionWriter {
             Entry entry = entries.get(i);
             entry.number = i + 1;
             entry.notes.add(entry.direct ? NOTE_DIRECT : NOTE_LEAD);
+            entry.extraChars = entry.direct ? 0 : NOTE_LEAD.length() - NOTE_DIRECT.length();
             String interest = interestNote(entry.passage.getSourceKind(), entry.shown, german);
             if (!interest.isEmpty()) {
                 entry.notes.add(interest);
-                entry.interestChars = interest.length() + 2;
+                entry.extraChars += interest.length() + 2;
+                entry.speaks = true;
                 speakers = true;
             }
             String space = legalNote(entry.passage.getLegalSpace(), options.legalSpace, german);
             if (!space.isEmpty()) {
                 entry.notes.add(space);
+                entry.extraChars += space.length() + 2;
             }
             if (entry.contradiction) {
                 entry.notes.add(NOTE_CONTRADICTION);
+                entry.extraChars += NOTE_CONTRADICTION.length() + 2;
             }
         }
         // a question without direct evidence is a gap and no key point: the writer made a paragraph around a question
@@ -1050,6 +1060,12 @@ public final class PlanSectionWriter {
                 points = planOrder;
                 assignment = planned;
             }
+        }
+        // the line on speakers only where the writer is given a passage whose note says who speaks: the cut (and the
+        // reading order before it) may leave every seller's passage out (the review of the merge of PR 296)
+        boolean given = speakersGiven(assignment, entries);
+        if (given != speakers) {
+            assignment = assignment.toBuilder().brief(brief(chapterTitle, contradictions > 0, given, german)).build();
         }
         return new Prepared(section, chapterTitle, entries, points, assignment, gaps, withoutText, contradictions,
                 withoutPassage, leadsLeftOut);
@@ -1180,6 +1196,23 @@ public final class PlanSectionWriter {
             }
         }
         return new int[]{first.size(), better.size(), all.size()};
+    }
+
+    /**
+     * Whether a passage the writer is given in any part of the assignment has a note on who speaks; an assignment that
+     * is not bound gives the writer every passage.
+     */
+    static boolean speakersGiven(SectionAssignment assignment, List<Entry> entries) {
+        Set<Integer> given = new HashSet<Integer>();
+        for (List<Integer> part : SectionWriter.boundNumbers(assignment)) {
+            given.addAll(part);
+        }
+        for (Entry entry : entries) {
+            if (entry.speaks && (!assignment.isBound() || given.contains(entry.number))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether the hosts given ({@link #hostsGiven}) are fewer than the others', the first tier counting first. */
@@ -1466,17 +1499,19 @@ public final class PlanSectionWriter {
     }
 
     /**
-     * The passage's text in the pack: a passage with a note on its speaker gives the note's length of its text (job
-     * B4, 11.12.2026). The context of {@value #CONTEXT_TOKENS} tokens holds a full pack with room for a few notes;
-     * a later part of ten seller passages, each with its note, came to 8,307 tokens with the note of version 6 and
-     * 8,491 with the short note of version 8. Taken from the passage, the note leaves the pack as long as one
-     * without notes.
+     * The passage's text in the pack: a passage whose note says more than "direct evidence" gives that length of its
+     * text (job B4, 11.12.2026). The context of {@value #CONTEXT_TOKENS} tokens holds a full pack with room for a few
+     * notes; a later part of ten seller passages, each with its note, came to 8,307 tokens with the note of version 6
+     * and 8,491 with the short note of version 8. Package C's reading order (PR 296) can put full passages with notes
+     * in place of short ones the plan's cut gave the writer: with the notes on another legal space left in, a later
+     * part of Austrian sellers came to 8,250 tokens (the review of the merge). Taken from the passage, the notes leave
+     * the pack as long as one without them.
      */
     static String roomForNote(Entry entry, int passageChars) {
-        if (entry.interestChars <= 0) {
+        if (entry.extraChars <= 0) {
             return entry.text;
         }
-        return cut(entry.passage.getText(), Math.max(passageChars / 2, passageChars - entry.interestChars));
+        return cut(entry.passage.getText(), Math.max(passageChars / 2, passageChars - entry.extraChars));
     }
 
     // --------------------------------------------------------------------------------------------- writing

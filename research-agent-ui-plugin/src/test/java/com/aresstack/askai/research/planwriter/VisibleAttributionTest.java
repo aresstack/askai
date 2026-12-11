@@ -307,6 +307,39 @@ public class VisibleAttributionTest {
         }
         assertFalse("only the cited source's name lifts", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre "
                 + "[1], so Sturzwacht [1].", 1, MAKER));
+        // the review of the lift: another sentence the splitter left whole, a bracket or a quotation
+        for (String other : new String[]{
+                "Die Anlage kostet rund 600 Euro [1]. Der Speicher hält 15 Jahre, so Sturzwacht [1].",
+                "Kostet die Anlage nur 600 Euro [1]? Der Speicher hält 15 Jahre, so Sturzwacht [1].",
+                "Die Anlage kostet rund 600 Euro [1]. iPhone-Nutzer steuern den Speicher per App, so Sturzwacht [1].",
+                "Die Anlage kostet rund 600 Euro [1] und erreicht die Effizienzklasse A. Der Speicher hält 15 Jahre, "
+                        + "so Sturzwacht [1].",
+                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre, so Sturzwacht [1])",
+                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre, so Sturzwacht [1].)",
+                "Die Anlage kostet rund 600 Euro [1] und ein Käufer schreibt: „Hält ewig, so Sturzwacht [1]!“",
+                "Die Anlage kostet rund 600 Euro [1], auf der Packung steht: „Der Speicher hält 15 Jahre, so "
+                        + "Sturzwacht [1].“",
+                "Die Anlage kostet rund 600 Euro [1] und ein Käufer schreibt: \"Hält ewig, so Sturzwacht [1].\""}) {
+            assertFalse(other, named(other, 1, MAKER, "Sturzwacht"));
+        }
+        // the form the writer of an English book is shown
+        assertTrue(named("The module delivers 800 watts [1] and lasts 25 years [1], says Sturzwacht [1].", 1, MAKER,
+                "Sturzwacht"));
+        assertTrue(named("The module delivers 800 watts [1] and lasts 25 years [1], according to Sturzwacht [1].", 1,
+                MAKER, "Sturzwacht"));
+    }
+
+    /** A group the name at the end lifts needs no frame search: a long sentence stays fast (the review of the lift). */
+    @Test(timeout = 2000)
+    public void aLongSentenceWithTheNameAtTheEndStaysFast() {
+        StringBuilder sentence = new StringBuilder();
+        while (sentence.length() < 5000) {
+            sentence.append("Das Modul liefert rund 800 Watt [1] und ");
+        }
+        String text = sentence.append("hält 25 Jahre, so Sturzwacht [1].").toString();
+        long start = System.nanoTime();
+        assertTrue(named(text, 1, MAKER, "Sturzwacht"));
+        assertTrue("ms: " + (System.nanoTime() - start) / 1000000, System.nanoTime() - start < 500_000_000L);
     }
 
     @Test
