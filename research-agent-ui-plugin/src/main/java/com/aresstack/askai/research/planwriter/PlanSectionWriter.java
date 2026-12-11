@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -102,9 +103,13 @@ public final class PlanSectionWriter {
      * with leads only is a gap and no key point as long as the section has direct evidence for another. 5 (book run
      * of 10.12.2026): in a section with an answered question, the leads of a question without direct evidence are not
      * handed to the writer at all and make no key point under the section's title; the parts of a section know their
-     * section ({@link Options#withPartContext}).
+     * section ({@link Options#withPartContext}). 6 (the books of 10.12.2026): a sentence of a bad shape goes back
+     * once ({@link TextShape}: one statement strung together once per source, a first sentence that points back, two
+     * constructions run into one) and is replaced only by one without it; the brief asks for each statement once and
+     * a first sentence that stands on its own; a source the run names by its host gets that name
+     * ({@link PassageLookup.Passage#getSourceName}).
      */
-    public static final int VERSION = 5;
+    public static final int VERSION = 6;
 
     static final double REWRITE_TEMPERATURE = 0.3;
     static final int CONTEXT_TOKENS = 8192;
@@ -134,6 +139,21 @@ public final class PlanSectionWriter {
     static final String LETTER_FINDING = "the sentence names a source by a letter (\"Quelle C\", \"source C\"), "
             + "which no reader knows: name the kind of source (a maker, an authority, a study) or its site, never a "
             + "letter";
+    /**
+     * The end of a sentence: its stop, a closing quotation mark or bracket behind it, and the markers a writer may put
+     * after the stop ("… zuverlässig. [2]").
+     */
+    private static final Pattern ENDS_A_SENTENCE = Pattern.compile(
+            "[.!?…][\"'“”»)]*(?:\\s*\\[\\d{1,3}(?:\\s*[,;]\\s*\\d{1,3})*\\])*$");
+    /** The finding for one statement strung together once per source ({@link TextShape#restates}). */
+    static final String RESTATE_FINDING = "the sentence says one thing several times, once for each source: say it "
+            + "once and cite all the passages that say it together, like [1, 2]";
+    /** The finding for the first sentence of a section that points back ({@link TextShape#pointsBack}). */
+    static final String POINTS_BACK_FINDING = "the sentence opens the section but points back at something before it "
+            + "(\"Dies\", \"diese\", \"dieser\", \"dabei\"): a reader may start reading here, so name what it is about";
+    /** The finding for a sentence that runs two constructions into one ({@link TextShape#blended}). */
+    static final String BLEND_FINDING = "the sentence is not grammatical: two constructions run into each other; write "
+            + "it as one correct sentence";
 
     /** The kinds of source (component 16) whose claims the book attributes; as the sentence check asks. */
     static final List<String> OWN_INTEREST = Arrays.asList("HERSTELLER_HANDEL", "VERBAND");
@@ -527,12 +547,17 @@ public final class PlanSectionWriter {
     }
 
     /**
-     * The name the prompt gives a source ({@link VisibleAttribution#nameOf}): its site's own name without its ending,
-     * of its address, else of its id; {@code ""} for a source without a site, which gets a letter.
+     * The name the prompt gives a source: the name the book gives it where the run set one
+     * ({@link PassageLookup.Passage#getSourceName}, the host of a site whose own name is a word of the language), else
+     * {@link VisibleAttribution#nameOf}: its site's own name without its ending, of its address, else of its id;
+     * {@code ""} for a source without a site, which gets a letter.
      */
     static String sourceName(PassageLookup.Passage passage) {
         if (passage == null) {
             return "";
+        }
+        if (!passage.getSourceName().isEmpty()) {
+            return passage.getSourceName();
         }
         String name = VisibleAttribution.nameOf(passage.getSourceUrl());
         return name.isEmpty() ? VisibleAttribution.nameOf(passage.getSourceId()) : name;
@@ -976,6 +1001,12 @@ public final class PlanSectionWriter {
             sb.append("Part of the chapter \"").append(chapterTitle.trim()).append("\". ");
         }
         sb.append("The key points are questions of the research: write about each from its passages.");
+        // the books of 10.12.2026: "das Herzstück der Anlage [1], das Herzstück des Balkonkraftwerks [2, 3] und das
+        // technische Herzstück … [4]"; a section that opened with "Eine Verweigerung dieser Erlaubnis …"
+        sb.append(" Say each statement once: when several passages say the same, write it in one sentence and cite "
+                + "them together, like [1, 3], instead of repeating it for each source. The first sentence of the "
+                + "section must stand on its own: name what it is about instead of pointing back (\"Dies\", "
+                + "\"dieser\").");
         if (contradiction) {
             sb.append(" Some passages contradict each other: present both views, each with its source.");
         }
@@ -1313,6 +1344,13 @@ public final class PlanSectionWriter {
         int back = 0;
         int kept = 0;
         int calls = 0;
+        int shapeBack = 0;
+        int shapeFixed = 0;
+        // by kind of shape: what the draft held, what went back and what came of it (the run's report)
+        Map<String, Integer> shapes = new TreeMap<String, Integer>();
+        int shapeCalls = 0;
+        int shapeAsked = 0;
+        long shapeMillis = 0;
         for (int i = 0; i < sentences.size(); i++) {
             CitationValidator.Sentence sentence = sentences.get(i);
             if (sentence.getCited().isEmpty()) {
@@ -1320,20 +1358,38 @@ public final class PlanSectionWriter {
             }
             String old = sentence.getText();
             SentenceLookup.State before = stateOf(old, citations(cited, sentence.getCited()));
+            List<String> kinds = shapeKinds(shapeFindings(old, i == 0, options.german()));
+            add(shapes, kinds, "Funde");
             // a letter alone sends back only a judged sentence: an unjudged one (a check failed, or none) has nothing
             // a rewrite could be measured against, and an uncovered rewrite would replace it (the review of 22.11.)
             boolean letter = letterLabel(old) && rank(before) >= 0;
-            if (!(needsRewrite(before) || letter) || !options.rewrite) {
+            // so does the shape of a sentence: one statement once per source, a first sentence that points back, two
+            // constructions run into one
+            List<String> shape = rank(before) >= 0 ? shapeFindings(old, i == 0, options.german())
+                    : Collections.<String>emptyList();
+            boolean onlyShape = !(needsRewrite(before) || letter);
+            if ((onlyShape && shape.isEmpty()) || !options.rewrite) {
+                add(shapes, kinds, "NichtZurueck");
                 continue;
             }
             back++;
             calls++;
-            String answer = rewrite(prepared, sentence, cited, letter, neighbour(current, i - 1),
+            shapeBack += shape.isEmpty() ? 0 : 1;
+            add(shapes, kinds, "Zurueck");
+            // what the shape alone costs: the rewrite and the check of the new sentence
+            long shapeStart = onlyShape ? System.nanoTime() : 0;
+            int askedBefore = pairs[1];
+            shapeCalls += onlyShape ? 1 : 0;
+            String answer = rewrite(prepared, sentence, cited, letter, shape, neighbour(current, i - 1),
                     neighbour(current, i + 1));
             String reason = answer == null ? "Neufassung fehlgeschlagen" : null;
             String fresh = answer == null ? null : parseSentence(answer);
             if (reason == null) {
                 reason = invalid(fresh, old, sentence.getCited());
+            }
+            if (reason == null && !ENDS_A_SENTENCE.matcher(fresh.trim()).find()) {
+                // without its full stop it would run into the next sentence, or end the section without one
+                reason = "ohne Satzzeichen am Ende";
             }
             if (reason == null && !letter && letterLabel(fresh)) {
                 reason = "nennt eine Quelle mit einem Buchstaben";
@@ -1345,9 +1401,17 @@ public final class PlanSectionWriter {
             if (reason == null && at < 0) {
                 reason = "Satz im Text nicht gefunden";
             }
+            // in its place the new sentence must stay a sentence of its own: one without its full stop would fuse
+            // with the next into one that no check judged
+            if (reason == null && !keepsItsSentences(text, at, old, CitationValidator.sentencesOf(fresh).get(0)
+                    .getText(), i)) {
+                reason = "verschiebt die Satzgrenzen";
+            }
             if (reason != null) {
                 outcomes.put(old, new Outcome(false, reason.startsWith("Neufassung") ? reason
                         : "Neufassung ungültig: " + reason));
+                add(shapes, kinds, "Verworfen" + refusal(reason));
+                shapeMillis += onlyShape ? (System.nanoTime() - shapeStart) / 1_000_000L : 0;
                 continue;
             }
             CitationValidator.Sentence again = CitationValidator.sentencesOf(fresh).get(0);
@@ -1358,14 +1422,26 @@ public final class PlanSectionWriter {
                         prepared.gaps, prepared.withoutText, counts, draft.getPromptHash(), began);
             }
             SentenceLookup.State after = stateOf(again.getText(), citations(cited, again.getCited()));
-            if (rank(after) >= 0 && rank(after) >= rank(before)) {
+            // a sentence sent back for its shape alone is replaced only by one without that weakness
+            boolean shapeLeft = !shape.isEmpty() && !shapeFindings(again.getText(), i == 0, options.german())
+                    .isEmpty();
+            if (rank(after) >= 0 && rank(after) >= rank(before) && !(onlyShape && shapeLeft)) {
                 text = text.substring(0, at) + again.getText() + text.substring(at + old.length());
                 current.set(i, again.getText());
                 kept++;
+                shapeFixed += !shape.isEmpty() && !shapeLeft ? 1 : 0;
+                add(shapes, kinds, shapeLeft ? "BehaltenFormBleibt" : "Behoben");
                 outcomes.put(again.getText(), new Outcome(true, needsRewrite(after) || letterLabel(again.getText())
-                        ? "Neufassung behalten, besteht weiterhin nicht" : "Neufassung besteht"));
+                        || shapeLeft ? "Neufassung behalten, besteht weiterhin nicht" : "Neufassung besteht"));
             } else {
-                outcomes.put(old, new Outcome(false, "Neufassung verworfen (" + describe(after) + ")"));
+                boolean covered = rank(after) >= 0 && rank(after) >= rank(before);
+                add(shapes, kinds, covered ? "VerworfenFormBleibt" : "VerworfenDeckung");
+                outcomes.put(old, new Outcome(false, "Neufassung verworfen (" + (covered ? "Satzform bleibt"
+                        : describe(after)) + ")"));
+            }
+            if (onlyShape) {
+                shapeMillis += (System.nanoTime() - shapeStart) / 1_000_000L;
+                shapeAsked += pairs[1] - askedBefore;
             }
         }
         int added = 0;
@@ -1477,6 +1553,12 @@ public final class PlanSectionWriter {
         counts.put("ohneBeleg", states[0]);
         counts.put("zurueck", back);
         counts.put("ueberarbeitet", kept);
+        counts.put("formZurueck", shapeBack);
+        counts.put("formBehoben", shapeFixed);
+        counts.putAll(shapes);
+        counts.put("formNurAufrufe", shapeCalls);
+        counts.put("formNurPruefGefragt", shapeAsked);
+        counts.put("formNurMillis", (int) Math.min(Integer.MAX_VALUE, shapeMillis));
         counts.put("markiert", marks.size());
         counts.put("neuAufrufe", calls);
         counts.put("pruefPaare", pairs[0]);
@@ -1749,6 +1831,85 @@ public final class PlanSectionWriter {
     }
 
     /** Whether the sentence goes back to the writer: not covered, a claim stated as a fact, a foreign rule unmarked. */
+    /**
+     * What the shape of a sentence asks of a rewrite ({@link TextShape}): one statement strung together once per
+     * source, a first sentence of the section that points back, in a German book two constructions run into one;
+     * empty for a sentence of a good shape.
+     *
+     * @param first whether the sentence opens the section
+     */
+    static List<String> shapeFindings(String sentence, boolean first, boolean german) {
+        List<String> out = new ArrayList<String>();
+        if (TextShape.restates(sentence)) {
+            out.add(RESTATE_FINDING);
+        }
+        if (first && TextShape.pointsBack(sentence, german)) {
+            out.add(POINTS_BACK_FINDING);
+        }
+        if (german && TextShape.blended(sentence)) {
+            out.add(BLEND_FINDING);
+        }
+        return out;
+    }
+
+    /** The kinds of shape of a sentence by its findings, as the counts name them: "Wiederholt", "Rueckbezug". */
+    static List<String> shapeKinds(List<String> findings) {
+        List<String> out = new ArrayList<String>();
+        for (String finding : findings) {
+            out.add(RESTATE_FINDING.equals(finding) ? SHAPE_RESTATES : POINTS_BACK_FINDING.equals(finding)
+                    ? SHAPE_POINTS_BACK : SHAPE_BLENDED);
+        }
+        return out;
+    }
+
+    /** The kinds of shape the counts name, in the order of the report. */
+    public static final String SHAPE_RESTATES = "Wiederholt";
+    public static final String SHAPE_POINTS_BACK = "Rueckbezug";
+    public static final String SHAPE_BLENDED = "Verschmolzen";
+
+    /** The count of a kind of shape and what came of it: "formWiederholtZurueck". */
+    public static String shapeCount(String kind, String what) {
+        return "form" + kind + what;
+    }
+
+    private static void add(Map<String, Integer> shapes, List<String> kinds, String what) {
+        for (String kind : kinds) {
+            shapes.merge(shapeCount(kind, what), 1, Integer::sum);
+        }
+    }
+
+    /** Why a rewrite was not taken, as a count names it. */
+    static String refusal(String reason) {
+        if (reason.startsWith("Neufassung fehlgeschlagen")) {
+            return "Fehlgeschlagen";
+        }
+        if (reason.equals("verschiebt die Satzgrenzen")) {
+            return "Satzgrenzen";
+        }
+        if (reason.equals("ohne Satzzeichen am Ende")) {
+            return "Satzzeichen";
+        }
+        if (reason.equals("Satz im Text nicht gefunden")) {
+            return "NichtGefunden";
+        }
+        if (reason.equals("nennt eine Quelle mit einem Buchstaben")) {
+            return "Buchstabe";
+        }
+        if (reason.equals("wiederholt einen anderen Satz des Abschnitts")) {
+            return "Wiederholung";
+        }
+        if (reason.equals("unverändert")) {
+            return "Unveraendert";
+        }
+        if (reason.startsWith("zitiert")) {
+            return "Belege";
+        }
+        if (reason.endsWith("Sätze statt einem")) {
+            return "MehrereSaetze";
+        }
+        return "Ungueltig";
+    }
+
     static boolean needsRewrite(SentenceLookup.State state) {
         return state.getVerdict() == Verdict.NICHT_GEDECKT || state.isStatedAsFact()
                 || state.isForeignRuleUnmarked();
@@ -1823,7 +1984,7 @@ public final class PlanSectionWriter {
 
     /** The writer's answer for one sentence, {@code null} when the call failed. */
     private String rewrite(Prepared prepared, CitationValidator.Sentence sentence, Map<Integer, EvidencePassage> cited,
-                           boolean letter, String before, String after) {
+                           boolean letter, List<String> shape, String before, String after) {
         List<String> findings = new ArrayList<String>();
         List<EvidencePassage> shown = new ArrayList<EvidencePassage>();
         String example = "";
@@ -1851,6 +2012,7 @@ public final class PlanSectionWriter {
         if (letter) {
             findings.add(LETTER_FINDING);
         }
+        findings.addAll(shape);
         // guarded like the other calls of the writer: a rewrite that throws or returns nothing is a failed rewrite,
         // the sentence stays as it was and the section keeps its text
         MainModelChatResult result;

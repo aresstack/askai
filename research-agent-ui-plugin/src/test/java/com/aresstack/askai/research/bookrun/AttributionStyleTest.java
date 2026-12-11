@@ -178,8 +178,10 @@ public class AttributionStyleTest {
         String label = "Laut der Hinte-Messe können tragbare Sensoren Lärm sowie Vibrationen, Temperatur und "
                 + "Schadstoffe in der Luft erfassen [10].";
         assertEquals("a publisher that is only the address again is no spelling", label, style.paragraph(label));
-        String uncited = "Laut Hrtime ist das Mitbestimmungsrecht erzwingbar [18].";
-        assertEquals("only the sources a sentence cites are looked at", uncited, style.paragraph(uncited));
+        // one name every time (the book of 10.12.2026 wrote "Sicherearbeit" beside "Sichere Arbeit"): the spelling
+        // holds also in a sentence that cites another source
+        assertEquals("Laut HRTime ist das Mitbestimmungsrecht erzwingbar [18].",
+                style.paragraph("Laut Hrtime ist das Mitbestimmungsrecht erzwingbar [18]."));
 
         assertEquals("hrtime", AttributionStyle.letters("HRTime"));
         assertEquals("builtsmarthub", AttributionStyle.letters("Built-Smart-Hub"));
@@ -486,5 +488,46 @@ public class AttributionStyleTest {
         nameless.put(1, source("", "", false, 2));
         assertEquals("Die Unfallquote sank um 40 % (Angabe einer einzelnen Quelle) [1].",
                 new AttributionStyle(nameless).paragraph("Die Unfallquote sank um 40 % [1]."));
+    }
+
+    /**
+     * What the second bkw1 run of 11.12.2026 left (sentences of its book, sources of its list; the passage text is
+     * made up): "laut einer Quelle … [14]" hid the cited source, "Laut einem Balkonkraftwerk-Fachhandel … [16]" made
+     * the site's name a kind of shop, and "Das Rechner-Portal zeigt …, dass … 66 % … [3]" got "(Angabe von
+     * rechner-portal.de)" although its subject names the source.
+     */
+    @Test
+    public void theSecondBkw1RunOfTheEleventh() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(3, source("https://rechner-portal.de/energie/photovoltaik-speicher/balkonkraftwerk", "", false, 3));
+        sources.put(14, source("https://energieersparnis.com/2026/05/31/balkonkraftwerk-steckersolar-anmeldung-kosten-"
+                + "2026/", "Markus Hahn (energieersparnis.com)", false, 3));
+        sources.put(16, source("https://www.balkonkraftwerk-fachhandel.de/blog/balkonkraftwerk-beim-"
+                + "marktstammdatenregister-mastr-anmelden-schritt-fuer-schritt-erklaert", "Balkonkraftwerk-Fachhandel",
+                true, 3));
+        sources.get(14).cites("Der Wechselrichter liefert haushaltsüblichen Wechselstrom mit 230 V und 50 Hz.");
+        AttributionStyle style = new AttributionStyle(sources, true);
+
+        assertEquals("Dieser konvertierte Strom wird über eine normale Steckdose in das Hausnetz eingespeist, wobei er "
+                        + "laut Energieersparnis einen haushaltsüblichen Wechselstrom mit 230 V und 50 Hz darstellt [14].",
+                style.paragraph("Dieser konvertierte Strom wird über eine normale Steckdose in das Hausnetz "
+                        + "eingespeist, wobei er laut einer Quelle einen haushaltsüblichen Wechselstrom mit 230 V und "
+                        + "50 Hz darstellt [14]."));
+        assertEquals("Laut Balkonkraftwerk-Fachhandel muss beim Netzbetreiber nichts angemeldet werden, wenn das "
+                        + "Gerät seit dem 16. Mai 2024 in Betrieb ist [16].",
+                style.paragraph("Laut einem Balkonkraftwerk-Fachhandel muss beim Netzbetreiber nichts angemeldet "
+                        + "werden, wenn das Gerät seit dem 16. Mai 2024 in Betrieb ist [16]."));
+        assertEquals(2, style.speakersNamed());
+        assertEquals(0, style.speakersLeft());
+        String subject = "Das Rechner-Portal zeigt am Beispiel eines typischen Ertrags von 597 kWh pro Jahr, dass ein "
+                + "selbst genutzter Strom von 394 kWh pro Jahr einer Eigenverbrauchsquote von 66 % entspricht [3].";
+        assertEquals(subject, style.paragraph(subject));
+        assertEquals(0, style.figureNotes());
+        // the name as a kind of thing in another sentence stays: only a speaker loses the article
+        String thing = "Ein Balkonkraftwerk-Fachhandel verkauft meist auch Halterungen [16].";
+        assertEquals(thing, style.paragraph(thing));
+        // a figure of the same source without its name as the subject still gets the bracket
+        assertEquals("Die Eigenverbrauchsquote liegt bei 66 % (Angabe von rechner-portal.de) [3].",
+                style.paragraph("Die Eigenverbrauchsquote liegt bei 66 % [3]."));
     }
 }

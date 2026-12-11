@@ -120,6 +120,11 @@ public final class BookRun {
             return source.getSourceId();
         }
 
+        /** The address of the passage's source. */
+        public String getUrl() {
+            return source.getUrl();
+        }
+
         public String getHeading() {
             return heading;
         }
@@ -187,8 +192,9 @@ public final class BookRun {
         }
 
         /**
-         * The calls of the evidence check a question demanded by the mission gets: its candidates are the passages
-         * nearest to it, as many as that many calls hold (at least 1).
+         * The context-sized calls of the evidence check a question demanded by the mission reads: its candidates are
+         * the passages nearest to it, as many as that many calls hold in the context (at least 1); the evidence check
+         * asks them in calls whose answer stays within its bound.
          */
         public Settings withEvidenceCalls(int value) {
             Settings copy = copy();
@@ -495,6 +501,7 @@ public final class BookRun {
         private final List<Step> steps;
         private final Switches switches;
         String title = "";
+        private Map<String, String> sourceNames;
 
         Opening(ResearchFence fence, List<BasketPassage> passages, Map<String, String> setAside,
                 Map<String, EmbeddingPort.EmbeddingVector> vectors, Map<String, SourceRating> profiles, List<Group> groups, List<Question> questions, List<Step> steps,
@@ -513,6 +520,24 @@ public final class BookRun {
         /** The title of the book as the mission's outline gave it; {@code ""} when the run drafted none. */
         public String getTitle() {
             return title;
+        }
+
+        /**
+         * The name the book gives each source, by source id ({@link SourceNames}): the site's own name, or its host
+         * where that name is a word of the language; the writer's prompt and the export use the same.
+         */
+        public synchronized Map<String, String> getSourceNames() {
+            if (sourceNames == null) {
+                Map<String, String> publishers = new LinkedHashMap<String, String>();
+                for (Map.Entry<String, SourceRating> profile : profiles.entrySet()) {
+                    if (profile.getValue() != null && profile.getValue().isOk()
+                            && profile.getValue().getPublisher() != null) {
+                        publishers.put(profile.getKey(), profile.getValue().getPublisher());
+                    }
+                }
+                sourceNames = Collections.unmodifiableMap(SourceNames.of(passages, publishers));
+            }
+            return sourceNames;
         }
 
         public ResearchFence getFence() {
@@ -1272,8 +1297,11 @@ public final class BookRun {
         List<PassageLookup.Passage> lookup = new ArrayList<PassageLookup.Passage>();
         for (BasketPassage passage : opening.passages) {
             SourceRating profile = opening.profiles.get(passage.getSourceId());
+            // the host for a site whose own name is a word of the language; else the writer's own naming
+            String name = opening.getSourceNames().getOrDefault(passage.getSourceId(), "");
             lookup.add(new PassageLookup.Passage(passage.passageId, passage.getSourceId(), passage.source.getUrl(),
-                    passage.text, profile == null || !profile.isOk() ? "" : profile.getKind().name(), ""));
+                    passage.text, profile == null || !profile.isOk() ? "" : profile.getKind().name(), "",
+                    SourceNames.replaces(name, passage.source.getUrl()) ? name : ""));
         }
         PlanSectionWriter writer = new PlanSectionWriter(new Metered(writerChat, writeStep, switches),
                 checkChat == null ? null : new Metered(checkChat, writeStep, switches), PassageLookup.of(lookup),

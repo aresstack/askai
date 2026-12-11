@@ -2,6 +2,7 @@ package com.aresstack.askai.research.bookrun;
 
 import com.aresstack.askai.research.domain.basket.SourceBasket;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
+import com.aresstack.askai.research.planwriter.TextShape;
 import com.aresstack.askai.research.planwriter.VisibleAttribution;
 import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
@@ -92,11 +93,66 @@ public final class BookRunExport {
         private final String markdown;
         private final int figureNotes;
         private final int singleSourceQuestions;
+        private final Weaknesses weaknesses;
+        private final Map<String, String> headingsById;
+        private final Map<String, String> headingsByTitle;
+        private final List<AttributionChange> changes;
 
         Book(String markdown, int figureNotes, int singleSourceQuestions) {
+            this(markdown, figureNotes, singleSourceQuestions, new Weaknesses());
+        }
+
+        Book(String markdown, int figureNotes, int singleSourceQuestions, Weaknesses weaknesses) {
+            this(markdown, figureNotes, singleSourceQuestions, weaknesses, Collections.<String, String>emptyMap(),
+                    Collections.<String, String>emptyMap());
+        }
+
+        /**
+         * @param headingsById    the heading each written section stands under in the book, by its id: its own
+         *                        title, or its neighbour's where it was folded into it ({@link #folded})
+         * @param headingsByTitle the same by title, for a line that knows no section id
+         */
+        Book(String markdown, int figureNotes, int singleSourceQuestions, Weaknesses weaknesses,
+             Map<String, String> headingsById, Map<String, String> headingsByTitle) {
+            this(markdown, figureNotes, singleSourceQuestions, weaknesses, headingsById, headingsByTitle,
+                    Collections.<AttributionChange>emptyList());
+        }
+
+        /** @param changes every sentence whose naming of a source the export changed, in the order of the book */
+        Book(String markdown, int figureNotes, int singleSourceQuestions, Weaknesses weaknesses,
+             Map<String, String> headingsById, Map<String, String> headingsByTitle, List<AttributionChange> changes) {
+            this.changes = Collections.unmodifiableList(new ArrayList<AttributionChange>(changes));
             this.markdown = markdown;
             this.figureNotes = figureNotes;
             this.singleSourceQuestions = singleSourceQuestions;
+            this.weaknesses = weaknesses;
+            this.headingsById = headingsById;
+            this.headingsByTitle = headingsByTitle;
+        }
+
+        /**
+         * The heading in the book under which a question is answered: the title of its section, or of the neighbour
+         * that took it in where that section had too few sentences of its own; the section's title where the book
+         * prints none of it.
+         */
+        public String headingOf(BookRun.QuestionLine line) {
+            String heading = line.getSectionId().isEmpty() ? headingsByTitle.get(line.getSection())
+                    : headingsById.get(line.getSectionId());
+            return heading == null || heading.isEmpty() ? line.getSection() : heading;
+        }
+
+        /**
+         * Every sentence whose naming of a source the export changed ({@link AttributionStyle}), as written and as
+         * printed, in the order of the book: a site word or a role put as the source's name, a speaker marked as
+         * quoted, a spelling, a figure's bracket.
+         */
+        public List<AttributionChange> getAttributionChanges() {
+            return changes;
+        }
+
+        /** What the export put right in the text and what weaknesses of the text are left in the printed book. */
+        public Weaknesses getWeaknesses() {
+            return weaknesses;
         }
 
         /** The book as one Markdown document. */
@@ -117,6 +173,112 @@ public final class BookRunExport {
             return singleSourceQuestions;
         }
     }
+
+    /** One sentence whose naming of a source the export changed, with what the source list knows of its sources. */
+    public static final class AttributionChange {
+        private final String section;
+        private final String before;
+        private final String after;
+        private final List<String> kinds;
+        private final List<String> sources;
+
+        AttributionChange(String section, String before, String after, List<String> kinds, List<String> sources) {
+            this.section = section;
+            this.before = before;
+            this.after = after;
+            this.kinds = Collections.unmodifiableList(new ArrayList<String>(kinds));
+            this.sources = Collections.unmodifiableList(new ArrayList<String>(sources));
+        }
+
+        /** The number and heading of the section in the book: "1.2 Aufbau der Anlage". */
+        public String getSection() {
+            return section;
+        }
+
+        /** The sentence as the writer wrote it. */
+        public String getBefore() {
+            return before;
+        }
+
+        /** The sentence as the book prints it. */
+        public String getAfter() {
+            return after;
+        }
+
+        /** Which rules changed it. */
+        public List<String> getKinds() {
+            return kinds;
+        }
+
+        /** Per source the sentence cites: "[7] balkonkraftwerk.blog · eigener Name der Seite: Balkonkraftwerk · …". */
+        public List<String> getSources() {
+            return sources;
+        }
+    }
+
+    /**
+     * The weaknesses of the text the export puts right or finds in the printed book, by the six kinds the books of
+     * 10.12.2026 showed: a source named by a word of its address or a role, one statement strung together once per
+     * source, a section that opens with a reference to the one before, a section of one sentence, a sentence that runs
+     * two constructions into one, a speaker that is none of the cited sources.
+     */
+    public static final class Weaknesses {
+        int sitesNamed;
+        int speakersNamed;
+        int quotesCredited;
+        int speakersLeft;
+        int restated;
+        int pointsBackAtStart;
+        int folded;
+        int blended;
+
+        /** Speakers named by a word of their address, put as the name the book gives the source. */
+        public int getSitesNamed() {
+            return sitesNamed;
+        }
+
+        /** Roles and made-up speakers of one word, put as the name of the cited source. */
+        public int getSpeakersNamed() {
+            return speakersNamed;
+        }
+
+        /** Speakers a cited source quotes, now marked "(zitiert nach …)". */
+        public int getQuotesCredited() {
+            return quotesCredited;
+        }
+
+        /** Speakers that are none of the cited sources and that stay as they are. */
+        public int getSpeakersLeft() {
+            return speakersLeft;
+        }
+
+        /** Printed sentences that say one statement once per source ({@link TextShape#restates}). */
+        public int getRestated() {
+            return restated;
+        }
+
+        /** Printed sections whose first sentence points back at a sentence before it ({@link TextShape#pointsBack}). */
+        public int getPointsBackAtStart() {
+            return pointsBackAtStart;
+        }
+
+        /** Sections of fewer than {@link #MIN_SENTENCES} sentences folded into a neighbour of their chapter. */
+        public int getFolded() {
+            return folded;
+        }
+
+        /** Printed sentences that run two constructions into one ({@link TextShape#blended}). */
+        public int getBlended() {
+            return blended;
+        }
+    }
+
+    /**
+     * A section with fewer printed sentences is folded into its neighbour of the same chapter: the one before it, the
+     * one after it when it is the first. The book of 10.12.2026 printed 1.3 as one sentence of 13 words under its
+     * own heading. A chapter of one section keeps it.
+     */
+    public static final int MIN_SENTENCES = 2;
 
     private BookRunExport() {
     }
@@ -209,41 +371,85 @@ public final class BookRunExport {
 
         Map<String, Integer> numbers = new LinkedHashMap<String, Integer>();
         Map<Integer, AttributionStyle.Source> speakers = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        Map<String, String> bookNames = opening.getSourceNames();
         // the number the book prints each section with, by the section's id and in the order of the book; by its
         // title only for a question line that knows no id (of two sections with one title, the first)
         Map<String, String> labelsById = new LinkedHashMap<String, String>();
         Map<String, String> labelsByTitle = new LinkedHashMap<String, String>();
+        Map<String, String> headings = new LinkedHashMap<String, String>();
         int figureNotes = 0;
+        Weaknesses weaknesses = new Weaknesses();
+        List<AttributionChange> changes = new ArrayList<AttributionChange>();
         StringBuilder contents = new StringBuilder();
         StringBuilder body = new StringBuilder();
         for (int c = 0; c < chapterTitles.size(); c++) {
             String chapter = chapterTitles.get(c);
             contents.append("- ").append(c + 1).append(' ').append(chapter).append('\n');
             body.append("## ").append(c + 1).append(' ').append(chapter).append("\n\n");
-            List<WrittenSection> sections = byChapter.get(chapter);
-            for (int i = 0; i < sections.size(); i++) {
-                WrittenSection section = sections.get(i);
+            List<List<WrittenSection>> units = folded(byChapter.get(chapter), texts);
+            for (int i = 0; i < units.size(); i++) {
+                List<WrittenSection> unit = units.get(i);
+                weaknesses.folded += unit.size() - 1;
+                WrittenSection host = host(unit, texts);
                 String label = (c + 1) + "." + (i + 1);
-                labelsById.put(section.getSectionId(), label);
-                if (!labelsByTitle.containsKey(section.getTitle())) {
-                    labelsByTitle.put(section.getTitle(), label);
+                for (WrittenSection member : unit) {
+                    labelsById.put(member.getSectionId(), label);
+                    if (!labelsByTitle.containsKey(member.getTitle())) {
+                        labelsByTitle.put(member.getTitle(), label);
+                    }
                 }
-                contents.append("  - ").append(label).append(' ').append(section.getTitle()).append('\n');
-                body.append("### ").append(label).append(' ').append(section.getTitle()).append("\n\n");
-                String text = articles(renumber(texts.get(section.getSectionId()), section.getCitations(), numbers));
+                headings.put(label, host.getTitle());
+                contents.append("  - ").append(label).append(' ').append(host.getTitle()).append('\n');
+                body.append("### ").append(label).append(' ').append(host.getTitle()).append("\n\n");
+                StringBuilder joined = new StringBuilder();
+                for (WrittenSection member : unit) {
+                    joined.append(joined.length() == 0 ? "" : "\n\n").append(articles(renumber(
+                            texts.get(member.getSectionId()), member.getCitations(), numbers)));
+                }
                 for (Map.Entry<String, Integer> entry : numbers.entrySet()) {
                     if (!speakers.containsKey(entry.getValue())) {
                         speakers.put(entry.getValue(), speaker(refs.get(entry.getKey()),
-                                profiles.get(entry.getKey())));
+                                profiles.get(entry.getKey()), bookNames.getOrDefault(entry.getKey(), "")));
+                    }
+                }
+                for (WrittenSection member : unit) {
+                    for (WrittenSection.Citation citation : member.getCitations().values()) {
+                        Integer number = numbers.get(citation.getSourceId());
+                        if (number != null && speakers.containsKey(number)) {
+                            speakers.get(number).cites(citation.getPassageText());
+                        }
                     }
                 }
                 // the rules of style of a German book; in any language, whose figure a percentage of one source is
                 AttributionStyle style = new AttributionStyle(speakers, german);
                 StringBuilder styled = new StringBuilder();
-                for (String paragraph : PARAGRAPHS.split(text)) {
-                    styled.append(styled.length() == 0 ? "" : "\n\n").append(style.paragraph(paragraph));
+                boolean first = true;
+                for (String paragraph : PARAGRAPHS.split(joined.toString())) {
+                    String done = style.paragraph(paragraph);
+                    // counted on the sentences as written: a host the style puts at the start of a sentence
+                    // ("betriebsrat.com gibt an") is no sentence start to the splitter
+                    for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(paragraph)) {
+                        weaknesses.pointsBackAtStart += first && TextShape.pointsBack(sentence.getText(), german)
+                                ? 1 : 0;
+                        first = false;
+                        weaknesses.restated += TextShape.restates(sentence.getText()) ? 1 : 0;
+                        weaknesses.blended += german && TextShape.blended(sentence.getText()) ? 1 : 0;
+                    }
+                    styled.append(styled.length() == 0 ? "" : "\n\n").append(done);
+                }
+                for (AttributionStyle.Change change : style.changes()) {
+                    List<String> cited = new ArrayList<String>();
+                    for (Integer number : change.cited) {
+                        cited.add("[" + number + "] " + style.describe(number));
+                    }
+                    changes.add(new AttributionChange(label + " " + host.getTitle(), change.before, change.after,
+                            change.kinds, cited));
                 }
                 figureNotes += style.figureNotes();
+                weaknesses.sitesNamed += style.sitesNamed();
+                weaknesses.speakersNamed += style.speakersNamed();
+                weaknesses.quotesCredited += style.quotesCredited();
+                weaknesses.speakersLeft += style.speakersLeft();
                 body.append(styled).append("\n\n");
             }
         }
@@ -286,10 +492,19 @@ public final class BookRunExport {
         if (appendix) {
             out.append(german ? "## Offene Fragen\n\n" : "## Open questions\n\n");
             out.append(openQuestions(open, opening.getGroups(), chapterTitles, german));
-            out.append(singleSource(single, labelsById, labelsByTitle, german));
+            out.append(singleSource(single, labelsById, labelsByTitle, headings, german));
             out.append(missing(notWritten, german));
         }
-        return new Book(out.toString(), figureNotes, single.size());
+        Map<String, String> printedById = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, String> entry : labelsById.entrySet()) {
+            printedById.put(entry.getKey(), headings.get(entry.getValue()));
+        }
+        Map<String, String> printedByTitle = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, String> entry : labelsByTitle.entrySet()) {
+            printedByTitle.put(entry.getKey(), headings.get(entry.getValue()));
+        }
+        return new Book(out.toString(), figureNotes, single.size(), weaknesses, printedById, printedByTitle,
+                changes);
     }
 
     // ------------------------------------------------------------------------------------------------ the frame
@@ -437,7 +652,8 @@ public final class BookRunExport {
      * ({@link WrittenSection.Mark.Kind#NICHT_GEDECKT}): no passage the sentence cites carries it, and the writer's one
      * attempt to write it again did not help. The mark stays in the section and in the mission report. A sentence
      * without a marker of its own stays: it is the text that joins the others. A sentence that follows in the same
-     * paragraph and points back ({@link BookDuplicates#pointsBack}: it opens with "Dies", "Diese", "Dabei", or
+     * paragraph, or opens the next one where it ends the paragraph, and points back ({@link BookDuplicates#pointsBack}:
+     * it opens with "Dies", "Diese", "Dabei", or
      * "dies", "dabei", "hierbei" or "dadurch" stands before its first comma, as behind a speaker: "Nach Angaben des
      * Herstellers ermöglicht dies …") goes with the one it points at: alone it would say "this" of the sentence
      * before, which is another one now. The repeats are taken out by the same reading ({@link BookDuplicates#drop}).
@@ -454,12 +670,17 @@ public final class BookRunExport {
             }
             int end = blanks(text, at + mark.getSentence().length());
             int paragraphEnd = text.indexOf("\n\n", end);
-            for (CitationValidator.Sentence next : CitationValidator.sentencesOf(text.substring(end,
-                    paragraphEnd < 0 ? text.length() : paragraphEnd))) {
-                if (!BookDuplicates.pointsBack(next.getText()) || !text.startsWith(next.getText(), end)) {
-                    break;
+            end = pointingBack(text, end, paragraphEnd < 0 ? text.length() : paragraphEnd, false);
+            if (paragraphEnd >= 0 && text.substring(end, paragraphEnd).trim().isEmpty()) {
+                // the paragraph ends with it: the sentences that open the next one and point back go with it too
+                int next = paragraphEnd;
+                while (next < text.length() && Character.isWhitespace(text.charAt(next))) {
+                    next++;
                 }
-                end = blanks(text, end + next.getText().length());
+                int nextEnd = text.indexOf("\n\n", next);
+                int cut = pointingBack(text, next, nextEnd < 0 ? text.length() : nextEnd, true);
+                text = text.substring(0, at) + text.substring(end, next) + text.substring(cut);
+                continue;
             }
             text = text.substring(0, at) + text.substring(end);
         }
@@ -470,6 +691,26 @@ public final class BookRunExport {
             }
         }
         return out.toString();
+    }
+
+    /**
+     * The place behind the sentences from {@code from} up to {@code limit} that point back plainly
+     * ({@link BookDuplicates#pointsBack}), one after the other; {@code from} when the first does not.
+     */
+    private static int pointingBack(String text, int from, int limit, boolean acrossParagraph) {
+        int end = from;
+        boolean first = true;
+        for (CitationValidator.Sentence next : CitationValidator.sentencesOf(text.substring(from, limit))) {
+            // the first sentence of the next paragraph only with a bare pointing word ("Dies", not "Diese Systeme")
+            boolean points = acrossParagraph && first ? TextShape.pointsBackBare(next.getText())
+                    : BookDuplicates.pointsBack(next.getText());
+            first = false;
+            if (!points || !text.startsWith(next.getText(), end)) {
+                break;
+            }
+            end = blanks(text, end + next.getText().length());
+        }
+        return end;
     }
 
     /** The place behind the blanks that follow {@code from} in a line. */
@@ -635,11 +876,50 @@ public final class BookRunExport {
      * What {@link AttributionStyle} knows of a source: its address, its publisher as the list prints it, whether it
      * speaks for itself, and its tier by its kind ({@link SourceTiers#tierOf}).
      */
-    private static AttributionStyle.Source speaker(SourceBasket.SourceRef ref, SourceRating profile) {
+    private static AttributionStyle.Source speaker(SourceBasket.SourceRef ref, SourceRating profile,
+                                                  String bookName) {
         boolean rated = profile != null && profile.isOk();
         String url = address(ref, profile);
         return new AttributionStyle.Source(url, rated ? publisher(profile.getPublisher(), url) : "",
-                rated && profile.needsAttribution(), SourceTiers.tierOf(profile));
+                rated && profile.needsAttribution(), SourceTiers.tierOf(profile), bookName);
+    }
+
+    /**
+     * The sections of one chapter as the book prints them: a section of fewer than {@link #MIN_SENTENCES} sentences
+     * goes with the one before it, the first with the one after it; a chapter of one section stays as it is.
+     */
+    static List<List<WrittenSection>> folded(List<WrittenSection> sections, Map<String, String> texts) {
+        List<List<WrittenSection>> units = new ArrayList<List<WrittenSection>>();
+        List<WrittenSection> waiting = new ArrayList<WrittenSection>();
+        for (WrittenSection section : sections) {
+            boolean small = sections.size() > 1 && CitationValidator.sentencesOf(texts.get(section.getSectionId()))
+                    .size() < MIN_SENTENCES;
+            if (small && !units.isEmpty()) {
+                units.get(units.size() - 1).add(section);
+            } else if (small) {
+                waiting.add(section);
+            } else {
+                List<WrittenSection> unit = new ArrayList<WrittenSection>(waiting);
+                unit.add(section);
+                waiting.clear();
+                units.add(unit);
+            }
+        }
+        if (!waiting.isEmpty()) {
+            // only small sections in this chapter: they stay together under the first one's heading
+            units.add(new ArrayList<WrittenSection>(waiting));
+        }
+        return units;
+    }
+
+    /** The section whose heading a printed unit carries: its first one of {@link #MIN_SENTENCES} sentences or more. */
+    private static WrittenSection host(List<WrittenSection> unit, Map<String, String> texts) {
+        for (WrittenSection section : unit) {
+            if (CitationValidator.sentencesOf(texts.get(section.getSectionId())).size() >= MIN_SENTENCES) {
+                return section;
+            }
+        }
+        return unit.get(0);
     }
 
     private static String address(SourceBasket.SourceRef ref, SourceRating profile) {
@@ -963,10 +1243,19 @@ public final class BookRunExport {
      */
     static String singleSource(List<BookRun.QuestionLine> single, Map<String, String> labelsById,
                                Map<String, String> labelsByTitle, boolean german) {
+        return singleSource(single, labelsById, labelsByTitle, Collections.<String, String>emptyMap(), german);
+    }
+
+    /**
+     * @param headings the title each label is printed with; a section folded into a neighbour
+     *                 ({@link #folded}) is named by the heading it stands under
+     */
+    static String singleSource(List<BookRun.QuestionLine> single, Map<String, String> labelsById,
+                               Map<String, String> labelsByTitle, Map<String, String> headings, boolean german) {
         if (single.isEmpty()) {
             return "";
         }
-        List<String> inOrder = new ArrayList<String>(labelsById.values());
+        List<String> inOrder = new ArrayList<String>(new LinkedHashSet<String>(labelsById.values()));
         final Map<BookRun.QuestionLine, String> labels = new java.util.IdentityHashMap<BookRun.QuestionLine, String>();
         List<BookRun.QuestionLine> ordered = new ArrayList<BookRun.QuestionLine>();
         List<BookRun.QuestionLine> elsewhere = new ArrayList<BookRun.QuestionLine>();
@@ -995,8 +1284,9 @@ public final class BookRunExport {
             String label = labels.get(line);
             out.append("- ").append(question);
             if (label != null) {
-                out.append(german ? " (Abschnitt " + label + " „" + line.getSection() + "“)"
-                        : " (section " + label + " \"" + line.getSection() + "\")");
+                String heading = headings.getOrDefault(label, line.getSection());
+                out.append(german ? " (Abschnitt " + label + " „" + heading + "“)"
+                        : " (section " + label + " \"" + heading + "\")");
             }
             out.append('\n');
         }

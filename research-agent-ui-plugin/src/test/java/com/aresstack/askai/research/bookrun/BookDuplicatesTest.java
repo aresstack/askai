@@ -217,6 +217,12 @@ public class BookDuplicatesTest {
         assertEquals(plain, BookRunExport.withoutUncovered(apart));
         assertEquals(Collections.singletonList(again), droppedSentences(BookDuplicates.drop(Arrays.asList(apart,
                 later))));
+        // where the unprinted sentence ends its paragraph, the one that opens the next and points back goes with it
+        WrittenSection across = section("abschnitt-1-2", "Umweltsensorik in Wearables", detects + "\n\n" + leads,
+                map(3, "p-sensor", 4, "p-studie"), Collections.singletonList(uncovered));
+        assertEquals("", BookRunExport.withoutUncovered(across));
+        BookDuplicates.Result acrossResult = BookDuplicates.drop(Arrays.asList(across, later));
+        assertTrue(droppedSentences(acrossResult).toString(), acrossResult.getDropped().isEmpty());
     }
 
     /** Two sections, one sentence each from the same passage: the later one is not taken out. */
@@ -272,15 +278,59 @@ public class BookDuplicatesTest {
         assertTrue(kept.getDropped().isEmpty());
         assertSame(pointed, kept.getSections().get(1));
 
-        WrittenSection free = section("abschnitt-2-1", "Prävention von Sturzunfällen", SHIRTS + " " + AIRBAG_FIRST);
+        // "In solchen Fällen" of AIRBAG_FIRST refers back too (a demonstrative before its noun); a sentence without
+        // any reference lets the repeat go
+        String alone = "Beschleunigungssensoren können einen am Rücken getragenen Airbag auslösen [1].";
+        WrittenSection free = section("abschnitt-2-1", "Prävention von Sturzunfällen", SHIRTS + " " + alone);
         BookDuplicates.Result dropped = BookDuplicates.drop(Arrays.asList(first, free));
         assertEquals(1, dropped.getDropped().size());
-        assertEquals(AIRBAG_FIRST, dropped.getSections().get(1).getText());
+        assertEquals(alone, dropped.getSections().get(1).getText());
 
-        for (String opening : new String[]{"Dies zeigt die Praxis [15].", "Dabei bleibt die Position bekannt [15]."}) {
+        // the book of 10.12.2026 dropped the first sentence of 2.3 and opened the section with "Eine Verweigerung
+        // dieser Erlaubnis …": a demonstrative before its noun keeps the sentence it refers to
+        for (String opening : new String[]{"Dies zeigt die Praxis [15].", "Dabei bleibt die Position bekannt [15].",
+                AIRBAG_FIRST, "Eine Auswertung dieser Muster erfolgt laufend [15].",
+                "Zu solchen Mustern zählen plötzliche Stürze [15]."}) {
             WrittenSection other = section("abschnitt-2-1", "Prävention von Sturzunfällen", SHIRTS + " " + opening);
             assertTrue(opening, BookDuplicates.drop(Arrays.asList(first, other)).getDropped().isEmpty());
         }
+    }
+
+    /**
+     * 2.2 and 2.3 of the book on balcony power plants of 10.12.2026: the first sentence of 2.3 said the claim of 2.2
+     * again from passage [24] and went; 2.3 then opened with "Eine Verweigerung dieser Erlaubnis …". The sentence it
+     * refers to stays now.
+     */
+    @Test
+    public void theFirstSentenceOfASectionStaysWhenTheSecondRefersToIt() {
+        WrittenSection tenants = section("abschnitt-2-2", "Rechtliche Lage für Mieter", "Mieter und "
+                + "Wohnungseigentümer haben grundsätzlich einen Rechtsanspruch auf die Installation eines "
+                + "Balkonkraftwerks [22, 24], wobei laut Regional-Photovoltaik seit der Gesetzesänderung im Jahr 2024 "
+                + "ein erleichterter Anspruch besteht [5].");
+        String claim = "Mieter und Wohnungseigentümer verfügen grundsätzlich über einen Rechtsanspruch auf die "
+                + "Erteilung der Zustimmung für die Installation eines Balkonkraftwerks [24].";
+        String refusal = "Eine Verweigerung dieser Erlaubnis durch Vermieter oder Wohnungseigentümergemeinschaften "
+                + "ist nur noch unter Vorliegen triftiger Gründe zulässig [24].";
+        WrittenSection owners = section("abschnitt-2-3", "Rechtliche Lage für Eigentümer", claim + " " + refusal);
+        BookDuplicates.Result result = BookDuplicates.drop(Arrays.asList(tenants, owners));
+        assertTrue(droppedSentences(result).toString(), result.getDropped().isEmpty());
+        assertEquals(claim + " " + refusal, result.getSections().get(1).getText());
+
+        // the same where the reference opens the next paragraph: it is the next sentence the book prints
+        WrittenSection paragraphs = section("abschnitt-2-3", "Rechtliche Lage für Eigentümer", claim + "\n\n"
+                + refusal);
+        BookDuplicates.Result split = BookDuplicates.drop(Arrays.asList(tenants, paragraphs));
+        assertTrue(droppedSentences(split).toString(), split.getDropped().isEmpty());
+        assertEquals(claim + "\n\n" + refusal, split.getSections().get(1).getText());
+
+        // without the reference the repeat goes, as before
+        String free = "Eine Verweigerung der Erlaubnis ist nur noch unter Vorliegen triftiger Gründe zulässig [24].";
+        WrittenSection alone = section("abschnitt-2-3", "Rechtliche Lage für Eigentümer", claim + " " + free);
+        assertEquals(Collections.singletonList(claim), droppedSentences(BookDuplicates.drop(Arrays.asList(tenants,
+                alone))));
+        WrittenSection aloneSplit = section("abschnitt-2-3", "Rechtliche Lage für Eigentümer", claim + "\n\n" + free);
+        assertEquals(Collections.singletonList(claim), droppedSentences(BookDuplicates.drop(Arrays.asList(tenants,
+                aloneSplit))));
     }
 
     @Test
