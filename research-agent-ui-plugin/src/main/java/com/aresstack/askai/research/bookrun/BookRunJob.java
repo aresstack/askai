@@ -908,7 +908,38 @@ public final class BookRunJob {
         report.append(duplicatesReport(result.getDuplicates()));
         report.append(unprintedReport(result.getSections()));
         report.append(singleSourceReport(book.getFigureNotes(), book.getSingleSourceQuestions()));
+        report.append(weaknessReport(result.getSections(), book.getWeaknesses()));
         return report.toString();
+    }
+
+    /**
+     * The weaknesses of the text the books of 10.12.2026 showed, by kind: what the writer sent back for its shape and
+     * put right ({@link com.aresstack.askai.research.planwriter.TextShape}), what the export put right, and what is
+     * left in the printed book. Printed also with 0, so a kind not found reads as looked for.
+     */
+    static String weaknessReport(List<WrittenSection> sections, BookRunExport.Weaknesses weaknesses) {
+        int back = 0;
+        int fixed = 0;
+        for (WrittenSection section : sections) {
+            back += section.getCounts().getOrDefault("formZurueck", 0);
+            fixed += section.getCounts().getOrDefault("formBehoben", 0);
+        }
+        return "\nTextschwächen\n- Sätze, die der Schreiber wegen ihrer Form neu fassen sollte (eine Aussage je "
+                + "Quelle wiederholt, Rückbezug am Abschnittsanfang, zwei Satzbaupläne in einem): " + back
+                + ", davon behoben: " + fixed
+                + "\n- Quellen, die als Wort ihrer Adresse sprachen (\u201elaut Balkonkraftwerk\u201c), mit dem Namen "
+                + "des Buchs genannt: " + weaknesses.getSitesNamed()
+                + "\n- Rollen oder erfundene Sprecher statt der Quelle (\u201elaut einem Anbieter\u201c), durch den "
+                + "Namen der Quelle ersetzt: " + weaknesses.getSpeakersNamed()
+                + "\n- Sprecher, die eine zitierte Quelle wiedergibt, mit \u201e(zitiert nach \u2026)\u201c gekennzeichnet: "
+                + weaknesses.getQuotesCredited()
+                + "\n- Sprecher, die keine der zitierten Quellen sind, unverändert: " + weaknesses.getSpeakersLeft()
+                + "\n- Abschnitte mit weniger als " + BookRunExport.MIN_SENTENCES + " Sätzen, in einen Nachbarn "
+                + "eingefügt: " + weaknesses.getFolded()
+                + "\n- Im Buch verbliebene Sätze, die eine Aussage je Quelle wiederholen: " + weaknesses.getRestated()
+                + "\n- Im Buch verbliebene Abschnitte, deren erster Satz auf Früheres zeigt: "
+                + weaknesses.getPointsBackAtStart()
+                + "\n- Im Buch verbliebene Sätze mit zwei Satzbauplänen in einem: " + weaknesses.getBlended() + "\n";
     }
 
     /** The most announcements of one source the report quotes. */
@@ -1240,6 +1271,17 @@ public final class BookRunJob {
         figures.addProperty("doppelteSaetzeEntfernt", result.getDuplicates().size());
         figures.addProperty("prozentangabenMitQuellenzusatz", book.getFigureNotes());
         figures.addProperty("fragenAusEinerQuelle", book.getSingleSourceQuestions());
+        JsonObject weak = new JsonObject();
+        BookRunExport.Weaknesses weaknesses = book.getWeaknesses();
+        weak.addProperty("quellenwortErsetzt", weaknesses.getSitesNamed());
+        weak.addProperty("sprecherErsetzt", weaknesses.getSpeakersNamed());
+        weak.addProperty("zitiertNach", weaknesses.getQuotesCredited());
+        weak.addProperty("sprecherOffen", weaknesses.getSpeakersLeft());
+        weak.addProperty("abschnitteEingefuegt", weaknesses.getFolded());
+        weak.addProperty("aussageJeQuelle", weaknesses.getRestated());
+        weak.addProperty("rueckbezugAmAnfang", weaknesses.getPointsBackAtStart());
+        weak.addProperty("zweiSatzbauplaene", weaknesses.getBlended());
+        figures.add("textschwaechen", weak);
         JsonObject tiers = new JsonObject();
         tiers.addProperty("direkteBelege", result.getEvidenceTiers().total());
         for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {

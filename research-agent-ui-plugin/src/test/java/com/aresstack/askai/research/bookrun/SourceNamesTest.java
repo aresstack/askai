@@ -1,0 +1,74 @@
+package com.aresstack.askai.research.bookrun;
+
+import org.junit.Test;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * {@link SourceNames} on the sites of the two books of 10.12.2026. The texts are made up for the test (no text of a
+ * source stands in the repository); they use the words as a reader of such sites would find them.
+ */
+public class SourceNamesTest {
+
+    @Test
+    public void aSiteWhoseNameIsAWordOfTheLanguageIsNamedByItsHost() {
+        Map<String, String> urls = new LinkedHashMap<String, String>();
+        Map<String, String> texts = new LinkedHashMap<String, String>();
+        add(urls, texts, "s1", "https://www.stern.de/wirtschaft/balkonkraftwerk-wechselrichter.html",
+                "Ein Balkonkraftwerk braucht einen Wechselrichter. „Er begrenzt die Einspeisung“, sagt ein Anbieter.");
+        add(urls, texts, "s7", "https://balkonkraftwerk.blog/wechselrichter",
+                "Der Wechselrichter macht aus dem Gleichstrom Wechselstrom, den das Balkonkraftwerk einspeist.");
+        add(urls, texts, "s9", "https://www.photovoltaik.info/balkonkraftwerk",
+                "Die Photovoltaik auf dem Balkon lohnt sich; eine kleine Solaranlage reicht dafür.");
+        add(urls, texts, "s33", "https://solaranlage.blog/amortisation",
+                "Eine Solaranlage amortisiert sich in Berlin nach drei bis fünf Jahren; die Photovoltaik wird günstiger.");
+        add(urls, texts, "s5", "https://www.regional-photovoltaik.de/balkonkraftwerk",
+                "Ein Balkonkraftwerk besteht aus Solarmodulen und einem Wechselrichter.");
+        add(urls, texts, "s40", "https://www.garmin.com/de-DE/venu",
+                "Die Garmin Venu misst den Puls; die Garmin Connect App zeigt die Werte.");
+        add(urls, texts, "s41", "https://www.compdocs.de/blog/wearables",
+                "Die Smartwatch ersetzt keine medizinische Diagnostik.");
+
+        Map<String, String> names = SourceNames.of(urls, texts);
+
+        assertEquals("used as a word by three sites", "balkonkraftwerk.blog", names.get("s7"));
+        assertEquals("photovoltaik.info", names.get("s9"));
+        assertEquals("solaranlage.blog", names.get("s33"));
+        assertEquals("no text uses it as a word", "Stern", names.get("s1"));
+        assertEquals("a name of two words is no word of the language", "Regional-Photovoltaik", names.get("s5"));
+        assertEquals("a brand before a model name is a name", "Garmin", names.get("s40"));
+        assertEquals("Compdocs", names.get("s41"));
+
+        assertTrue(SourceNames.replaces("balkonkraftwerk.blog", urls.get("s7")));
+        assertFalse(SourceNames.replaces("Stern", urls.get("s1")));
+        assertFalse(SourceNames.replaces("", urls.get("s1")));
+    }
+
+    @Test
+    public void oneSiteAloneDoesNotMakeANameAWord() {
+        Map<String, String> urls = new LinkedHashMap<String, String>();
+        Map<String, String> texts = new LinkedHashMap<String, String>();
+        add(urls, texts, "s34", "https://www.betriebsrat.com/wissen/datenschutz",
+                "Der Betriebsrat hat bei technischen Einrichtungen ein Mitbestimmungsrecht.");
+        add(urls, texts, "s35", "https://www.betriebsrat.com/arbeitshilfen/it-systeme",
+                "Eine Betriebsvereinbarung regelt den Einsatz; der Betriebsrat stimmt zu.");
+        assertEquals("both texts are of one site", "Betriebsrat", SourceNames.of(urls, texts).get("s34"));
+
+        add(urls, texts, "s20", "https://www.sicherearbeit.at/wearables",
+                "Wearables melden Gefahren; der Betriebsrat ist vorher zu informieren.");
+        Map<String, String> names = SourceNames.of(urls, texts);
+        assertEquals("betriebsrat.com", names.get("s34"));
+        assertEquals("one name for both sources of the site", "betriebsrat.com", names.get("s35"));
+        assertEquals("Sicherearbeit", names.get("s20"));
+    }
+
+    private static void add(Map<String, String> urls, Map<String, String> texts, String id, String url, String text) {
+        urls.put(id, url);
+        texts.put(id, text);
+    }
+}

@@ -1,0 +1,108 @@
+package com.aresstack.askai.research.bookrun;
+
+import com.aresstack.askai.research.planwriter.VisibleAttribution;
+
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * The name a book gives each of its sources, the same in the writer's prompt and in the finished text. It is the
+ * site's own name without its ending ({@link VisibleAttribution#nameOf}: "Sturzwacht", "Regional-Photovoltaik"), unless
+ * that name is a word of the language: then the host. The two books of 10.12.2026 named balkonkraftwerk.blog
+ * "Balkonkraftwerk", photovoltaik.info "Photovoltaik", solaranlage.blog "Solaranlage" and betriebsrat.com "Betriebsrat";
+ * "laut Balkonkraftwerk", "laut einem Balkonkraftwerk" and "Die Betriebsrat gibt an" read as a device or a works
+ * council that speaks, not as a site. "laut balkonkraftwerk.blog" names the site.
+ *
+ * <p>A name is a word of the language when it is one word in capitals and small letters (no hyphen, no digit, no
+ * capital inside) and the texts of the run use it as a word: with an article or another determiner before it and no
+ * name behind it ("ein Balkonkraftwerk", "der Betriebsrat", "eine kleine Solaranlage"; not "die Garmin Venu"), in the
+ * passages of at least {@link #MIN_HOSTS} sites. Nothing here knows a subject: the test reads only the run's own
+ * passages.
+ */
+final class SourceNames {
+
+    /** The sites whose passages must use a name as a word before it counts as one. */
+    static final int MIN_HOSTS = 2;
+
+    /** Articles and determiners before a noun, German and English. */
+    private static final String DETERMINER = "(?iu:der|die|das|dem|den|des|ein|eine|einem|einen|einer|eines|kein"
+            + "|keine|keinem|keinen|keiner|keines|jede|jedem|jeden|jeder|jedes|diese|diesem|diesen|dieser|dieses|ihr"
+            + "|ihre|ihrem|ihren|ihrer|ihres|sein|seine|seinem|seinen|seiner|seines|unser|unsere|unserem|unseren"
+            + "|unserer|unseres|the|a|an|this|that|every|its|their|our)";
+    /** One word in capitals and small letters: the only kind of name that can be a word of the language. */
+    private static final Pattern ONE_WORD = Pattern.compile("\\p{Lu}\\p{Ll}{3,}");
+
+    private SourceNames() {
+    }
+
+    /**
+     * The names of the sources of a run's opening, by source id; {@code ""} for a source without a site.
+     *
+     * @param passages the passages of the opening (all sources the run read)
+     */
+    static Map<String, String> of(List<BookRun.BasketPassage> passages) {
+        Map<String, String> urls = new LinkedHashMap<String, String>();
+        Map<String, StringBuilder> texts = new LinkedHashMap<String, StringBuilder>();
+        for (BookRun.BasketPassage passage : passages) {
+            urls.put(passage.getSourceId(), passage.getUrl());
+            texts.computeIfAbsent(passage.getSourceId(), id -> new StringBuilder()).append(passage.getText())
+                    .append('\n');
+        }
+        Map<String, String> plain = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, StringBuilder> text : texts.entrySet()) {
+            plain.put(text.getKey(), text.getValue().toString());
+        }
+        return of(urls, plain);
+    }
+
+    /**
+     * @param urls  the address of each source by its id
+     * @param texts the text the run read of each source by its id
+     */
+    static Map<String, String> of(Map<String, String> urls, Map<String, String> texts) {
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        Map<String, Boolean> words = new LinkedHashMap<String, Boolean>();
+        for (Map.Entry<String, String> source : urls.entrySet()) {
+            String url = source.getValue();
+            String name = VisibleAttribution.nameOf(url);
+            String host = VisibleAttribution.hostOf(url);
+            if (name.isEmpty() || name.equals(host) || !ONE_WORD.matcher(name).matches()) {
+                out.put(source.getKey(), name);
+                continue;
+            }
+            Boolean word = words.get(name);
+            if (word == null) {
+                word = usedAsWord(name, urls, texts);
+                words.put(name, word);
+            }
+            out.put(source.getKey(), word ? host : name);
+        }
+        return out;
+    }
+
+    /** Whether the passages of {@link #MIN_HOSTS} sites or more use the name as a word of the language. */
+    static boolean usedAsWord(String name, Map<String, String> urls, Map<String, String> texts) {
+        Pattern asWord = Pattern.compile("(?<![\\p{L}\\d])" + DETERMINER + "\\s+(?:\\p{Ll}[\\p{L}-]*\\s+){0,2}"
+                + "(?iu:" + Pattern.quote(name) + ")(?:s|es|e|en|n)?(?![\\p{L}\\d.@/-])(?!\\s+[\\p{Lu}\\d])");
+        Set<String> hosts = new HashSet<String>();
+        for (Map.Entry<String, String> text : texts.entrySet()) {
+            String host = VisibleAttribution.hostOf(urls.getOrDefault(text.getKey(), ""));
+            if (!hosts.contains(host) && asWord.matcher(text.getValue()).find()) {
+                hosts.add(host);
+                if (hosts.size() >= MIN_HOSTS) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether a name is one the book gives instead of the site's own name (a host for a word of the language). */
+    static boolean replaces(String bookName, String url) {
+        return bookName != null && !bookName.isEmpty() && !bookName.equals(VisibleAttribution.nameOf(url));
+    }
+}

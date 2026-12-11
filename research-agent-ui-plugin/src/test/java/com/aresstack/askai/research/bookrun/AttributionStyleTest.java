@@ -178,8 +178,10 @@ public class AttributionStyleTest {
         String label = "Laut der Hinte-Messe können tragbare Sensoren Lärm sowie Vibrationen, Temperatur und "
                 + "Schadstoffe in der Luft erfassen [10].";
         assertEquals("a publisher that is only the address again is no spelling", label, style.paragraph(label));
-        String uncited = "Laut Hrtime ist das Mitbestimmungsrecht erzwingbar [18].";
-        assertEquals("only the sources a sentence cites are looked at", uncited, style.paragraph(uncited));
+        // one name every time (the book of 10.12.2026 wrote "Sicherearbeit" beside "Sichere Arbeit"): the spelling
+        // holds also in a sentence that cites another source
+        assertEquals("Laut HRTime ist das Mitbestimmungsrecht erzwingbar [18].",
+                style.paragraph("Laut Hrtime ist das Mitbestimmungsrecht erzwingbar [18]."));
 
         assertEquals("hrtime", AttributionStyle.letters("HRTime"));
         assertEquals("builtsmarthub", AttributionStyle.letters("Built-Smart-Hub"));

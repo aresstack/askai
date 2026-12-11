@@ -201,7 +201,10 @@ public class PlanSectionWriterTest {
         assertEquals(Q6 + " (Belege ohne Text im Bestand)", gaps.get(2).getText());
 
         assertEquals("Part of the chapter \"Verkehr in der Stadt\". The key points are questions of the research: "
-                + "write about each from its passages.", prepared.assignment.getBrief());
+                + "write about each from its passages. Say each statement once: when several passages say the same, "
+                + "write it in one sentence and cite them together, like [1, 3], instead of repeating it for each "
+                + "source. The first sentence of the section must stand on its own: name what it is about instead of "
+                + "pointing back (\"Dies\", \"dieser\").", prepared.assignment.getBrief());
         assertEquals("German", prepared.assignment.getBookLanguage());
         assertEquals(400, prepared.assignment.getSectionWords());
         assertEquals(450, prepared.assignment.getWordsPerCall());
@@ -224,8 +227,8 @@ public class PlanSectionWriterTest {
         assertEquals("direct evidence; Austrian law: say where a rule holds, e.g. \"in Austria\"",
                 english.assignment.getPassages().get(2).getNote());
         assertEquals(Q6 + " (evidence without a text in the stock)", english.gaps.get(2).getText());
-        assertEquals("The key points are questions of the research: write about each from its passages.",
-                english.assignment.getBrief());
+        assertTrue(english.assignment.getBrief(), english.assignment.getBrief().startsWith("The key points are "
+                + "questions of the research: write about each from its passages. Say each statement once:"));
         PlanSectionWriter.Prepared austrian = PlanSectionWriter.prepare(full(), "", lookup(),
                 options().withLegalSpace("AT"));
         assertEquals("a book for Austria marks no Austrian rule", PlanSectionWriter.NOTE_DIRECT,
@@ -1901,5 +1904,85 @@ public class PlanSectionWriterTest {
             out.add(passage.getPassageId());
         }
         return out;
+    }
+    /**
+     * The books of 10.12.2026: one statement strung together once per source, a section that opens with a reference
+     * back. Such a sentence goes back once although the check found it covered, and the new one is kept only when it
+     * is covered as well and of a good shape ({@link TextShape}).
+     */
+    @Test
+    public void aSentenceOfABadShapeGoesBackOnceAndIsReplacedOnlyByOneOfAGoodShape() throws Exception {
+        String twice = "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1] und mindert den Lärm in Wohnstraßen "
+                + "spürbar [1].";
+        String once = "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1].";
+        Map<String, String> drafts = new LinkedHashMap<String, String>();
+        drafts.put("Überwachung", twice);
+        Map<String, String> rewrites = new LinkedHashMap<String, String>();
+        rewrites.put("Tempo 30 senkt", once);
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        said.put("Tempo 30 senkt", says("GEDECKT", "Tempo 30 senkt den Lärm in Wohnstraßen deutlich",
+                "Die Passage sagt das."));
+        said.put("Diese Regel", says("GEDECKT", "Tempo 30 senkt den Lärm in Wohnstraßen deutlich",
+                "Die Passage sagt das."));
+        said.put("Dies zeigen", says("GEDECKT", "Messungen ergaben drei Dezibel weniger", "Die Passage sagt das."));
+        Scripted writer = writer(drafts, rewrites);
+        WrittenSection written = new PlanSectionWriter(writer, checker(said), lookup(), new SentenceVerdicts(), null,
+                options().withAttributionTail(false), CLOCK, null).write(plan(watch()), watch());
+        assertEquals(once, written.getText());
+        assertEquals(1, written.count("formZurueck"));
+        assertEquals(1, written.count("formBehoben"));
+        assertEquals(1, written.count("ueberarbeitet"));
+        assertTrue(written.getMarks().isEmpty());
+        String prompt = writer.rewrites().get(0).get(1).getContent();
+        assertTrue(prompt, prompt.contains("WHAT THE CHECK FOUND:\n- " + PlanSectionWriter.RESTATE_FINDING + "\n"));
+
+        // a rewrite that says it twice again is no better: the sentence stays as it was
+        rewrites.put("Tempo 30 senkt", "Tempo 30 senkt den Lärm in Wohnstraßen [1] und mindert den Lärm in "
+                + "Wohnstraßen deutlich [1].");
+        WrittenSection kept = new PlanSectionWriter(writer(drafts, rewrites), checker(said), lookup(),
+                new SentenceVerdicts(), null, options().withAttributionTail(false), CLOCK, null)
+                .write(plan(watch()), watch());
+        assertEquals(twice, kept.getText());
+        assertEquals(1, kept.count("formZurueck"));
+        assertEquals(0, kept.count("formBehoben"));
+        assertEquals(0, kept.count("ueberarbeitet"));
+
+        // the first sentence of a section that refers back goes back; the same reference further in does not
+        drafts.put("Überwachung", "Diese Regel senkt den Lärm in Wohnstraßen deutlich [1].");
+        rewrites.put("Diese Regel", once);
+        Scripted opening = writer(drafts, rewrites);
+        WrittenSection opened = new PlanSectionWriter(opening, checker(said), lookup(), new SentenceVerdicts(), null,
+                options().withAttributionTail(false), CLOCK, null).write(plan(watch()), watch());
+        assertEquals(once, opened.getText());
+        assertTrue(opening.rewrites().get(0).get(1).getContent().contains(PlanSectionWriter.POINTS_BACK_FINDING));
+        drafts.put("Überwachung", once + " Dies zeigen Messungen in Wohnstraßen [1].");
+        WrittenSection inside = new PlanSectionWriter(writer(drafts, rewrites), checker(said), lookup(),
+                new SentenceVerdicts(), null, options().withAttributionTail(false), CLOCK, null)
+                .write(plan(watch()), watch());
+        assertEquals(once + " Dies zeigen Messungen in Wohnstraßen [1].", inside.getText());
+        assertEquals(0, inside.count("formZurueck"));
+
+        assertEquals(Arrays.asList(PlanSectionWriter.RESTATE_FINDING), PlanSectionWriter.shapeFindings(twice, false,
+                true));
+        assertEquals(Arrays.asList(PlanSectionWriter.BLEND_FINDING), PlanSectionWriter.shapeFindings("Während der "
+                + "klassische Einsatz erfolgt das System am Balkongeländer, so n-tv.de an, dass auch andere Orte "
+                + "infrage kommen [29].", false, true));
+        assertTrue("two constructions are asked of a German book only", PlanSectionWriter.shapeFindings("Während "
+                + "der klassische Einsatz erfolgt das System am Balkongeländer, so n-tv.de an, dass auch andere Orte "
+                + "infrage kommen [29].", false, false).isEmpty());
+    }
+
+    /** A source the run names by its host where its site's own name is a word: the prompt gives the host. */
+    @Test
+    public void aSourceTheRunNamesByItsHostIsNamedSoInThePrompt() {
+        PassageLookup.Passage blog = new PassageLookup.Passage("p7", "s7", "https://balkonkraftwerk.blog/wechselrichter",
+                "Der Wechselrichter macht aus Gleichstrom Wechselstrom.", "HERSTELLER_HANDEL", "",
+                "balkonkraftwerk.blog");
+        assertEquals("balkonkraftwerk.blog", PlanSectionWriter.sourceName(blog));
+        PassageLookup.Passage plain = new PassageLookup.Passage("p7", "s7", "https://balkonkraftwerk.blog/wechselrichter",
+                "Der Wechselrichter macht aus Gleichstrom Wechselstrom.", "HERSTELLER_HANDEL", "");
+        assertEquals("Balkonkraftwerk", PlanSectionWriter.sourceName(plain));
+        assertEquals("„laut balkonkraftwerk.blog“", PlanSectionWriter.speakerExample("HERSTELLER_HANDEL",
+                PlanSectionWriter.sourceName(blog), true));
     }
 }

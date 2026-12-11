@@ -59,6 +59,10 @@ final class AttributionStyle {
         private final int tier;
         private final String label;
         private final List<String> mentions;
+        /** The name the book gives the source instead of its site's own name ({@link SourceNames}), else {@code ""}. */
+        private final String renamed;
+        /** The texts of the source's passages the book cites so far: what the source itself says and quotes. */
+        private final StringBuilder passages = new StringBuilder();
 
         /**
          * @param url         the address of the source; its site gives the name the writer was shown
@@ -68,6 +72,15 @@ final class AttributionStyle {
          * @param tier        the tier of the source by its kind ({@link SourceTiers#tierOf}), 1 the first
          */
         Source(String url, String publisher, boolean ownInterest, int tier) {
+            this(url, publisher, ownInterest, tier, "");
+        }
+
+        /**
+         * @param bookName the name the book gives the source ({@link SourceNames}); where it is not the site's own
+         *                 name (the host of a site whose name is a word of the language), the book calls the source so
+         */
+        Source(String url, String publisher, boolean ownInterest, int tier, String bookName) {
+            this.renamed = SourceNames.replaces(bookName, url) ? bookName.trim() : "";
             this.name = VisibleAttribution.nameOf(url);
             String given = publisher == null ? "" : publisher.trim();
             // only a spelling, never another name: the letters must be the same
@@ -79,6 +92,7 @@ final class AttributionStyle {
             }
             all.add(name);
             all.add(given);
+            all.add(renamed);
             all.remove("");
             List<String> sorted = new ArrayList<String>(all);
             Collections.sort(sorted, (a, b) -> b.length() - a.length());
@@ -106,9 +120,34 @@ final class AttributionStyle {
             return label;
         }
 
-        /** The name the book calls the source by: its site's own name, in the publisher's spelling when it has one. */
+        /**
+         * The name the book calls the source by: its site's own name, in the publisher's spelling when it has one; the
+         * name the run gave it instead where that name is a word of the language.
+         */
         String shown() {
-            return spelling.isEmpty() ? name : spelling;
+            return !renamed.isEmpty() ? renamed : spelling.isEmpty() ? name : spelling;
+        }
+
+        /** Takes the text of a passage of the source the book cites: what the source says, and whom it quotes. */
+        void cites(String passageText) {
+            if (passageText != null && !passageText.isEmpty() && passages.indexOf(passageText) < 0) {
+                passages.append(passageText).append('\n');
+            }
+        }
+
+        /**
+         * The names by which a sentence may already name the source: its sites, its publisher, the name the book
+         * gives it; not its site's own name where that is a word of the language ("ein Balkonkraftwerk" names no
+         * site).
+         */
+        List<String> spokenNames() {
+            List<String> out = new ArrayList<String>();
+            for (String one : mentions) {
+                if (renamed.isEmpty() || !one.equals(name)) {
+                    out.add(one);
+                }
+            }
+            return out;
         }
     }
 
@@ -166,9 +205,43 @@ final class AttributionStyle {
     /** A marker group of the book: the numbers of sources, and {@code ?} for a passage the section does not know. */
     private static final Pattern GROUP = Pattern.compile("\\[((?:\\d{1,3}|\\?)(?:, (?:\\d{1,3}|\\?))*)\\]");
 
+    /** Adverbs between a speaker and its verb of saying. */
+    private static final String ADVERB = "(?:zudem|auch|außerdem|ebenfalls|jedoch|allerdings|ferner|weiter|weiterhin"
+            + "|darüber\\s+hinaus)";
+    /**
+     * A verb of saying with its speaker as the subject, a separable one with its particle: "gibt zudem an", "betont".
+     * Verbs a device may have too ("weist … hin", "stellt … fest") are none: "Das System weist den Fahrer hin".
+     */
+    private static final String SAYS = "(?:(?:gibt|gab|führt|führte|teilt|teilte)\\s+(?:[^\\s,;.\\[\\]]+\\s+){0,10}?"
+            + "(?:an|aus|mit)|betont|betonte|erklärt|erklärte|erläutert|erläuterte|schreibt|schrieb|berichtet"
+            + "|berichtete|sagt|sagte|empfiehlt|empfahl|rät|riet)(?![\\p{L}])";
+    /** A name of up to three words in capitals: "Verbraucherzentrale", "HTW Berlin". */
+    private static final String NAME_PHRASE = "\\p{Lu}[\\p{L}\\d&.'’-]*(?:\\s+\\p{Lu}[\\p{L}\\d&.'’-]*){0,2}";
+    /**
+     * A speaker after "laut", "gemäß" or "nach Angaben": group 1 the frame, 2 the name or role word, 3 what hangs on a
+     * role word ("eines Balkonkraftwerks"). "laut einem Anbieter eines Balkonkraftwerks", "laut HTW Berlin",
+     * "nach Angaben von Compdocs".
+     */
+    private static final Pattern FRAMED = Pattern.compile(NO_WORD_BEFORE + "((?:[Ll]aut|[Gg]emäß|(?:[Nn]ach|[Ll]aut)"
+            + "\\s+" + SAID + ")(?:\\s+(?:von|vom))?)\\s+(?:(?:dem|der|den|des|einem|einer|eines|eine|ein)\\s+)?"
+            + "(?:\\p{Ll}[\\p{L}-]*(?:e|en|er|es|em)\\s+)?(" + NAME_PHRASE + ")"
+            + "((?:\\s+(?:eines|einer|des|der)\\s+(?:\\p{Ll}[\\p{L}-]*\\s+)?\\p{Lu}[\\p{L}\\d-]*)?)");
+    /** A speaker as the subject of a verb of saying that opens what it says: "Die Verbraucherzentrale gibt an, dass". */
+    private static final Pattern SUBJECT = Pattern.compile("^(?:(?:Die|Der|Das)\\s+)?(" + NAME_PHRASE + ")(?=\\s+(?:"
+            + ADVERB + "\\s+)?" + SAYS + "\\s*(?:,\\s*dass|:))");
+    /** The words of a role a writer may put in place of a name: "einem Anbieter", "des Herstellers". */
+    private static final Pattern ROLE_WORD = Pattern.compile("^(?:Hersteller|Anbieter|Händler|Verkäufer|Vertreiber"
+            + "|Verband|Verbände|Verbänden)(?:s|es|n|en)?$");
+    /** What marks a quotation in a passage. */
+    private static final Pattern QUOTATION = Pattern.compile("[„“”\"«»]");
+
     private final Map<Integer, Source> sources;
     private final boolean german;
     private int figureNotes;
+    private int sitesNamed;
+    private int speakersNamed;
+    private int quotesCredited;
+    private int speakersLeft;
 
     /**
      * The style of a German book.
@@ -194,6 +267,35 @@ final class AttributionStyle {
         return figureNotes;
     }
 
+    /**
+     * The speakers named by the site's own name where that is a word of the language ("laut Balkonkraftwerk") that the
+     * style named by the name the book gives the source ("laut balkonkraftwerk.blog").
+     */
+    int sitesNamed() {
+        return sitesNamed;
+    }
+
+    /**
+     * The roles in place of a name ("laut einem Anbieter …") and the made-up speakers of one word that the style
+     * replaced by the source's name.
+     */
+    int speakersNamed() {
+        return speakersNamed;
+    }
+
+    /** The speakers a source quotes that the style marked as quoted: "(zitiert nach Inoutic)". */
+    int quotesCredited() {
+        return quotesCredited;
+    }
+
+    /**
+     * The speakers that are none of the cited sources and that the style left as they were: a name of several words
+     * the passage does not hold, or a group of several sources.
+     */
+    int speakersLeft() {
+        return speakersLeft;
+    }
+
     /** One paragraph of the book, its markers already the book's numbers; the same paragraph where no rule is sure. */
     String paragraph(String paragraph) {
         List<BookRunExport.Span> spans = BookRunExport.spans(paragraph);
@@ -209,6 +311,8 @@ final class AttributionStyle {
             String sentence = paragraph.substring(span.start, span.end);
             if (german) {
                 sentence = named(sentence, span.cited, paragraph);
+                sentence = credited(sentence);
+                sentence = spelledEverywhere(sentence, span.cited);
             }
             // before "Demnach" takes the place of an opener: a sentence that opens with its source names it
             sentence = withFigureNote(sentence);
@@ -355,6 +459,11 @@ final class AttributionStyle {
             text = Pattern.compile(NO_WORD_BEFORE + "([Ll]aut)\\s+" + ROLE + "\\s+" + name).matcher(text)
                     .replaceAll("$1 $2");
         }
+        for (Source source : its) {
+            if (!source.renamed.isEmpty()) {
+                text = siteNamed(text, source);
+            }
+        }
         if (owners == 1 && !own.shown().isEmpty() && !uses(text, own)) {
             Matcher nameless = NAMELESS.matcher(text);
             StringBuffer out = new StringBuffer();
@@ -365,6 +474,245 @@ final class AttributionStyle {
             text = nameless.appendTail(out).toString();
         }
         return text;
+    }
+
+    /**
+     * The site's own name as a speaker, where it is a word of the language, put as the name the book gives the source:
+     * "laut Balkonkraftwerk", "laut einem Balkonkraftwerk" become "laut balkonkraftwerk.blog", "nach Angaben von
+     * Photovoltaik" becomes "nach Angaben von photovoltaik.info", "Die Betriebsrat gibt zudem an" becomes
+     * "betriebsrat.com gibt zudem an", ", so Solaranlage" becomes ", so solaranlage.blog". The word as a word ("ein
+     * Balkonkraftwerk besteht aus …", "der Betriebsrat hat ein Recht") stays: only a speaker's place changes.
+     */
+    private String siteNamed(String sentence, Source source) {
+        String name = "(?iu:" + Pattern.quote(source.name) + ")(?:s|es)?" + NO_WORD_AFTER;
+        String to = Matcher.quoteReplacement(source.renamed);
+        String text = sentence;
+        String[][] rules = {
+                {NO_WORD_BEFORE + "([Ll]aut|[Gg]emäß)\\s+(?:(?:dem|der|den|des|einem|einer|eines|eine|ein)\\s+)?"
+                        + name, "$1 " + to},
+                {NO_WORD_BEFORE + "((?:[Nn]ach|[Ll]aut)\\s+" + SAID + ")\\s+(?:von\\s+(?:dem\\s+|einem\\s+)?|vom\\s+|des\\s+"
+                        + "|der\\s+|eines\\s+|einer\\s+)" + name, "$1 von " + to},
+                {NO_WORD_BEFORE + "(?:[Dd]er|[Dd]ie|[Dd]as)\\s+" + name + "(?=\\s+(?:" + ADVERB + "\\s+)?" + SAYS + ")", to},
+                {"^" + name + "(?=\\s+(?:" + ADVERB + "\\s+)?" + SAYS + ")", to},
+                {"(,\\s*so)\\s+(?:(?:der|die|das)\\s+)?" + name, "$1 " + to}};
+        for (String[] rule : rules) {
+            Matcher m = Pattern.compile(rule[0]).matcher(text);
+            StringBuffer out = new StringBuffer();
+            while (m.find()) {
+                sitesNamed++;
+                m.appendReplacement(out, rule[1]);
+            }
+            text = m.appendTail(out).toString();
+        }
+        return text;
+    }
+
+    /**
+     * The publisher's spelling of a site's own name also in a sentence that does not cite the source: the book of
+     * 10.12.2026 wrote "Sichere Arbeit" in the sentences that cite the magazine and "Sicherearbeit" in one that cites
+     * another source; "Compdocs" beside "CompDocs". Only a name the book calls the source by, written exactly so, and
+     * never one that is a word of the language.
+     */
+    private String spelledEverywhere(String sentence, Set<Integer> cited) {
+        String text = sentence;
+        for (Map.Entry<Integer, Source> entry : sources.entrySet()) {
+            Source source = entry.getValue();
+            if (cited.contains(entry.getKey()) || source.spelling.isEmpty() || !source.renamed.isEmpty()) {
+                continue;
+            }
+            text = Pattern.compile(NO_WORD_BEFORE + Pattern.quote(source.name) + NO_WORD_AFTER).matcher(text)
+                    .replaceAll(Matcher.quoteReplacement(source.spelling));
+        }
+        return text;
+    }
+
+    /** One speaker the sentence names: where its words stand, the name or role, and how a name would replace it. */
+    private static final class Speaker {
+        final int start;
+        final int end;
+        final String said;
+        final String frame;
+        final boolean role;
+        /** Whether words hang on the role that say whose it is ("des Verbands der Privatangestellten"). */
+        final boolean attribute;
+
+        Speaker(int start, int end, String said, String frame, boolean role, boolean attribute) {
+            this.start = start;
+            this.end = end;
+            this.said = said;
+            this.frame = frame;
+            this.role = role;
+            this.attribute = attribute;
+        }
+
+        /** The words that name the source in its place: "laut Stern", "nach Angaben von Stern", "Inoutic". */
+        String replacement(String name) {
+            if (frame.isEmpty()) {
+                return name;
+            }
+            boolean of = frame.matches("(?s).*(?:" + SAID + ")$");
+            return frame + (of ? " von " : " ") + name;
+        }
+    }
+
+    /** The speakers of a sentence after "laut", "gemäß", "nach Angaben", and as the subject of a verb of saying. */
+    private static List<Speaker> speakers(String sentence) {
+        List<Speaker> out = new ArrayList<Speaker>();
+        Matcher framed = FRAMED.matcher(sentence);
+        while (framed.find()) {
+            String said = framed.group(2);
+            boolean role = ROLE_WORD.matcher(said.split("\\s+")[0]).matches();
+            // a role word with a name behind it is that name ("laut dem Anbieter Compdocs")
+            if (role && said.indexOf(' ') > 0) {
+                said = said.substring(said.indexOf(' ') + 1);
+                role = false;
+            }
+            out.add(new Speaker(framed.start(), framed.end(), said, framed.group(1), role,
+                    !framed.group(3).trim().isEmpty()));
+        }
+        Matcher subject = SUBJECT.matcher(sentence);
+        if (subject.find()) {
+            String said = subject.group(1);
+            out.add(new Speaker(subject.start(), subject.end(), said, "",
+                    ROLE_WORD.matcher(said.split("\\s+")[0]).matches(), said.indexOf(' ') > 0));
+        }
+        out.sort((a, b) -> a.start - b.start);
+        return out;
+    }
+
+    /**
+     * Whose words a sentence gives, put in line with the sources it cites. A speaker that is none of the cited sources
+     * (the book of 10.12.2026: "Die Verbraucherzentrale gibt an, dass … [34]" where [34] is inoutic.de; "laut HTW Berlin
+     * … [29]" where [29] is n-tv.de; "Laut einem Anbieter eines Balkonkraftwerks … [1]" where [1] is stern.de) is read
+     * against the cited passages of the one source of the marker group behind it:
+     * <ul>
+     * <li>a role without a name and without words of its own behind it ("laut einem Anbieter"), of a source that speaks
+     * for its own interest, is that source: its name takes the role's place, unless the sentence uses the name as a
+     * word;</li>
+     * <li>a name the passage holds, or a role of a source without an interest of its own whose passage holds a
+     * quotation, is quoted by the source: the fixed bracket "(zitiert nach …)" before the group says so;</li>
+     * <li>anything else stays and is counted ({@link #speakersLeft}).</li>
+     * </ul>
+     * A speaker that names a cited source (its site, its publisher, the name the book gives it, also as a part:
+     * "Energieagentur" of "ThEGA - Energieagentur des Landes Thüringen"), a sentence that names the group's source
+     * elsewhere or already says "zitiert nach", a group of several sources or of a passage the book does not know, and
+     * a source whose passages the style was not given stay as they are.
+     */
+    String credited(String sentence) {
+        if (sentence.contains("zitiert nach")) {
+            return sentence;
+        }
+        List<Speaker> found = speakers(sentence);
+        List<Source> all = new ArrayList<Source>();
+        Matcher every = GROUP.matcher(sentence);
+        while (every.find()) {
+            for (String part : every.group(1).split(", ")) {
+                Source one = "?".equals(part) ? null : sources.get(Integer.valueOf(part));
+                if (one != null && !all.contains(one)) {
+                    all.add(one);
+                }
+            }
+        }
+        String text = sentence;
+        for (int k = found.size() - 1; k >= 0; k--) {
+            Speaker speaker = found.get(k);
+            if (namesAny(speaker.said, all)) {
+                continue;
+            }
+            Matcher group = GROUP.matcher(text);
+            if (!group.find(speaker.end)) {
+                continue;
+            }
+            List<Source> its = new ArrayList<Source>();
+            boolean unknown = false;
+            for (String part : group.group(1).split(", ")) {
+                Source one = "?".equals(part) ? null : sources.get(Integer.valueOf(part));
+                unknown |= one == null;
+                if (one != null && !its.contains(one)) {
+                    its.add(one);
+                }
+            }
+            if (unknown || its.size() != 1) {
+                speakersLeft += speaker.role ? 0 : 1;
+                continue;
+            }
+            Source source = its.get(0);
+            String outside = text.substring(0, speaker.start) + " " + text.substring(speaker.end);
+            String passages = source.passages.toString();
+            // without the cited passages nothing is known of whom the source quotes
+            if (source.shown().isEmpty() || passages.isEmpty() || mentions(outside, source)) {
+                continue;
+            }
+            if (speaker.role && source.ownInterest && !speaker.attribute && !usesName(outside, source)) {
+                // "laut einem Anbieter" of a maker's own site: the maker, by its name
+                text = text.substring(0, speaker.start) + speaker.replacement(source.shown())
+                        + text.substring(speaker.end);
+                speakersNamed++;
+                continue;
+            }
+            boolean quoted = speaker.role ? !source.ownInterest && QUOTATION.matcher(passages).find()
+                    : holds(passages, speaker.said.split("\\s+")[0]);
+            if (quoted) {
+                int end = group.start();
+                while (end > 0 && text.charAt(end - 1) == ' ') {
+                    end--;
+                }
+                text = text.substring(0, end) + " (zitiert nach " + source.shown() + ") " + text.substring(group.start());
+                quotesCredited++;
+            } else {
+                speakersLeft++;
+            }
+        }
+        return text;
+    }
+
+    /** Whether the words of a speaker name one of the sources, by any of its names, as a whole or as a part. */
+    private static boolean namesAny(String said, List<Source> sources) {
+        String whole = letters(said);
+        for (Source source : sources) {
+            for (String name : source.spokenNames()) {
+                String known = letters(name);
+                if (known.length() < 3) {
+                    continue;
+                }
+                if (whole.contains(known) || known.contains(whole)) {
+                    return true;
+                }
+                for (String word : said.split("\\s+")) {
+                    String part = letters(word);
+                    if (part.length() >= 4 && known.contains(part)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether the text names the source by a name a reader takes for it. */
+    private static boolean mentions(String text, Source source) {
+        for (String name : source.spokenNames()) {
+            if (name.length() >= 3 && Pattern.compile(NO_WORD_BEFORE + "(?iu:" + Pattern.quote(name) + ")"
+                    + NO_WORD_AFTER).matcher(text).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the sentence uses the name the book calls the source by as a word of its own ("der Betriebsrat" of a
+     * source called Betriebsrat): put in as the speaker, it would make that word the speaker.
+     */
+    private static boolean usesName(String sentence, Source source) {
+        return Pattern.compile(NO_WORD_BEFORE + "(?iu:" + Pattern.quote(source.shown()) + ")").matcher(sentence).find();
+    }
+
+    /** Whether a passage text holds a word as a word, in any case, with a genitive ending or none. */
+    private static boolean holds(String passages, String word) {
+        String w = word.replaceAll("[^\\p{L}\\d&-]", "");
+        return w.length() >= 3 && Pattern.compile(NO_WORD_BEFORE + "(?iu:" + Pattern.quote(w) + ")(?:s|es|n)?"
+                + NO_WORD_AFTER).matcher(passages).find();
     }
 
     /**
@@ -389,6 +737,9 @@ final class AttributionStyle {
 
     /** The source's name as the paragraph already writes it ("MOKOSmart"), else as the book calls it. */
     private static String written(Source source, String paragraph) {
+        if (!source.renamed.isEmpty()) {
+            return source.renamed;
+        }
         for (String name : new String[]{source.shown(), source.name}) {
             Matcher m = Pattern.compile(NO_WORD_BEFORE + "(?iu:" + Pattern.quote(name) + ")" + NO_WORD_AFTER)
                     .matcher(paragraph);

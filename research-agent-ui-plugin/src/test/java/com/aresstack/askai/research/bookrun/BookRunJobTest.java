@@ -311,7 +311,7 @@ public class BookRunJobTest {
         assertEquals("no percentage of one source in this book", 0, json.getAsJsonObject("buch")
                 .get("prozentangabenMitQuellenzusatz").getAsInt());
         assertFalse(book, book.contains("(Angabe von "));
-        assertTrue(report, report.endsWith(BookRunJob.singleSourceReport(0, single)));
+        assertTrue(report, report.contains(BookRunJob.singleSourceReport(0, single) + "\nTextschwächen\n"));
         assertEquals("one number asked for: both bounds are the target", ScriptedBookRun.TARGET_WORDS,
                 json.get("verlangtMinWoerter").getAsInt());
         assertEquals(ScriptedBookRun.TARGET_WORDS, json.get("verlangtMaxWoerter").getAsInt());

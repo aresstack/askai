@@ -1,5 +1,6 @@
 package com.aresstack.askai.research.bookrun;
 
+import com.aresstack.askai.research.planwriter.TextShape;
 import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.writer.CitationValidator;
 
@@ -41,9 +42,10 @@ import java.util.regex.Pattern;
  * <li>both deny and restrict with the same words or with none ("ist zulässig" and "ist nicht zulässig", "mit" and
  * "ohne Betriebsvereinbarung" say the opposite with the same content words), and no word of the one is a word of the
  * other with "un" before it ("zulässig", "unzulässig"),</li>
- * <li>the next sentence of its paragraph does not point back at it: it opens with "Dies", "Diese", "Dabei", or
- * "dies", "dabei", "hierbei" or "dadurch" stands before its first comma ("Nach Angaben des Herstellers ermöglicht
- * dies …"),</li>
+ * <li>the next sentence of its paragraph does not refer back at it ({@link #refersBack}): it opens with "Dies",
+ * "Diese", "Dabei", or "dies", "dabei", "hierbei" or "dadurch", or a demonstrative before its noun ("dieser
+ * Erlaubnis", "solchen Gründen") stands before its first comma ("Nach Angaben des Herstellers ermöglicht dies …"; the book of 10.12.2026 dropped the
+ * first sentence of 2.3 as a repeat of 2.2 and opened the section with "Eine Verweigerung dieser Erlaubnis …"),</li>
  * <li>and the earlier one stands unmarked in the book, or the later one is marked too: a sentence the check did not
  * let pass is no reason to take out one it did. An earlier sentence marked as not covered by its passages never
  * stands for a later one, marked or not: the book does not print it ({@link BookRunExport#withoutUncovered}), so the
@@ -84,15 +86,13 @@ public final class BookDuplicates {
             "(?<![\\p{L}\\d.,])(?<!\\p{L}-)\\d++(?:[.,]\\d++)*+(?!\\p{L})");
     private static final Pattern NOT_A_WORD = Pattern.compile("[^\\p{L}\\p{N}]+");
     /** A sentence that opens so points back at the one before it; without that one it points at nothing. */
-    static final Pattern POINTS_BACK = Pattern.compile(
-            "^[\"'„“”»«(]*(?:Dies(?:e|er|es|em|en)?|Dabei|This|These)(?![\\p{L}\\p{N}])");
+    static final Pattern POINTS_BACK = TextShape.POINTS_BACK;
     /**
-     * The same further in: the pointing word as a word of its own before the first comma, behind a speaker or a verb
-     * ("Nach Angaben eines Anbieters gilt dies für …", "… werden dabei insbesondere …"), and "Hierbei" or "Dadurch"
-     * as the opening word.
+     * The same further in ({@link TextShape#POINTS_BACK_PLAINLY}): the pointing word as a word of its own before the
+     * first comma, behind a speaker or a verb ("Nach Angaben eines Anbieters gilt dies für …", "… werden dabei
+     * insbesondere …"), and "Hierbei" or "Dadurch" as the opening word.
      */
-    static final Pattern POINTS_BACK_INSIDE = Pattern.compile(
-            "^[^,]*(?<![\\p{L}\\p{N}-])(?:[Dd]ies|[Dd]abei|[Hh]ierbei|[Dd]adurch)(?![\\p{L}\\p{N}-])");
+    static final Pattern POINTS_BACK_INSIDE = TextShape.POINTS_BACK_PLAINLY;
     /**
      * Who speaks, as the writer names it: "Nach Angaben des Herstellers Hinte-Messe", "laut dem Verband
      * Sicherearbeit", "der Hersteller Compdocs", "laut Compdocs", "according to the vendor Acme". The words of saying
@@ -289,7 +289,7 @@ public final class BookDuplicates {
                 for (int i = 0; i < sentences.size(); i++) {
                     CitationValidator.Sentence sentence = sentences.get(i);
                     Seen now = new Seen(section, sentence, marked.contains(sentence.getText().trim()), unprinted[i]);
-                    boolean pointedAt = i + 1 < sentences.size() && pointsBack(sentences.get(i + 1).getText());
+                    boolean pointedAt = i + 1 < sentences.size() && refersBack(sentences.get(i + 1).getText());
                     Seen same = pointedAt ? null : repeated(now, earlier, seenHere);
                     if (same == null) {
                         kept.add(sentence.getText());
@@ -374,7 +374,16 @@ public final class BookDuplicates {
      * does not stay, so the export asks the same ({@link BookRunExport#withoutUncovered}).
      */
     static boolean pointsBack(String next) {
-        return POINTS_BACK.matcher(next).find() || POINTS_BACK_INSIDE.matcher(next).find();
+        return TextShape.pointsBackPlainly(next);
+    }
+
+    /**
+     * Whether a sentence refers back to the one before it in any way, also by a demonstrative before its noun
+     * ({@link TextShape#pointsBack}: "Eine Verweigerung dieser Erlaubnis"): the one before it then stays, even as a
+     * repeat, so the section does not open with a reference to nothing.
+     */
+    static boolean refersBack(String next) {
+        return TextShape.pointsBack(next);
     }
 
     /** How many of the words occur among the others, in any of their forms. */

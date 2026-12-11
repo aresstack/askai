@@ -773,8 +773,8 @@ public class BookRunExportTest {
                 + "„Offene Fragen“.\n\n"
                 + "## Inhalt\n\n"
                 + "- 1 Technologien und Sensortypen\n  - 1.1 Umweltsensorik in Wearables\n"
+                // "Mitbestimmung des Betriebsrats" is one sentence: it stands under 2.1 (BookRunExport#folded)
                 + "- 2 Recht, Datenschutz und Betriebsrat\n  - 2.1 Rechtlicher Rahmen in Deutschland\n"
-                + "  - 2.2 Mitbestimmung des Betriebsrats\n"
                 + "- 3 Implementierung und Praxis\n  - 3.1 Schulung und Akzeptanz\n\n"
                 + "## 1 Technologien und Sensortypen\n\n"
                 + "### 1.1 Umweltsensorik in Wearables\n\n"
@@ -982,10 +982,12 @@ public class BookRunExportTest {
 
         assertTrue(text, text.endsWith("## Offene Fragen\n\n"
                 + "Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n"
+                // "Biometrische Überwachung" is one sentence and stands under 2.1 (BookRunExport#folded): its question
+                // names the heading it stands under, once
+                + "- Inwiefern können Wearables zur Früherkennung von Erschöpfung und Überlastung beitragen? "
+                + "(Abschnitt 2.1 „Physische Gefährdungen“)\n"
                 + "- Wie effektiv detektieren Wearables die Exposition gegenüber Hitze oder chemischen Stoffen? "
                 + "(Abschnitt 2.1 „Physische Gefährdungen“)\n"
-                + "- Inwiefern können Wearables zur Früherkennung von Erschöpfung und Überlastung beitragen? "
-                + "(Abschnitt 2.2 „Biometrische Überwachung“)\n"
                 + "- Welche Kostenfaktoren müssen bei der Anschaffung und Wartung von Wearables berücksichtigt "
                 + "werden?\n\n"));
         assertEquals(3, book.getSingleSourceQuestions());
@@ -1017,10 +1019,101 @@ public class BookRunExportTest {
 
         String english = secondBook(secondBookQuestions(), "en").getMarkdown();
         assertTrue(english, english.contains("## Open questions\n\nThe book answers these questions from one source "
-                + "only:\n\n- Wie effektiv detektieren Wearables die Exposition gegenüber Hitze oder chemischen "
-                + "Stoffen? (section 2.1 \"Physische Gefährdungen\")\n"));
+                + "only:\n\n- Inwiefern können Wearables zur Früherkennung von Erschöpfung und Überlastung beitragen? "
+                + "(section 2.1 \"Physische Gefährdungen\")\n- Wie effektiv detektieren Wearables die Exposition "
+                + "gegenüber Hitze oder chemischen Stoffen? (section 2.1 \"Physische Gefährdungen\")\n"));
         assertTrue(english, english.contains("Which questions the book answers from one source only stands at the "
                 + "end under \"Open questions\"."));
+    }
+
+    /**
+     * The weaknesses of the book on balcony power plants of 10.12.2026 (bkw1) through the whole export: the source
+     * named by a word of its address ("laut Balkonkraftwerk"), the section of one sentence (1.3), a speaker the cited
+     * source quotes ("Die Verbraucherzentrale gibt an"), and the counts the report prints. The names come from the
+     * run's passages ({@link SourceNames}); the passages are written for the test.
+     */
+    @Test
+    public void theWeaknessesOfTheBalconyBookAreNamedFoldedMarkedAndCounted() {
+        String blog = "https://balkonkraftwerk.blog/wechselrichter";
+        String regional = "https://www.regional-photovoltaik.de/balkonkraftwerk";
+        String inoutic = "https://www.inoutic.de/blog/balkonkraftwerk-amortisation";
+        SourceBasket basket = new SourceBasket(Arrays.asList(
+                new SourceBasket.SourceRef("blog", blog, "Wechselrichter im Balkonkraftwerk", "r1"),
+                new SourceBasket.SourceRef("regional", regional, "Balkonkraftwerk: Aufbau", "r1"),
+                new SourceBasket.SourceRef("inoutic", inoutic, "Wann rechnet sich ein Balkonkraftwerk?", "r1")));
+        String blogText = "Der Wechselrichter macht aus dem Gleichstrom Wechselstrom, den das Balkonkraftwerk "
+                + "einspeist.";
+        String regionalText = "Ein Balkonkraftwerk besteht vor allem aus Solarmodulen und einem Wechselrichter.";
+        String inouticText = "Ohne Speicher rechnet sich ein Balkonkraftwerk laut Verbraucherzentrale nach drei bis "
+                + "fünf Jahren.";
+        List<BookRun.BasketPassage> passages = Arrays.asList(
+                new BookRun.BasketPassage("blog#1", basket.getSources().get(0), "", "", blogText),
+                new BookRun.BasketPassage("regional#1", basket.getSources().get(1), "", "", regionalText),
+                new BookRun.BasketPassage("inoutic#1", basket.getSources().get(2), "", "", inouticText));
+        BookRun.Opening opening = opening(MISSION, passages, Collections.<String, SourceRating>emptyMap(),
+                Collections.<BookRun.Group>emptyList());
+        String chapter = "Aufbau und Funktion";
+        List<WrittenSection> sections = Arrays.asList(
+                section("abschnitt-1-1", chapter, "Wechselrichter", "Der Wechselrichter wandelt den Gleichstrom der "
+                        + "Module in Wechselstrom um [1]. Laut Balkonkraftwerk wird aus dem Gleichstrom Wechselstrom "
+                        + "gemacht [2].", null, new WrittenSection.Citation(1, "regional#1", "regional", regionalText),
+                        new WrittenSection.Citation(2, "blog#1", "blog", blogText)),
+                // 1.3 of bkw1: one sentence of 13 words under its own heading
+                section("abschnitt-1-3", chapter, "Bestandteile", "Zu den technischen Bestandteilen, die ein "
+                        + "Balkonkraftwerk charakterisieren, zählen laut Regional-Photovoltaik primär Solarmodule [1].",
+                        null, new WrittenSection.Citation(1, "regional#1", "regional", regionalText)),
+                section("abschnitt-2-1", "Kosten", "Amortisation", "Ein Balkonkraftwerk kostet einige hundert Euro "
+                        + "[1]. Die Verbraucherzentrale gibt an, dass sich ein Balkonkraftwerk ohne Speicher nach "
+                        + "drei bis fünf Jahren bezahlt gemacht hat [2].", null,
+                        new WrittenSection.Citation(1, "regional#1", "regional", regionalText),
+                        new WrittenSection.Citation(2, "inoutic#1", "inoutic", inouticText)));
+
+        BookRunExport.Book book = BookRunExport.book("Balkonkraftwerke", opening, sections,
+                Collections.<BookRun.QuestionLine>emptyList(), basket, "de", BERLIN, "DE");
+        String text = book.getMarkdown();
+
+        assertTrue(text, text.contains("- 1 Aufbau und Funktion\n  - 1.1 Wechselrichter\n- 2 Kosten\n"));
+        assertTrue(text, text.contains("### 1.1 Wechselrichter\n\nDer Wechselrichter wandelt den Gleichstrom der "
+                + "Module in Wechselstrom um [1]. Laut balkonkraftwerk.blog wird aus dem Gleichstrom Wechselstrom "
+                + "gemacht [2].\n\nZu den technischen Bestandteilen, die ein Balkonkraftwerk charakterisieren, "
+                + "zählen laut Regional-Photovoltaik primär Solarmodule [1].\n\n"));
+        assertFalse("no heading of its own", text.contains("1.2 Bestandteile"));
+        assertTrue(text, text.contains("Die Verbraucherzentrale gibt an, dass sich ein Balkonkraftwerk ohne Speicher "
+                + "nach drei bis fünf Jahren bezahlt gemacht hat (zitiert nach Inoutic) [3]."));
+        BookRunExport.Weaknesses weaknesses = book.getWeaknesses();
+        assertEquals(1, weaknesses.getSitesNamed());
+        assertEquals(1, weaknesses.getQuotesCredited());
+        assertEquals(1, weaknesses.getFolded());
+        assertEquals(0, weaknesses.getRestated());
+        assertEquals(0, weaknesses.getPointsBackAtStart());
+        assertEquals(0, weaknesses.getBlended());
+        assertEquals(0, weaknesses.getSpeakersLeft());
+
+        // the report prints every kind, also with 0
+        String report = BookRunJob.weaknessReport(sections, weaknesses);
+        assertTrue(report, report.startsWith("\nTextschwächen\n- Sätze, die der Schreiber wegen ihrer Form neu "
+                + "fassen sollte"));
+        assertTrue(report, report.contains("in einen Nachbarn eingefügt: 1\n"));
+        assertTrue(report, report.endsWith("Im Buch verbliebene Sätze mit zwei Satzbauplänen in einem: 0\n"));
+    }
+
+    /** A chapter of one short section keeps it; a first short section goes with the one after it. */
+    @Test
+    public void aShortSectionGoesWithItsNeighbourInItsChapterOnly() {
+        Map<String, String> texts = new LinkedHashMap<String, String>();
+        WrittenSection alone = section("a", "K1", "Allein", "Ein Satz [1].", null, cite(1, "s"));
+        texts.put("a", "Ein Satz [1].");
+        assertEquals(1, BookRunExport.folded(Collections.singletonList(alone), texts).size());
+
+        WrittenSection first = section("b", "K2", "Kurz", "Ein Satz [1].", null, cite(1, "s"));
+        WrittenSection second = section("c", "K2", "Lang", "Ein Satz [1]. Noch ein Satz [1].", null, cite(1, "s"));
+        texts.put("b", "Ein Satz [1].");
+        texts.put("c", "Ein Satz [1]. Noch ein Satz [1].");
+        List<List<WrittenSection>> units = BookRunExport.folded(Arrays.asList(first, second), texts);
+        assertEquals(1, units.size());
+        assertEquals(Arrays.asList(first, second), units.get(0));
+        units = BookRunExport.folded(Arrays.asList(second, first), texts);
+        assertEquals(Arrays.asList(second, first), units.get(0));
     }
 
     /**
@@ -1076,9 +1169,12 @@ public class BookRunExportTest {
                 + "praktische Wirksamkeit solcher Maßnahmen lässt sich an einem Beispiel aus Kanada zeigen, wo der "
                 + "Einsatz von Geofencing und smarten Helmen die Unfallquote bei Sturzunfällen um 40 % senkte "
                 + "(Angabe von baumeister.de) [3].\n\n"));
-        assertTrue(text, text.contains("### 2.2 Biometrische Überwachung\n\nIn Singapur führte die Einführung "
+        // 2.2 is one sentence: it stands as a paragraph of 2.1 (BookRunExport#folded)
+        assertTrue(text, text.contains("(Angabe von baumeister.de) [3].\n\nIn Singapur führte die Einführung "
                 + "intelligenter Geräte dazu, dass Beinahe-Unfälle innerhalb von drei Monaten um 41 % reduziert "
                 + "wurden (Angabe von Matt Vanture) [4].\n\n"));
+        assertFalse(text, text.contains("### 2.2"));
+        assertEquals(1, book.getWeaknesses().getFolded());
         assertEquals(2, book.getFigureNotes());
         assertEquals(0, book.getSingleSourceQuestions());
         assertFalse("nothing is open: no appendix and no pointer to one", text.contains("Offene Fragen"));
