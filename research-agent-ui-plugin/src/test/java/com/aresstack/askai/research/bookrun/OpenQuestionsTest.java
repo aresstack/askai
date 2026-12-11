@@ -119,6 +119,34 @@ public class OpenQuestionsTest {
     }
 
     @Test
+    public void aQuestionOfAFoldedSectionIsReadByItsStateNotByTheHeadingItStandsUnder() throws IOException {
+        // the book run folds a section of one sentence into its neighbour: "abschnitt" is the section as written,
+        // "abschnittImBuch" the heading the book prints it under; neither decides whether a question is searched for
+        File ws = temp.newFolder("ws");
+        JsonArray lines = new JsonArray();
+        JsonObject folded = line("F001", "Aus welchen Teilen besteht die Anlage?", "BEANTWORTET", 1, 1);
+        folded.addProperty("abschnitt", "Aufbau der Anlage");
+        folded.addProperty("abschnittImBuch", "Verwendung im Haushalt");
+        lines.add(folded);
+        JsonObject open = line("F002", "Welche Normen gelten?", "NACHRECHERCHE", 0, 0);
+        open.addProperty("abschnitt", "Normen");
+        open.addProperty("abschnittImBuch", "Verwendung im Haushalt");
+        lines.add(open);
+        JsonObject json = new JsonObject();
+        json.addProperty("titel", "Balkonkraftwerke");
+        json.add("fragen", lines);
+        write(ws, json.toString());
+
+        OpenQuestions.Result result = OpenQuestions.read(ws);
+        assertEquals(2, result.getQuestions().size());
+        assertEquals("Welche Normen gelten?", result.getQuestions().get(0).getText());
+        assertEquals(OpenQuestions.Kind.OHNE_BELEG, result.getQuestions().get(0).getKind());
+        assertEquals("Aus welchen Teilen besteht die Anlage?", result.getQuestions().get(1).getText());
+        assertEquals(OpenQuestions.Kind.EINE_QUELLE, result.getQuestions().get(1).getKind());
+        assertEquals("BEANTWORTET", result.getQuestions().get(1).getState());
+    }
+
+    @Test
     public void theCountOfTheBookRunAndTheReadListAgree() {
         java.util.Set<String> seen = new java.util.HashSet<String>();
         assertEquals(OpenQuestions.Kind.OHNE_BELEG, OpenQuestions.counted("Welche Normen gelten?", "OFFEN", 0, 0,

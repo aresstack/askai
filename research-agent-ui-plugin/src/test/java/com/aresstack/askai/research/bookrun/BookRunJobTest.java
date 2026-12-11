@@ -383,6 +383,22 @@ public class BookRunJobTest {
         OpenQuestions.Result open = OpenQuestions.read(project.getProjectDirectory());
         assertEquals(1, open.count(OpenQuestions.Kind.OHNE_BELEG));
         assertEquals(3, open.count(OpenQuestions.Kind.EINE_QUELLE));
+        // "Aufbau der Anlage" has one sentence and stands under "Verwendung im Haushalt": its question stays answered
+        // from one source and the follow-up research still asks for a second one, whatever heading the book prints
+        String foldedQuestion = json.getAsJsonArray("fragen").get(0).getAsJsonObject().get("frage").getAsString();
+        OpenQuestions.Question folded = null;
+        for (OpenQuestions.Question question : open.getQuestions()) {
+            if (question.getText().equals(foldedQuestion)) {
+                folded = question;
+            }
+        }
+        assertNotNull("the question of the folded section is searched for: " + open.getQuestions(), folded);
+        assertEquals(OpenQuestions.Kind.EINE_QUELLE, folded.getKind());
+        assertEquals("BEANTWORTET", folded.getState());
+        assertEquals(1, folded.getDirectSources());
+        assertEquals("the run's own count of questions from one source is the command's",
+                json.getAsJsonObject("buch").get("fragenAusEinerQuelle").getAsInt(),
+                open.count(OpenQuestions.Kind.EINE_QUELLE));
         assertEquals("the status of a job without a run is how the last one ended", text, job.status());
 
         List<String> lines = new ArrayList<String>(heard.lines);
