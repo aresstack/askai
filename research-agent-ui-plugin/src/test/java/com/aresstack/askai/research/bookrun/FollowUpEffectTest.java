@@ -353,18 +353,22 @@ public class FollowUpEffectTest {
 
         List<EvidenceVerdict> verdicts = Arrays.asList(
                 direct("F001", "p1", "s1", "Zisternen folgen der DIN 1989."),
-                direct("F002", "p2", "alt1", "Eine Zisterne kostet einige tausend Euro."),
+                // the check asks a text once: s3's copy was asked first, alt1's copy of the same text rides along
+                direct("F002", "p5", "s3", "Eine Zisterne kostet einige tausend Euro."),
                 direct("F002", "p3", "alt2", "Der Einbau kostet extra."),
                 direct("F002", "p4", "alt3", "Die Pumpe kostet extra."),
-                direct("F002", "p5", "s3", "Eine Zisterne kostet einige tausend Euro."),
                 direct("F004", "p6", "s1", "Die Größe richtet sich nach der Dachfläche."));
+        java.util.Map<String, java.util.Set<String>> carriers = new java.util.HashMap<String,
+                java.util.Set<String>>();
+        carriers.put(com.aresstack.askai.research.memory.PassageText.key(
+                "Eine Zisterne kostet einige tausend Euro."), new HashSet<String>(Arrays.asList("s3", "alt1")));
         java.util.Map<String, EvidenceRounds.Reading> readings = new java.util.LinkedHashMap<String,
                 EvidenceRounds.Reading>();
         readings.put("F001", new EvidenceRounds.Reading(6, 352, 7, EvidenceRounds.End.DECKEL));
         readings.put("F002", new EvidenceRounds.Reading(6, 352, 6, EvidenceRounds.End.DECKEL));
         readings.put("F003", new EvidenceRounds.Reading(2, 117, 2, EvidenceRounds.End.DECKEL));
         FollowUpEffect.Evidence evidence = new FollowUpEffect.Evidence(verdicts, readings,
-                new FollowUpEffect.ReadingRule(2, 6, 6, 3, 2, 16384));
+                new FollowUpEffect.ReadingRule(2, 6, 6, 3, 2, 16384), carriers);
         FollowUpEffect effect = FollowUpEffect.read(folder).after(Arrays.asList(
                 line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
                 line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 4, 3),
@@ -374,7 +378,7 @@ public class FollowUpEffectTest {
                 Collections.<String>emptySet(), evidence);
 
         assertEquals("Wirkung der Nachrecherche (2 gesuchte Fragen): 1 jetzt beantwortet, 1 jetzt aus mehreren "
-                + "Quellen; bei 1 belegen Quellen der Nachrecherche direkt. Dieser Lauf liest anders als der letzte "
+                + "Quellen; Quellen der Nachrecherche belegen 1 davon direkt. Dieser Lauf liest anders als der letzte "
                 + "(bis zu 6 Aufrufe je Frage statt 2 ohne weitere Runden): ein Teil der Änderungen kann vom anderen "
                 + "Lesen kommen, nicht von der Nachrecherche.\n"
                 + "- F001 „" + NORMS + "“: vorher ohne direkten Beleg, jetzt beantwortet aus 1 Quelle (1 Suche, 1 "
@@ -382,8 +386,8 @@ public class FollowUpEffectTest {
                 + "Passagen).\n"
                 + "- F002 „" + COSTS + "“: vorher aus einer Quelle, jetzt aus 3 Quellen (1 Suche, 1 neue Quelle; "
                 + "keine Quelle der Nachrecherche belegt sie direkt; gelesen vorher 117, jetzt 352 Passagen).\n"
-                + "Übrige Fragen: 1 von 2 haben Stand oder Zahl der Quellen geändert, bei 1 davon belegen Quellen der "
-                + "Nachrecherche direkt (neue Quellen, neue Bewertung der Quellen, das neue Schreiben und das andere "
+                + "Übrige Fragen: 1 von 2 haben Stand oder Zahl der Quellen geändert, Quellen der Nachrecherche "
+                + "belegen 1 davon direkt (neue Quellen, neue Bewertung der Quellen, das neue Schreiben und das andere "
                 + "Lesen wirken auf alle Fragen).\n"
                 + "Quellen der Nachrecherche: 2 im Korb dieses Laufs.", effect.text(FollowUpEffect.CHAT_LINES));
 
@@ -418,6 +422,12 @@ public class FollowUpEffectTest {
                         FollowUpEffect.ReadingRule.of(sameRun)));
         assertNull("a result that states no run says nothing of its reading",
                 FollowUpEffect.ReadingRule.of(new JsonObject()));
+        // a model of unknown context (0) had bundles of the check's default size: another context is a difference
+        JsonObject unknownContext = sameRun.deepCopy();
+        unknownContext.addProperty("kontextTokens", 0);
+        assertEquals(Collections.singletonList("Kontext 131072 statt 8192 Tokens"),
+                new FollowUpEffect.ReadingRule(2, 6, 6, 3, 2, 131072).differences(
+                        FollowUpEffect.ReadingRule.of(unknownContext)));
 
         // a result without its run: the head says the last run did not record how it read
         result.remove("lauf");
@@ -429,5 +439,79 @@ public class FollowUpEffectTest {
                 .text(FollowUpEffect.CHAT_LINES);
         assertTrue(unknown, unknown.contains(" Dieser Lauf liest anders als der letzte (der letzte Lauf hat nicht "
                 + "festgehalten, wie er las): "));
+    }
+
+    /**
+     * A question this run could not fully judge (its check failed, a call of it failed, or it was not read) says
+     * nothing of the follow-up's sources: "keine Quelle belegt sie" would claim a verdict the run does not have.
+     */
+    @Test
+    public void aQuestionThisRunDidNotFullyJudgeSaysNothingOfTheFollowUpsSources() throws Exception {
+        File folder = folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"),
+                search("e2", "F002", COSTS, "EINE_QUELLE", 1, "s3"),
+                search("e3", "F003", PERMIT, "EINE_QUELLE", 1, "s4"),
+                search("e4", "F004", SIZE, "EINE_QUELLE", 1, "s5"));
+        List<EvidenceVerdict> verdicts = new ArrayList<EvidenceVerdict>(Arrays.asList(
+                direct("F002", "p2", "alt1", "Eine Zisterne kostet einige tausend Euro."),
+                direct("F003", "p3", "s4", "Die Gemeinde genehmigt die Zisterne.")));
+        // F001: its check failed as a whole and left no verdict; F002: a call failed, no follow-up source evidences
+        // it; F003: a call failed too, but a follow-up source evidences it; F004: not read
+        verdicts.add(EvidenceVerdict.failed("F002", "p4", "s3", "https://s3.example/", "Was eine Zisterne kostet.",
+                "Read timed out", "m", 1, 1L));
+        verdicts.add(EvidenceVerdict.failed("F003", "p5", "alt2", "https://alt2.example/", "Bauamt.",
+                "Read timed out", "m", 1, 1L));
+        java.util.Map<String, EvidenceRounds.Reading> readings = new java.util.LinkedHashMap<String,
+                EvidenceRounds.Reading>();
+        readings.put("F001", new EvidenceRounds.Reading(2, 117, 2, EvidenceRounds.End.DECKEL));
+        readings.put("F002", new EvidenceRounds.Reading(2, 117, 2, EvidenceRounds.End.DECKEL));
+        readings.put("F003", new EvidenceRounds.Reading(2, 117, 2, EvidenceRounds.End.DECKEL));
+        FollowUpEffect effect = FollowUpEffect.read(folder).after(Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.PRUEFUNG_FEHLGESCHLAGEN, 0, 0),
+                line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 3, 2)), true,
+                new HashSet<String>(Arrays.asList("s1", "s3", "s4", "s5", "alt1", "alt2")),
+                Collections.<String>emptySet(), new FollowUpEffect.Evidence(verdicts, readings, null,
+                        Collections.<String, java.util.Set<String>>emptyMap()));
+
+        List<FollowUpEffect.Entry> entries = effect.getEntries();
+        assertEquals("F001: its check failed", -1, entries.get(0).getByFound());
+        assertEquals("F002: a call failed", -1, entries.get(1).getByFound());
+        assertEquals("F003: a failed call does not hide what a follow-up source evidences", 1,
+                entries.get(2).getByFound());
+        assertEquals("F004: not read", -1, entries.get(3).getByFound());
+        String text = effect.text(FollowUpEffect.CHAT_LINES);
+        assertTrue(text, text.contains("; Quellen der Nachrecherche belegen 1 davon direkt (3 nicht vollständig "
+                + "geprüft)."));
+        assertEquals(1, text.split("Quelle der Nachrecherche", -1).length - 1);
+        assertNull(effect.toJson().getAsJsonArray("fragen").get(0).getAsJsonObject().get("direktAusNachrecherche"));
+
+        // the other questions: F002 changed and a follow-up source evidences it, F003 changed but a call failed
+        FollowUpEffect others = FollowUpEffect.read(folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1")))
+                .after(Arrays.asList(
+                        line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                        line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 3, 2),
+                        line("F003", PERMIT, BookRun.QuestionLine.State.NUR_HINWEISE, 0, 0),
+                        line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 3, 2)), true,
+                        new HashSet<String>(Arrays.asList("s1", "alt1", "alt2")), Collections.<String>emptySet(),
+                        new FollowUpEffect.Evidence(Arrays.asList(
+                                direct("F001", "p1", "s1", "Die DIN 1989 gilt für Zisternen."),
+                                direct("F002", "p2", "s1", "Eine Zisterne kostet einige tausend Euro."),
+                                EvidenceVerdict.failed("F003", "p3", "alt2", "https://alt2.example/", "Bauamt.",
+                                        "Read timed out", "m", 1, 1L)), readings(), null,
+                                Collections.<String, java.util.Set<String>>emptyMap()));
+        String othersText = others.text(FollowUpEffect.CHAT_LINES);
+        assertTrue(othersText, othersText.contains("\nÜbrige Fragen: 2 von 3 haben Stand oder Zahl der Quellen "
+                + "geändert, Quellen der Nachrecherche belegen 1 davon direkt, 1 nicht vollständig geprüft (neue "));
+        assertEquals(1, others.toJson().get("uebrigeGeaendertNichtVollstaendigGeprueft").getAsInt());
+    }
+
+    private static java.util.Map<String, EvidenceRounds.Reading> readings() {
+        java.util.Map<String, EvidenceRounds.Reading> out = new java.util.LinkedHashMap<String,
+                EvidenceRounds.Reading>();
+        for (String id : new String[]{"F001", "F002", "F003", "F004"}) {
+            out.put(id, new EvidenceRounds.Reading(2, 117, 2, EvidenceRounds.End.DECKEL));
+        }
+        return out;
     }
 }

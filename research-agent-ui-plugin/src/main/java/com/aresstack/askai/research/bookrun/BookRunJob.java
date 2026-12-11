@@ -1424,9 +1424,10 @@ public final class BookRunJob {
         Report out = new Report();
         // what the follow-up research of the last run changed for the questions it searched for
         // with the evidence and the reading of this run: a change may come from reading deeper, not from the search
+        // (settings() keeps the check's default passage length, by which it keys a text)
         FollowUpEffect effect = followUp == null ? null : followUp.after(result.getQuestionLines(),
                 result.getOpening().isKept(), basket, result.getVerdicts(), result.getReadings(), settings,
-                models.contextTokens);
+                EvidenceBundleJudge.Options.defaults().getPassageChars());
         String title = basket.getTitle().isEmpty() ? result.getOpening().getTitle() : basket.getTitle();
         if (title.isEmpty()) {
             title = "Buch";

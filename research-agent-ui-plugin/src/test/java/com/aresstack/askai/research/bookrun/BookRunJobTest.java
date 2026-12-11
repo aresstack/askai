@@ -898,7 +898,7 @@ public class BookRunJobTest {
 
         assertEquals(0, second.count(OUTLINE_ROLE));
         assertTrue(summary, summary.contains("\nWirkung der Nachrecherche (3 gesuchte Fragen): 1 jetzt beantwortet, "
-                + "1 jetzt aus mehreren Quellen, 1 unverändert; bei 2 belegen Quellen der Nachrecherche direkt.\n"));
+                + "1 jetzt aus mehreren Quellen, 1 unverändert; Quellen der Nachrecherche belegen 2 davon direkt.\n"));
         assertFalse("both runs read by the same rule: " + summary, summary.contains("liest anders"));
         // the found sources carry the new evidence; the basket grew, so the check read a little more
         assertTrue(summary, summary.contains("\n- " + funding.getId() + " „" + funding.getText() + "“: vorher ohne "
@@ -984,8 +984,8 @@ public class BookRunJobTest {
         Counting second = new Counting();
         String summary = finishedRun(project, second, false).await().getText();
         assertEquals("the outline is kept all the same", 0, second.count(OUTLINE_ROLE));
-        assertTrue(summary, summary.contains("\nWirkung der Nachrecherche (1 gesuchte Frage): 1 jetzt beantwortet; bei "
-                + "1 belegen Quellen der Nachrecherche direkt. Dieser Lauf liest anders als der letzte (bis zu 6 "
+        assertTrue(summary, summary.contains("\nWirkung der Nachrecherche (1 gesuchte Frage): 1 jetzt beantwortet; "
+                + "Quellen der Nachrecherche belegen 1 davon direkt. Dieser Lauf liest anders als der letzte (bis zu 6 "
                 + "Aufrufe je Frage statt 2 ohne weitere Runden): ein Teil der Änderungen kann vom anderen Lesen "
                 + "kommen, nicht von der Nachrecherche.\n"));
         assertTrue(summary, summary.contains("\n- " + funding.getId() + " „" + funding.getText() + "“: vorher ohne "
