@@ -2026,6 +2026,61 @@ public class SearchPlanQueueTest {
         assertEquals(SearchPlanEntry.Status.RUNNING, store.loadEntries().get(gap).getStatus());
     }
 
+    private void completeWith(String... sourceIds) {
+        sources.next = Arrays.asList(sourceIds);
+        port.complete(false);
+        sources.next = Collections.<String>emptyList();
+    }
+
+    /**
+     * The usual way: the plan ended with every node covered, the book run found open questions, and the follow-up
+     * searches run after it. They belong to no node, so no coverage and no node budget holds them back.
+     */
+    @Test
+    public void followUpSearchesRunAfterAPlanThatEndedWithEveryNodeCovered() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        completeWith("s1", "s2", "s3");
+        completeWith("s4", "s5", "s6");
+        assertFalse(queue.isRunning());
+        assertEquals(1, outcomes.size());
+        assertTrue(outcomes.get(0).getUncovered().toString(), outcomes.get(0).getUncovered().isEmpty());
+        addTheTwoFollowUps(queue);
+        assertTrue(queue.runOnly(Arrays.asList(GAP_1, GAP_2)));
+        completeWith("s7");
+        port.complete(false);
+        assertEquals(Arrays.asList("Alpha Query", "Beta Query", "Funkortung Helm Baustelle Studie",
+                "Exoskelett Rücken Belastung Messung"), port.searched);
+        assertEquals(2, outcomes.size());
+        assertEquals(SearchPlanQueue.Reason.ENTRIES_DONE, outcomes.get(1).getReason());
+        assertEquals(SearchPlanEntry.Status.DONE, store.loadEntries().get(GAP_2).getStatus());
+    }
+
+    /** Asked for while the whole plan runs, the follow-up searches run before the plan ends on full coverage. */
+    @Test
+    public void followUpSearchesAskedWhileTheWholePlanRunsRunBeforeItEndsOnFullCoverage() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        completeWith("s1", "s2", "s3");
+        addTheTwoFollowUps(queue);
+        assertFalse(queue.runOnly(Arrays.asList(GAP_1, GAP_2)));
+        completeWith("s4", "s5", "s6"); // every node is covered now
+        assertTrue(queue.isRunning());
+        assertTrue(outcomes.isEmpty());
+        port.complete(false);
+        port.complete(false);
+        assertEquals(Arrays.asList("Alpha Query", "Beta Query", "Funkortung Helm Baustelle Studie",
+                "Exoskelett Rücken Belastung Messung"), port.searched);
+        assertFalse(queue.isRunning());
+        assertEquals(1, outcomes.size());
+        assertEquals(SearchPlanEntry.Status.DONE, store.loadEntries().get(GAP_1).getStatus());
+        assertEquals(SearchPlanEntry.Status.DONE, store.loadEntries().get(GAP_2).getStatus());
+    }
+
     /** A bounded run drops every worker's search before the other-words rule could judge it. */
     @Test
     public void inABoundedRunAWorkersSearchInOtherWordsIsDroppedAsPartOfTheRunNotAsARepeat() throws Exception {
