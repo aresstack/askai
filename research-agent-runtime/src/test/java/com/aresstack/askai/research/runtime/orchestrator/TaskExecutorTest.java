@@ -12,6 +12,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -168,9 +170,26 @@ public class TaskExecutorTest {
         TaskExecutor executor = executor(1);
         executor.submit(run, Arrays.asList(task("a"), task("b")), OrchestratorSettings.defaults());
         final AtomicInteger checks = new AtomicInteger();
-        assertEquals(TaskExecutor.Stop.BUDGET, executor.runReady(run, new AtomicBoolean(),
-                () -> checks.incrementAndGet() == 1));
-        assertEquals(1, worker.executed.size());
+        // "a" holds the one slot until the gate is asked again: a slot "a" frees while the first round still tries
+        // "b" would let "b" start under the first answer of the gate, which is capacity, not the gate (CI, 11.12.2026)
+        final CountDownLatch askedAgain = new CountDownLatch(1);
+        worker.override = task -> {
+            try {
+                askedAgain.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return null;
+        };
+        assertEquals(TaskExecutor.Stop.BUDGET, executor.runReady(run, new AtomicBoolean(), () -> {
+            if (checks.incrementAndGet() == 1) {
+                return true;
+            }
+            askedAgain.countDown();
+            return false;
+        }));
+        assertEquals(Collections.singletonList("run-1.a"), worker.executed);
+        assertEquals(TaskState.SUBMITTED, board.tasks().get(1).getState());
     }
 
     @Test
