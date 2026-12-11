@@ -166,15 +166,16 @@ public class ResearchSourcesSearchesTest {
 
     @Test
     public void theGateLineNamesTheWorkersSuggestionsThatNeverRan() {
-        assertEquals("2 searches the page workers suggested waited for a further research cycle and were not run. "
-                        + "Request changes to search for them, or approve the sources as they are.",
+        assertEquals("2 searches the page workers suggested waited for a further research cycle and were not run: "
+                        + "\"Alpha Kosten\", \"Beta Normen\". Request changes to search for them, or approve the sources"
+                        + " as they are.",
                 com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.gate(
-                        Collections.<String>emptyList(), 0, 2));
-        assertEquals("1 node has no covering sources yet: Licensing. 1 search the page workers suggested waited "
-                        + "for a further research cycle and was not run. Request changes to search for them, or "
-                        + "approve the sources as they are.",
+                        Collections.<String>emptyList(), 0, Arrays.asList("Alpha Kosten", "Beta Normen")));
+        assertEquals("1 node has no covering sources yet: Licensing. 5 searches the page workers suggested waited "
+                        + "for a further research cycle and were not run: \"a1\", \"a2\", \"a3\" and 2 more. Request "
+                        + "changes to search for them, or approve the sources as they are.",
                 com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.gate(
-                        Collections.singletonList("Licensing"), 0, 1));
+                        Collections.singletonList("Licensing"), 0, Arrays.asList("a1", "a2", "a3", "a4", "a5")));
     }
 
     @Test
