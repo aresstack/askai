@@ -349,9 +349,20 @@ public class StatementlessTextTest {
         assertTrue("a figure in a line of the question's own is said nowhere else",
                 StatementlessText.pairsWithQuestion("Förderstopp seit März 2026:\nWas bedeutet das für Anträge?",
                         Kind.STATEMENT, longStatement));
-        assertFalse("a figure inside the question itself is part of a heading",
-                StatementlessText.pairsWithQuestion("Muss ein Gerät mit 800 Watt angemeldet werden?",
+        assertTrue("so does one on the same line before the question",
+                StatementlessText.pairsWithQuestion("Förderstopp seit März 2026: Was bedeutet das für Anträge?",
                         Kind.STATEMENT, longStatement));
+        assertFalse("a figure the answer repeats is part of a heading",
+                StatementlessText.pairsWithQuestion("Muss ein Gerät mit 800 Watt angemeldet werden?",
+                        Kind.STATEMENT, longStatement.replace("wenig Strom", "800 Watt")));
+        assertTrue("a figure the answer does not repeat is said nowhere else",
+                StatementlessText.pairsWithQuestion("Warum ist der Zuschuss seit dem 1. März auf 1.200 Euro begrenzt?",
+                        Kind.STATEMENT, longStatement));
+        assertFalse("a figure is a whole number: 1.200 is no 200",
+                StatementlessText.pairsWithQuestion("Gilt die Grenze von 200 Euro?", Kind.STATEMENT,
+                        longStatement + " Die Grenze liegt bei 200 Euro."));
+        assertTrue(StatementlessText.pairsWithQuestion("Gilt die Grenze von 200 Euro?", Kind.STATEMENT,
+                longStatement + " Die Grenze liegt bei 1.200 Euro."));
         assertFalse(StatementlessText.pairsWithQuestion(q, Kind.MENU, "Startseite\nKontakt\nImpressum"));
         assertFalse(StatementlessText.pairsWithQuestion(q, Kind.QUESTIONS, "Wer prüft das?\nWas kostet das?"));
         assertFalse(StatementlessText.pairsWithQuestion(q, Kind.FRAME, "© 2026 Beispiel GmbH"));
@@ -413,9 +424,110 @@ public class StatementlessTextTest {
         assertFalse(StatementlessText.announces("Die Meldung ist kostenlos."));
         assertTrue("a no-break space after the colon is a space",
                 StatementlessText.announces("Mitzubringen sind folgende Unterlagen:\u00a0"));
+        for (String space : new String[] {"\u202f", "\u2007", "\u2009", "\u3000", "\u200b", "\ufeff", "\t \n"}) {
+            assertTrue("every space after the colon is a space: " + (int) space.charAt(0),
+                    StatementlessText.announces("Mitzubringen sind folgende Unterlagen:" + space));
+        }
+        assertTrue("a heading of two words with a colon announces", StatementlessText.announces("Zuständig ist:"));
+        assertFalse(StatementlessText.announces("Zuständig ist"));
         assertTrue(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.QUESTIONS));
         assertTrue(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.CONTENTS));
         assertFalse(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.MENU));
         assertFalse(StatementlessText.canFollowAnnouncement(StatementlessText.Kind.FRAME));
+    }
+
+    @Test
+    public void everySpaceCharacterIsASpaceForTheRules() {
+        String block = "Klären Sie vor dem Angebot unbedingt diese drei Punkte:\u202f\nZeigt die Fläche nach Süden?\n"
+                + "Wirft ein Baum Schatten?\nTrägt der Dachstuhl das Gewicht?";
+        assertEquals("a narrow no-break space after the colon ends the announcement", Kind.STATEMENT,
+                StatementlessText.classify(block));
+        assertEquals(Kind.STATEMENT, StatementlessText.classify(block.replace('\u202f', ' ')));
+        assertEquals(StatementlessText.lines("Erste\u2009Zeile\u2028Zweite\u200bZeile\u00ad"),
+                java.util.Arrays.asList("Erste Zeile", "ZweiteZeile"));
+    }
+
+    @Test(timeout = 5000)
+    public void aLongRunOfSpacesIsStrippedInLinearTime() {
+        StringBuilder text = new StringBuilder("Die Anlage ist seit dem Frühjahr beim Netzbetreiber gemeldet.\n");
+        for (int i = 0; i < 20000; i++) {
+            text.append("\u00a0\n");
+        }
+        text.append("Weitere Angaben folgen nach der Prüfung durch das Amt.");
+        StringBuilder spaces = new StringBuilder("Mitzubringen sind folgende Unterlagen:");
+        for (int i = 0; i < 40000; i++) {
+            spaces.append(' ');
+        }
+        spaces.append('x');
+        java.util.List<String> texts = java.util.Arrays.asList(text.toString(), spaces.toString(), "Kontakt");
+        Kind[] kinds = {Kind.STATEMENT, Kind.STATEMENT, Kind.HEADING};
+        boolean[] kept = StatementlessText.keptByNeighbours(texts, kinds, null);
+        assertFalse("neither text ends in a colon", kept[2]);
+    }
+
+    @Test
+    public void anAnnouncingHeadingAndAMixedListOfOneLineEntriesStay() {
+        java.util.List<String> texts = java.util.Arrays.asList(
+                "Zuständig ist:",
+                "Das Bauamt der Gemeinde",
+                "Für den Antrag brauchen Sie folgende Unterlagen:",
+                "2 aktuelle Lichtbilder",
+                "Personalausweis",
+                "Steuerbescheid 2025",
+                "aktuelle Gehaltsabrechnung",
+                "Haben Sie einen Mietvertrag?",
+                "Meldebescheinigung",
+                "Die Unterlagen reichen Sie beim Bürgeramt ein.",
+                "Inhalt:",
+                "Gebühren",
+                "Kontakt");
+        Kind[] kinds = new Kind[texts.size()];
+        for (int i = 0; i < kinds.length; i++) {
+            kinds[i] = StatementlessText.classify(texts.get(i));
+        }
+        assertEquals(Kind.HEADING, kinds[0]);
+        boolean[] kept = StatementlessText.keptByNeighbours(texts, kinds, null);
+        assertTrue("the heading that announces and what it announces", kept[0] && kept[1]);
+        for (int i = 3; i <= 8; i++) {
+            assertTrue("entry " + i + " of the announced list, whatever its kind",
+                    kinds[i] == Kind.STATEMENT || kept[i]);
+        }
+        assertFalse("a single word with a colon announces nothing", kept[10] || kept[11]);
+        StringBuilder many = new StringBuilder();
+        java.util.List<String> longList = new java.util.ArrayList<String>();
+        longList.add("Mitzubringen sind folgende Unterlagen:");
+        for (int i = 1; i <= StatementlessText.ANNOUNCED_TEXTS + 2; i++) {
+            longList.add("Nachweis Nummer " + many.append('I'));
+        }
+        Kind[] longKinds = new Kind[longList.size()];
+        for (int i = 0; i < longKinds.length; i++) {
+            longKinds[i] = StatementlessText.classify(longList.get(i));
+        }
+        boolean[] longKept = StatementlessText.keptByNeighbours(longList, longKinds, null);
+        assertTrue("the last entry within the limit",
+                longKinds[StatementlessText.ANNOUNCED_TEXTS] == Kind.STATEMENT
+                        || longKept[StatementlessText.ANNOUNCED_TEXTS]);
+    }
+
+    @Test
+    public void aLetterlessAnswerAfterJoinedLeadsEndingInAQuestionStays() {
+        java.util.List<String> texts = java.util.Arrays.asList(
+                "Wer berät mich zum Wohngeld?\nDie Wohngeldstelle im Kreishaus\n"
+                        + "Unter welcher Nummer erreiche ich die Wohngeldstelle?",
+                "0761 2187 4410",
+                "Bis wann muss der Antrag vorliegen?",
+                "31.07.2027",
+                "Die Wohngeldstelle prüft jeden Antrag binnen vier Wochen.",
+                "Startseite");
+        Kind[] kinds = new Kind[texts.size()];
+        for (int i = 0; i < kinds.length; i++) {
+            kinds[i] = StatementlessText.classify(texts.get(i));
+        }
+        assertEquals(Kind.STATEMENT, kinds[0]);
+        assertEquals(Kind.NO_WORDS, kinds[1]);
+        boolean[] kept = StatementlessText.keptByNeighbours(texts, kinds, null);
+        assertTrue("the number that answers the last of the joined questions", kept[1]);
+        assertTrue("a question and its date", kept[2] && kept[3]);
+        assertFalse("a statement keeps no heading after it", kept[5]);
     }
 }

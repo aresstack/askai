@@ -73,7 +73,7 @@ public final class StatementlessText {
     /** A lead line that joins the following block has at most this many words. */
     static final int LEAD_WORDS = 15;
     /** A statement ending in a colon keeps at most this many texts after it (the entries of the list it announces). */
-    static final int ANNOUNCED_TEXTS = 12;
+    static final int ANNOUNCED_TEXTS = 30;
     /** The options of a question on a line of their own ("Der Mieter oder der Vermieter?") have at most this many words. */
     static final int OPTION_WORDS = 8;
     /** A menu: at least this many lines ... */
@@ -96,6 +96,8 @@ public final class StatementlessText {
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}][\\p{L}\\p{N}'’\\-.]*");
     private static final Pattern LETTER = Pattern.compile("\\p{L}");
     private static final Pattern DIGIT = Pattern.compile("\\d");
+    /** A figure: a number with its groups ("1.200", "1,5", "2026"). */
+    private static final Pattern FIGURE = Pattern.compile("\\d+(?:[.,]\\d+)*");
     /** Sentence ends; an abbreviation or a single initial before the dot does not end one. */
     private static final Pattern UNIT_END = Pattern.compile("(?<=[\\p{L}\\p{N})\"“”»’'%])([.!?;:]+)(?=\\s|$)");
     private static final Pattern ABBREVIATION = Pattern.compile(
@@ -239,14 +241,25 @@ public final class StatementlessText {
     }
 
     /**
-     * True when {@code text} is a statement that announces what follows: it ends in a colon ("Prüfen Sie in dieser
-     * Reihenfolge:", "Mitzubringen sind:"). The list after it is what the text says, even a list of questions to check
-     * or a list of titles, so it stays ({@link #canFollowAnnouncement}).
+     * True when {@code text} announces what follows: it ends in a colon, after any space ("Prüfen Sie in dieser
+     * Reihenfolge:", "Mitzubringen sind:"), and is a statement, or a heading of at least two words ("Zuständig ist:",
+     * "Ansprechpartner sind:"). The list after it is what the text says, even a list of questions to check or a list
+     * of titles, so it stays ({@link #canFollowAnnouncement}). A single word with a colon ("Inhalt:", "Kontakt:")
+     * names a part of the page and announces nothing.
      */
     public static boolean announces(String text) {
-        // a no-break space after the colon is a space too
-        String trimmed = text == null ? "" : text.replaceAll("^[\\s\u00a0\u202f\u2007]+|[\\s\u00a0\u202f\u2007]+$", "");
-        return trimmed.endsWith(":") && classify(trimmed) == Kind.STATEMENT;
+        if (text == null) {
+            return false;
+        }
+        int end = text.length();
+        while (end > 0 && isSpace(text.charAt(end - 1))) {
+            end--;
+        }
+        if (end == 0 || text.charAt(end - 1) != ':') {
+            return false;
+        }
+        Kind kind = classify(text);
+        return kind == Kind.STATEMENT || kind == Kind.HEADING && words(text) >= 2;
     }
 
     /** Whether a text of kind {@code next} can be the list a statement announces: anything but navigation or frame. */
@@ -261,20 +274,31 @@ public final class StatementlessText {
      * the shape rules read as contents may be the answer, so both texts stay; so may a short statement ("Ja, das ist
      * Pflicht.", at most {@value #LEAD_WORDS} words) that means nothing without its question. A longer statement stays
      * anyway, and the question alone is its heading (hand-labelled in the census of book 1: 120 such questions, all
-     * headings), so it does not pair, unless the question carries a figure in a line of its own ("Förderstopp seit
-     * März 2026:" above the question), which nothing else may say. Navigation needs two entries of the site frame, so
+     * headings), so it does not pair, unless the question carries a figure in a label of its own ("Förderstopp seit
+     * März 2026:" before the question) or a figure the answer does not repeat ("Warum ist der Zuschuss seit dem 1.
+     * März auf 1.200 Euro begrenzt?"), which nothing else may say. Navigation needs two entries of the site frame, so
      * a list of nouns as an answer is no navigation.
      */
     public static boolean pairsWithQuestion(String question, Kind next, String nextText) {
         if (next == null || next == Kind.QUESTIONS || next == Kind.MENU || next == Kind.FRAME) {
             return false;
         }
-        if (next != Kind.STATEMENT || words(nextText == null ? "" : nextText) <= LEAD_WORDS) {
+        String answer = nextText == null ? "" : spaced(nextText);
+        if (next != Kind.STATEMENT || words(answer) <= LEAD_WORDS) {
             return true;
         }
-        for (String line : lines(question)) {
-            if (!line.endsWith("?") && DIGIT.matcher(line).find()) {
-                return true;
+        for (String logical : logicalLines(lines(question))) {
+            for (String unit : units(logical)) {
+                if (!unit.endsWith("?") && DIGIT.matcher(unit).find()) {
+                    return true; // a figure in a label of its own: "Förderstopp seit März 2026:"
+                }
+            }
+        }
+        Matcher figure = FIGURE.matcher(spaced(question));
+        while (figure.find()) {
+            if (!Pattern.compile("(?<![\\d.,])" + Pattern.quote(figure.group()) + "(?![\\d]|[.,]\\d)").matcher(answer)
+                    .find()) {
+                return true; // the question says something the answer does not repeat: "seit 1. März auf 1.200 Euro?"
             }
         }
         return false;
@@ -282,12 +306,17 @@ public final class StatementlessText {
 
     /**
      * The neighbour rules over the texts of one source in reading order (package D, the same for blocks being cut and
-     * for stored passages): which texts stay although their kind is not {@link Kind#STATEMENT}. A text with a single
-     * question and the text after it stay when that text answers it ({@link #pairsWithQuestion}). A statement ending
-     * in a colon ({@link #announces}) keeps the text after it unless that is navigation or the frame
-     * ({@link #canFollowAnnouncement}): the list it announces. A list that a stored capture holds as one line per text
-     * stays whole: after a first entry of one line, the next texts of one line and of the same kind stay too, up to
-     * the next statement and at most {@value #ANNOUNCED_TEXTS} in all.
+     * for stored passages): which texts stay although their kind is not {@link Kind#STATEMENT}.
+     * <ul>
+     *   <li>A text with a single question and the text after it stay when that text answers it
+     *       ({@link #pairsWithQuestion}). So does the text after any other text whose last line is a single question
+     *       (the leads of a page joined before a date or a phone number that answers the last of them).</li>
+     *   <li>A text that announces ({@link #announces}) keeps the text after it unless that is navigation or the frame
+     *       ({@link #canFollowAnnouncement}): the list it announces; an announcing heading stays with it. A list that
+     *       a stored capture holds as one line per text stays whole: after a first entry of one line, the next texts
+     *       of one line without a statement unit stay too, whatever their kind but navigation and frame, up to the
+     *       first text of more lines or with a statement unit and at most {@value #ANNOUNCED_TEXTS} in all.</li>
+     * </ul>
      *
      * @param texts       the texts in reading order
      * @param kinds       their kinds ({@link #classify}, or {@link Kind#STATEMENT} where the caller knows better)
@@ -296,25 +325,58 @@ public final class StatementlessText {
     public static boolean[] keptByNeighbours(List<String> texts, Kind[] kinds, boolean[] mayAnnounce) {
         int n = texts.size();
         boolean[] keep = new boolean[n];
-        for (int i = 0; i < n; i++) {
-            if (kinds[i] == Kind.QUESTIONS && i + 1 < n && questions(texts.get(i)) == 1
-                    && pairsWithQuestion(texts.get(i), kinds[i + 1], texts.get(i + 1))) {
+        for (int i = 0; i + 1 < n; i++) {
+            Kind kind = kinds[i];
+            if (kind == Kind.MENU || kind == Kind.FRAME) {
+                continue;
+            }
+            String text = texts.get(i);
+            if (kind == Kind.QUESTIONS ? questions(text) == 1
+                    && pairsWithQuestion(text, kinds[i + 1], texts.get(i + 1))
+                    : asksLast(text) && pairsWithQuestion(lastLine(text), kinds[i + 1], texts.get(i + 1))) {
                 keep[i] = true;
                 keep[i + 1] = true;
             }
-            if (kinds[i] == Kind.STATEMENT && (mayAnnounce == null || mayAnnounce[i]) && i + 1 < n
-                    && announces(texts.get(i))) {
-                for (int j = i + 1; j < n && j <= i + ANNOUNCED_TEXTS && kinds[j] != Kind.STATEMENT
-                        && canFollowAnnouncement(kinds[j]); j++) {
-                    if (j > i + 1 && (kinds[j] != kinds[j - 1] || lines(texts.get(j)).size() != 1
-                            || lines(texts.get(j - 1)).size() != 1)) {
+            if ((kind == Kind.STATEMENT || kind == Kind.HEADING) && (mayAnnounce == null || mayAnnounce[i])
+                    && announces(text)) {
+                for (int j = i + 1; j < n && j <= i + ANNOUNCED_TEXTS; j++) {
+                    boolean entry = lines(texts.get(j)).size() == 1 && !saysSomething(texts.get(j));
+                    if (!canFollowAnnouncement(kinds[j]) || j > i + 1 && !entry
+                            || kinds[j] == Kind.STATEMENT && !entry) {
                         break;
                     }
                     keep[j] = true;
+                    keep[i] = true;
+                    if (!entry) {
+                        break; // a list of several lines is the whole list
+                    }
                 }
             }
         }
         return keep;
+    }
+
+    /** The last logical line of {@code text} is a single question. */
+    private static boolean asksLast(String text) {
+        String last = lastLine(text);
+        return last.endsWith("?") && questions(last) == 1;
+    }
+
+    private static String lastLine(String text) {
+        List<String> logical = logicalLines(lines(text));
+        return logical.isEmpty() ? "" : logical.get(logical.size() - 1);
+    }
+
+    /** {@code text} holds a statement unit ({@link #classify}, step 1). */
+    private static boolean saysSomething(String text) {
+        for (String logical : logicalLines(lines(text))) {
+            for (String unit : units(logical)) {
+                if (isStatementUnit(unit)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -733,19 +795,46 @@ public final class StatementlessText {
 
     // ------------------------------------------------------------------------------------------------ text
 
-    /** Non-blank lines, trimmed, with ' | ' kept as is (it is text); no-break spaces count as spaces. */
+    /** Non-blank lines, trimmed, with ' | ' kept as is (it is text); every space character counts as a space. */
     static List<String> lines(String text) {
         List<String> lines = new ArrayList<String>();
         if (text == null) {
             return lines;
         }
-        for (String line : text.replace(' ', ' ').replace("­", "").split("\\r?\\n|\\r")) {
+        for (String line : spaced(text).split("\\r?\\n|\\r")) {
             String trimmed = line.trim();
             if (!trimmed.isEmpty()) {
                 lines.add(trimmed);
             }
         }
         return lines;
+    }
+
+    /**
+     * {@code text} with every space character as a plain space (no-break, narrow, thin, figure, ideographic space, a
+     * tab), a line or paragraph separator as a line break, and the invisible characters (soft hyphen, zero-width
+     * space, word joiner, byte order mark) removed: the rules see the same text however a page spaced it.
+     */
+    static String spaced(String text) {
+        StringBuilder b = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\u00ad' || c == '\u200b' || c == '\u2060' || c == '\ufeff') {
+                continue;
+            }
+            if (c == '\u2028' || c == '\u2029') {
+                b.append('\n');
+            } else if (c != '\n' && c != '\r' && isSpace(c)) {
+                b.append(' ');
+            } else {
+                b.append(c);
+            }
+        }
+        return b.toString();
+    }
+
+    private static boolean isSpace(char c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\u200b' || c == '\ufeff';
     }
 
     /** The sentence-like units of one line: cut after . ! ? ; : unless the dot ends an abbreviation or a number. */
