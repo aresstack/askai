@@ -398,6 +398,15 @@ public final class EvidenceBundleJudge {
     }
 
     /**
+     * The key by which the check knows a candidate's text ({@link PassageText#key} of what it reads of the passage):
+     * a candidate whose key a question already has a verdict for is not asked again but takes that verdict
+     * ({@link #judge}); {@code ""} for a passage without words, which is always asked.
+     */
+    public String textKey(Candidate candidate) {
+        return PassageText.key(EvidenceJudge.read(candidate.getPassage().getText(), options.getPassageChars()));
+    }
+
+    /**
      * The first of the given candidates, in their order, that fit one context-sized call of this question: what one
      * call could read when the candidates are ranked and the context window, not a fixed number, decides how many.
      */

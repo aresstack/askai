@@ -4,26 +4,30 @@ import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
  * The rank of a source by what its profile says it is, used where the candidates of a question are put in order. The
  * evidence check reads only as many of the nearest passages as its calls hold; a vendor's page that words the
- * question almost as it was asked stood before the authority's leaflet and took its place. Among the
- * {@link #WINDOW} nearest candidates the passages of the better kind of source therefore come first; within a tier
- * the order by nearness stays, and beyond the window nothing moves, so a passage far from the question is never
- * lifted over a near one for its source alone.
+ * question almost as it was asked stood before the authority's leaflet and took its place.
  *
- * <p>The window is wider than what the check reads: one call holds 5 to 14 passages, the window 60. Ordered whole,
- * the passages read would all be of the first tier whenever the window holds that many, however far from the
- * question, and the nearest passages of a maker would not be read at all, also where only a maker answers. The book
- * run therefore leaves the nearest in their place, half of what its calls read ({@link #keptOf}), and orders the rest
- * of the window behind them: one half of the check goes to the nearest passages, the other to the better sources.
+ * <p>The order ({@link #rank}): the nearest half of what the check reads stays in its place, whatever its source
+ * ({@link #keptOf}), so a question only a maker answers still gets its answer read. Behind it every further host gets
+ * one seat: the nearest passage of each host none of whose passages is in that half, the better tier first and
+ * within a tier the nearer first. Behind the seats the rest follows by nearness. Until 11.12.2026 the passages of the
+ * {@code 60} nearest behind the kept half were put in order by tier instead; with the check reading 117 passages per
+ * question on a 16,384-token context and about 835 on 131,072, that window moved 2 places or none. On the basket of
+ * the first real book the host seats bring into the reading what norm bodies and consumer advice say (stock replay of
+ * 11.12.2026: in the two calls of a 16,384-token check 10 direct evidence texts of norm bodies, publishers of norms and
+ * grid operators and 8 of consumer advice against none of either); lifting every first-tier passage would have
+ * filled the reading with register pages and authorities' navigation, which hold almost no answer as captured.
  *
  * <p>The tier comes from the kind the source rating gave the source ({@link SourceRating.Kind}) and from nothing
- * else: no name, no address, no word of the text.
+ * else: no name, no address, no word of the text. The host is the passage's address host, nothing more.
  * <ol>
  * <li>statute and norm, authority and accident insurer, science;</li>
  * <li>trade press, law firm and consultancy, association; a source of another kind or without a usable profile
@@ -33,8 +37,6 @@ import java.util.function.Function;
  */
 public final class SourceTiers {
 
-    /** The nearest candidates that are put in order by tier; the candidates after them keep their place. */
-    public static final int WINDOW = 60;
     public static final int TIERS = 3;
 
     private SourceTiers() {
@@ -51,40 +53,54 @@ public final class SourceTiers {
         return com.aresstack.askai.research.runtime.sourcerating.SourceTier.of(kind);
     }
 
-    /**
-     * The candidates of a question, nearest first, with the first {@link #WINDOW} put in order by tier.
-     *
-     * @param nearest the candidates, nearest to the question first
-     * @param tier    the tier of a candidate, 1 first
-     */
-    public static <T> List<T> rank(List<T> nearest, Function<? super T, Integer> tier) {
-        return rank(nearest, tier, 0);
-    }
-
     /** The nearest candidates that stay in their place when the evidence check reads {@code read} of them: half. */
     public static int keptOf(int read) {
         return Math.max(0, (read + 1) / 2);
     }
 
     /**
-     * The candidates of a question, nearest first: the first {@code kept} stay in their place whatever their tier,
-     * the candidates after them up to the {@link #WINDOW}th are put in order by tier, the rest keeps its place.
+     * The candidates of a question, nearest first: the first {@code kept} stay in their place whatever their source;
+     * then the nearest candidate of every host that has none among them, by tier (1 first) and then nearness; then
+     * the rest in nearness order. Nothing is dropped and nothing is doubled.
      *
-     * @param kept the nearest candidates that are read whatever their source ({@link #keptOf})
+     * @param nearest the candidates, nearest to the question first
+     * @param tier    the tier of a candidate, 1 first; {@code null} counts as 2
+     * @param host    the host of a candidate; {@code null} or empty counts as a host of its own for that candidate
+     * @param kept    the nearest candidates that are read whatever their source ({@link #keptOf})
      */
-    public static <T> List<T> rank(List<T> nearest, Function<? super T, Integer> tier, int kept) {
-        int head = Math.max(0, Math.min(WINDOW, nearest.size()));
-        int fixed = Math.max(0, Math.min(kept, head));
-        List<T> out = new ArrayList<T>(nearest.size());
-        out.addAll(nearest.subList(0, fixed));
-        for (int wanted = 1; wanted <= TIERS; wanted++) {
-            for (T candidate : nearest.subList(fixed, head)) {
-                if (clamp(tier.apply(candidate)) == wanted) {
-                    out.add(candidate);
-                }
+    public static <T> List<T> rank(List<T> nearest, Function<? super T, Integer> tier,
+                                   Function<? super T, String> host, int kept) {
+        int fixed = Math.max(0, Math.min(kept, nearest.size()));
+        Set<String> seen = new HashSet<String>();
+        List<Integer> seats = new ArrayList<Integer>();
+        for (int i = 0; i < nearest.size(); i++) {
+            String name = host.apply(nearest.get(i));
+            String key = name == null || name.trim().isEmpty() ? "\u0000" + i : name.trim().toLowerCase(Locale.ROOT);
+            if (seen.add(key) && i >= fixed) {
+                seats.add(i);
             }
         }
-        out.addAll(nearest.subList(head, nearest.size()));
+        final List<T> list = nearest;
+        final Function<? super T, Integer> tierOf = tier;
+        Collections.sort(seats, (a, b) -> {
+            int byTier = Integer.compare(clamp(tierOf.apply(list.get(a))), clamp(tierOf.apply(list.get(b))));
+            return byTier != 0 ? byTier : Integer.compare(a, b);
+        });
+        List<T> out = new ArrayList<T>(nearest.size());
+        boolean[] taken = new boolean[nearest.size()];
+        for (int i = 0; i < fixed; i++) {
+            out.add(nearest.get(i));
+            taken[i] = true;
+        }
+        for (int i : seats) {
+            out.add(nearest.get(i));
+            taken[i] = true;
+        }
+        for (int i = fixed; i < nearest.size(); i++) {
+            if (!taken[i]) {
+                out.add(nearest.get(i));
+            }
+        }
         return out;
     }
 
