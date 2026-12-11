@@ -807,8 +807,8 @@ public final class MissionReport {
         if (statedAsFactLines.isEmpty()) {
             return;
         }
-        out.append(book == null ? "  Diese Sätze (wie geprüft):\n"
-                : "  Diese Sätze (wie geprüft; Fundstelle im Buch):\n");
+        out.append(book == null ? "  Die als Tatsache wiedergegebenen Sätze (wie geprüft):\n"
+                : "  Die als Tatsache wiedergegebenen Sätze (wie geprüft; Fundstelle im Buch):\n");
         for (FactLine line : statedAsFactLines) {
             out.append("  - ").append(quoted(line.getSectionTitle())).append(": ")
                     .append(MARKER.matcher(line.getSentence()).replaceAll("").trim()).append('\n');

@@ -484,19 +484,18 @@ public final class StockQuestions {
      * for, and it planned sections that asked about the same matter, which then drew the same passages and told them
      * twice. The second sentence of the one-place rule (job B4, 11.12.2026): the Hanse book asked about the decisions
      * of the Hanseatic diets in a section on the league's order, beside the section whose title named the diets, so
-     * both told the same; a question goes to the section whose title names its matter. Changing it changes the
-     * fingerprint of the request, so every kept outline is drafted anew once.
+     * both told the same; a question goes to the section whose title names its matter. It is said of the question,
+     * not of the title, so a title that names the book's subject (which every question names) claims no question.
+     * Changing it changes the fingerprint of the request, so every kept outline is drafted anew once.
      */
     static final String OUTLINE_NO_OUTLOOK_DE = "kein Ausblick (außer der Auftrag verlangt einen)";
     static final String OUTLINE_NO_OUTLOOK_EN = "no outlook unless the mission asks for one";
     static final String OUTLINE_ONE_PLACE_DE =
-            "Jede Sache gehört in genau einen Abschnitt; zwei Abschnitte fragen nie nach demselben. Eine Frage "
-                    + "steht in dem Abschnitt, dessen Titel ihre Sache nennt; nennt der Titel eines Abschnitts eine "
-                    + "Sache, fragt kein anderer Abschnitt nach ihr.";
+            "Jede Sache gehört in genau einen Abschnitt; zwei Abschnitte fragen nie nach demselben. Nennt der "
+                    + "Titel eines Abschnitts die Sache einer Frage, steht die Frage in diesem Abschnitt.";
     static final String OUTLINE_ONE_PLACE_EN =
-            "Every matter belongs to exactly one section; two sections never ask about the same thing. A question "
-                    + "stands in the section whose title names its matter; when a section's title names a matter, no "
-                    + "other section asks about it.";
+            "Every matter belongs to exactly one section; two sections never ask about the same thing. When a "
+                    + "section's title names the matter of a question, the question stands in that section.";
 
     String outlinePrompt(int sections) {
         return outlinePrompt(fence, german, sections);

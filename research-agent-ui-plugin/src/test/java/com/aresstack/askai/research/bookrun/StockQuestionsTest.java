@@ -135,9 +135,8 @@ public class StockQuestionsTest {
         // as a condition on the bans behind it
         assertTrue(prompt, prompt.contains("\n- Keine Einleitung, kein Fazit, kein Ausblick (außer der Auftrag "
                 + "verlangt einen), kein Abschnitt über das Buch selbst, keine Meinungsfrage, keine Frage zweimal.\n"
-                + "- Jede Sache gehört in genau einen Abschnitt; zwei Abschnitte fragen nie nach demselben. Eine Frage "
-                + "steht in dem Abschnitt, dessen Titel ihre Sache nennt; nennt der Titel eines Abschnitts eine Sache, "
-                + "fragt kein anderer Abschnitt nach ihr.\n"
+                + "- Jede Sache gehört in genau einen Abschnitt; zwei Abschnitte fragen nie nach demselben. Nennt der "
+                + "Titel eines Abschnitts die Sache einer Frage, steht die Frage in diesem Abschnitt.\n"
                 + "Antworte nur mit JSON: "));
 
         Answers english = new Answers(OUTLINE);
@@ -145,9 +144,8 @@ public class StockQuestionsTest {
         prompt = english.prompts.get(0);
         assertTrue(prompt, prompt.contains("\n- No introduction, no conclusion, no outlook unless the mission asks "
                 + "for one, no section about the book itself, no question of opinion, no question twice.\n"
-                + "- Every matter belongs to exactly one section; two sections never ask about the same thing. A "
-                + "question stands in the section whose title names its matter; when a section's title names a matter, "
-                + "no other section asks about it.\n"
+                + "- Every matter belongs to exactly one section; two sections never ask about the same thing. When a "
+                + "section's title names the matter of a question, the question stands in that section.\n"
                 + "Answer only with JSON: "));
     }
 

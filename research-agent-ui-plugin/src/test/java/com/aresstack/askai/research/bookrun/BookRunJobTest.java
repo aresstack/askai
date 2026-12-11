@@ -220,7 +220,8 @@ public class BookRunJobTest {
         assertEquals("as many as the report counts", counted, facts.size());
         int at = report.indexOf("als Tatsache wiedergegeben: " + counted + ". ");
         assertTrue(report, at >= 0);
-        int block = report.indexOf("\n  Diese Sätze (wie geprüft; Fundstelle im Buch):\n", at);
+        int block = report.indexOf("\n  Die als Tatsache wiedergegebenen Sätze (wie geprüft; Fundstelle im Buch):\n",
+                at);
         assertEquals("directly under the count", report.indexOf('\n', at), block);
         int printed = 0;
         for (int i = 0; i < facts.size(); i++) {
@@ -460,7 +461,7 @@ public class BookRunJobTest {
                 json.getAsJsonObject("bericht").getAsJsonObject("saetze").get("alsTatsache").getAsInt(),
                 json.getAsJsonObject("buch").getAsJsonArray("alsTatsache").size());
         assertEquals(json.getAsJsonObject("buch").getAsJsonArray("alsTatsache").size() > 0,
-                report.contains("  Diese Sätze (wie geprüft; Fundstelle im Buch):\n"));
+                report.contains("  Die als Tatsache wiedergegebenen Sätze (wie geprüft; Fundstelle im Buch):\n"));
         assertEquals(1, run.get("kapazitaet").getAsInt());
         assertTrue("all three are on unless switched off", run.get("quellenrang").getAsBoolean()
                 && run.get("doppelteEntfernen").getAsBoolean() && run.get("veralteteAuslassen").getAsBoolean());

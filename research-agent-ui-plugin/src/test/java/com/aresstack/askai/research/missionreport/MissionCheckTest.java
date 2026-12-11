@@ -437,12 +437,13 @@ public class MissionCheckTest {
                         source.getAddress(), source.getKind()));
 
         String text = report.text(ZoneId.of("Europe/Berlin"));
-        assertTrue(text, text.contains("wo sie gelten: 1.\n  Diese Sätze (wie geprüft):\n  - „Radwege“: Geschützte "
-                + "Radwege trennen Rad- und Autoverkehr.\n    Quelle: https://verband.example/radwege (VERBAND)\n\n"
-                + "Themen des Konzepts (3)\n"));
+        assertTrue(text, text.contains("wo sie gelten: 1.\n  Die als Tatsache wiedergegebenen Sätze (wie geprüft):\n"
+                + "  - „Radwege“: Geschützte Radwege trennen Rad- und Autoverkehr.\n"
+                + "    Quelle: https://verband.example/radwege (VERBAND)\n\nThemen des Konzepts (3)\n"));
         String printed = report.text(ZoneId.of("Europe/Berlin"), places(MissionReport.BookPlace.printed(
                 "2.1 „Radwege“", "Geschützte Radwege trennen Rad- und Autoverkehr [4].")));
-        assertTrue(printed, printed.contains("wo sie gelten: 1.\n  Diese Sätze (wie geprüft; Fundstelle im Buch):\n"
+        assertTrue(printed, printed.contains("wo sie gelten: 1.\n  Die als Tatsache wiedergegebenen Sätze (wie "
+                + "geprüft; Fundstelle im Buch):\n"
                 + "  - „Radwege“: Geschützte Radwege trennen Rad- und Autoverkehr.\n"
                 + "    Quelle: [4] https://verband.example/radwege (VERBAND)\n"
                 + "    im Buch 2.1 „Radwege“: Geschützte Radwege trennen Rad- und Autoverkehr [4].\n\n"
@@ -474,7 +475,7 @@ public class MissionCheckTest {
         // none counted, none listed
         MissionReport none = new MissionCheck(memory()).sections(sections()).report(TIME);
         assertTrue(none.getStatedAsFactLines().isEmpty());
-        assertFalse(none.text(ZoneId.of("UTC")).contains("Diese Sätze"));
+        assertFalse(none.text(ZoneId.of("UTC")).contains("als Tatsache wiedergegebenen Sätze"));
     }
 
     /** A book that holds every sentence at one place and gives the source of the association the number 4. */

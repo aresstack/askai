@@ -207,8 +207,8 @@ public class PlanSectionWriterTest {
                 + "write it in one sentence and cite them together, like [1, 3], instead of repeating it for each "
                 + "source. The first sentence of the section must stand on its own: name what it is about instead of "
                 + "pointing back (\"Dies\", \"dieser\"). Write about the subject, not about the text (no \"Dieser "
-                + "Abschnitt behandelt …\", no \"Es stellt sich die Frage, ob …\"). Put a source's name inside the "
-                + "sentence or at its end, never as its first words, and its marker right after the name."
+                + "Abschnitt behandelt …\", no \"Es stellt sich die Frage, ob …\"). Put a speaker's name inside the "
+                + "sentence or at its end, never as its first words."
                 + PlanSectionWriter.SPEAKER_LINE_DE, prepared.assignment.getBrief());
         assertEquals("German", prepared.assignment.getBookLanguage());
         assertEquals(400, prepared.assignment.getSectionWords());
@@ -702,8 +702,8 @@ public class PlanSectionWriterTest {
                 PlanSectionWriter.speakerExample("HERSTELLER_HANDEL", "Android", true)).get(1).getContent();
         assertTrue(rewrite, rewrite.contains("When a maker, a seller or an association claims something, name it as "
                 + "the speaker in this sentence, after the verb („… laut Android …“) or at the very end („…, so "
-                + "Android.“), one of the two, never both together; several speakers each get their own, with the "
-                + "marker right after the name; say where a rule of another legal space holds."));
+                + "Android.“), one of the two, never both together; several speakers each get their own „laut“ or "
+                + "„so“; say where a rule of another legal space holds."));
         assertFalse(rewrite, rewrite.contains("Hersteller"));
         String plain = PlanSectionWriter.rewritePrompt("German", "Tempo 30", "Der Satz [1].",
                 Collections.singletonList("[1] x"), Collections.singletonList(pack.get(3))).get(1).getContent();
@@ -906,8 +906,8 @@ public class PlanSectionWriterTest {
                 + "together\n"));
         assertTrue(prompt, prompt.contains("name it as the speaker in this sentence, after the verb („… nach Angaben "
                 + "des Anbieters …“) or at the very end („…, so der Anbieter.“), one of the two, never both together; "
-                + "several speakers each get their own, with the marker right after the name; say where a rule of "
-                + "another legal space holds."));
+                + "several speakers each get their own „laut“ or „so“; say where a rule of another legal space "
+                + "holds."));
         assertFalse("no maker is offered: the kind also holds software firms and blogs", prompt.contains(
                 "Hersteller"));
         assertTrue("the sentence around it", prompt.contains("THE SENTENCE BEFORE IT: \"\"\"Tempo 30 senkt den Lärm in "
@@ -1265,8 +1265,7 @@ public class PlanSectionWriterTest {
                 + "together\n"));
         assertTrue(rewrite, rewrite.contains("name it as the speaker in this sentence, after the verb („… laut "
                 + "Blitzer …“) or at the very end („…, so Blitzer.“), one of the two, never both together; several "
-                + "speakers each get their own, with the marker right after the name; say where a rule of another "
-                + "legal space holds."));
+                + "speakers each get their own „laut“ or „so“; say where a rule of another legal space holds."));
     }
 
     /** One speaker phrase for one marker group: an association's claim must not go to "a vendor". */
@@ -2233,6 +2232,23 @@ public class PlanSectionWriterTest {
      * form it shows must be one the code takes as the speaker for the marker, wherever the writer puts the marker,
      * or the sentence check would count the claim as a fact and send the sentence back.
      */
+    /**
+     * A bracket of digits that is no marker (an article number, an EAN) after „so laut“ (the review of job B4): the
+     * number groups are read as markers are, up to three digits, so such a text stays as it is instead of failing the
+     * section on a number too large to parse.
+     */
+    @Test
+    public void aBracketOfManyDigitsIsNoMarkerGroupForTheSo() {
+        java.util.function.Function<Integer, List<String>> names = n -> Collections.singletonList("Reduco");
+        for (String text : Arrays.asList("Der Wert stieg deutlich, so laut Amt [3000000000].",
+                "Der Lüfter ist, so laut er auch klingt, sparsam (Artikelnummer [4006381333931]) [19].",
+                "Die EAN lautet [4006381333931], so laut Reduco.")) {
+            assertEquals(text, PlanSectionWriter.withoutSoBeforeLaut(text, names));
+        }
+        assertEquals("a marker still counts", "Der Lüfter läuft leise [19], laut Reduco.",
+                PlanSectionWriter.withoutSoBeforeLaut("Der Lüfter läuft leise [19], so laut Reduco.", names));
+    }
+
     @Test
     public void everyPlaceTheExampleShowsNamesTheSpeakerForTheMarker() {
         java.util.regex.Pattern quoted = java.util.regex.Pattern.compile("[„\"]([^“\"]+)[“\"]");

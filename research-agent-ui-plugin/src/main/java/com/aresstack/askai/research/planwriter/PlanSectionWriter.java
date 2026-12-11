@@ -117,10 +117,12 @@ public final class PlanSectionWriter {
      * „…, so X.“, one of the two), because the writer joined them into „…, so laut X“, which no rule takes for an
      * attribution, and such a „so“ is taken out before the check ({@link #withoutSoBeforeLaut}); the cited source is
      * the speaker, also where its text quotes someone else (third parties had stood in its place: „so die
-     * Bundesnetzagentur [24]“ for a seller's page); a named source's marker stands right after its name (the brief,
-     * and the rewrite's instruction for several speakers), never a list of names after one „laut“ or „so“. The note of
-     * each such passage shows only the two places with the name ({@link #noteExample}); the rest the brief says once
-     * ({@link #SPEAKER_LINE_DE}), since a pack of ten seller passages carried the long note ten times.
+     * Bundesnetzagentur [24]“ for a seller's page); one name per „laut“ or „so“, never a list of names after one (the
+     * brief's line, the rewrite's instruction for several speakers), where the marker stays after the claim as the
+     * system rule asks (a marker right after each name hid one statement strung together once per source from
+     * {@link TextShape}). The note of each such passage shows only the two places with the name
+     * ({@link #noteExample}); the rest the brief says once ({@link #SPEAKER_LINE_DE}), since a pack of ten seller
+     * passages carried the long note ten times.
      */
     public static final int VERSION = 8;
 
@@ -159,9 +161,9 @@ public final class PlanSectionWriter {
     /** ", so laut" with what follows it: group 1 the "so " a writer put before the frame ({@link #withoutSoBeforeLaut}). */
     private static final Pattern SO_LAUT = Pattern.compile(",\\s*(so\\s+)laut\\s+");
     /** A marker group of numbers. */
-    private static final Pattern NUMBER_GROUP = Pattern.compile("\\[(\\d+(?:\\s*,\\s*\\d+)*)\\]");
+    private static final Pattern NUMBER_GROUP = Pattern.compile("\\[(\\d{1,3}(?:\\s*,\\s*\\d{1,3})*)\\]");
     /** A marker group at the end of a text. */
-    private static final Pattern GROUP_AT_END = Pattern.compile("\\[(\\d+(?:\\s*,\\s*\\d+)*)\\]\\s*$");
+    private static final Pattern GROUP_AT_END = Pattern.compile("\\[(\\d{1,3}(?:\\s*,\\s*\\d{1,3})*)\\]\\s*$");
     /** The end of a sentence: its mark, then the end of the text or a space. */
     private static final Pattern SENTENCE_MARK = Pattern.compile("[.!?…][\"“”»’)]*(?:\\s|$)");
     /**
@@ -1053,8 +1055,8 @@ public final class PlanSectionWriter {
         // the books of 11.12.2026: "Dieser Abschnitt behandelt die Rechte …", "Es stellt sich die Frage, ob …", and
         // up to ten sentences in a row that open with "Laut …"
         sb.append(" Write about the subject, not about the text (no \"Dieser Abschnitt behandelt …\", no \"Es stellt "
-                + "sich die Frage, ob …\"). Put a source's name inside the sentence or at its end, never as its first "
-                + "words, and its marker right after the name.");
+                + "sich die Frage, ob …\"). Put a speaker's name inside the sentence or at its end, never as its first "
+                + "words.");
         if (speakers) {
             sb.append(german ? SPEAKER_LINE_DE : SPEAKER_LINE_EN);
         }
@@ -2292,7 +2294,7 @@ public final class PlanSectionWriter {
                 + "above state, and cite them as [n] with their numbers above. When a maker, a seller or an "
                 + "association claims something, name it as the speaker in this sentence")
                 .append(example == null || example.isEmpty() ? "" : ", " + example + "; several speakers each get "
-                        + "their own, with the marker right after the name")
+                        + "their own " + (german ? "„laut“ or „so“" : "\"according to\" or \"says\""))
                 .append("; say where a rule of another legal space holds. Never name a source by a letter such as ")
                 .append(german ? "„Quelle A“" : "\"source A\"")
                 .append(": name its kind or its site. Keep to the point of the old sentence; when the passages carry "
