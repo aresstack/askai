@@ -70,11 +70,13 @@ public final class ReviewMaterial {
                 return "review material sent whole (" + fullChars + " characters)";
             }
             StringBuilder line = new StringBuilder("review material shortened from ").append(fullChars)
-                    .append(" to ").append(text.length()).append(" characters: every source text cut to at most ")
-                    .append(charsPerSource > 0 ? charsPerSource : FLOOR_CHARS).append(" characters");
+                    .append(" to ").append(text.length()).append(" characters: ");
+            if (charsPerSource > 0) {
+                line.append("every source text cut to at most ").append(charsPerSource).append(" characters");
+            }
             if (sources > 0) {
-                line.append(", only the ").append(sources).append(sources == 1 ? " best-ranked source" : " best-ranked sources")
-                        .append(" shown");
+                line.append(charsPerSource > 0 ? ", only the " : "only the ").append(sources)
+                        .append(sources == 1 ? " best-ranked source" : " best-ranked sources").append(" shown");
             }
             return line.toString();
         }
@@ -170,7 +172,8 @@ public final class ReviewMaterial {
                 hi = mid;
             }
         }
-        return new Cut(best, full.length(), FLOOR_CHARS, lo);
+        // No text was cut when the floor rendering is the whole material (every text was already that short).
+        return new Cut(best, full.length(), atFloor.equals(full) ? 0 : FLOOR_CHARS, lo);
     }
 
     /** Remember the cut that was sent and the context it was fitted into, for the log line of the review. */
@@ -194,6 +197,8 @@ public final class ReviewMaterial {
         try {
             return renderer.render(maxSources, maxCharsPerSource);
         } catch (RuntimeException unavailable) {
+            System.err.println("[team-agent] review material could not be rendered shorter (sources "
+                    + maxSources + ", characters per source " + maxCharsPerSource + "): " + unavailable);
             return null;
         }
     }

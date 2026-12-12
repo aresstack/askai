@@ -352,10 +352,12 @@ public final class ResearchTeamAgent {
             // A16: a concept tool round repeats the whole persisted concept in its feedback (CURRENT_CONCEPT after a
             // change, a whole read) although the CURRENT_CONCEPT block of the same prompt already carries it. Only
             // when the request does not fit, those copies give way to a reference to that block.
-            String snapshot = conceptSnapshotIn(prompt.messages);
-            String shorter = TeamAgentPlaybook.withoutConceptCopies(text, snapshot);
+            String block = conceptBlockIn(prompt.messages);
+            String shorter = TeamAgentPlaybook.withoutConceptCopies(text, TeamAgentPlaybook.conceptSnapshotOf(block),
+                    TeamAgentPlaybook.isGermanConceptBlock(block));
             if (!shorter.equals(text)) {
-                Prompt compact = fitWindow(profile, state, 0, budget, PromptBlockMeter.TOOL_FEEDBACK,
+                // The copy goes first (it loses nothing); the history window is fitted again from its full size.
+                Prompt compact = fitWindow(profile, state, windowTokens, budget, PromptBlockMeter.TOOL_FEEDBACK,
                         ChatMessage.user(shorter), pin);
                 if (compact.over <= 0) {
                     System.err.println("[team-agent] tool feedback shortened from " + text.length() + " to "
@@ -375,17 +377,15 @@ public final class ResearchTeamAgent {
                 budget);
     }
 
-    /** The persisted concept the CURRENT_CONCEPT block of an assembled prompt carries; "" when it has none. */
-    private static String conceptSnapshotIn(List<ChatMessage> messages) {
+    /** The CURRENT_CONCEPT block of an assembled prompt; "" when it has none. */
+    private static String conceptBlockIn(List<ChatMessage> messages) {
         if (messages == null) {
             return "";
         }
         for (ChatMessage message : messages) {
-            if (message.getKind() == null) {
-                String snapshot = TeamAgentPlaybook.conceptSnapshotOf(message.getContent());
-                if (!snapshot.isEmpty()) {
-                    return snapshot;
-                }
+            if (message.getKind() == null
+                    && !TeamAgentPlaybook.conceptSnapshotOf(message.getContent()).isEmpty()) {
+                return message.getContent();
             }
         }
         return "";
@@ -437,7 +437,11 @@ public final class ResearchTeamAgent {
         Prompt prompt = fitWindow(profile, state, windowTokens, budget, tailBlock, tail, pinOpenTurn);
         if (prompt.over > 0) {
             System.err.println("[team-agent] " + prompt.detail + " | blocks " + prompt.meter.render());
-            return Prompt.fail(TeamAgentResult.contextTooLarge(prompt.detail));
+            // A shorter message can only help when the user's message is larger than the overshoot.
+            boolean shorterHelps = PromptBlockMeter.USER_MESSAGE.equals(tailBlock) && tail != null
+                    && prompt.over < (tail.getContent().length() + PromptBlockMeter.CHARS_PER_TOKEN - 1)
+                            / PromptBlockMeter.CHARS_PER_TOKEN;
+            return Prompt.fail(TeamAgentResult.contextTooLarge(prompt.detail, shorterHelps));
         }
         return prompt;
     }

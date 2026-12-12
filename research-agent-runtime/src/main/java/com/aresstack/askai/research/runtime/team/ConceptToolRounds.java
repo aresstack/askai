@@ -177,6 +177,17 @@ public final class ConceptToolRounds {
                     + "replaced)");
             return syntheticAnswer(TeamAgentPlaybook.deleteWishAnswer(germanFeedback), initial);
         }
+        // A16: whether a replaced round handed a valid scope change to the sink, for an honest host answer.
+        final boolean[] scopeNotedBox = {false};
+        final IntermediateSink outerSink = intermediateSink;
+        final IntermediateSink noteSink = outerSink == null ? null : new IntermediateSink() {
+            public void intermediate(ScopingAssistantOutput output) {
+                if (hasCommittableScopePatch(output)) {
+                    scopeNotedBox[0] = true;
+                }
+                outerSink.intermediate(output);
+            }
+        };
         TeamAgentResult result = initial;
         int rounds = 0;
         int repairs = 0;
@@ -245,7 +256,7 @@ public final class ConceptToolRounds {
                                 // The post-probe sensor lock covers this replaced output too.
                                 trace.line("post-probe sensor lock: intermediate scope patch suppressed");
                             } else {
-                                intermediateSink.intermediate(output);
+                                noteSink.intermediate(output);
                             }
                         }
                         result = turn.run(withProbeMeaning(TeamAgentPlaybook.conceptReceipts(
@@ -272,7 +283,7 @@ public final class ConceptToolRounds {
                     if (intermediateSink != null) {
                         // The invalid attempt still travels to the host — its rejection line is
                         // exactly the observability the technical_log gate asked for.
-                        intermediateSink.intermediate(output);
+                        noteSink.intermediate(output);
                     }
                     result = turn.run(withProbeMeaning(TeamAgentPlaybook.scopePatchRejected(
                             scopeUpdate.describeViolations(), germanFeedback),
@@ -289,7 +300,7 @@ public final class ConceptToolRounds {
                     cardsNudgeSpent = true;
                     trace.line("concept cards missing (concept empty) — card nudge turn");
                     if (intermediateSink != null) {
-                        intermediateSink.intermediate(output);
+                        noteSink.intermediate(output);
                     }
                     result = turn.run(TeamAgentPlaybook.conceptCardsMissing(germanFeedback), "add_cards");
                     continue;
@@ -302,7 +313,7 @@ public final class ConceptToolRounds {
                     offerNudgeSpent = true;
                     trace.line("search tags missing — offer nudge turn");
                     if (intermediateSink != null) {
-                        intermediateSink.intermediate(output);
+                        noteSink.intermediate(output);
                     }
                     result = turn.run(TeamAgentPlaybook.offerSearchesMissing(germanFeedback), "offer");
                     continue;
@@ -317,7 +328,7 @@ public final class ConceptToolRounds {
                     suggestionGroundingSpent = true;
                     trace.line("offer nudge unanswered — search-suggestion grounding turn");
                     if (intermediateSink != null) {
-                        intermediateSink.intermediate(output);
+                        noteSink.intermediate(output);
                     }
                     result = turn.run(
                             TeamAgentPlaybook.searchSuggestionsGrounding(germanFeedback), "none");
@@ -487,7 +498,7 @@ public final class ConceptToolRounds {
                         if (intermediateSink != null) {
                             // Whatever else the turn proposed (scopePatch, suggestions) is
                             // emitted before its output is replaced by the receipt answer.
-                            intermediateSink.intermediate(output);
+                            noteSink.intermediate(output);
                         }
                         return receiptResult(text, result);
                     }
@@ -610,7 +621,7 @@ public final class ConceptToolRounds {
                 if (probedThisTurn && hasCommittableScopePatch(output)) {
                     trace.line("post-probe sensor lock: intermediate scope patch suppressed");
                 } else {
-                    intermediateSink.intermediate(output);
+                    noteSink.intermediate(output);
                 }
             }
             if (requiredType != null) {
@@ -620,13 +631,14 @@ public final class ConceptToolRounds {
                     conceptRevision, applied, noChange, rejected, currentConcept,
                     germanFeedback) + feedback, probeMeaningReminder), requiredType);
         }
-        if (result != null && result.getStatus() == TeamAgentResult.Status.CONTEXT_TOO_LARGE
-                && (!applied.isEmpty() || offeredThisTurn)) {
+        if (result != null && result != initial
+                && result.getStatus() == TeamAgentResult.Status.CONTEXT_TOO_LARGE) {
             // A16: a follow-up round that does not fit the model's context must not end the turn with "nothing was
-            // sent, shorten your message" when this turn already changed the concept or offered searches: the
-            // host states what happened.
+            // sent, shorten your message": the user's message was sent and answered, and the overflow comes from
+            // the round's feedback. The host states what the turn changed (or that nothing changed).
             trace.line("follow-up round does not fit the model's context (" + result.getDetail()
                     + ") — host answer states the applied changes");
+            boolean scopeNoted = scopeNotedBox[0];
             int otherChanges = 0;
             for (String line : applied) {
                 if (addedCards.isEmpty() || !line.startsWith("add_cards ")) {
@@ -634,7 +646,7 @@ public final class ConceptToolRounds {
                 }
             }
             return syntheticAnswer(TeamAgentPlaybook.conceptContextFullAnswer(germanFeedback, addedCards,
-                    otherChanges, offeredThisTurn), result);
+                    otherChanges, scopeNoted, offeredThisTurn), result);
         }
         return result;
     }

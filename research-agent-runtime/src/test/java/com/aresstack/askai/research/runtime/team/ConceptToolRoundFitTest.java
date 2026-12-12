@@ -14,6 +14,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -197,8 +198,8 @@ public class ConceptToolRoundFitTest {
         assertEquals(2, model.calls.size());
         String feedback = model.last(1);
         assertFalse("the copy is gone", feedback.contains(read));
-        assertTrue(feedback.contains("CURRENT_CONCEPT\n(the persisted concept exactly as in the CURRENT_CONCEPT "
-                + "block above; not repeated here)"));
+        assertTrue("the reference follows the session language", feedback.contains("CURRENT_CONCEPT\n(das "
+                + "gespeicherte Konzept genau wie im Block CURRENT_CONCEPT oben; hier nicht wiederholt)"));
         assertTrue("the receipts stay", feedback.contains("APPLIED_ACTIONS\n- add_cards"));
         int copies = 0;
         for (ChatMessage message : model.calls.get(1)) {
@@ -210,6 +211,52 @@ public class ConceptToolRoundFitTest {
         assertTrue(run.err, run.err.contains("[team-agent] tool feedback shortened from "));
         assertTrue(run.err, run.err.contains("characters to fit the context of 16384 tokens: copies of the current "
                 + "concept replaced by a reference to its CURRENT_CONCEPT block"));
+    }
+
+    /**
+     * The copy goes before the conversation: after it is replaced, the history window is fitted again from its full
+     * size, so an earlier exchange that has room stays in the round (review finding: it was dropped although it fit).
+     */
+    @Test
+    public void afterTheCopyIsReplacedTheEarlierConversationStaysWhenItFits() {
+        String read = concept(CARDS);
+        Model model = new Model(16_384, "{\"assistantMessage\":\"Ein Balkonkraftwerk speist ins Hausnetz ein.\"}",
+                ADD_ANSWER, DONE_ANSWER);
+        final ResearchTeamAgent agent = agent(model, read);
+        final TeamAgentStateView state = scoping();
+        TeamAgentResult earlier = agent.respond("Was ist ein Balkonkraftwerk genau?", state);
+        assertTrue(earlier.isOk());
+        agent.completeTurn(earlier, "");
+        TeamAgentResult first = agent.respond(USER, state);
+        assertTrue(first.isOk());
+        PrintStream before = System.err;
+        System.setErr(new PrintStream(new ByteArrayOutputStream(), true));
+        TeamAgentResult result;
+        try {
+            result = ConceptToolRounds.run(first, new ConceptToolRounds.FollowUpTurn() {
+                public TeamAgentResult run(String feedbackInstruction) {
+                    return run(feedbackInstruction, null);
+                }
+
+                public TeamAgentResult run(String feedbackInstruction, String requiredActionType) {
+                    return agent.internalTurn(feedbackInstruction, state, requiredActionType);
+                }
+            }, tool(read), 4, 2, true, null, new ConceptToolRounds.Trace() {
+                public void line(String message) {
+                }
+            });
+        } finally {
+            System.setErr(before);
+        }
+        assertTrue(result.isOk());
+        assertEquals(3, model.calls.size());
+        assertFalse("the copy is gone", model.last(2).contains(read));
+        boolean earlierKept = false;
+        for (ChatMessage message : model.calls.get(2)) {
+            earlierKept |= message.getContent().contains("Was ist ein Balkonkraftwerk genau?");
+        }
+        assertTrue("the earlier exchange fits and stays", earlierKept);
+        assertTrue(model.promptTokens(2) <= room(16_384));
     }
 
     /**
@@ -225,7 +272,7 @@ public class ConceptToolRoundFitTest {
         assertEquals("only the user's turn went out", 1, model.calls.size());
         assertTrue(run.result.isOk());
         assertEquals(TeamAgentPlaybook.conceptContextFullAnswer(true, Collections.singletonList("Netzanschluss"), 0,
-                false), message(run.result));
+                false, false), message(run.result));
         assertEquals("Ich habe ins Konzept übernommen: Netzanschluss. Für eine weitere Antwort war der Kontext des "
                 + "Modells diesmal zu voll.", message(run.result));
         boolean traced = false;
@@ -237,7 +284,8 @@ public class ConceptToolRoundFitTest {
 
     /**
      * At 8,192 a Concept turn cannot start at all (the profile with the concept tools alone is larger than the room
-     * next to the answer budget): nothing is sent and the user line no longer blames the message alone.
+     * next to the answer budget): nothing is sent, and the user line names only the remedy that can work (a
+     * shorter message cannot).
      */
     @Test
     public void atEightThousandTheConceptTurnFailsVisiblyAndSendsNothing() {
@@ -248,11 +296,26 @@ public class ConceptToolRoundFitTest {
         String visible = TeamAgentReply.visible(run.result, "de");
         assertTrue(visible, visible.startsWith("Die Anfrage passt nicht in den Kontext des Modells und wurde nicht "
                 + "gesendet"));
-        assertTrue(visible, visible.endsWith("Eine kürzere Nachricht kann helfen, sonst ein Modell mit größerem "
-                + "Kontext."));
-        assertFalse(visible.contains("Bitte kürze"));
+        assertFalse(run.result.isShorterMessageHelpful());
+        assertTrue(visible, visible.endsWith("Der Kontext des Modells ist für diesen Schritt zu klein; ein Modell mit "
+                + "größerem Kontext hilft."));
+        assertFalse(visible.contains("kürze"));
         String english = TeamAgentReply.visible(run.result, "en");
-        assertTrue(english, english.endsWith("A shorter message can help, otherwise a model with a larger context."));
+        assertTrue(english, english.endsWith("The model's context is too small for this step; a model with a larger "
+                + "context helps."));
+    }
+
+    /** A long pasted message at 16,384: here a shorter message does help, and the line says so. */
+    @Test
+    public void aLongPastedMessageIsTheCauseAndTheLineSaysSo() {
+        Model model = new Model(16_384, ADD_ANSWER, DONE_ANSWER);
+        ResearchTeamAgent agent = agent(model, concept(10));
+        TeamAgentResult result = agent.respond(prose("Notizen", 20_000), scoping());
+        assertTrue(model.calls.isEmpty());
+        assertEquals(TeamAgentResult.Status.CONTEXT_TOO_LARGE, result.getStatus());
+        assertTrue(result.isShorterMessageHelpful());
+        String visible = TeamAgentReply.visible(result, "de");
+        assertTrue(visible, visible.endsWith("Eine kürzere Nachricht hilft, sonst ein Modell mit größerem Kontext."));
     }
 
     // ------------------------------------------------------------------ the loop alone
@@ -263,9 +326,13 @@ public class ConceptToolRoundFitTest {
         return TeamAgentResult.ok(parsed.getOutput(), null);
     }
 
-    /** A round that does not fit before anything was applied stays the plain failure (nothing to report). */
+    /**
+     * A follow-up round that does not fit before anything was applied: the user's message was sent and answered, so
+     * the host says that it arrived and that nothing changed (review finding: "not sent, shorten your message" was
+     * false here). A user turn that itself did not fit stays the plain failure.
+     */
     @Test
-    public void aRoundThatDoesNotFitBeforeAnyChangeStaysAFailure() {
+    public void aRoundThatDoesNotFitBeforeAnyChangeGetsTheHostAnswer() {
         final TeamAgentResult tooLarge = TeamAgentResult.contextTooLarge("prompt 13000 + answer 4096");
         TeamAgentResult result = ConceptToolRounds.run(
                 scripted("{\"assistantMessage\":\"ich sehe nach\",\"conceptAction\":{\"type\":\"read\","
@@ -286,7 +353,56 @@ public class ConceptToolRoundFitTest {
                     public void line(String message) {
                     }
                 });
-        assertEquals(TeamAgentResult.Status.CONTEXT_TOO_LARGE, result.getStatus());
+        assertTrue(result.isOk());
+        assertEquals("Deine Nachricht ist angekommen, aber für eine vollständige Antwort war der Kontext des Modells "
+                + "diesmal zu voll; am Konzept hat sich nichts geändert. Ein Modell mit größerem Kontext hilft.",
+                message(result));
+
+        TeamAgentResult userTurnTooLarge = TeamAgentResult.contextTooLarge("prompt 13000 + answer 4096", true);
+        assertSame("the user's own turn did not go out: it stays the failure", userTurnTooLarge,
+                ConceptToolRounds.run(userTurnTooLarge, new ConceptToolRounds.FollowUpTurn() {
+                    public TeamAgentResult run(String feedbackInstruction) {
+                        throw new AssertionError("no round after a failed user turn");
+                    }
+
+                    public TeamAgentResult run(String feedbackInstruction, String requiredActionType) {
+                        throw new AssertionError("no round after a failed user turn");
+                    }
+                }, tool(concept(3)), 4, 2, true, null, new ConceptToolRounds.Trace() {
+                    public void line(String message) {
+                    }
+                }));
+    }
+
+    /** A scope change a replaced round handed to the host is named in the host answer. */
+    @Test
+    public void aNotedScopeChangeIsNamedInTheHostAnswer() {
+        final TeamAgentResult tooLarge = TeamAgentResult.contextTooLarge("prompt 13000 + answer 4096");
+        final List<ScopingAssistantOutput> noted = new ArrayList<ScopingAssistantOutput>();
+        TeamAgentResult result = ConceptToolRounds.run(
+                scripted("{\"assistantMessage\":\"nur Arduino\",\"scopePatch\":{\"operations\":[{\"kind\":"
+                        + "\"addExclusion\",\"value\":\"ESP-IDF\"}]},\"conceptAction\":{\"type\":\"add_cards\","
+                        + "\"parent\":[],\"names\":[\"Netzanschluss\"]}}"),
+                new ConceptToolRounds.FollowUpTurn() {
+                    public TeamAgentResult run(String feedbackInstruction) {
+                        return tooLarge;
+                    }
+
+                    public TeamAgentResult run(String feedbackInstruction, String requiredActionType) {
+                        return tooLarge;
+                    }
+                }, tool(concept(3)), 4, 2, true, new ConceptToolRounds.IntermediateSink() {
+                    public void intermediate(ScopingAssistantOutput output) {
+                        noted.add(output);
+                    }
+                }, new ConceptToolRounds.Trace() {
+                    public void line(String message) {
+                    }
+                });
+        assertEquals(1, noted.size());
+        assertEquals("Ich habe ins Konzept übernommen: Netzanschluss. Eine Änderung am Themenzuschnitt ist "
+                + "vorgemerkt. Für eine weitere Antwort war der Kontext des Modells diesmal zu voll.",
+                message(result));
     }
 
     @Test
@@ -297,6 +413,9 @@ public class ConceptToolRoundFitTest {
         assertEquals("I changed the concept; the change is in the concept. The model's context was too full for a "
                 + "further answer this time.", TeamAgentPlaybook.conceptContextFullAnswer(false,
                 Collections.<String>emptyList(), 1, false));
+        assertEquals("Your message arrived, but the model's context was too full for a complete answer this time; "
+                + "nothing in the concept changed. A model with a larger context helps.",
+                TeamAgentPlaybook.conceptContextFullAnswer(false, Collections.<String>emptyList(), 0, false, false));
     }
 
     @Test
@@ -309,11 +428,15 @@ public class ConceptToolRoundFitTest {
         String feedback = "APPLIED_ACTIONS\n- (none)\n\nCURRENT_CONCEPT\n" + read + "\n\nOnly claim changes";
         assertEquals("APPLIED_ACTIONS\n- (none)\n\nCURRENT_CONCEPT\n(the persisted concept exactly as in the "
                 + "CURRENT_CONCEPT block above; not repeated here)\n\nOnly claim changes",
-                TeamAgentPlaybook.withoutConceptCopies(feedback, read));
+                TeamAgentPlaybook.withoutConceptCopies(feedback, read, false));
+        assertTrue(TeamAgentPlaybook.withoutConceptCopies(feedback, read, true).contains("(das gespeicherte Konzept "
+                + "genau wie im Block CURRENT_CONCEPT oben; hier nicht wiederholt)"));
+        assertTrue(TeamAgentPlaybook.isGermanConceptBlock(block));
+        assertFalse(TeamAgentPlaybook.isGermanConceptBlock(TeamAgentPlaybook.currentConceptContext(read, false)));
         assertEquals("another concept is left alone", feedback,
-                TeamAgentPlaybook.withoutConceptCopies(feedback, concept(11)));
+                TeamAgentPlaybook.withoutConceptCopies(feedback, concept(11), false));
         assertEquals("a tiny concept is not worth a reference", "x {\"concept\":[]} y",
-                TeamAgentPlaybook.withoutConceptCopies("x {\"concept\":[]} y", "{\"concept\":[]}"));
+                TeamAgentPlaybook.withoutConceptCopies("x {\"concept\":[]} y", "{\"concept\":[]}", false));
     }
 
 }

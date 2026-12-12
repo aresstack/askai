@@ -1156,6 +1156,24 @@ public final class TeamAgentPlaybook {
      */
     public static String conceptContextFullAnswer(boolean german, java.util.List<String> addedCards,
                                                   int otherChanges, boolean offered) {
+        return conceptContextFullAnswer(german, addedCards, otherChanges, false, offered);
+    }
+
+    /**
+     * As above, for every follow-up round that did not fit (A16 review): the user's message was sent and answered,
+     * so the line never says "not sent"; it lists what the turn changed (cards, other concept changes, a noted
+     * scope change, offered searches) or says that nothing changed, and names the remedy.
+     */
+    public static String conceptContextFullAnswer(boolean german, java.util.List<String> addedCards,
+                                                  int otherChanges, boolean scopeNoted, boolean offered) {
+        if (addedCards.isEmpty() && otherChanges <= 0 && !scopeNoted && !offered) {
+            return german
+                    ? "Deine Nachricht ist angekommen, aber für eine vollständige Antwort war der Kontext des Modells "
+                            + "diesmal zu voll; am Konzept hat sich nichts geändert. Ein Modell mit größerem Kontext "
+                            + "hilft."
+                    : "Your message arrived, but the model's context was too full for a complete answer this time; "
+                            + "nothing in the concept changed. A model with a larger context helps.";
+        }
         StringBuilder sb = new StringBuilder();
         if (!addedCards.isEmpty()) {
             sb.append(german ? "Ich habe ins Konzept übernommen: " : "I added to the concept: ")
@@ -1166,6 +1184,10 @@ public final class TeamAgentPlaybook {
                     ? (german ? "Ich habe das Konzept geändert; die Änderung steht im Konzept. "
                             : "I changed the concept; the change is in the concept. ")
                     : (german ? "Weitere Änderungen stehen im Konzept. " : "Further changes are in the concept. "));
+        }
+        if (scopeNoted) {
+            sb.append(german ? "Eine Änderung am Themenzuschnitt ist vorgemerkt. "
+                    : "A change to the research scope is noted. ");
         }
         if (offered) {
             sb.append(german ? "Suchvorschläge zum Erkunden stehen als Tags bereit. "
@@ -1370,12 +1392,18 @@ public final class TeamAgentPlaybook {
      * CURRENT_CONCEPT block of the same prompt (A16: only used when the request would not fit otherwise). A
      * snapshot too short to matter, or not present, leaves the feedback as it is.
      */
-    public static String withoutConceptCopies(String feedback, String snapshot) {
+    public static String withoutConceptCopies(String feedback, String snapshot, boolean german) {
         if (feedback == null || snapshot == null || snapshot.length() < 200 || !feedback.contains(snapshot)) {
             return feedback == null ? "" : feedback;
         }
-        return feedback.replace(snapshot, "(the persisted concept exactly as in the CURRENT_CONCEPT block above;"
-                + " not repeated here)");
+        return feedback.replace(snapshot, german
+                ? "(das gespeicherte Konzept genau wie im Block CURRENT_CONCEPT oben; hier nicht wiederholt)"
+                : "(the persisted concept exactly as in the CURRENT_CONCEPT block above; not repeated here)");
+    }
+
+    /** Whether a {@link #currentConceptContext} block was rendered for a German session. */
+    public static boolean isGermanConceptBlock(String block) {
+        return block != null && block.contains("\n" + CONCEPT_RULE_DE);
     }
 
     /**

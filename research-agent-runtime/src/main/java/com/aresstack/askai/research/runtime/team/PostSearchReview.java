@@ -70,8 +70,10 @@ public final class PostSearchReview {
             emitter.emitResult(result, view.getPhaseId());
             return com.aresstack.askai.research.domain.search.PostSearchReviewOutcome.SUCCEEDED;
         }
-        // No silent disappearance: the sources are saved either way, say so visibly.
-        emitter.emitVisible(fallbackMessage(languageCode));
+        // No silent disappearance: the sources are saved either way, say so visibly. A review that does not fit the
+        // model's context fails the same way on every try, so the line names the cause and the remedy (A16).
+        emitter.emitVisible(result.getStatus() == TeamAgentResult.Status.CONTEXT_TOO_LARGE
+                ? contextTooSmallMessage(languageCode) : fallbackMessage(languageCode));
         emitter.emitLog("source review turn not ok: " + result.getStatus()
                 + (result.getDetail() == null || result.getDetail().isEmpty()
                         ? "" : " (" + result.getDetail() + ")"));
@@ -89,5 +91,15 @@ public final class PostSearchReview {
                     + "erstellt werden.";
         }
         return "The new sources were saved; the evaluation could not be produced this time.";
+    }
+
+    /** The visible line when the review does not fit the model's context even with the shortest material. */
+    static String contextTooSmallMessage(String languageCode) {
+        if ("de".equalsIgnoreCase(languageCode)) {
+            return "Die neuen Quellen wurden übernommen; für ihre Auswertung ist der Kontext des Modells zu klein. "
+                    + "Ein Modell mit größerem Kontext hilft.";
+        }
+        return "The new sources were saved; the model's context is too small to evaluate them. A model with a "
+                + "larger context helps.";
     }
 }

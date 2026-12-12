@@ -363,7 +363,8 @@ public class ReviewMaterialFitTest {
         Emitter emitter = new Emitter();
         Model model = review(8_192, LIVE_CONCEPT, material, emitter);
         assertTrue("nothing is sent", model.calls.isEmpty());
-        assertEquals(Collections.singletonList(PostSearchReview.fallbackMessage("de")), emitter.visible);
+        assertEquals("the line names the cause: a retry alone cannot help",
+                Collections.singletonList(PostSearchReview.contextTooSmallMessage("de")), emitter.visible);
         assertEquals(1, emitter.logs.size());
         assertTrue(emitter.logs.get(0), emitter.logs.get(0).startsWith("source review turn not ok: CONTEXT_TOO_LARGE"));
         assertTrue(emitter.logs.get(0), emitter.logs.get(0).contains("exceed num_ctx 8192 (even with the shortest "
@@ -463,6 +464,24 @@ public class ReviewMaterialFitTest {
                         throw new IllegalStateException("host gone");
                     }
                 }).within(1_000));
+    }
+
+    /** Texts already at or below the floor: only sources are left out, and the log does not claim a text cut. */
+    @Test
+    public void whenOnlySourcesAreLeftOutTheLogSaysOnlyThat() {
+        List<Source> shortTexts = new ArrayList<Source>();
+        for (int i = 1; i <= 12; i++) {
+            shortTexts.add(new Source("source-" + (200 + i), prose("Kurz" + i, 300)));
+        }
+        Host host = new Host(shortTexts);
+        ReviewMaterial material = ReviewMaterial.of(host.full(), host);
+        ReviewMaterial.Cut cut = material.within(host.full().length() / 2);
+        assertNotNull(cut);
+        assertEquals(0, cut.getCharsPerSource());
+        assertTrue(cut.getSources() > 0 && cut.getSources() < 12);
+        assertFalse(cut.getText().contains("[…]"));
+        assertEquals("review material shortened from " + host.full().length() + " to " + cut.getText().length()
+                + " characters: only the " + cut.getSources() + " best-ranked sources shown", cut.describe());
     }
 
     @Test
