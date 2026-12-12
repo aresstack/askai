@@ -939,36 +939,101 @@ public class BookRunTest {
         String answers = "Eine Regenwasseranlage besteht aus einem Filter, einem Speicher und einer Pumpe.";
         String leads = "Mehr zu den Bauteilen steht im Ratgeber der Stadtwerke.";
         String stale = "Ab dem 25.05.2018 wird jedoch der § 26 BDSG (neu) maßgeblich.";
+        String elsewhere = "Die Zisterne fasst bei einem Einfamilienhaus meist vier bis sechs Kubikmeter Wasser.";
         BookRun.Settings base = new BookRun.Settings("de", 4000, 0, 1, null, null, judge,
                 PlanSectionWriter.Options.defaults()).withMissionLed(true);
         List<EvidenceVerdict> verdicts = Arrays.asList(
                 kept("F001", answers, judge, EvidenceVerdict.Kind.BELEGT),
+                kept("F003", answers, judge, EvidenceVerdict.Kind.BELEGT),
                 kept("F001", leads, judge, EvidenceVerdict.Kind.HINWEIS),
                 kept("F002", stale, judge, EvidenceVerdict.Kind.BELEGT),
+                kept("F004", elsewhere, judge, EvidenceVerdict.Kind.BELEGT),
+                kept("F009", elsewhere, judge, EvidenceVerdict.Kind.BELEGT),
                 EvidenceVerdict.restored("F002", "p9", "s9", "https://a.example/9", "passage:p9",
                         EvidenceVerdict.Kind.BELEGT, EvidenceVerdict.Kind.BELEGT, "", "", "m", 1, 1L));
         KeptOutline outline = new KeptOutline("abc123", "de", 2, "slot research.evidence", "m-0a1b2c", "f00d",
                 "Regenwasser", Arrays.asList(new KeptOutline.KeptSection("thema-1-1", "Aufbau", "teil-1", "Anlage",
                 Arrays.asList(new KeptOutline.KeptQuestion("F001", "Woraus besteht die Anlage?",
                         StockQuestions.Relation.INNEN, ""), new KeptOutline.KeptQuestion("F002",
-                        "Welcher Filter gehört dazu?", StockQuestions.Relation.INNEN, "")))));
+                        "Welcher Filter gehört dazu?", StockQuestions.Relation.INNEN, ""),
+                        new KeptOutline.KeptQuestion("F003", "Was kostet eine Pumpe?",
+                                StockQuestions.Relation.UNGEPRUEFT, ""),
+                        new KeptOutline.KeptQuestion("F004", "Wie heizt man ein Schwimmbad?",
+                                StockQuestions.Relation.AUSSEN, "")))));
         BookRun.Settings taking = base.withKeptOutline(outline).withKeptVerdicts(verdicts);
         java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 12);
+        int chars = judge.getPassageChars();
 
-        Set<String> direct = BookRun.keptDirectTexts(taking);
-        assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                com.aresstack.askai.research.evidence.EvidenceBundleJudge.textKeyOf(answers, judge.getPassageChars()),
-                com.aresstack.askai.research.evidence.EvidenceBundleJudge.textKeyOf(stale, judge.getPassageChars()))),
-                direct);
-        assertTrue(BookRun.heldByDirectEvidence(direct, answers, taking, today));
-        assertFalse("a lead holds nothing", BookRun.heldByDirectEvidence(direct, leads, taking, today));
-        assertFalse("out of date by its own words", BookRun.heldByDirectEvidence(direct, stale, taking, today));
-        assertTrue(BookRun.heldByDirectEvidence(direct, stale, taking.withStaleDropped(false), today));
+        Map<String, Set<String>> direct = BookRun.keptDirectTexts(taking);
+        Map<String, Set<String>> expected = new LinkedHashMap<String, Set<String>>();
+        expected.put(BookRun.heldKey("s1", com.aresstack.askai.research.evidence.EvidenceBundleJudge.textKeyOf(
+                answers, chars)), new LinkedHashSet<String>(Arrays.asList("F001", "F003")));
+        expected.put(BookRun.heldKey("s1", com.aresstack.askai.research.evidence.EvidenceBundleJudge.textKeyOf(
+                stale, chars)), new LinkedHashSet<String>(Collections.singletonList("F002")));
+        assertEquals("a lead, a question outside the fence, one no longer in the outline and a verdict without a "
+                + "text hold nothing", expected, direct);
+        assertEquals(new LinkedHashSet<String>(Arrays.asList("F001", "F003")),
+                BookRun.heldByDirectEvidence(direct, "s1", answers, taking, today));
+        assertTrue("the same text in another source has no verdict of its own",
+                BookRun.heldByDirectEvidence(direct, "s2", answers, taking, today).isEmpty());
+        assertTrue("a lead holds nothing", BookRun.heldByDirectEvidence(direct, "s1", leads, taking, today).isEmpty());
+        assertTrue("a question outside the fence holds nothing",
+                BookRun.heldByDirectEvidence(direct, "s1", elsewhere, taking, today).isEmpty());
+        assertTrue("out of date by its own words",
+                BookRun.heldByDirectEvidence(direct, "s1", stale, taking, today).isEmpty());
+        assertEquals(Collections.singleton("F002"),
+                BookRun.heldByDirectEvidence(direct, "s1", stale, taking.withStaleDropped(false), today));
         assertTrue("a run that drafts its own outline takes no verdicts",
                 BookRun.keptDirectTexts(base.withKeptVerdicts(verdicts)).isEmpty());
         assertTrue("nor does a run that groups the basket",
                 BookRun.keptDirectTexts(taking.withMissionLed(false)).isEmpty());
-        assertFalse(BookRun.heldByDirectEvidence(Collections.<String>emptySet(), answers, taking, today));
+        assertTrue(BookRun.heldByDirectEvidence(Collections.<String, Set<String>>emptyMap(), "s1", answers, taking,
+                today).isEmpty());
+    }
+
+    /**
+     * A held passage stays inside only while this run pursues a question of its verdict: a question the kept outline
+     * left unchecked and this run's check places outside the fence holds nothing, and its passage goes back among
+     * those set aside, in basket order, without its vector.
+     */
+    @Test
+    public void aHeldPassageGoesBackOutsideWhenNoQuestionOfItsVerdictIsPursued() {
+        com.aresstack.askai.research.domain.basket.SourceBasket.SourceRef source =
+                new com.aresstack.askai.research.domain.basket.SourceBasket.SourceRef("s1", "https://a.example/1",
+                        "Anlage", "");
+        BookRun.BasketPassage p1 = new BookRun.BasketPassage("p1", source, null, "", "Eins.");
+        BookRun.BasketPassage p2 = new BookRun.BasketPassage("p2", source, null, "", "Zwei.");
+        BookRun.BasketPassage p3 = new BookRun.BasketPassage("p3", source, null, "", "Drei.");
+        BookRun.BasketPassage p4 = new BookRun.BasketPassage("p4", source, null, "", "Vier.");
+        List<BookRun.BasketPassage> passages = Arrays.asList(p1, p2, p3, p4);
+        List<BookRun.Question> questions = Arrays.asList(
+                new BookRun.Question("F001", "Innen?", BookRun.Question.Origin.PFLICHT, "g",
+                        new StockQuestions.Verdict(StockQuestions.Relation.INNEN, "")),
+                new BookRun.Question("F003", "Jetzt außen?", BookRun.Question.Origin.PFLICHT, "g",
+                        new StockQuestions.Verdict(StockQuestions.Relation.AUSSEN, "")));
+        Map<String, Set<String>> heldFor = new LinkedHashMap<String, Set<String>>();
+        heldFor.put("p1", new LinkedHashSet<String>(Arrays.asList("F001", "F003")));
+        heldFor.put("p2", Collections.singleton("F003"));
+        Map<String, String> heldInside = new LinkedHashMap<String, String>();
+        heldInside.put("p1", "Quelle außerhalb des Weidezauns");
+        heldInside.put("p2", "Quelle außerhalb des Weidezauns");
+        List<BookRun.BasketPassage> inside = new ArrayList<BookRun.BasketPassage>(Arrays.asList(p1, p2, p4));
+        Map<String, String> setAside = new LinkedHashMap<String, String>();
+        setAside.put("p3", "Teil außerhalb des Weidezauns: X");
+        Map<String, EmbeddingPort.EmbeddingVector> vectors = new LinkedHashMap<String, EmbeddingPort.EmbeddingVector>();
+        for (BookRun.BasketPassage passage : inside) {
+            vectors.put(passage.getPassageId(), null);
+        }
+
+        assertEquals(Collections.singletonList("p2"),
+                BookRun.release(questions, heldFor, heldInside, passages, inside, setAside, vectors));
+        assertEquals(Arrays.asList(p1, p4), inside);
+        assertEquals(new ArrayList<String>(Arrays.asList("p1", "p4")), new ArrayList<String>(vectors.keySet()));
+        assertEquals(Collections.singletonMap("p1", "Quelle außerhalb des Weidezauns"), heldInside);
+        assertEquals("in basket order", Arrays.asList("p2", "p3"), new ArrayList<String>(setAside.keySet()));
+        assertEquals("Quelle außerhalb des Weidezauns", setAside.get("p2"));
+        assertTrue("nothing held, nothing released", BookRun.release(questions, heldFor,
+                new LinkedHashMap<String, String>(), passages, inside, setAside, vectors).isEmpty());
     }
 
     private static EvidenceVerdict kept(String question, String text,

@@ -1218,14 +1218,6 @@ public final class BookRunJob {
                     + "stehen; das Modell wurde nach ihnen nicht gefragt): ").append(totals.getKept())
                     .append("; neu gelesene Texte: ").append(totals.getFresh()).append(".\n");
         }
-        Map<String, String> held = result.getOpening().getHeldInside();
-        if (!held.isEmpty()) {
-            out.append("- Im Weidezaun gehalten (die Belegprüfung des letzten Laufs fand in ihrem Text einen direkten "
-                    + "Beleg; ein direkter Beleg bleibt Beleg seiner Frage, solange seine Passage im Korb liegt): ")
-                    .append(count(held.size(), "Passage", "Passagen")).append(", nach der Quellenbewertung dieses "
-                    + "Laufs außerhalb: ").append(String.join("; ", new java.util.LinkedHashSet<String>(held.values())))
-                    .append(".\n");
-        }
         for (Map.Entry<String, EvidenceRounds.Reading> reading : readings.entrySet()) {
             out.append("- ").append(reading.getKey()).append(": ").append(reading.getValue().describe())
                     .append('\n');
@@ -1355,6 +1347,7 @@ public final class BookRunJob {
                     : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
         }
         report.append(readingReport(result));
+        report.append(heldReport(result.getOpening(), basket));
         report.append(statementlessReport(result.getOpening().getStatementless()));
         report.append(staleReport(result.getStalePassages(), basket));
         report.append(duplicatesReport(result.getDuplicates()));
@@ -1507,6 +1500,51 @@ public final class BookRunJob {
         return "\nPassagen ohne Aussage\n- " + statementless.size() + (one ? " Passage sagt" : " Passagen sagen")
                 + " nichts, was ein Buch belegen kann, und " + (one ? "wurde" : "wurden")
                 + " vor dem Lauf beiseitegelegt: " + String.join(", ", parts) + ".\n";
+    }
+
+    /**
+     * The passages a kept verdict of direct evidence held inside the fence ({@link BookRun.Opening#getHeldInside()}),
+     * for the report: per source its title (else its id), how many passages and why this run's source profile places
+     * them outside. Empty when none was held.
+     */
+    static String heldReport(BookRun.Opening opening, SourceBasket basket) {
+        Map<String, String> held = opening.getHeldInside();
+        if (held.isEmpty()) {
+            return "";
+        }
+        Map<String, String> titles = new LinkedHashMap<String, String>();
+        for (SourceBasket.SourceRef source : basket == null ? new ArrayList<SourceBasket.SourceRef>()
+                : basket.getSources()) {
+            titles.put(source.getSourceId(), source.getTitle() == null ? "" : source.getTitle().trim());
+        }
+        Map<String, Integer> passages = new LinkedHashMap<String, Integer>();
+        Map<String, Set<String>> reasons = new LinkedHashMap<String, Set<String>>();
+        for (BookRun.BasketPassage passage : opening.getPassages()) {
+            String reason = held.get(passage.getPassageId());
+            if (reason != null) {
+                String source = passage.getSourceId();
+                passages.put(source, passages.containsKey(source) ? passages.get(source) + 1 : 1);
+                if (!reasons.containsKey(source)) {
+                    reasons.put(source, new LinkedHashSet<String>());
+                }
+                reasons.get(source).add(reason.endsWith(".") ? reason.substring(0, reason.length() - 1) : reason);
+            }
+        }
+        boolean one = held.size() == 1;
+        StringBuilder report = new StringBuilder("\nIm Weidezaun gehalten\n- ")
+                .append(count(held.size(), "Passage", "Passagen"))
+                .append(one ? " liegt" : " liegen").append(" nach der Quellenbewertung dieses Laufs außerhalb des "
+                        + "Weidezauns und ").append(one ? "blieb" : "blieben").append(" doch darin: Die Belegprüfung "
+                        + "des letzten Laufs fand in ").append(one ? "ihrem Text" : "ihren Texten")
+                .append(" einen direkten Beleg zu einer Frage dieses Laufs, und ein direkter Beleg bleibt Beleg seiner "
+                        + "Frage, solange seine Passage im Korb liegt:\n");
+        for (Map.Entry<String, Integer> source : passages.entrySet()) {
+            String title = titles.get(source.getKey());
+            report.append("- ").append(title == null || title.isEmpty() ? source.getKey() : title).append(": ")
+                    .append(count(source.getValue(), "Passage", "Passagen")).append(" (")
+                    .append(String.join("; ", reasons.get(source.getKey()))).append(")\n");
+        }
+        return report.toString();
     }
 
     /**
