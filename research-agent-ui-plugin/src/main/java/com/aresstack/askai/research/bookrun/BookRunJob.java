@@ -51,6 +51,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -521,6 +522,7 @@ public final class BookRunJob {
     private final Clock clock;
     private final Consumer<String> log;
     private final BookRun.Pause pause;
+    private volatile UnaryOperator<BookRun.Settings> tuning = UnaryOperator.identity();
     private Run current;
     private volatile String lastOutcome = "";
 
@@ -541,6 +543,15 @@ public final class BookRunJob {
         this.log = log == null ? line -> {
         } : log;
         this.pause = pause;
+    }
+
+    /**
+     * A change to the app's settings of every later run, for a stock test that compares two settings on one
+     * workspace (A17: the tiers of the run by host before and after); the app never sets one.
+     */
+    BookRunJob tuning(UnaryOperator<BookRun.Settings> value) {
+        this.tuning = value == null ? UnaryOperator.<BookRun.Settings>identity() : value;
+        return this;
     }
 
     /**
@@ -669,7 +680,7 @@ public final class BookRunJob {
                     + (basket.getRequestedMinWords() == basket.getRequestedMaxWords() ? "" : " (verlangt: "
                     + basket.getRequestedMinWords() + " bis " + basket.getRequestedMaxWords() + ")")
                     : ", kein Umfang vorgegeben") + ".");
-            BookRun.Settings settings = settings(basket, models);
+            BookRun.Settings settings = tuning.apply(settings(basket, models));
             say(run, listener, startLine(settings, models));
             KeptOutline kept = fresh ? null : kept(folder, basket, settings, models, run, listener);
             if (fresh) {
@@ -1314,6 +1325,14 @@ public final class BookRunJob {
                                 BookRunExport.Book book) {
         StringBuilder report = new StringBuilder(settingsReport(settings));
         report.append("\nBelege nach Art der Quelle\n- ").append(result.getEvidenceTiers().describe()).append(".\n");
+        if (result.getRunTiers() != null && result.getRunTiers().isByHost()) {
+            int[] moves = result.getRunTiers().moves();
+            report.append("- Nach den Rängen dieses Laufs (ein Rang je Host; eine Seite, deren Herausgeber an ihrem "
+                    + "Gegenstand verdient, zählt im dritten Rang): ").append(result.getEvidenceRunTiers().describe())
+                    .append(". ").append(moves[1]).append(" Quellen wegen Eigeninteresse und ").append(moves[2])
+                    .append(" wegen ihres Hosts zurückgestuft, ").append(moves[0]).append(" wegen ihres Hosts "
+                    + "angehoben.\n");
+        }
         if (settings.isMissionLed()) {
             report.append(settings.isSourceTiers()
                     ? "- Die nächste Hälfte dessen, was die ersten Aufrufe einer Frage lesen, blieb in der Folge der "
@@ -1779,6 +1798,7 @@ public final class BookRunJob {
         run.addProperty("belegAufrufe", settings.getEvidenceCalls());
         run.add("belegRegel", evidenceRule(settings));
         run.addProperty("quellenrang", settings.isSourceTiers());
+        run.addProperty("rangJeHost", settings.isHostTiers());
         run.addProperty("doppelteEntfernen", settings.isDuplicatesDropped());
         run.addProperty("veralteteAuslassen", settings.isStaleDropped());
         run.addProperty("ohneAussageAuslassen", settings.isStatementlessDropped());
@@ -1846,6 +1866,18 @@ public final class BookRunJob {
             tiers.addProperty("rang" + tier + "Prozent", result.getEvidenceTiers().percent(tier));
         }
         figures.add("belegeNachQuellenrang", tiers);
+        JsonObject runTiers = new JsonObject();
+        runTiers.addProperty("direkteBelege", result.getEvidenceRunTiers().total());
+        for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {
+            runTiers.addProperty("rang" + tier, result.getEvidenceRunTiers().count(tier));
+            runTiers.addProperty("rang" + tier + "Prozent", result.getEvidenceRunTiers().percent(tier));
+        }
+        int[] moves = result.getRunTiers().moves();
+        runTiers.addProperty("wegenEigeninteresseZurueck", moves[1]);
+        runTiers.addProperty("wegenHostZurueck", moves[2]);
+        runTiers.addProperty("wegenHostAngehoben", moves[0]);
+        runTiers.addProperty("hostsMitMehrerenRaengen", result.getRunTiers().getMixedHosts());
+        figures.add("belegeNachRangImLauf", runTiers);
         // every cited source as the run rated it: the run keeps its ratings only in memory, and without them the
         // sentences of the book cannot be told apart by the kind of source they cite
         JsonArray sources = new JsonArray();
@@ -1863,6 +1895,7 @@ public final class BookRunJob {
                     ? profile.getSelfInterest().name() : "");
             source.addProperty("zuschreibungVerlangt", rated && profile.needsAttribution());
             source.addProperty("rang", SourceTiers.tierOf(profile));
+            source.addProperty("rangImLauf", result.getRunTiers().tierOf(id));
             sources.add(source);
         }
         figures.add("quellen", sources);

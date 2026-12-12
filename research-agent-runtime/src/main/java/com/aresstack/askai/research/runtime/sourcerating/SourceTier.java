@@ -44,6 +44,19 @@ public final class SourceTier {
         }
     }
 
+    /**
+     * The tier of a source by its kind and by whether its publisher sells what the text is about: a source of the
+     * second tier whose rating says self-interest {@link SourceRating.SelfInterest#JA} counts as the third, like a
+     * maker or seller (A17: guide portals that earn by what they recommend stood in the second tier and met the tier
+     * clause of the book run's evidence rule). A source of the first tier keeps it: a statute, norm, authority or
+     * science text stays first even where its publisher sells it, as a norm publisher sells the norm it describes.
+     * {@code null} for either counts as unknown: the kind's tier stands.
+     */
+    public static int of(SourceRating.Kind kind, SourceRating.SelfInterest selfInterest) {
+        int tier = of(kind);
+        return kind != null && tier == 2 && selfInterest == SourceRating.SelfInterest.JA ? 3 : tier;
+    }
+
     /** A tier forced into 1 to {@link #TIERS}; 2 for {@code null}. */
     public static int clamp(Integer tier) {
         return tier == null ? 2 : Math.max(1, Math.min(TIERS, tier.intValue()));

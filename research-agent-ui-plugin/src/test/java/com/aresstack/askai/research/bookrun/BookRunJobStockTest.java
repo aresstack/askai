@@ -29,8 +29,10 @@ import static org.junit.Assert.assertTrue;
  * {@code workspace} (the project folder; without it the test is skipped), {@code projekt} (the project id; empty skips
  * the id check), {@code sprache} (empty takes the language of the passages), {@code url}, {@code model},
  * {@code writerModel}, {@code checkModel}, {@code einbettung}, {@code numCtx}, {@code kapazitaet},
- * {@code timeoutSekunden}, {@code stunden} (how long the test waits, default 6), and {@code api=openai} with
- * {@code apiUrl} / {@code apiKeyEnv} as in {@link BookRunStockTest}.
+ * {@code timeoutSekunden}, {@code stunden} (how long the test waits, default 6), {@code rangJeHost} (true, as the
+ * app: one tier per host in the run, a self-interested page in the third; false: the tier of each source's kind
+ * alone, as before A17) and {@code api=openai} with {@code apiUrl} / {@code apiKeyEnv} as in
+ * {@link BookRunStockTest}.
  */
 public class BookRunJobStockTest {
 
@@ -69,7 +71,9 @@ public class BookRunJobStockTest {
         ResearchProjectContext project = ResearchProjectContext.open(System.getProperty(P + "projekt", ""), folder);
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<BookRunJob.Outcome> outcome = new AtomicReference<BookRunJob.Outcome>();
-        BookRunJob job = new BookRunJob(null, line -> say("log", line));
+        boolean hostTiers = Boolean.parseBoolean(System.getProperty(P + "rangJeHost", "true"));
+        BookRunJob job = new BookRunJob(null, line -> say("log", line))
+                .tuning(settings -> settings.withHostTiers(hostTiers));
         String refusal = job.start(project, System.getProperty(P + "sprache", ""), models, new BookRunJob.Listener() {
             @Override
             public void progress(String line) {
