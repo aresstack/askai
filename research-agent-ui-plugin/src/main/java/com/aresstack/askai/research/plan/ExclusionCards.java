@@ -23,22 +23,29 @@ import java.util.Set;
  * to the blacklist at submit.
  *
  * <p>The concept has no kind for a card, and a card the blacklist names is left out already by its name, so the
- * words decide, for no subject. A first-level card is one when all three hold:
+ * words decide, for no subject. A first-level card is one when all four hold:
  * <ol>
  * <li>its title holds an exclusion word as a whole word ({@code Ausschluss}, {@code Ausschlüsse}, {@code
  * ausgeschlossen}, {@code ausgenommen}, {@code außerhalb}, {@code nicht Teil}, {@code nicht behandelt}, {@code kein
- * Thema}, {@code exclusion}, {@code excluded}, {@code out of scope}, {@code not covered}, ...) and every other word
- * speaks about the book, numbers it or links words ({@code des Buchs}, {@code Themen}, {@code Kapitel 6}); a part
- * after a colon, a bracket or a dash names the excluded things and is not read, unless the part before it says
- * nothing ({@code Hinweis: Ausschlüsse});</li>
- * <li>the mission says that something is not part of the book: a negation beside a word about scope ({@code gehören
- * nicht zum Buch}, {@code kein Thema}, {@code not covered}) or an exclusion word ({@code ausgeschlossen}, {@code out
- * of scope}); a model files exclusions under a card only when the mission has some;</li>
- * <li>the mission does not use the card's exclusion noun as a subject ({@code Leistungen, Ausschlüsse,
- * Kündigung}), unless as a heading with a colon ({@code Ausschlüsse: ...}).</li>
+ * Thema}, {@code nicht im Buch}, {@code exclusion}, {@code excluded}, {@code out of scope}, {@code not covered}, ...)
+ * and every other word speaks about the book, numbers it or links words ({@code des Buchs}, {@code Themen}, {@code
+ * Kapitel 6}, {@code VI.}); a part after a colon, a bracket, a dash or a slash names the excluded things and is not
+ * read, unless the part before it says nothing ({@code Kapitel 6: Ausschlüsse (Steuerrecht)});</li>
+ * <li>the mission says that something is not part of the book: a sentence with a negation ({@code nicht}, {@code
+ * kein}, {@code not}, {@code no}; not {@code nicht nur}, {@code nicht zu technisch}, {@code not only}) or an
+ * exclusion word ({@code ohne}, {@code außer}, {@code außen vor}, {@code ausgeschlossen}, {@code without}, {@code
+ * except}, {@code out of scope}) or an exclusion noun heading a list ({@code Ausschlüsse: ...}); a model files
+ * exclusions under a card only when the mission has some;</li>
+ * <li>the mission does not use the card's exclusion noun as a subject, alone or at the end of a word ({@code
+ * Leistungen, Ausschlüsse, Kündigung}, {@code Leistungsausschlüsse}), unless alone as a heading with a colon or a
+ * dash ({@code Ausschlüsse: ...});</li>
+ * <li>no sub-card is named in a sentence of the mission that excludes nothing: the things a mission leaves out
+ * stand in the sentences that leave them out, a theme's sub-cards in those that set the book's subject.</li>
  * </ol>
  * So {@code Haftungsausschluss}, {@code Ausschlüsse der Hausratversicherung}, {@code ausschließlich Mieter} or the
- * {@code Ausschlüsse} of an insurance guide stay themes, and a card deeper in the concept is always a theme.
+ * {@code Ausschlüsse} of an insurance guide stay themes, and a card deeper in the concept is always a theme. A
+ * sub-card that a theme card elsewhere names, whole or as part of its title, is no term: the blacklist would cut it
+ * out of that theme's searches.
  */
 public final class ExclusionCards {
 
@@ -50,10 +57,10 @@ public final class ExclusionCards {
             "ausgeklammert", "ausgeklammerte", "ausgeklammerten", "außerhalb", "ausserhalb",
             "exclusion", "exclusions", "excluded", "exclude", "beyond"));
 
-    /** The exclusion nouns: a mission that uses one as a word speaks of it as a subject (rule 3). */
-    private static final Set<String> NOUNS = new HashSet<String>(Arrays.asList(
+    /** The exclusion nouns: a mission that uses one as a word or a word's end speaks of it as a subject (rule 3). */
+    private static final List<String> NOUNS = Arrays.asList(
             "ausschluss", "ausschluß", "ausschlüsse", "ausschluesse", "ausschlüssen", "ausschluessen",
-            "exclusion", "exclusions"));
+            "exclusion", "exclusions");
 
     /** A negation that marks a title together with one of {@link #NEGATED}: "nicht Teil", "not covered". */
     private static final Set<String> NEGATIONS = new HashSet<String>(Arrays.asList(
@@ -61,9 +68,10 @@ public final class ExclusionCards {
 
     private static final Set<String> NEGATED = new HashSet<String>(Arrays.asList(
             "teil", "bestandteil", "behandelt", "behandelte", "behandelten", "abgedeckt", "abgedeckte",
-            "abgedeckten", "enthalten", "enthaltene", "enthaltenen", "berücksichtigt", "berücksichtigte",
-            "berücksichtigten", "betrachtet", "betrachtete", "betrachteten", "inbegriffen", "thema", "gegenstand",
-            "part", "covered", "cover", "covers", "included", "addressed", "discussed", "treated", "goals"));
+            "abgedeckten", "abdeckt", "abdecken", "enthalten", "enthaltene", "enthaltenen", "berücksichtigt",
+            "berücksichtigte", "berücksichtigten", "betrachtet", "betrachtete", "betrachteten", "inbegriffen", "thema",
+            "gegenstand", "gehört", "gehören", "gehoert", "gehoeren", "ziel", "ziele", "part", "covered", "cover",
+            "covers", "included", "addressed", "discussed", "treated", "goals"));
 
     /** Words that may stand beside the exclusion word: the book, its parts, numbering, linking words. */
     private static final Set<String> FILLER = new HashSet<String>(Arrays.asList(
@@ -75,25 +83,57 @@ public final class ExclusionCards {
             "leitfadens", "werk", "werks", "thema", "themen", "themenbereich", "themenbereiche", "bereich",
             "bereiche", "inhalt", "inhalte", "umfang", "umfangs", "rahmen", "rahmens", "fokus", "aspekt",
             "aspekte", "abgrenzung", "abgrenzungen", "grenzen", "hinweis", "hinweise", "betrachtung", "recherche",
-            "kapitel", "abschnitt", "punkt", "punkte",
+            "kapitel", "abschnitt", "punkt", "punkte", "teil", "anhang",
             // English
             "the", "of", "this", "these", "and", "or", "from", "in", "to", "a", "an", "is", "are", "what",
             "does", "do", "will", "here", "book", "guide", "topic", "topics", "scope", "content", "contents",
             "area", "areas", "limits", "limitations", "boundaries", "boundary", "note", "notes", "explicit",
-            "explicitly", "research", "chapter", "section", "aspects", "focus"));
+            "explicitly", "research", "chapter", "section", "aspects", "focus", "part", "appendix"));
 
-    /** Words that make a negation in the mission speak about what the book holds (rule 2). */
+    /**
+     * Words that name the book or its bounds: a negation followed only by linking words counts in a title only
+     * with one of them ({@code Nicht im Buch}, but not {@code Nicht hier} or {@code Keine Hinweise}).
+     */
+    private static final Set<String> BOOK_WORDS = new HashSet<String>(Arrays.asList(
+            "buch", "buchs", "buches", "buchumfang", "buchumfangs", "ratgeber", "ratgebers", "leitfaden",
+            "leitfadens", "werk", "werks", "umfang", "umfangs", "rahmen", "rahmens", "fokus", "book", "guide",
+            "scope", "focus"));
+
+    /** Roman numerals that number a title ({@code VI. Ausschlüsse}). */
+    private static final Set<String> ROMAN = new HashSet<String>(Arrays.asList(
+            "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"));
+
+    /** Negations in the mission (rule 2). */
+    private static final Set<String> MISSION_NEGATIONS = new HashSet<String>(Arrays.asList(
+            "nicht", "kein", "keine", "keinen", "keiner", "keines", "keinem", "not", "no"));
+
+    /** Words that state an exclusion in the mission on their own (rule 2). */
+    private static final Set<String> MISSION_MARKS = new HashSet<String>(Arrays.asList(
+            "ausgeschlossen", "ausgenommen", "ausgeklammert", "außer", "ausser", "ohne", "exclude", "excludes",
+            "excluded", "excluding", "except", "without"));
+
+    /** Words after a negation that make it speak of degree or manner, not of what is left out (rule 2). */
+    private static final Set<String> NOT_LEAVING_OUT = new HashSet<String>(Arrays.asList(
+            "nur", "bloß", "bloss", "allein", "lediglich", "einfach", "zu", "so", "sehr", "ganz", "immer", "mehr",
+            "weniger", "länger", "laenger", "unbedingt", "notwendigerweise", "only", "just", "merely", "simply",
+            "too", "very", "always", "more", "less", "longer", "necessarily"));
+
+    /** After "nicht zu" an article makes the negation one of belonging: "gehört nicht zu den Themen". */
+    private static final Set<String> ARTICLES = new HashSet<String>(Arrays.asList(
+            "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "eines"));
+
+    /** Words that make a negation at a sentence's end speak about what the book holds (rule 2). */
     private static final Set<String> SCOPE_WORDS = new HashSet<String>(Arrays.asList(
-            "teil", "bestandteil", "zum", "thema", "themen", "gegenstand", "behandelt", "behandeln", "abgedeckt",
+            "teil", "bestandteil", "thema", "themen", "gegenstand", "behandelt", "behandeln", "abgedeckt",
             "enthalten", "berücksichtigt", "betrachtet", "eingegangen", "gehören", "gehört", "gehoeren",
             "gehoert", "umfasst", "part", "scope", "covered", "cover", "covers", "included", "include",
             "includes", "addressed", "address", "discussed", "discuss", "treated"));
 
-    /** Words that state an exclusion in the mission on their own (rule 2). */
-    private static final Set<String> MISSION_MARKS = new HashSet<String>(Arrays.asList(
-            "ausgeschlossen", "ausgenommen", "ausgeklammert", "exclude", "excluded", "excluding", "except"));
-
     private static final int SCOPE_WINDOW = 3;
+
+    /** Shortest word of a sub-card that is looked for in the mission, and the length of its stem (rule 4). */
+    private static final int CHILD_WORD = 4;
+    private static final int CHILD_STEM = 6;
 
     private ExclusionCards() {
     }
@@ -116,14 +156,14 @@ public final class ExclusionCards {
         }
 
         /**
-         * Their direct sub-cards, the excluded things, each once whatever its case; never one that names a card
-         * elsewhere in the concept ({@link #getSkipped}).
+         * Their direct sub-cards, the excluded things, each once whatever its case; never one that a card elsewhere
+         * in the concept names, whole or as part of its title ({@link #getSkipped}).
          */
         public List<String> getTerms() {
             return terms;
         }
 
-        /** Sub-cards left out of {@link #getTerms} because a card elsewhere in the concept has the same name. */
+        /** Sub-cards left out of {@link #getTerms} because a card elsewhere in the concept names them. */
         public List<String> getSkipped() {
             return skipped;
         }
@@ -135,12 +175,13 @@ public final class ExclusionCards {
         List<String> children = new ArrayList<String>();
         Set<String> elsewhere = new HashSet<String>();
         Set<String> seenCards = new HashSet<String>();
-        boolean cue = missionExcludes(mission);
+        List<String> sentences = sentences(mission);
+        boolean cue = anyExcludes(sentences);
         for (JsonElement element : concept(document)) {
             if (element.isJsonPrimitive()) {
                 String label = element.getAsString().trim();
                 if (!label.isEmpty()) {
-                    if (cue && isExclusionCard(label, mission)) {
+                    if (cue && isExclusionCard(label, Collections.<String>emptyList(), mission, sentences)) {
                         if (seenCards.add(label.toLowerCase(Locale.ROOT))) {
                             cards.add(label);
                         }
@@ -154,13 +195,15 @@ public final class ExclusionCards {
                     if (label.isEmpty() || !entry.getValue().isJsonArray()) {
                         continue;
                     }
-                    if (cue && isExclusionCard(label, mission)) {
+                    List<String> own = new ArrayList<String>();
+                    for (JsonElement child : entry.getValue().getAsJsonArray()) {
+                        own.addAll(labelsOf(child));
+                    }
+                    if (cue && isExclusionCard(label, own, mission, sentences)) {
                         if (seenCards.add(label.toLowerCase(Locale.ROOT))) {
                             cards.add(label);
                         }
-                        for (JsonElement child : entry.getValue().getAsJsonArray()) {
-                            children.addAll(labelsOf(child));
-                        }
+                        children.addAll(own);
                     } else {
                         elsewhere.add(label.toLowerCase(Locale.ROOT));
                         collectAll(entry.getValue().getAsJsonArray(), elsewhere);
@@ -168,15 +211,20 @@ public final class ExclusionCards {
                 }
             }
         }
+        List<List<String>> elsewhereWords = new ArrayList<List<String>>();
+        for (String name : elsewhere) {
+            elsewhereWords.add(words(name));
+        }
         List<String> terms = new ArrayList<String>();
         List<String> skipped = new ArrayList<String>();
         Set<String> seen = new HashSet<String>();
         for (String child : children) {
             String key = child.toLowerCase(Locale.ROOT);
-            if (!seen.add(key)) {
+            List<String> childWords = words(child);
+            if (childWords.isEmpty() || !seen.add(key)) {
                 continue;
             }
-            if (elsewhere.contains(key)) {
+            if (elsewhere.contains(key) || namedInside(childWords, elsewhereWords)) {
                 skipped.add(child);
             } else {
                 terms.add(child);
@@ -185,34 +233,69 @@ public final class ExclusionCards {
         return new Found(cards, terms, skipped);
     }
 
-    /** Whether a first-level card is an exclusion card for this mission (all three rules of the class comment). */
+    /** Whether a first-level card without sub-cards is an exclusion card for this mission (class comment). */
     public static boolean isExclusionCard(String label, String mission) {
-        return isExclusionTitle(label) && missionExcludes(mission) && !missionUsesNounOf(label, mission);
+        return isExclusionCard(label, Collections.<String>emptyList(), mission);
+    }
+
+    /** Whether a first-level card with these direct sub-cards is an exclusion card for this mission. */
+    public static boolean isExclusionCard(String label, List<String> subCards, String mission) {
+        return isExclusionCard(label, subCards, mission, sentences(mission));
+    }
+
+    private static boolean isExclusionCard(String label, List<String> subCards, String mission,
+                                           List<String> sentences) {
+        return isExclusionTitle(label) && anyExcludes(sentences) && !missionUsesNounOf(label, mission)
+                && !aSubCardIsMissionSubject(subCards, sentences);
     }
 
     /** Rule 1: whether a card's title marks it as the mission's exclusions by its words alone. */
     public static boolean isExclusionTitle(String label) {
         String title = label == null ? "" : label.trim();
-        int cut = cut(title);
-        if (cut < 0) {
+        int[] cut = cut(title);
+        if (cut == null) {
             return marks(words(title)) == Boolean.TRUE;
         }
-        Boolean head = marks(words(title.substring(0, cut)));
+        Boolean head = marks(words(title.substring(0, cut[0])));
         if (head != null) {
             return head; // the part before the cut decides; what follows names the excluded things
         }
-        return marks(words(title.substring(cut + 1))) == Boolean.TRUE; // "Hinweis: Ausschlüsse"
+        return isExclusionTitle(title.substring(cut[0] + cut[1])); // "Kapitel 6: Ausschlüsse (Steuerrecht)"
+    }
+
+    /** Rule 2: whether a sentence of the mission says that something is not part of the book. */
+    public static boolean missionExcludes(String mission) {
+        return anyExcludes(sentences(mission));
+    }
+
+    private static boolean anyExcludes(List<String> sentences) {
+        for (String sentence : sentences) {
+            if (excludes(sentence)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
-     * Rule 2: whether the mission says that something is not part of the book: a negation with a word about what
-     * the book holds within {@value #SCOPE_WINDOW} words, an exclusion word, or "out of scope" / "beyond the scope".
+     * Whether a sentence leaves something out: an exclusion word, "außen vor", "out of scope" / "beyond (the)
+     * scope", an exclusion noun heading a list ("Ausschlüsse: ..."), or a negation not followed by a word of degree
+     * ("nicht nur", "nicht zu technisch", "not only"); a negation at the sentence's end counts with a word about
+     * what the book holds within {@value #SCOPE_WINDOW} words ("Inselanlagen behandelt das Buch nicht", not "was sie
+     * zahlt und was nicht").
      */
-    public static boolean missionExcludes(String mission) {
-        List<String> words = words(mission == null ? "" : mission);
+    private static boolean excludes(String sentence) {
+        if (nounHeadsAList(sentence.toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        List<String> words = words(sentence);
         for (int i = 0; i < words.size(); i++) {
             String word = words.get(i);
+            String next = i + 1 < words.size() ? words.get(i + 1) : null;
             if (MISSION_MARKS.contains(word)) {
+                return true;
+            }
+            if (("außen".equals(word) || "aussen".equals(word)) && "vor".equals(next)) {
                 return true;
             }
             if ("scope".equals(word) && (i >= 1 && "beyond".equals(words.get(i - 1))
@@ -220,11 +303,57 @@ public final class ExclusionCards {
                     && ("of".equals(words.get(i - 1)) || "the".equals(words.get(i - 1))))) {
                 return true;
             }
-            boolean notOnly = i + 1 < words.size() && ("nur".equals(words.get(i + 1)) || "only".equals(words.get(i + 1)));
-            if (NEGATIONS.contains(word) && !notOnly) {
-                for (int j = Math.max(0, i - SCOPE_WINDOW); j <= Math.min(words.size() - 1, i + SCOPE_WINDOW); j++) {
-                    if (j != i && SCOPE_WORDS.contains(words.get(j))) {
-                        return true;
+            if (!MISSION_NEGATIONS.contains(word)) {
+                continue;
+            }
+            if (next != null) {
+                boolean belonging = "zu".equals(next) && i + 2 < words.size() && ARTICLES.contains(words.get(i + 2));
+                if (belonging || !NOT_LEAVING_OUT.contains(next)) {
+                    return true;
+                }
+                continue;
+            }
+            for (int j = Math.max(0, i - SCOPE_WINDOW); j < i; j++) {
+                if (SCOPE_WORDS.contains(words.get(j))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Rule 3: whether the mission uses the title's exclusion noun as a subject: a word that is the noun or ends
+     * with it ({@code Leistungsausschlüsse}), unless the noun alone heads a list with a colon or a dash.
+     */
+    static boolean missionUsesNounOf(String label, String mission) {
+        boolean titleHasNoun = false;
+        for (String word : words(label == null ? "" : label)) {
+            titleHasNoun |= NOUNS.contains(word);
+        }
+        if (!titleHasNoun) {
+            return false;
+        }
+        String text = (mission == null ? "" : mission).toLowerCase(Locale.ROOT);
+        int i = 0;
+        while (i < text.length()) {
+            if (!Character.isLetterOrDigit(text.charAt(i))) {
+                i++;
+                continue;
+            }
+            int start = i;
+            while (i < text.length() && Character.isLetterOrDigit(text.charAt(i))) {
+                i++;
+            }
+            String word = text.substring(start, i);
+            if (NOUNS.contains(word)) {
+                if (!headsAList(text, i)) {
+                    return true;
+                }
+            } else {
+                for (String noun : NOUNS) {
+                    if (word.endsWith(noun)) {
+                        return true; // "Leistungsausschlüsse", "Haftungsausschluss"
                     }
                 }
             }
@@ -232,29 +361,104 @@ public final class ExclusionCards {
         return false;
     }
 
-    /** Rule 3: whether the mission uses the title's exclusion noun as a word, not as a heading with a colon. */
-    static boolean missionUsesNounOf(String label, String mission) {
-        String text = (mission == null ? "" : mission).toLowerCase(Locale.ROOT);
-        for (String word : words(label == null ? "" : label)) {
-            if (!NOUNS.contains(word)) {
+    /** Whether an exclusion noun alone heads a list in a lower-case text: "Ausschlüsse: ...", "Exclusions - ...". */
+    private static boolean nounHeadsAList(String text) {
+        int i = 0;
+        while (i < text.length()) {
+            if (!Character.isLetterOrDigit(text.charAt(i))) {
+                i++;
                 continue;
             }
-            int from = 0;
-            while (true) {
-                int at = text.indexOf(word, from);
-                if (at < 0) {
-                    break;
-                }
-                int end = at + word.length();
-                boolean whole = (at == 0 || !Character.isLetterOrDigit(text.charAt(at - 1)))
-                        && (end == text.length() || !Character.isLetterOrDigit(text.charAt(end)));
-                if (whole && !(end < text.length() && text.charAt(end) == ':')) {
-                    return true;
-                }
-                from = end;
+            int start = i;
+            while (i < text.length() && Character.isLetterOrDigit(text.charAt(i))) {
+                i++;
+            }
+            if (NOUNS.contains(text.substring(start, i)) && headsAList(text, i)) {
+                return true;
             }
         }
         return false;
+    }
+
+    /** Whether a colon or a dash follows a word ending at {@code end}, spaces between allowed. */
+    private static boolean headsAList(String text, int end) {
+        int at = end;
+        while (at < text.length() && text.charAt(at) == ' ') {
+            at++;
+        }
+        if (at >= text.length()) {
+            return false;
+        }
+        char c = text.charAt(at);
+        if (c == ':' || c == '–' || c == '—') {
+            return true;
+        }
+        return c == '-' && (at + 1 >= text.length() || Character.isWhitespace(text.charAt(at + 1)));
+    }
+
+    /**
+     * Rule 4: whether a sub-card is named in a sentence of the mission that leaves nothing out: each of its words of
+     * {@value #CHILD_WORD} letters or more that is no linking word begins a word of that sentence (its first
+     * {@value #CHILD_STEM} letters).
+     */
+    private static boolean aSubCardIsMissionSubject(List<String> subCards, List<String> sentences) {
+        for (String subCard : subCards) {
+            List<String> stems = new ArrayList<String>();
+            for (String word : words(subCard)) {
+                if (word.length() >= CHILD_WORD && !FILLER.contains(word) && !MARKS.contains(word)
+                        && !NEGATIONS.contains(word) && !isNumber(word)) {
+                    stems.add(word.substring(0, Math.min(CHILD_STEM, word.length())));
+                }
+            }
+            if (stems.isEmpty()) {
+                continue;
+            }
+            for (String sentence : sentences) {
+                if (!excludes(sentence) && allBegin(stems, words(sentence))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean allBegin(List<String> stems, List<String> sentence) {
+        for (String stem : stems) {
+            boolean found = false;
+            for (String word : sentence) {
+                if (word.startsWith(stem)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether the words of a term stand in a row inside one of the names. */
+    private static boolean namedInside(List<String> term, List<List<String>> names) {
+        for (List<String> name : names) {
+            for (int start = 0; start + term.size() <= name.size(); start++) {
+                if (name.subList(start, start + term.size()).equals(term)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The mission's sentences; a sentence ends at . ! ? ; or a line break. */
+    private static List<String> sentences(String mission) {
+        List<String> sentences = new ArrayList<String>();
+        for (String sentence : (mission == null ? "" : mission).split("[.!?;\\n\\r]+")) {
+            if (!words(sentence).isEmpty()) {
+                sentences.add(sentence);
+            }
+        }
+        return sentences;
     }
 
     /** The terms not yet among {@code present} (case does not matter), in order. */
@@ -323,13 +527,17 @@ public final class ExclusionCards {
                 marked = true;
             } else if (NEGATIONS.contains(word)) {
                 int next = i + 1;
+                boolean book = false;
                 while (next < words.size() && FILLER.contains(words.get(next))
                         && !NEGATED.contains(words.get(next))) {
+                    book |= BOOK_WORDS.contains(words.get(next));
                     next++;
                 }
-                if (next == i + 1 && next == words.size()
-                        || next < words.size() && !NEGATED.contains(words.get(next))) {
-                    return Boolean.FALSE; // "nicht genehmigte Anlagen", a bare "Nicht"
+                if (next < words.size() && !NEGATED.contains(words.get(next))) {
+                    return Boolean.FALSE; // "nicht genehmigte Anlagen"
+                }
+                if (next == words.size() && !book) {
+                    return Boolean.FALSE; // a bare "Nicht", "Nicht hier", "Keine Hinweise"
                 }
                 marked = true; // "nicht Teil", "nicht im Buch", "not covered here"
                 i = next;
@@ -344,19 +552,25 @@ public final class ExclusionCards {
         return marked ? Boolean.TRUE : null;
     }
 
-    /** Where a title's head ends: a colon, an opening bracket, or a dash between spaces; -1 when none. */
-    private static int cut(String title) {
-        int best = -1;
-        for (String mark : new String[]{":", "(", " – ", " — ", " - "}) {
+    /**
+     * Where a title's head ends and how long the mark is: a colon, an opening bracket, a dash between spaces or
+     * a long dash, or a slash between spaces; {@code null} when none.
+     */
+    private static int[] cut(String title) {
+        int[] best = null;
+        for (String mark : new String[]{":", "(", "[", " – ", " — ", " - ", "–", "—", " / "}) {
             int at = title.indexOf(mark);
-            if (at > 0 && (best < 0 || at < best)) {
-                best = at;
+            if (at > 0 && (best == null || at < best[0])) {
+                best = new int[]{at, mark.length()};
             }
         }
         return best;
     }
 
     private static boolean isNumber(String word) {
+        if (ROMAN.contains(word)) {
+            return true;
+        }
         for (int i = 0; i < word.length(); i++) {
             if (!Character.isDigit(word.charAt(i))) {
                 return false;
