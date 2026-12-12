@@ -660,6 +660,7 @@ public class QueryPlannerContextFitTest {
                     + "context of " + context + " tokens, even shortened as far as allowed (ALREADY SEARCHED "));
             assertTrue(node.getNote(), node.getNote().contains("AREA OF THE BOOK cut from "));
             assertFalse(node.getNote(), node.getNote().contains("invalid planner answer"));
+            assertEquals(ConceptQueryPlan.FAILURE_CONTEXT, node.getFailure());
             int tokens = number(node.getNote(), "prompt about ", " tokens");
             assertTrue(tokens + ANSWER + MARGIN > context);
             // the sizes add up by the stated rule: all characters / 3, of them the system prompt and the prompt
@@ -703,6 +704,7 @@ public class QueryPlannerContextFitTest {
             assertEquals(Collections.singletonList("Balkonkraftwerk Anmeldung Netzbetreiber"), run.node().queries());
             String note = run.node().getNote();
             assertTrue(note, note.startsWith("invalid planner answer, base query only: "));
+            assertEquals(ConceptQueryPlan.FAILURE_INVALID, run.node().getFailure());
             assertTrue(note, note.contains("; the repair was not sent, it does not fit the model's context: prompt "
                     + "about "));
             assertTrue(note, note.endsWith("and nothing in the prompt can be shortened"));
@@ -730,6 +732,7 @@ public class QueryPlannerContextFitTest {
             Run run = plan(chat, longPlan(null));
             String note = run.node().getNote();
             assertEquals("model call failed (PROVIDER_FAILURE), base query only: offline", note);
+            assertEquals(ConceptQueryPlan.FAILURE_CALL, run.node().getFailure());
             assertEquals(1, chat.calls.size());
 
             BoundChat repairFails = new BoundChat(context).answer("not json")

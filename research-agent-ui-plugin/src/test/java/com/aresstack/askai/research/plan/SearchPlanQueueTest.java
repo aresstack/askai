@@ -1019,6 +1019,168 @@ public class SearchPlanQueueTest {
         assertEquals("the planner's cycle did not start", 1, store.loadRecord().getCycle());
     }
 
+    /**
+     * A16: the planner answered, but its calls failed for every node (here: the request did not fit the model's
+     * context). The plan ends naming that cause and its remedy, not "no admissible new query".
+     */
+    @Test
+    public void plannerCallsThatFailedForEveryNodeAreNamedAsTheCause() throws Exception {
+        build(Collections.singletonList(node("a", "A", "Alpha Query")), Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        String note = "request too large for the model's context, nothing sent, base query only: prompt about 16800 "
+                + "tokens + answer 256 + margin 1024 exceed the model's context of 16384 tokens";
+        replanner.answer = new ConceptQueryPlan.Result(Collections.singletonList(new ConceptQueryPlan.NodePlan("a",
+                "Alpha Query", Collections.<String>emptyList(), note, ConceptQueryPlan.FAILURE_CONTEXT)));
+        SearchPlanQueue queue = queue(caps(3, 4, 60, 3), replanner);
+        queue.run();
+        port.complete(false);
+        replanner.deliver();
+        assertFalse(queue.isRunning());
+        SearchPlanQueue.Outcome outcome = outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().startsWith("Search plan stopped: the planner wrote no new queries "
+                + "for research cycle 2 because the planner's request did not fit the model's context for 1 of 1 node "
+                + "(first: " + note + "); 0 of 1 nodes covered"));
+        assertFalse(outcome.text(), outcome.text().contains("no admissible new query"));
+        assertTrue(outcome.text(), outcome.text().endsWith("A model with a larger context for the search planner "
+                + "helps; otherwise add queries for these nodes yourself, or finish Sources with these gaps on record."));
+
+        // a failed model call: the cause is named and a retry is the remedy
+        outcomes.clear();
+        replanner.answer = new ConceptQueryPlan.Result(Collections.singletonList(new ConceptQueryPlan.NodePlan("a",
+                "Alpha Query", Collections.<String>emptyList(), "model call failed (MODEL_UNAVAILABLE), base query "
+                + "only: connection refused", ConceptQueryPlan.FAILURE_CALL)));
+        queue.run();
+        replanner.deliver();
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcomes.get(0).getReason());
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains("because the planner's calls failed for 1 "
+                + "of 1 node (first: model call failed (MODEL_UNAVAILABLE), base query only: connection refused)"));
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains(" Run the search plan again to retry"));
+    }
+
+    /**
+     * A16: the planner answered one node with a query already searched and its call failed for the other: nothing new
+     * came out, so the end stays "no admissible new query", and the line adds how many planner calls failed and why.
+     * An answer that only repeats searched queries is no failure.
+     */
+    @Test
+    public void plannerCallsThatFailedForSomeNodesAreNamedBesideTheExhaustedOnes() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("a", "Alpha Query", Collections.singletonList("alpha query"), ""),
+                new ConceptQueryPlan.NodePlan("b", "Beta Query", Collections.<String>emptyList(),
+                        "model call failed (MODEL_UNAVAILABLE), base query only: connection refused",
+                        ConceptQueryPlan.FAILURE_CALL)));
+        SearchPlanQueue queue = queue(caps(3, 4, 60, 3), replanner);
+        queue.run();
+        port.complete(false);
+        port.complete(false);
+        assertTrue(queue.isReplanning());
+        replanner.deliver();
+        assertFalse(queue.isRunning());
+        SearchPlanQueue.Outcome outcome = outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.NO_NEW_QUERIES, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().startsWith("Search plan finished: no admissible new query is left "
+                + "(every new query was already searched or lies outside the scope or on the blacklist); the "
+                + "planner's calls failed for 1 of 2 nodes (first: model call failed (MODEL_UNAVAILABLE), base query "
+                + "only: connection refused); 0 of 2 nodes covered ("));
+        assertEquals("repeats the search \"Alpha Query\"", rejections.get("alpha query"));
+
+        // a node answered with nothing new and one that did not fit: still the exhausted end, the cause named
+        outcomes.clear();
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("a", "Alpha Query", Collections.<String>emptyList(),
+                        "no new query from the planner, base query only: no usable new query; refused: \"Alpha "
+                                + "Query\" (already searched)"),
+                new ConceptQueryPlan.NodePlan("b", "Beta Query", Collections.<String>emptyList(),
+                        "request too large for the model's context, nothing sent", ConceptQueryPlan.FAILURE_CONTEXT)));
+        queue.run();
+        replanner.deliver();
+        assertEquals(SearchPlanQueue.Reason.NO_NEW_QUERIES, outcomes.get(0).getReason());
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains("; the planner's request did not fit the "
+                + "model's context for 1 of 2 nodes (first: request too large for the model's context, nothing sent); "));
+
+        SearchPlanQueue.PlannerFailures none = SearchPlanQueue.PlannerFailures.of(null);
+        assertEquals("", none.detail());
+        assertFalse(none.all());
+        assertFalse(SearchPlanQueue.PlannerFailures.of(new ConceptQueryPlan.Result(null)).all());
+        assertEquals("", SearchPlanQueue.PlannerFailures.of(answer("a", "Alpha Two")).detail());
+    }
+
+    /**
+     * A16: the planner's calls failed for every node for different reasons: the line names both, and the remedy
+     * names a larger context for the request that did not fit and a retry for the other.
+     */
+    @Test
+    public void mixedPlannerFailuresNameEachCauseAndBothRemedies() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("a", "Alpha Query", Collections.<String>emptyList(),
+                        "invalid planner answer, base query only: the answer is not valid JSON",
+                        ConceptQueryPlan.FAILURE_INVALID),
+                new ConceptQueryPlan.NodePlan("b", "Beta Query", Collections.<String>emptyList(),
+                        "request too large for the model's context, nothing sent", ConceptQueryPlan.FAILURE_CONTEXT)));
+        SearchPlanQueue queue = queue(caps(3, 4, 60, 3), replanner);
+        queue.run();
+        port.complete(false);
+        port.complete(false);
+        replanner.deliver();
+        SearchPlanQueue.Outcome outcome = outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().contains("because the planner's calls failed (1 of them did not "
+                + "fit the model's context) for 2 of 2 nodes (first: invalid planner answer, base query only: the "
+                + "answer is not valid JSON); 0 of 2 nodes covered"));
+        assertTrue(outcome.text(), outcome.text().endsWith(" A model with a larger context for the search planner "
+                + "helps where its request did not fit; run the search plan again to retry the others, add queries "
+                + "for these nodes yourself, or finish Sources with these gaps on record."));
+    }
+
+    /**
+     * A16: the run was stopped while the planner worked: the node whose call was cut and the nodes never asked count
+     * as stopped, so the plan names the stop and a retry, not "no admissible new query".
+     */
+    @Test
+    public void aPlannerRunStoppedForEveryNodeNamesTheStop() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("a", "Alpha Query", Collections.<String>emptyList(),
+                        "model call failed (CANCELLED), base query only: stopped", ConceptQueryPlan.FAILURE_STOPPED),
+                new ConceptQueryPlan.NodePlan("b", "Beta Query", Collections.<String>emptyList(),
+                        "planning stopped, base query only", ConceptQueryPlan.FAILURE_STOPPED)));
+        SearchPlanQueue queue = queue(caps(3, 4, 60, 3), replanner);
+        queue.run();
+        port.complete(false);
+        port.complete(false);
+        replanner.deliver();
+        SearchPlanQueue.Outcome outcome = outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().contains("because planning was stopped for 2 of 2 nodes (first: "
+                + "model call failed (CANCELLED), base query only: stopped); 0 of 2 nodes covered"));
+        assertFalse(outcome.text(), outcome.text().contains("no admissible new query"));
+        assertTrue(outcome.text(), outcome.text().contains(" Run the search plan again to retry"));
+
+        // one node answered with nothing new before the stop cut the other: the stop is still the cause
+        outcomes.clear();
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("a", "Alpha Query", Collections.<String>emptyList(),
+                        "no new query from the planner, base query only: no usable new query"),
+                new ConceptQueryPlan.NodePlan("b", "Beta Query", Collections.<String>emptyList(),
+                        "planning stopped, base query only", ConceptQueryPlan.FAILURE_STOPPED)));
+        queue.run();
+        replanner.deliver();
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcomes.get(0).getReason());
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains("because planning was stopped for 1 of 2 "
+                + "nodes (first: planning stopped, base query only); "));
+        assertFalse(outcomes.get(0).text(), outcomes.get(0).text().contains("no admissible new query"));
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains(" Run the search plan again to retry"));
+    }
+
     @Test
     public void stopWhilePlanningTheNextCycleDropsTheLateAnswer() throws Exception {
         build(Collections.singletonList(node("a", "A", "Alpha Query")), Collections.<String, List<String>>emptyMap());

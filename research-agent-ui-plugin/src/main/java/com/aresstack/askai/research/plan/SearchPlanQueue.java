@@ -332,6 +332,13 @@ public final class SearchPlanQueue {
         /** The planner gave no usable query for the next cycle (model unavailable or an unusable answer). */
         PLANNER_UNAVAILABLE,
         /**
+         * The planner answered, but gave no answer for any node (the request did not fit the model's context, the
+         * call failed, no answer was usable, or the run was stopped), or the run was stopped for some nodes: the
+         * cause is in the outcome's detail, not "no admissible new query" (A16). A node whose answer only proposed
+         * queries already searched is no failure.
+         */
+        PLANNER_FAILED,
+        /**
          * {@link #MAX_CONSECUTIVE_FAILURES} planned searches in a row (retries included) failed before any page
          * was searched (the engine blocked or the browser is gone): the plan pauses, every entry stays pending.
          */
@@ -531,8 +538,16 @@ public final class SearchPlanQueue {
                     break;
                 case NO_NEW_QUERIES:
                     sb.append("Search plan finished: no admissible new query is left (every new query was already "
-                            + "searched or lies outside the scope or on the blacklist); ").append(covered)
+                            + "searched or lies outside the scope or on the blacklist)")
+                            .append(detail.isEmpty() ? "" : "; " + detail).append("; ").append(covered)
                             .append(" of ").append(nodes).append(" nodes covered (").append(cost).append(").");
+                    break;
+                case PLANNER_FAILED:
+                    sb.append("Search plan stopped: the planner wrote no new queries for research cycle ")
+                            .append(cycles + 1).append(" because ").append(detail.isEmpty()
+                                    ? "its model calls failed for every node" : detail)
+                            .append("; ").append(covered).append(" of ").append(nodes).append(" nodes covered (")
+                            .append(cost).append(").");
                     break;
                 case STALLED:
                     sb.append("Search plan finished: the last research cycles found no new source")
@@ -583,6 +598,19 @@ public final class SearchPlanQueue {
                 case PLANNER_UNAVAILABLE:
                     sb.append(" Run the search plan again to retry, add queries for these nodes yourself, or finish "
                             + "Sources with these gaps on record.");
+                    break;
+                case PLANNER_FAILED:
+                    if (detail.startsWith(PLANNER_CONTEXT_ONLY)) {
+                        sb.append(" A model with a larger context for the search planner helps; otherwise add "
+                                + "queries for these nodes yourself, or finish Sources with these gaps on record.");
+                    } else if (detail.contains(PLANNER_CONTEXT_CAUSE)) {
+                        sb.append(" A model with a larger context for the search planner helps where its request "
+                                + "did not fit; run the search plan again to retry the others, add queries for these "
+                                + "nodes yourself, or finish Sources with these gaps on record.");
+                    } else {
+                        sb.append(" Run the search plan again to retry, add queries for these nodes yourself, or "
+                                + "finish Sources with these gaps on record.");
+                    }
                     break;
                 case SEARCH_FAILED:
                     sb.append(" The remaining queries stay pending: check the search engine (a blocked engine needs "
@@ -2092,6 +2120,97 @@ public final class SearchPlanQueue {
         }
     }
 
+    /** The cause a planner note names when its request did not fit the model's context. */
+    static final String PLANNER_CONTEXT_CAUSE = "the model's context";
+    /** How {@link PlannerFailures#detail()} begins when every failed call did not fit the model's context. */
+    static final String PLANNER_CONTEXT_ONLY = "the planner's request did not fit " + PLANNER_CONTEXT_CAUSE;
+
+    /** How many nodes the planner answered for in a cycle and for how many it gave no answer, and why. */
+    static final class PlannerFailures {
+        /** Nodes in the planner's answer: answered (with variants or with nothing new) or failed. */
+        final int asked;
+        final int failed;
+        final int context;
+        final int stopped;
+        /** The note of the first failed node, "" when none failed. */
+        final String first;
+
+        private PlannerFailures(int asked, int failed, int context, int stopped, String first) {
+            this.asked = asked;
+            this.failed = failed;
+            this.context = context;
+            this.stopped = stopped;
+            this.first = first;
+        }
+
+        static PlannerFailures of(ConceptQueryPlan.Result result) {
+            int asked = 0;
+            int failed = 0;
+            int context = 0;
+            int stopped = 0;
+            String first = "";
+            if (result != null) {
+                for (ConceptQueryPlan.NodePlan plan : result.getNodes()) {
+                    asked++;
+                    if (plan.isFailed()) {
+                        failed++;
+                        if (ConceptQueryPlan.FAILURE_CONTEXT.equals(plan.getFailure())) {
+                            context++;
+                        } else if (ConceptQueryPlan.FAILURE_STOPPED.equals(plan.getFailure())) {
+                            stopped++;
+                        }
+                        if (first.isEmpty()) {
+                            first = plan.getNote().isEmpty() ? plan.getFailure() : plan.getNote();
+                        }
+                    }
+                }
+            }
+            return new PlannerFailures(asked, failed, context, stopped, first);
+        }
+
+        /** The planner gave no answer for any node (failed, did not fit, or was stopped). */
+        boolean all() {
+            return asked > 0 && failed == asked;
+        }
+
+        /**
+         * The planner's failures, not an exhausted topic, explain a cycle that brought nothing new: every node failed,
+         * or the run was stopped for some (a stop says nothing about whether the topic is exhausted).
+         */
+        boolean explainNothingNew() {
+            return all() || stopped > 0;
+        }
+
+        /**
+         * The outcome detail: "" when no call failed, else how many failed and why, e.g. "the planner's request did
+         * not fit the model's context for 7 of 7 nodes (first: request too large ...)". It begins with
+         * {@link #PLANNER_CONTEXT_ONLY} exactly when every failure was a request that did not fit.
+         */
+        String detail() {
+            if (failed == 0) {
+                return "";
+            }
+            String cause;
+            if (context == failed) {
+                cause = PLANNER_CONTEXT_ONLY;
+            } else if (stopped == failed) {
+                cause = "planning was stopped";
+            } else {
+                List<String> parts = new ArrayList<String>();
+                if (context > 0) {
+                    parts.add(context + " of them did not fit " + PLANNER_CONTEXT_CAUSE);
+                }
+                if (stopped > 0) {
+                    parts.add(stopped + " of them were stopped");
+                }
+                cause = "the planner's calls failed" + (parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")");
+            }
+            String note = first.length() > 300 ? first.substring(0, 299) + "\u2026" : first;
+            return cause + " for " + failed + " of " + asked + (asked == 1 ? " node" : " nodes")
+                    + (note.isEmpty() ? "" : " (first: " + note + ")");
+        }
+    }
+
     /** The planner's answer: new entries and the next cycle, or the honest end of the plan. */
     void applyReplan(int generation, ConceptQueryPlan.Request request, ConceptQueryPlan.Result result) {
         Outcome outcome = null;
@@ -2139,9 +2258,17 @@ public final class SearchPlanQueue {
                         store.saveRecord(cycle.getRecord());
                     }
                     SearchPlanCoverage.Caps c = caps;
-                    // the planner answered, but nothing new and admissible came out: the research is exhausted
+                    // the planner answered, but nothing new and admissible came out: the research is exhausted,
+                    // unless the planner's calls failed; then the cause is named, not "no admissible new query"
+                    PlannerFailures failures = PlannerFailures.of(result);
+                    Reason reason = result == null ? Reason.PLANNER_UNAVAILABLE
+                            : failures.explainNothingNew() ? Reason.PLANNER_FAILED : Reason.NO_NEW_QUERIES;
+                    if (failures.failed > 0) {
+                        System.err.println("[search-plan] planner calls failed for " + failures.failed + " of "
+                                + failures.asked + " nodes: " + failures.first);
+                    }
                     outcome = outcome(record, all, c, SearchPlanCoverage.of(record, all.values(), c, sources),
-                            result == null ? Reason.PLANNER_UNAVAILABLE : Reason.NO_NEW_QUERIES);
+                            reason, failures.detail());
                 } else {
                     store.saveAll(noteGaps(kept));
                     store.saveRecord(cycle.getRecord());
