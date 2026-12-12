@@ -1557,6 +1557,8 @@ public final class BookRunJob {
                 + weaknesses.getSpeakersOnce() + ", stehen geblieben, wo das Herausnehmen den Satz brechen könnte "
                 + "(etwa am Satzanfang, als Satzgegenstand, mit einem Zusatz hinter dem Namen oder in Klammern): "
                 + weaknesses.getSpeakersRepeated()
+                + "\n- Leere Einleitungen vor einem Doppelpunkt (\u201eZusätzliche Daten bestätigen diese Trends: Laut "
+                + "\u2026\u201c), vom belegten Satz dahinter genommen: " + weaknesses.getLeadInsCut()
                 + "\n- Abschnitte mit weniger als " + BookRunExport.MIN_SENTENCES + " Sätzen, in einen Nachbarn "
                 + "eingefügt: " + weaknesses.getFolded()
                 + "\n- Im Buch verbliebene Sätze, die eine Aussage je Quelle wiederholen: " + weaknesses.getRestated()
@@ -2100,6 +2102,7 @@ public final class BookRunJob {
         weak.addProperty("sprecherOffen", weaknesses.getSpeakersLeft());
         weak.addProperty("sprecherImAbsatzHerausgenommen", weaknesses.getSpeakersOnce());
         weak.addProperty("sprecherImAbsatzWiederholt", weaknesses.getSpeakersRepeated());
+        weak.addProperty("einleitungVorDoppelpunktEntfernt", weaknesses.getLeadInsCut());
         weak.addProperty("abschnitteEingefuegt", weaknesses.getFolded());
         weak.addProperty("aussageJeQuelle", weaknesses.getRestated());
         weak.addProperty("gleicheAussageFolgenImBuch", weaknesses.getSameStatementRuns());

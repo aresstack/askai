@@ -284,4 +284,25 @@ public class CitationValidatorTest {
         assertEquals("Kabel müssen für den Strom ausgelegt sein [1].", second.text());
         assertEquals(1, second.getRepeatedSentences().size());
     }
+
+    /**
+     * B6 of 12.12.2026: the report of the local book counted 269 printed sentences where the book holds 272; three
+     * sentences opened with the host "n-tv.de" in lowercase and went on in the sentence before. A host name opens a
+     * sentence of its own; a lowercase word, "z.B." or "d.h.", or a host behind an abbreviation goes on.
+     */
+    @Test
+    public void aLowercaseHostOpensASentence() {
+        java.util.List<CitationValidator.Sentence> sentences = CitationValidator.sentencesOf("Ein Set kostet rund "
+                + "500 Euro [53]. n-tv.de gibt an, dass die Preise sinken [6]. www.heise.de meldet dasselbe [7].");
+        assertEquals(3, sentences.size());
+        assertEquals("n-tv.de gibt an, dass die Preise sinken [6].", sentences.get(1).getText());
+        assertEquals(Arrays.asList(6), new java.util.ArrayList<Integer>(sentences.get(1).getCited()));
+        assertEquals("balkonkraftwerk.blog empfiehlt kurze Leitungen [31].", CitationValidator.sentencesOf("Das "
+                + "Kabel ist kurz [12]. balkonkraftwerk.blog empfiehlt kurze Leitungen [31].").get(1).getText());
+
+        assertEquals(1, CitationValidator.sentencesOf("Die Werte gelten z. B. heise.de zufolge [7].").size());
+        assertEquals(1, CitationValidator.sentencesOf("Der Wert sinkt im Winter. z.B. bei Schnee [7].").size());
+        assertEquals(1, CitationValidator.sentencesOf("Der Wert sinkt im Winter. d.h. bei Schnee [7].").size());
+        assertEquals(1, CitationValidator.sentencesOf("Der Wert sinkt im Winter. etwa bei Schnee [7].").size());
+    }
 }

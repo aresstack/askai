@@ -275,6 +275,7 @@ public final class BookRunExport {
         int speakersLeft;
         int speakersOnce;
         int speakersRepeated;
+        int leadInsCut;
         int restated;
         int sameStatementRuns;
         int sameStatementSentences;
@@ -313,6 +314,14 @@ public final class BookRunExport {
         /** Speakers a paragraph named again for the source that already spoke in it that stayed (they open it). */
         public int getSpeakersRepeated() {
             return speakersRepeated;
+        }
+
+        /**
+         * Empty lead-ins the writer glued before a cited sentence with a colon, taken off ("Zusätzliche Daten
+         * bestätigen diese Trends: Laut …", B6 of 12.12.2026).
+         */
+        public int getLeadInsCut() {
+            return leadInsCut;
         }
 
         /** Printed sentences that say one statement once per source ({@link TextShape#restates}). */
@@ -535,6 +544,7 @@ public final class BookRunExport {
                 weaknesses.speakersLeft += style.speakersLeft();
                 weaknesses.speakersOnce += style.speakersOnce();
                 weaknesses.speakersRepeated += style.speakersRepeated();
+                weaknesses.leadInsCut += style.leadInsCut();
                 body.append(styled).append("\n\n");
             }
         }
