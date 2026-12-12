@@ -873,8 +873,10 @@ allocate less. With `llama3.1:8b` at its 16,384 preset every Document role fits,
   `phase.draft` (shown as Concept, Sources, Outline, Document), with role sub-slots that inherit the model and the
   thinking mode from them, never the answer budget: `phase.research.planner`, `phase.outline.labels`,
   `phase.outline.briefs`, `phase.draft.writer` and `phase.<id>.summary`. A `default` slot (preset `gemma4:e2b`)
-  closes the chain. The helper slots `scope`, `judge` and `layout-repair` stay app-wide, because a reasoning model
-  would break their 24 to 8,192-token budgets. The slots of the opt-in orchestrator stay until it is removed;
+  closes the chain. The helper slots `scope`, `judge` and `layout-repair` keep app-wide names and their own thinking
+  mode, because a reasoning model would break their 24 to 8,192-token budgets; since 12 Dec 2026 a helper without a
+  model of its own takes the model of the phase it serves (`scope`: `phase.scoping`; `judge`, `layout-repair`:
+  `phase.research`) before the `default` slot's, passing over an inherited model that cannot turn thinking off. The slots of the opt-in orchestrator stay until it is removed;
   `conversation` goes. The chat slot follows the live phase id, not the profile: a turn in phase X uses `phase.X`, also
   when the profile registry falls back to its neutral profile (Outline until PR 25, and the opening greeting, which
   runs in Concept). The narrator and the visualizer use the active phase slot too, never the chat model.

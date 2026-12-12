@@ -94,6 +94,14 @@ public final class CitationValidator {
     /** The closing punctuation of a sentence, with its quotes and brackets: no part of what it says. */
     private static final Pattern SENTENCE_CLOSE = Pattern.compile("[\\s.!?…\"'“”»«’)]+$");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    /**
+     * A host name in lowercase that opens a sentence after a full stop: "n-tv.de gibt an, …", "balkonkraftwerk.blog
+     * empfiehlt …". It starts a sentence of its own (B6 of 12.12.2026: the local book's report counted 269 sentences
+     * where the book prints 272, three of them opening with "n-tv.de"). A lowercase word after an abbreviation ("z. B.
+     * heise.de") still goes on ({@link #continues}); "z.B." or "d.h." are no host.
+     */
+    private static final Pattern HOST_OPENING = Pattern.compile("\\p{Ll}[\\p{L}\\d-]*(?:\\.[\\p{L}\\d-]+)*\\.\\p{Ll}{2,}"
+            + "(?![\\p{L}\\d-]|\\.[\\p{L}\\d])");
 
     /** One sentence with the passage numbers it cites. */
     public static final class Sentence {
@@ -542,7 +550,7 @@ public final class CitationValidator {
         return AFTER_SENTENCE_END.matcher(before).find()
                 && !continues(before, next)
                 && (after.isEmpty() || Character.isWhitespace(after.charAt(0)))
-                && (next.isEmpty() || !startsLowercase(next));
+                && (next.isEmpty() || !startsLowercase(next) || HOST_OPENING.matcher(next).lookingAt());
     }
 
     /** Whether a part ending {@code previous} goes on in {@code next}: an abbreviation, not a sentence end. */
@@ -583,7 +591,8 @@ public final class CitationValidator {
                 }
             }
             String previous = parts.isEmpty() ? "" : parts.get(parts.size() - 1);
-            if (!parts.isEmpty() && (startsLowercase(part) || continues(previous, part))) {
+            if (!parts.isEmpty() && (startsLowercase(part) && !HOST_OPENING.matcher(part).lookingAt()
+                    || continues(previous, part))) {
                 int last = parts.size() - 1; // "z. B. die" – an abbreviation, not a sentence end
                 parts.set(last, parts.get(last) + " " + part);
                 continue;
