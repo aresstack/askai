@@ -36,6 +36,12 @@ import java.util.List;
  * {@code AI_UNAVAILABLE} — never a silent fake success. Every inference (initial and repair) passes
  * a neutral {@link InferenceBudgetGate} first, and repair backoff runs through an injectable
  * {@link RetryDelay} rather than a hardcoded sleep.
+ *
+ * <p>Every request is fitted into the context of the model that serves the port before it is sent
+ * ({@link SearchPageLayoutPromptFit}, A16): a request that fits goes out unchanged; a larger one is
+ * shortened in a fixed order; one that does not fit even at its shortest is not sent and the resolver
+ * answers {@code AI_UNAVAILABLE}, so the engine fallback applies. Each cut and each refusal is one
+ * line of {@link SearchPageLayoutResolverResult#contextNotes}.</p>
  */
 public final class AiSearchPageLayoutResolver implements SearchPageLayoutResolver {
 
@@ -67,6 +73,17 @@ public final class AiSearchPageLayoutResolver implements SearchPageLayoutResolve
     }
 
     public SearchPageLayoutResolverResult resolve(SearchPageLayoutResolutionRequest request) {
+        List<String> contextNotes = new ArrayList<String>();
+        SearchPageLayoutResolverResult result = resolve(request, contextNotes);
+        if (contextNotes.isEmpty()) {
+            return result;
+        }
+        return new SearchPageLayoutResolverResult(result.outcome, result.snapshotId, result.acceptedDecision,
+                result.validatedDecision, result.attempts, result.diagnostic, contextNotes);
+    }
+
+    private SearchPageLayoutResolverResult resolve(SearchPageLayoutResolutionRequest request,
+                                                   List<String> contextNotes) {
         SearchPageAnalysisArtifact artifact = request.artifact;
         AiLayoutResolverSettings ai = request.aiSettings;
         String snapshotId = artifact.snapshotId;
@@ -100,6 +117,19 @@ public final class AiSearchPageLayoutResolver implements SearchPageLayoutResolve
                         "cancelled during backoff before attempt " + attemptNumber);
             }
 
+            // The request must fit the model's context (A16). Measured before the budget gate: a
+            // request that is not sent costs no inference.
+            SearchPageLayoutPromptFit.Fitted fitted = SearchPageLayoutPromptFit.fit(promptFactory, artifact,
+                    ai, attemptNumber, previousResponse, previousViolations, boundContextTokens());
+            if (!fitted.isSendable()) {
+                contextNotes.add(fitted.detail);
+                return result(SearchPageLayoutResolverOutcome.AI_UNAVAILABLE, snapshotId, null, attempts,
+                        fitted.detail);
+            }
+            if (fitted.isCut()) {
+                contextNotes.add(fitted.note);
+            }
+
             InferenceBudgetDecision budget = budgetGate.beforeInference(new InferenceBudgetRequest(
                     snapshotId, attemptNumber, attemptNumber > 1, ai.maximumOutputTokens));
             if (budget != InferenceBudgetDecision.ALLOWED) {
@@ -111,14 +141,8 @@ public final class AiSearchPageLayoutResolver implements SearchPageLayoutResolve
                         attempts, "inference budget " + budget + " before attempt " + attemptNumber);
             }
 
-            String userPrompt = promptFactory.userPrompt(artifact, ai);
-            if (attemptNumber > 1) {
-                userPrompt += promptFactory.repairSuffix(artifact, previousResponse,
-                        previousViolations, policy.includePreviousResponse,
-                        policy.includeValidationErrors);
-            }
             StructuredInferenceResult inference = port.execute(new StructuredInferenceRequest(
-                    ai.modelProfileId, promptFactory.systemPrompt(ai), userPrompt,
+                    ai.modelProfileId, promptFactory.systemPrompt(ai), fitted.userPrompt,
                     ai.maximumOutputTokens, ai.temperature, ai.reasoningEffort, attemptNumber,
                     request.cancellationSignal));
 
@@ -196,6 +220,15 @@ public final class AiSearchPageLayoutResolver implements SearchPageLayoutResolve
 
         return result(SearchPageLayoutResolverOutcome.VALIDATION_FAILED, snapshotId, null,
                 attempts, "retry budget exhausted");
+    }
+
+    /** The context of the model that serves the port; 0 (no fit) when the port does not know it. */
+    private int boundContextTokens() {
+        try {
+            return Math.max(0, port.contextTokens());
+        } catch (RuntimeException unknown) {
+            return 0;
+        }
     }
 
     /**
