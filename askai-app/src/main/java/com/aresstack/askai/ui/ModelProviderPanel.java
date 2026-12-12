@@ -243,6 +243,10 @@ public final class ModelProviderPanel extends JPanel {
             slots.addRow(new Object[]{slot, settings.apiSlotModel(slot)});
         }
         updateEnabled();
+        if (settings.hasUnknownProvider()) {
+            // the choice shows Ollama; the file says otherwise, and only a save here replaces it
+            status.setText(settings.unknownProviderMessage() + " Saving this page sets the provider chosen above.");
+        }
     }
 
     private void fillRole(JComboBox<String> choice, String selected) {

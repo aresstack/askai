@@ -118,6 +118,9 @@ final class AttributionStyle {
             this.label = !front.isEmpty() ? front : VisibleAttribution.hostOf(url);
             Set<String> said = new LinkedHashSet<String>(sorted);
             said.add(label);
+            // the publisher's spelling of the site's name names the source as a speaker too: the book prints it
+            // ({@link #shown}), so a repeated "laut Netze BW" is the same speaker as "netze-bw.de" (review of B8)
+            said.add(spelling);
             said.remove("");
             this.mentions = Collections.unmodifiableList(new ArrayList<String>(said));
         }
@@ -357,6 +360,12 @@ final class AttributionStyle {
     private int speakersOnce;
     /** The speakers named again in a paragraph that stayed: they open the sentence or are its subject. */
     private int speakersRepeated;
+    /** The empty lead-ins before a colon that the style took off a cited sentence ({@link #withoutLeadIn}). */
+    private int leadInsCut;
+    /** The sentences that opened with "So X" and now open with "Laut X" ({@link #withLautForSo}). */
+    private int soOpenersTurned;
+    /** The sentences that open with "So X" where "Laut X" would not read ({@link #withLautForSo}): left as written. */
+    private int soOpenersLeft;
 
     /**
      * The style of a German book.
@@ -438,10 +447,33 @@ final class AttributionStyle {
 
     /**
      * The speakers a paragraph named again for the source that already speaks in it and that stayed: "Laut X" that
-     * opens the sentence, X as its subject; without them the verb would come first.
+     * opens the sentence, X as its subject, where without them the verb would come first; and a speaker whose words
+     * are not exactly a name of the source ("laut Stromdiagnose Ballast", "nach Angaben des Handwerksblatts"), where
+     * the cut could take a word of the sentence with it (A34, B8 of 12.12.2026).
      */
     int speakersRepeated() {
         return speakersRepeated;
+    }
+
+    /**
+     * The empty lead-ins the writer glued before a cited sentence with a colon that the style took off (B6 of
+     * 12.12.2026): "Zusätzliche Daten bestätigen diese Trends: Laut Fotovoltaikshop …".
+     */
+    int leadInsCut() {
+        return leadInsCut;
+    }
+
+    /** The sentences that opened with "So X" of a cited source and now open with "Laut X" (A34, B8 of 12.12.2026). */
+    int soOpenersTurned() {
+        return soOpenersTurned;
+    }
+
+    /**
+     * The sentences that open with "So X" of a cited source and stayed as written: X is the subject of a verb of
+     * saying ("So X empfiehlt, …"), or a comma or another word follows, so "Laut X" would not read.
+     */
+    int soOpenersLeft() {
+        return soOpenersLeft;
     }
 
     /** A sentence the style changed: as the writer wrote it, as the book prints it, and which rules changed it. */
@@ -468,6 +500,8 @@ final class AttributionStyle {
     static final String OTHER = "Benennung";
     static final String MARKER_TO_NAME = "Name statt Nummer";
     static final String SPEAKER_ONCE = "Sprecher im Absatz schon genannt";
+    static final String LEAD_IN = "Einleitung ohne Beleg vor Doppelpunkt";
+    static final String SO_OPENER = "„So X“ am Satzanfang als „Laut X“";
 
     private final List<Change> changes = new ArrayList<Change>();
 
@@ -508,6 +542,21 @@ final class AttributionStyle {
             int notes = figureNotes;
             List<String> kinds = new ArrayList<String>();
             if (german) {
+                // an empty lead-in before a colon goes first: the speaker behind it then opens the sentence
+                String bare = withoutLeadIn(sentence, span.cited);
+                if (!bare.equals(sentence)) {
+                    leadInsCut++;
+                    kinds.add(LEAD_IN);
+                    sentence = bare;
+                }
+                int soLeft = soOpenersLeft;
+                String laut = withLautForSo(sentence, span.cited);
+                boolean soStays = soOpenersLeft > soLeft;
+                if (!laut.equals(sentence)) {
+                    soOpenersTurned++;
+                    kinds.add(SO_OPENER);
+                    sentence = laut;
+                }
                 // a misspelt name first: "laut [17] Balkonwerkguide" then moves as the right name
                 String respelled = respelled(sentence, span.cited);
                 if (!respelled.equals(sentence)) {
@@ -534,6 +583,7 @@ final class AttributionStyle {
                     }
                 }
                 boolean carried = !span.cited.isEmpty() && speaking.containsAll(span.cited);
+                boolean repeated = false;
                 if (carried && span.cited.size() == 1 && named.containsAll(span.cited)
                         && !sentence.contains("zitiert nach")) {
                     Source source = sources.get(span.cited.iterator().next());
@@ -542,8 +592,30 @@ final class AttributionStyle {
                         speakersOnce++;
                         kinds.add(SPEAKER_ONCE);
                         sentence = once;
-                    } else {
+                    } else if (!soStays) {
+                        // a "So X" opener left as written is counted once, as such
                         speakersRepeated++;
+                        repeated = true;
+                    }
+                }
+                // the frame at the end in any spelling (B6 of 12.12.2026): ", so n-tv.de [6]." three times in a row
+                if (span.cited.size() == 1 && !sentence.contains("zitiert nach")) {
+                    Integer number = span.cited.iterator().next();
+                    Source source = sources.get(number);
+                    Matcher frame = source == null ? null : endFrame(sentence, source);
+                    if (frame != null) {
+                        named.add(number);
+                        String before = sentence.substring(0, frame.start());
+                        if (carried || speaksIn(before, source)) {
+                            sentence = withoutEndFrame(sentence, frame, number);
+                            speakersOnce++;
+                            if (repeated) {
+                                speakersRepeated--;
+                            }
+                            if (!kinds.contains(SPEAKER_ONCE)) {
+                                kinds.add(SPEAKER_ONCE);
+                            }
+                        }
                     }
                 }
                 Set<Integer> next = new HashSet<Integer>(named);
@@ -577,6 +649,320 @@ final class AttributionStyle {
         return out.append(paragraph, at, paragraph.length()).toString();
     }
 
+    /**
+     * A speaker's frame at the end of a sentence, in any spelling of its name (B6 of 12.12.2026): ", so n-tv.de [6].",
+     * ", laut Solartechnik-Helfer [30].". {@link #END_TAG} reads only "so" and a name in capitals: the local book of
+     * 12.12.2026 ended three sentences in a row ", so n-tv.de [6]" and four ", so balkonkraftwerk.blog [31]", and the
+     * style saw none of them. Group 1 the name of at most three words, 2 the number of the marker group, 3 the end of
+     * the sentence behind it. Whether the name is the cited source's is {@link #endFrame}'s question.
+     */
+    private static final Pattern END_FRAME = Pattern.compile("\\s*,\\s*(?:so|laut)\\s+(?:(?:der|die|das|dem)\\s+)?"
+            + "([\\p{L}\\d][\\p{L}\\d&.'’-]*(?:\\s+[\\p{L}\\d][\\p{L}\\d&.'’-]*){0,2}?)\\s*\\[(\\d{1,3})\\]"
+            + "(\\s*[.!?…][\"“”»’)]*\\s*)$");
+    /** A marker group at the end of the words before a frame: "… klein [2], so Blueparc [2]." */
+    private static final Pattern GROUP_AT_END = Pattern.compile("\\s*\\[(\\d{1,3})\\]\\s*$");
+
+    /**
+     * The frame at the end of the sentence ({@link #END_FRAME}) whose name is one of the source's names as a whole
+     * and whose marker group cites it; {@code null} for none. ", so viel wie möglich [3]" names nobody.
+     */
+    private static Matcher endFrame(String sentence, Source source) {
+        Matcher frame = END_FRAME.matcher(sentence);
+        if (!frame.find() || frame.start() == 0) {
+            return null;
+        }
+        String said = frame.group(1).trim();
+        for (String name : source.spokenNames()) {
+            if (name.length() >= 3 && said.equalsIgnoreCase(name)) {
+                return frame;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The sentence without its frame at the end, its marker group and its full stop kept: "… führen, so
+     * balkonkraftwerk.blog [31]." becomes "… führen [31].". A group of the same number right before the frame stays
+     * the only one.
+     */
+    private static String withoutEndFrame(String sentence, Matcher frame, int number) {
+        String before = sentence.substring(0, frame.start());
+        Matcher group = GROUP_AT_END.matcher(before);
+        if (group.find() && Integer.parseInt(group.group(1)) == number) {
+            return before + frame.group(3).replaceFirst("^\\s+", "");
+        }
+        return before + " [" + number + "]" + frame.group(3).replaceFirst("^\\s+", "");
+    }
+
+    /** Verbs of saying right before their speaker: "Zur Abhilfe empfiehlt balkonkraftwerk.blog eine Schattierung". */
+    private static final String SAYS_BEFORE_SPEAKER = "(?:empfiehlt|empfahl|rät|riet|betont|betonte|erklärt|erklärte"
+            + "|erläutert|erläuterte|schreibt|schrieb|berichtet|berichtete|sagt|sagte|nennt|nannte|beziffert"
+            + "|bezifferte|schätzt|schätzte|warnt|warnte|fordert|forderte|kritisiert|kritisierte|meint|meinte|meldet"
+            + "|meldete|gibt|gab|weist|wies|verweist|verwies|hebt|hob|stellt|stellte|rechnet|rechnete|sieht|sah|hält"
+            + "|hielt|führt|führte|teilt|teilte|unterstreicht|unterstrich)";
+
+    /**
+     * Whether the words name the source as their speaker (B6 of 12.12.2026): as the subject that opens them
+     * ("balkonkraftwerk.blog empfiehlt …"), behind "laut", "gemäß" or "nach Angaben von", before "zufolge", or right
+     * behind a verb of saying ("Zur Abhilfe empfiehlt balkonkraftwerk.blog …"). A name in another place may be a
+     * word of the sentence ("den Betriebsrat einbinden" of a source called Betriebsrat).
+     */
+    private static boolean speaksIn(String words, Source source) {
+        if (opensAsSubject(words, source)) {
+            return true;
+        }
+        for (String name : source.spokenNames()) {
+            if (name.length() < 3) {
+                continue;
+            }
+            String n = "(?iu:" + Pattern.quote(name) + ")";
+            String article = "(?:(?:der|die|das|dem|den|des)\\s+)?";
+            if (Pattern.compile(NO_WORD_BEFORE + "(?:[Ll]aut|[Gg]emäß|[Nn]ach\\s+(?:\\p{Ll}+\\s+)?" + SAID
+                    + "\\s+(?:von|vom|des|der))\\s+" + article + n + NO_WORD_AFTER).matcher(words).find()
+                    || Pattern.compile(NO_WORD_BEFORE + article + n + "\\s+zufolge" + NO_WORD_AFTER).matcher(words).find()
+                    || Pattern.compile(NO_WORD_BEFORE + SAYS_BEFORE_SPEAKER + "\\s+(?:" + ADVERB + "\\s+)?" + article
+                    + n + NO_WORD_AFTER).matcher(words).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the words open with the source as their subject before a lowercase word: "EcoFlow beziffert …". */
+    private static boolean opensAsSubject(String words, Source source) {
+        for (String name : source.spokenNames()) {
+            if (name.length() >= 3 && Pattern.compile("^\\s*(?:(?:Die|Der|Das)\\s+)?(?iu:" + Pattern.quote(name)
+                    + ")(?:e?s)?\\s+(?:" + ADVERB + "\\s+)?\\p{Ll}").matcher(words).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * An empty lead-in before a colon at the start of a sentence (B6 of 12.12.2026): "Unterschiedliche Szenarien
+     * führen zu weiteren Spezifikationen: ", "Zusätzliche Daten bestätigen diese Trends: ". Group 1 the lead-in.
+     * No marker group, figure, quotation mark or bracket stands in it.
+     */
+    private static final Pattern LEAD_IN_COLON = Pattern.compile("^([^:;,\\[\\]\\d„“”\"»«()§%]{8,140}?):\\s+(?=\\p{Lu})");
+    /**
+     * What makes a lead-in a claim of its own: a rule, a negation, a number in words, a speaker. "Seit 2024 gilt: …",
+     * "Für Mieter gibt es keine Pflicht: …", "Die Montage erfolgt in sieben Schritten: …", "Laut X lässt sich …: …".
+     */
+    private static final Pattern CLAIM_WORD = Pattern.compile("(?iu)(?<![\\p{L}])(?:muss|müssen|musste|mussten|darf"
+            + "|dürfen|durfte|durften|soll|sollen|sollte|sollten|\\p{L}*pflicht\\p{L}*|\\p{L}*verbot\\p{L}*|erlaubt"
+            + "|zulässig|unzulässig|erforderlich|vorgeschrieben|nötig|notwendig|verpflichtet\\p{L}*|gilt|gelten|galt"
+            + "|nicht|kein\\p{L}*|nie|niemals|nichts|ohne|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf"
+            + "|zwanzig|dreißig|hundert|tausend|hälfte|drittel|viertel|doppelt\\p{L}*|dreifach\\p{L}*|prozent"
+            + "|million\\p{L}*|milliard\\p{L}*|laut|gemäß|zufolge|angaben|zitiert)(?![\\p{L}])");
+    /**
+     * What makes a lead-in one that announces more of the same: "Unterschiedliche Szenarien", "Zusätzliche Daten",
+     * "verschiedene Ansätze", "Neben der Absturzgefahr". "Die Kosten können jedoch auch deutlich höher ausfallen: …"
+     * or "Im Sommer sieht es anders aus: …" says something of its own and stays.
+     */
+    private static final Pattern ANNOUNCES = Pattern.compile("(?iu)(?<![\\p{L}])(?:verschieden\\p{L}*"
+            + "|unterschiedlich\\p{L}*|mehrere\\p{L}*|einige\\p{L}*|zahlreiche\\p{L}*|weiter\\p{L}*|zusätzlich\\p{L}*"
+            + "|folgend\\p{L}*|ergänzend\\p{L}*|andere\\p{L}*|neben|beispiel\\p{L}*|spezifisch\\p{L}*)(?![\\p{L}])");
+    /** A speaker that opens what follows the lead-in: "Laut Homeandsmart", "Nach Angaben von", "Gemäß". */
+    private static final Pattern SPEAKER_OPENS = Pattern.compile("^(?:Laut|Gemäß|Nach\\s+(?:\\p{Ll}+\\s+)?"
+            + SAID + ")\\s+\\S");
+
+    /**
+     * The sentence without an empty lead-in the writer glued before it with a colon (B6 of 12.12.2026). The local
+     * book of 12.12.2026 left the sentences without a citation out (A18) and printed "Unterschiedliche Szenarien
+     * führen zu weiteren Spezifikationen: Laut Homeandsmart benötigt …" and "Zusätzliche Daten bestätigen diese
+     * Trends: Laut Fotovoltaikshop …": a lead-in of no claim that kept its place only by the citation of the sentence
+     * behind it. It goes where it is two to fourteen words of one clause that announce more of the same
+     * ({@link #ANNOUNCES}) without a figure, a rule, a negation or a speaker ({@link #CLAIM_WORD}) and name none of
+     * the cited sources, and where what follows opens as a sentence of
+     * its own with its speaker: "Laut X", "Nach Angaben von X", "Gemäß X", or a cited source as its subject ("EcoFlow
+     * beziffert …"). A list behind the colon ("Zu den Komponenten gehören: Solarmodule, …") or a lowercase start stays.
+     */
+    String withoutLeadIn(String sentence, Set<Integer> cited) {
+        if (cited.isEmpty()) {
+            return sentence;
+        }
+        Matcher lead = LEAD_IN_COLON.matcher(sentence);
+        if (!lead.find()) {
+            return sentence;
+        }
+        String words = lead.group(1).trim();
+        int count = words.split("\\s+").length;
+        if (count < 2 || count > 14 || CLAIM_WORD.matcher(words).find() || !ANNOUNCES.matcher(words).find()) {
+            return sentence;
+        }
+        String rest = sentence.substring(lead.end());
+        boolean opens = SPEAKER_OPENS.matcher(rest).find();
+        for (Integer number : cited) {
+            Source source = sources.get(number);
+            if (source == null) {
+                continue;
+            }
+            if (mentions(words, source)) {
+                return sentence;
+            }
+            opens = opens || opensAsSubject(rest, source);
+        }
+        return opens && GROUP.matcher(rest).find() ? rest : sentence;
+    }
+
+    /**
+     * Whether the words are exactly one of the source's names, by their letters ({@link #letters}: "Netze BW" of a
+     * publisher "Netze BW GmbH" whose site is netze-bw.de): "Stromdiagnose", not "Stromdiagnose Ballast".
+     */
+    private static boolean exactly(String said, Source source) {
+        // a legal form behind the name is part of the name ("laut Stromdiagnose GmbH")
+        String words = letters(LEGAL_FORM_BEHIND.matcher(said).replaceFirst(""));
+        if (words.length() < 3) {
+            return false;
+        }
+        List<String> names = new ArrayList<String>(source.spokenNames());
+        names.add(source.shown());
+        // the publisher without its legal form, also where its letters are not the site's ("Bundesverband
+        // Solarwirtschaft" of "Bundesverband Solarwirtschaft e.V." on solarwirtschaft.de)
+        names.add(LEGAL_FORM_BEHIND.matcher(source.publisher).replaceFirst("").trim());
+        for (String name : names) {
+            String known = letters(name);
+            if (known.length() < 3) {
+                continue;
+            }
+            // the name itself, or the name with the ending of its genitive or of a weak noun ("nach Angaben des
+            // Photovoltaik-Ratgebers", "laut dem Bauprojektexperten"): a whole name all the same
+            if (words.equals(known) || words.equals(known + "s") || words.equals(known + "es")
+                    || words.equals(known + "n")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The sentence with "Laut X" where it opens with "So X" before a word in lowercase and X is exactly the name of a
+     * cited source (A34 of the closing run, 12.12.2026): the local writer wrote "So Stromdiagnose ist eine Halterung zu
+     * wählen …" and "So Solartechnik-Helfer muss der Platz …", which is no German sentence. "So" before anything else
+     * stays ("So lässt sich …", "So viel ist klar", "So X, …").
+     */
+    String withLautForSo(String sentence, Set<Integer> cited) {
+        if (!sentence.startsWith("So ")) {
+            return sentence;
+        }
+        String[] words = sentence.substring(3).trim().split("\\s+");
+        StringBuilder name = new StringBuilder();
+        // the name: up to three words, each without a comma, a bracket or a quotation mark behind it
+        for (int k = 1; k <= 3 && k < words.length; k++) {
+            if (!SO_NAME_WORD.matcher(words[k - 1]).matches()) {
+                return sentence;
+            }
+            name.append(k > 1 ? " " : "").append(words[k - 1]);
+            // a word in lower case is no name ("So viel ist klar"), a host is ("So n-tv.de ist")
+            if (!Character.isUpperCase(name.charAt(0)) && name.indexOf(".") < 0) {
+                return sentence;
+            }
+            String next = words[k];
+            if (next.isEmpty() || !Character.isLowerCase(next.charAt(0)) || !namesCited(name.toString(), cited)) {
+                continue;
+            }
+            // "Laut X" only before a verb that rarely takes a source as its subject: "sein", "werden", a modal, "gelten"
+            // ("So Stromdiagnose ist eine Halterung zu wählen", "So Solartechnik-Helfer muss der Platz …"). X as the
+            // subject of a verb of saying ("So X empfiehlt, …", "So X rät …"), of a verb of doing ("So X bietet eine
+            // Halterung an"), a comma clause or no verb behind it ("So X und Y raten …"): "Laut X" would not read, the
+            // sentence stays as written and is counted (review of B8)
+            String word = next.replaceAll("[^\\p{L}]", "").toLowerCase(Locale.ROOT);
+            if (next.endsWith(",") || !SO_CLAIM_VERBS.contains(word) || !subjectBehind(words, k + 1, word)) {
+                soOpenersLeft++;
+                return sentence;
+            }
+            return "Laut" + sentence.substring(2);
+        }
+        return sentence;
+    }
+
+    /** A word of a name after "So": letters, digits, a hyphen, a dot or "&" inside, nothing behind. */
+    private static final Pattern SO_NAME_WORD = Pattern.compile("[\\p{L}\\d](?:[\\p{L}\\d&.-]*[\\p{L}\\d])?");
+    /**
+     * The verbs behind "So X" that make it "Laut X": "sein", "werden", the modals, "gelten", "liegen", "betragen",
+     * "reichen", "sich lohnen", "es gibt"; what a claim says, not what a source does.
+     */
+    private static final Set<String> SO_CLAIM_VERBS = new HashSet<String>(Arrays.asList("ist", "sind", "war",
+            "waren", "wäre", "wären", "wird", "werden", "wurde", "wurden", "muss", "müssen", "müsste", "müssten",
+            "soll", "sollen", "sollte", "sollten", "kann", "können", "könnte", "könnten", "darf", "dürfen", "dürfte",
+            "dürften", "gilt", "gelten", "liegt", "liegen", "beträgt", "betragen", "reicht", "reichen", "lohnt",
+            "lohnen", "gibt"));
+
+    /** Articles that open the subject of a clause behind its verb: "muss der Platz", "ist die Anmeldung". */
+    private static final Set<String> SO_SUBJECT_ARTICLES = new HashSet<String>(Arrays.asList("der", "die", "das",
+            "dieser", "diese", "dieses", "jeder", "jede", "jedes", "kein", "keine", "alle"));
+    /** The verbs of "sein" and "werden": behind them "ein X" may be what the source is ("So X ist ein Ratgeber"). */
+    private static final Set<String> SO_COPULAS = new HashSet<String>(Arrays.asList("ist", "sind", "war", "waren",
+            "wäre", "wären", "wird", "werden", "wurde", "wurden"));
+    /** Nouns of an opinion: "ist der Ansicht, dass" makes X the subject. */
+    private static final Set<String> SO_OPINIONS = new HashSet<String>(Arrays.asList("Ansicht", "Meinung",
+            "Auffassung", "Überzeugung", "Einschätzung"));
+    /** "zu" before an infinitive in lower case: "ist eine Halterung zu wählen". */
+    private static final Pattern ZU_INFINITIVE = Pattern.compile("\\szu\\s+\\p{Ll}");
+
+    /**
+     * Whether the clause behind "So X <verb>" has a subject of its own, so that X is no subject and "Laut X" reads
+     * (review of B8, 12.12.2026): "es" or "man" ("So X gibt es …"), an article and a noun ("So X muss der Platz …",
+     * "So X ist die Anmeldung kostenlos"), not an opinion ("So X ist der Ansicht, dass …"); after "sein" or "werden"
+     * "ein X" only before "zu" and an infinitive ("So X ist eine Halterung zu wählen"), not "So X ist ein Ratgeber".
+     * "gibt" only as "gibt es": "So X gibt an, dass …" is X speaking.
+     */
+    private static boolean subjectBehind(String[] words, int at, String verb) {
+        int i = at;
+        if (i < words.length && "sich".equals(words[i])) {
+            i++;
+        }
+        if (i >= words.length || !words[i].matches("\\p{L}+")) {
+            return false;
+        }
+        String first = words[i].toLowerCase(Locale.ROOT);
+        if ("gibt".equals(verb)) {
+            return "es".equals(first);
+        }
+        if ("es".equals(first) || "man".equals(first)) {
+            return true;
+        }
+        if (i + 1 >= words.length || !Character.isUpperCase(words[i + 1].charAt(0))
+                || SO_OPINIONS.contains(words[i + 1].replaceAll("[^\\p{L}]", ""))) {
+            return false;
+        }
+        if (SO_SUBJECT_ARTICLES.contains(first)) {
+            return true;
+        }
+        if (!"ein".equals(first) && !"eine".equals(first)) {
+            return false;
+        }
+        if (!SO_COPULAS.contains(verb)) {
+            return true;
+        }
+        StringBuilder clause = new StringBuilder();
+        for (int j = i; j < words.length && !words[j].startsWith("["); j++) {
+            clause.append(' ').append(words[j]);
+            if (words[j].endsWith(",")) {
+                break;
+            }
+        }
+        return ZU_INFINITIVE.matcher(clause).find();
+    }
+
+    /** Whether the words are exactly a name of one of the cited sources ({@link #exactly}). */
+    private boolean namesCited(String words, Set<Integer> cited) {
+        for (Integer number : cited) {
+            Source source = sources.get(number);
+            if (source != null && exactly(words, source)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A focus word right before a frame: "nur laut X", "nicht nur laut X", "auch laut X", "zumindest laut X". */
+    private static final Pattern FOCUS_BEFORE = Pattern.compile("(?iu)(?<![\\p{L}])(?:auch|nur|nicht|zumindest"
+            + "|wenigstens|jedenfalls|selbst|sogar|allein|gerade|eben|insbesondere|allem|besonders)\\s+$");
+    /** A focus word right behind a speaker's name: "laut X selbst", "laut X allein". */
+    private static final Pattern FOCUS_AFTER = Pattern.compile("\\s+(?:selbst|allein)(?![\\p{L}])");
+
     /** Words that may stand before a speaker the style takes out: the sentence's own words before its verb. */
     private static final Pattern TWO_WORDS = Pattern.compile("\\p{L}[\\p{L}\\d-]*\\s+[^\\s]*\\p{L}");
     /**
@@ -596,23 +982,45 @@ final class AttributionStyle {
      */
     static String withoutRepeatedSpeaker(String sentence, Source source) {
         List<Speaker> found = speakers(sentence);
-        List<Source> its = Collections.singletonList(source);
         for (int k = found.size() - 1; k >= 0; k--) {
             Speaker speaker = found.get(k);
             // words of an article and a noun behind the name ({@link #FRAMED}, group 3) may be the sentence's subject
             // ("Zudem liegt laut Blueparc der Ertrag bei 600 kWh") as well as the speaker's attribute: the speaker
             // stays (the second review of B5, 12.12.2026)
-            if (speaker.role || speaker.attribute || !namesAny(speaker.said, its)) {
+            // only a whole frame whose name is exactly the source's: "laut Stromdiagnose Ballast oder eine
+            // Verschraubung" read "Stromdiagnose Ballast" as the name, and the cut took the sentence's subject with it
+            // (A34 of the closing run, 12.12.2026); such a speaker stays and is counted
+            if (speaker.role || speaker.attribute || !exactly(speaker.said, source)) {
+                continue;
+            }
+            // a legal form behind the name in lower case ("laut VDE e.V. …") is the rest of the name: the cut would
+            // leave it behind (review of B8, 12.12.2026)
+            if (LEGAL_FORM.matcher(sentence).region(speaker.end, sentence.length()).lookingAt()) {
                 continue;
             }
             String before = sentence.substring(0, speaker.start);
             String after = sentence.substring(speaker.end);
+            // a focus word belongs to the frame ("nicht nur laut X", "laut X selbst"): without the frame it would
+            // speak of the claim; the speaker stays and is counted (review of B8, 12.12.2026)
+            if (FOCUS_AFTER.matcher(after).lookingAt()
+                    || !speaker.endTag() && FOCUS_BEFORE.matcher(before).find()) {
+                continue;
+            }
             if (speaker.endTag()) {
                 int comma = before.lastIndexOf(',');
                 if (comma < 0 || !before.substring(comma + 1).trim().isEmpty()) {
                     continue;
                 }
-                return before.substring(0, comma) + after;
+                // ", so X weiter [n]": "weiter" belongs to the frame and goes with it
+                String head = before.substring(0, comma);
+                String tail = after.replaceFirst("^\\s+weiter(?![\\p{L}])", "");
+                // "… notwendig [65], so X [65].": the group once
+                Matcher own = Pattern.compile("(\\[[^\\]]+\\])\\s*$").matcher(head);
+                Matcher its = Pattern.compile("^\\s*(\\[[^\\]]+\\])").matcher(tail);
+                if (own.find() && its.find() && own.group(1).equals(its.group(1))) {
+                    tail = tail.substring(its.end());
+                }
+                return head + tail;
             }
             if (speaker.frame.isEmpty()
                     || !TWO_WORDS.matcher(LEADING_CONJUNCTION.matcher(before).replaceFirst("")).find()) {
@@ -1635,6 +2043,11 @@ final class AttributionStyle {
                 // weist darauf hin, wenn …", "Das Beispiel macht deutlich, …"; not counted, it is no speaker
                 continue;
             }
+            if (document(speaker)) {
+                // a document the sentence follows is no speaker, for any number of cited sources: "gemäß der
+                // Betriebsanleitung" of n-tv.de got "(zitiert nach n-tv.de)" (A34 of the closing run, 12.12.2026)
+                continue;
+            }
             if (GENERIC.matcher(speaker.said).matches() && its.size() > 1) {
                 // "laut mehreren Quellen [4, 23]", as {@link #withNameBeforeGroup} writes it: the cited sources
                 continue;
@@ -2180,6 +2593,40 @@ final class AttributionStyle {
                 || Pattern.compile("(?iu:gesetz|gesetzes|verordnung|richtlinie)\\s*\\(\\s*" + Pattern.quote(w)
                 + "\\s*\\)").matcher(texts).find();
     }
+
+    /**
+     * A document a sentence follows, by the word of a speaker: "gemäß der Betriebsanleitung", "laut Datenblatt",
+     * "gemäß der Norm", "laut Mietvertrag". Nobody speaks in it whom a source could quote.
+     */
+    private static final Pattern DOCUMENT = Pattern.compile("(?iu)(?:[\\p{L}-]*(?:anleitung|anweisung|vorschrift"
+            + "|richtlinie|verordnung|gesetz|regelung|bestimmung|vorgabe|datenblatt|datenblätter|handbuch|vertrag"
+            + "|verträge|satzung|spezifikation|dokumentation|leitfaden|merkblatt|zulassung|genehmigung|plan|schild"
+            + "|prüfbericht|testbericht|bedingung|hinweis)"
+            // "Norm", "DIN-Norm", "Industrienorm"; not "Enorm" or "abnorm"
+            + "|(?:\\p{L}{3,}|[\\p{L}-]*-)?norm)(?:en|n|es|s|e)?");
+
+    /**
+     * Whether the speaker is a document the sentence follows ({@link #DOCUMENT}): one word, hyphens inside allowed
+     * ("gemäß der Betriebsanleitung", "laut VDE-Norm"), no source of the book. A name with a noun behind it ("laut
+     * Verbraucherzentrale Vorgaben, die …") is a speaker and goes on to be counted (review of B8, 12.12.2026).
+     */
+    private boolean document(Speaker speaker) {
+        String said = speaker.said.trim();
+        if (speaker.role || speaker.attribute || said.isEmpty() || otherSource(said, null) != null) {
+            // a document with its author behind it ("laut Leitfaden der Verbraucherzentrale") is a speaker
+            return false;
+        }
+        String[] words = said.split("\\s+");
+        // an adjective before it counts with it: "gemäß den Technischen Anschlussbedingungen"
+        if (words.length == 2 && DOCUMENT_ADJECTIVE.matcher(words[0]).matches()) {
+            words = new String[]{words[1]};
+        }
+        return words.length == 1 && DOCUMENT.matcher(words[0].replaceAll("[^\\p{L}-]", "")).matches();
+    }
+
+    /** An adjective in capitals before a document: "Technischen", "Allgemeinen", "Gesetzlichen". */
+    private static final Pattern DOCUMENT_ADJECTIVE = Pattern.compile("\\p{Lu}\\p{Ll}+(?:isch|lich|ig|ell|iv|gemein)"
+            + "(?:e|en|er|es|em)");
 
     /** Words a site with an interest of its own uses for itself: "Das Unternehmen betont, dass …". */
     private static final Pattern SELF = Pattern.compile("(?:Unternehmen|Firma|Konzern)");

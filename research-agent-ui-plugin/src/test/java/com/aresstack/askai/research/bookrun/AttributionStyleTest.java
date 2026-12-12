@@ -651,4 +651,317 @@ public class AttributionStyleTest {
             assertEquals(stays, AttributionStyle.withoutRepeatedSpeaker(stays, blueparc));
         }
     }
+
+    /** The sources of the local book of 12.12.2026 that the B6 sentences below cite, by that book's numbers. */
+    private static AttributionStyle localTwo() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(3, source("https://www.homeandsmart.de/balkonkraftwerk-amortisation", "Homeandsmart", true));
+        sources.put(6, source("https://www.n-tv.de/energieeffizienz/balkonkraftwerk", "n-tv", false));
+        sources.put(12, source("https://www.solaranbieter-vergleich.de/balkonkraftwerk-anschluss/",
+                "Solaranbieter-Vergleich", true));
+        sources.put(21, source("https://www.fotovoltaikshop.de/balkonkraftwerk-amortisation", "Fotovoltaikshop", true));
+        sources.put(24, source("https://www.ecoflow.com/de/blog/balkonkraftwerk-kosten", "EcoFlow", true));
+        sources.put(30, source("https://www.solartechnik-helfer.de/fehlermeldungen-ihrer-mini-solaranlage-verstehen/",
+                "", true));
+        sources.put(31, new AttributionStyle.Source("https://balkonkraftwerk.blog/solar-komponenten/balkonkraftwerk-"
+                + "wechselrichter-typische-fehlercodes-und-loesungen/", "", true, 3, "balkonkraftwerk.blog"));
+        sources.put(32, source("https://www.computerbild.de/artikel/balkonkraftwerk-steckdose", "COMPUTER BILD",
+                false));
+        sources.put(57, source("https://www.mini-solar.de/balkonkraftwerk-montage", "Mini-Solar", true));
+        sources.put(70, source("https://www.wechselrichterbalkonkraftwerk.de/fehler", "WechselrichterBalkonkraftwerk",
+                true));
+        return new AttributionStyle(sources);
+    }
+
+    /**
+     * B6 of 12.12.2026, items 1 and 2: the local book ended three sentences in a row ", so n-tv.de [6]" and four
+     * ", so balkonkraftwerk.blog [31]"; the A20 rule read only a name in capitals. The frame at the end goes, in any
+     * spelling, where the source speaks from the sentence before; and where the sentence names it as its speaker
+     * already ("empfiehlt balkonkraftwerk.blog …, so balkonkraftwerk.blog [31]."). The first naming stays.
+     */
+    @Test
+    public void theFrameAtTheEndGoesInAnySpellingWhereTheSourceAlreadySpeaks() {
+        AttributionStyle style = localTwo();
+        String ntv = "Der Anschluss muss sicher sein, so Solaranbieter-Vergleich [12]. Die Einspeisung darf die "
+                + "Hausinstallation nicht überlasten [12]. Die Schutzmechanismen werden durch die Norm DIN VDE V "
+                + "0126-95 geregelt, so n-tv.de [6]. Ein Anschluss über eine normale Schuko-Steckdose ist in der Regel "
+                + "zulässig, so n-tv.de [6]. Eine spezielle Wieland-Steckdose bleibt optional, so n-tv.de [6]. Der VDE "
+                + "definiert, welche Steckertypen sicher sind, so COMPUTER BILD [32].";
+        assertEquals("Der Anschluss muss sicher sein, so Solaranbieter-Vergleich [12]. Die Einspeisung darf die "
+                + "Hausinstallation nicht überlasten [12]. Die Schutzmechanismen werden durch die Norm DIN VDE V "
+                + "0126-95 geregelt, so n-tv.de [6]. Ein Anschluss über eine normale Schuko-Steckdose ist in der Regel "
+                + "zulässig [6]. Eine spezielle Wieland-Steckdose bleibt optional [6]. Der VDE definiert, welche "
+                + "Steckertypen sicher sind, so COMPUTER BILD [32].", style.paragraph(ntv));
+        assertEquals(2, style.speakersOnce());
+
+        String blog = "Um die Überhitzung zu verhindern, ist ein Temperaturmanagement entscheidend, so "
+                + "balkonkraftwerk.blog [31]. Fehlende Luftspalte können zu einer Übertemperatur führen, so "
+                + "balkonkraftwerk.blog [31]. Der Wechselrichter drosselt in solchen Fällen die Leistung, so "
+                + "balkonkraftwerk.blog [31]. Zur Abhilfe empfiehlt balkonkraftwerk.blog eine Schattierung des Geräts, "
+                + "so balkonkraftwerk.blog [31]. Eine Hinterlüftung der Modulrückseite wird ebenfalls genannt, so "
+                + "Mini-Solar [57].";
+        assertEquals("Um die Überhitzung zu verhindern, ist ein Temperaturmanagement entscheidend, so "
+                + "balkonkraftwerk.blog [31]. Fehlende Luftspalte können zu einer Übertemperatur führen [31]. Der "
+                + "Wechselrichter drosselt in solchen Fällen die Leistung [31]. Zur Abhilfe empfiehlt "
+                + "balkonkraftwerk.blog eine Schattierung des Geräts [31]. Eine Hinterlüftung der Modulrückseite wird "
+                + "ebenfalls genannt, so Mini-Solar [57].", style.paragraph(blog));
+        assertEquals(5, style.speakersOnce());
+        assertTrue(style.changes().get(0).kinds.contains(AttributionStyle.SPEAKER_ONCE));
+
+        // item 2: the sentence names its speaker already, also as the first naming of the paragraph
+        AttributionStyle own = localTwo();
+        assertEquals("Laut WechselrichterBalkonkraftwerk können Montagefehler vorliegen [70]. Um die Leistung "
+                + "einzelner Module zu prüfen, empfiehlt Solartechnik-Helfer den Einsatz eines PV-Messgeräts, wobei "
+                + "die Solarstecker getrennt werden müssen [30].", own.paragraph("Laut WechselrichterBalkonkraftwerk "
+                + "können Montagefehler vorliegen [70]. Um die Leistung einzelner Module zu prüfen, empfiehlt "
+                + "Solartechnik-Helfer den Einsatz eines PV-Messgeräts, wobei die Solarstecker getrennt werden "
+                + "müssen, so Solartechnik-Helfer [30]."));
+        assertEquals("Laut balkonkraftwerk.blog sollten Probleme in Kategorien unterteilt werden [31].",
+                own.paragraph("Laut balkonkraftwerk.blog sollten Probleme in Kategorien unterteilt werden, so "
+                        + "balkonkraftwerk.blog [31]."));
+        assertEquals(2, own.speakersOnce());
+
+        // what stays: the first naming, a frame after another source spoke, two cited sources, words that name none
+        AttributionStyle stays = localTwo();
+        String kept = "Die Norm regelt die Schutzmechanismen, so n-tv.de [6]. Der VDE definiert die Stecker, so "
+                + "COMPUTER BILD [32]. Eine Schuko-Steckdose ist zulässig, so n-tv.de [6]. Beide nennen die Norm, so "
+                + "n-tv.de [6, 32]. Die Anlage soll so viel liefern wie möglich [6]. Der Anschluss ist sicher, so "
+                + "viel ist klar [6].";
+        assertEquals(kept, stays.paragraph(kept));
+        assertEquals(0, stays.speakersOnce());
+        // a name in the sentence that is no speaker keeps the frame: "über n-tv.de bestellt" names no speaker
+        String object = "Die Geräte werden oft über n-tv.de verglichen, so n-tv.de [6].";
+        assertEquals(object, localTwo().paragraph(object));
+    }
+
+    /**
+     * B6 of 12.12.2026, item 3: with the sentences without a citation left out (A18), the writer glued empty
+     * lead-ins before cited sentences with a colon ("Zusätzliche Daten bestätigen diese Trends: Laut Fotovoltaikshop
+     * …"). A lead-in of a few words that announces more of the same, without a figure, a rule, a negation or a
+     * speaker, goes where a sentence with its own speaker follows; a claim, a list or a lowercase start stays.
+     */
+    @Test
+    public void anEmptyLeadInBeforeAColonGoes() {
+        AttributionStyle style = localTwo();
+        assertEquals("Laut Homeandsmart benötigt ein 1.000-W-System ohne Speicher etwa 3 Jahre [3].",
+                style.paragraph("Unterschiedliche Szenarien führen zu weiteren Spezifikationen: Laut Homeandsmart "
+                        + "benötigt ein 1.000-W-System ohne Speicher etwa 3 Jahre [3]."));
+        assertEquals("Laut Fotovoltaikshop amortisiert sich ein 800-W-Set typischerweise in 3 bis 5 Jahren [21]. Laut "
+                + "Homeandsmart sind es 3 Jahre [3].", style.paragraph("Zusätzliche Daten bestätigen diese Trends: "
+                + "Laut Fotovoltaikshop amortisiert sich ein 800-W-Set typischerweise in 3 bis 5 Jahren [21]. Laut "
+                + "Homeandsmart sind es 3 Jahre [3]."));
+        assertEquals("EcoFlow beziffert die Anschaffungskosten meist zwischen 400 und 2.000 Euro [24].",
+                style.paragraph("Andere Anbieter liegen höher: EcoFlow beziffert die Anschaffungskosten meist "
+                        + "zwischen 400 und 2.000 Euro [24]."));
+        assertEquals(3, style.leadInsCut());
+        assertTrue(style.changes().get(0).kinds.contains(AttributionStyle.LEAD_IN));
+
+        AttributionStyle stays = localTwo();
+        for (String kept : new String[]{
+                // a claim of its own: no word that announces more
+                "Die Kosten können jedoch auch deutlich höher ausfallen: EcoFlow beziffert die Anschaffungskosten "
+                        + "meist zwischen 400 und 2.000 Euro [24].",
+                // a rule, a negation, a number in words
+                "Für weitere Anlagen gilt eine Pflicht: Laut n-tv.de ist die Anmeldung nötig [6].",
+                "Weitere Anbieter sehen keinen Vorteil: Laut EcoFlow lohnt sich der Speicher selten [24].",
+                "Technisch lassen sich verschiedene Varianten in zwei Gruppen teilen: Laut n-tv.de gibt es Stecker "
+                        + "und feste Anschlüsse [6].",
+                // a list behind the colon, a lowercase start, a speaker in the lead-in
+                "Zu den typischen Komponenten gehören verschiedene Teile: Solarmodule, ein Wechselrichter und Kabel "
+                        + "[6].",
+                "Technisch lassen sich verschiedene Grundvarianten unterscheiden: nachrüstbare Stecker und feste "
+                        + "Anschlüsse [6].",
+                "Weitere Daten nennt n-tv.de: Laut n-tv.de spart ein Haushalt 150 Euro im Jahr [6]."}) {
+            assertEquals(kept, stays.paragraph(kept));
+        }
+        assertEquals(0, stays.leadInsCut());
+    }
+
+    /** The sources of section 4.1 and 4.2 of the local book of 12.12.2026 (A34), by that book's numbers. */
+    private static AttributionStyle mounting() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(10, source("https://www.balkonkraftwerk-kompass.de/montage", "Balkonkraftwerk-Kompass", true));
+        sources.put(49, source("https://www.morgenpost.de/wirtschaft/balkonkraftwerk-absturz", "Morgenpost", false));
+        sources.put(63, source("https://www.solartechnik-helfer.de/flachdach-montage-ohne-klassischen-balkon/",
+                "Solartechnik-Helfer", true));
+        sources.put(65, source("https://www.stromdiagnose.de/ratgeber/balkonkraftwerk-montage-sicherheit-fehler",
+                "Stromdiagnose", true));
+        AttributionStyle.Source ntv = source("https://www.n-tv.de/shopping-und-service/Balkonkraftwerk-anschliessen-"
+                + "Diese-Fehler-sind-fatal-article25319148.html", "n-tv", false);
+        ntv.cites("Damit das Balkonkraftwerk sicher läuft, müssen die Komponenten gemäß der Betriebsanleitung "
+                + "verbunden werden. Dazu gehören die Verbindungskabel zwischen Modulen und Wechselrichter.");
+        sources.put(67, ntv);
+        return new AttributionStyle(sources);
+    }
+
+    /**
+     * A34 of the closing run (12.12.2026), the cut of a repeated speaker: "laut Stromdiagnose Ballast" was read as
+     * one name, and taking it out took "Ballast" with it ("Bei flacher Aufständerung sichert oder eine Verschraubung
+     * …"). Only a whole frame whose name is exactly the source's name goes; a speaker of more words stays untouched and
+     * is counted.
+     */
+    @Test
+    public void aSpeakerIsTakenOutOnlyWhereItsNameIsExactlyTheSources() {
+        AttributionStyle style = mounting();
+        String paragraph = "Die Module müssen laut Stromdiagnose am tragenden Geländerprofil verschraubt werden [65]. "
+                + "Bei flacher Aufständerung sichert laut Stromdiagnose Ballast oder eine Verschraubung gegen das "
+                + "Wegfliegen der Module [65]. Eine Halterung muss zur Windzone passen, so Stromdiagnose [65].";
+        assertEquals("Die Module müssen laut Stromdiagnose am tragenden Geländerprofil verschraubt werden [65]. "
+                + "Bei flacher Aufständerung sichert laut Stromdiagnose Ballast oder eine Verschraubung gegen das "
+                + "Wegfliegen der Module [65]. Eine Halterung muss zur Windzone passen [65].",
+                style.paragraph(paragraph));
+        assertEquals(1, style.speakersOnce());
+        assertEquals("the speaker of two words stays and is counted", 1, style.speakersRepeated());
+        AttributionStyle.Source stromdiagnose = source("https://www.stromdiagnose.de/ratgeber/balkonkraftwerk-montage-"
+                + "sicherheit-fehler", "Stromdiagnose", true);
+        String two = "Bei flacher Aufständerung sichert laut Stromdiagnose Ballast oder eine Verschraubung [65].";
+        assertEquals(two, AttributionStyle.withoutRepeatedSpeaker(two, stromdiagnose));
+        assertEquals("Der Ballast hält bei Sturm [65].", AttributionStyle.withoutRepeatedSpeaker("Der Ballast hält "
+                + "laut Stromdiagnose bei Sturm [65].", stromdiagnose));
+        // the same letters are the same name: "Netze BW" of the publisher "Netze BW GmbH" (netze-bw.de)
+        AttributionStyle.Source netze = source("https://www.netze-bw.de/stromeinspeisung/balkonkraftwerk-anmelden",
+                "Netze BW GmbH", false);
+        assertEquals("Die Anlage ist beim Netzbetreiber anzumelden [42].", AttributionStyle.withoutRepeatedSpeaker(
+                "Die Anlage ist laut Netze BW beim Netzbetreiber anzumelden [42].", netze));
+        assertEquals("Die Anlage ist anzumelden [42].", AttributionStyle.withoutRepeatedSpeaker("Die Anlage ist "
+                + "anzumelden, so Netze BW [42].", netze));
+        // "nach Angaben von X" goes as a whole frame; a legal form behind the name in lower case stays with it
+        assertEquals("Die Struktur muss stabil sein [65].", AttributionStyle.withoutRepeatedSpeaker("Die Struktur "
+                + "muss nach Angaben von Stromdiagnose stabil sein [65].", stromdiagnose));
+        AttributionStyle.Source vde = source("https://www.vde.com/de/fnn/themen/balkonkraftwerk", "VDE", false);
+        String legal = "Die Norm sieht laut VDE e.V. eine Energiesteckvorrichtung vor [40].";
+        assertEquals(legal, AttributionStyle.withoutRepeatedSpeaker(legal, vde));
+    }
+
+    /**
+     * The review of B8: "Netze-Bw" as the writer spells it is "Netze BW" in the book (the publisher "Netze BW GmbH"),
+     * and the paragraph names the source once in either spelling; ", so X weiter" goes as a whole frame.
+     */
+    @Test
+    public void aRepeatedSpeakerGoesInThePublishersSpellingAndWithItsWeiter() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(41, source("https://www.netze-bw.de/stromeinspeisung/balkonkraftwerk-anmelden", "Netze BW GmbH",
+                false));
+        AttributionStyle style = new AttributionStyle(sources);
+        String out = style.paragraph("Laut Netze-Bw muss die Anlage angemeldet werden [41]. Die Anlage ist laut "
+                + "Netze-Bw beim Netzbetreiber anzumelden [41].");
+        assertTrue(out, out.endsWith(" Die Anlage ist beim Netzbetreiber anzumelden [41]."));
+        assertEquals(1, style.speakersOnce());
+        AttributionStyle weiter = mounting();
+        assertEquals("Laut Stromdiagnose ist eine Halterung zu wählen, die zur Windzone passt [65]. In exponierten "
+                + "Lagen sind verstärkte Halter notwendig [65].", weiter.paragraph("Laut Stromdiagnose ist eine "
+                + "Halterung zu wählen, die zur Windzone passt [65]. In exponierten Lagen sind verstärkte Halter "
+                + "notwendig, so Stromdiagnose weiter [65]."));
+        // the group before the frame and behind it: printed once
+        assertEquals("Laut Stromdiagnose ist eine Halterung zu wählen [65]. In exponierten Lagen sind verstärkte "
+                + "Halter notwendig [65].", mounting().paragraph("Laut Stromdiagnose ist eine Halterung zu wählen "
+                + "[65]. In exponierten Lagen sind verstärkte Halter notwendig [65], so Stromdiagnose weiter [65]."));
+        // a focus word belongs to the frame: the speaker stays and is counted
+        AttributionStyle focus = new AttributionStyle(sources);
+        for (String kept : new String[]{"Die Anlage ist laut Netze BW anzumelden [41]. Die Anmeldung ist nicht nur "
+                + "laut Netze BW kostenlos [41].", "Die Anlage ist laut Netze BW anzumelden [41]. Die Frist beträgt "
+                + "laut Netze BW selbst vier Wochen [41]."}) {
+            assertEquals(kept, focus.paragraph(kept));
+        }
+        assertEquals(2, focus.speakersRepeated());
+        // the spelling names the source as a speaker, not as a word anywhere: "laut [41]" still gets its name
+        assertEquals("Laut Netze BW [41] muss die Anlage bei Netze BW angemeldet werden.",
+                new AttributionStyle(sources).paragraph("Laut [41] muss die Anlage bei Netze BW angemeldet werden."));
+    }
+
+    /**
+     * A34: the local writer opened sentences with "So X" for "Laut X" ("So Stromdiagnose ist eine Halterung zu
+     * wählen …", "So Solartechnik-Helfer muss der Platz …"). "So" before a cited source's exact name and a word in
+     * lowercase is "Laut"; "So" before anything else stays.
+     */
+    @Test
+    public void soBeforeASourceAtTheStartIsLaut() {
+        AttributionStyle style = mounting();
+        assertEquals("Laut Stromdiagnose ist eine Halterung zu wählen, die zur Windzone und Gebäudehöhe passt [65].",
+                style.paragraph("So Stromdiagnose ist eine Halterung zu wählen, die zur Windzone und Gebäudehöhe "
+                        + "passt [65]."));
+        assertEquals("Die Prüfung der Abdichtung ist nötig [63]. Laut Solartechnik-Helfer muss der Platz unter "
+                + "Berücksichtigung der Südrichtung festgelegt werden [63].", style.paragraph("Die Prüfung der "
+                + "Abdichtung ist nötig [63]. So Solartechnik-Helfer muss der Platz unter Berücksichtigung der "
+                + "Südrichtung festgelegt werden [63]."));
+        assertTrue(style.changes().get(0).kinds.contains(AttributionStyle.SO_OPENER));
+        assertEquals(2, style.soOpenersTurned());
+        AttributionStyle stays = mounting();
+        for (String kept : new String[]{"So lässt sich die Halterung sicher montieren [65].",
+                "So Stromdiagnose, die Module sind sicher [65].",
+                "So Morgenpost-Leser berichten, fallen Module herab [49].",
+                "So Stromdiagnose-Experten raten zu einer Prüfung [65]."}) {
+            assertEquals(kept, stays.paragraph(kept));
+        }
+        assertEquals("no source spoke as \"So X\" there", 0, stays.soOpenersLeft());
+        // X as the subject of a verb of saying or doing, a comma clause, no verb behind it: "Laut X" would not read
+        AttributionStyle left = mounting();
+        for (String kept : new String[]{"So Stromdiagnose empfiehlt, sollten die Befestigungen jährlich geprüft "
+                + "werden [65].", "So Stromdiagnose rät eine Prüfung nach jedem Sturm [65].",
+                "So Stromdiagnose und Solartechnik-Helfer raten zu einer Prüfung [63, 65].",
+                "So Stromdiagnose bietet eine verstärkte Halterung an [65].",
+                "So Stromdiagnose gibt an, dass die Halterung zur Windzone passen muss [65].",
+                "So Stromdiagnose ist der Ansicht, dass eine Verschraubung sicherer ist [65].",
+                "So Stromdiagnose ist überzeugt, dass Ballast nicht reicht [65].",
+                "So Stromdiagnose wird von einem Elektromeister betrieben [65].",
+                "So Stromdiagnose kann bei der Auswahl der Halterung helfen [65].",
+                "So Stromdiagnose ist ein Ratgeber für die Montage [65]."}) {
+            assertEquals(kept, left.paragraph(kept));
+        }
+        assertEquals(10, left.soOpenersLeft());
+        assertEquals(0, left.soOpenersTurned());
+        // with a subject of its own behind the verb, "Laut X" reads
+        AttributionStyle turned = mounting();
+        assertEquals("Laut Stromdiagnose gibt es zwei Arten der Befestigung [65].",
+                turned.paragraph("So Stromdiagnose gibt es zwei Arten der Befestigung [65]."));
+        assertEquals("Laut Stromdiagnose ist die Prüfung nach einem Sturm nötig [65].",
+                turned.paragraph("So Stromdiagnose ist die Prüfung nach einem Sturm nötig [65]."));
+        // a "So X" opener left as written is counted once, not again as a repeated speaker
+        AttributionStyle once = mounting();
+        String carried = "Laut Stromdiagnose ist eine Prüfung nötig [65]. So Stromdiagnose empfiehlt, die "
+                + "Befestigungen jährlich zu prüfen [65].";
+        assertEquals(carried, once.paragraph(carried));
+        assertEquals(1, once.soOpenersLeft());
+        assertEquals(0, once.speakersRepeated());
+    }
+
+    /**
+     * A34: "gemäß der Betriebsanleitung" of a sentence of n-tv.de got "(zitiert nach n-tv.de)", as if the manual
+     * spoke and n-tv.de quoted it. A document a sentence follows ("gemäß der Betriebsanleitung", "laut Datenblatt",
+     * "gemäß der Norm") is no speaker: nothing is marked as quoted.
+     */
+    @Test
+    public void aDocumentIsNoSpeakerAndGetsNoQuotedMark() {
+        AttributionStyle style = mounting();
+        String sentence = "Die korrekte Verkabelung ist entscheidend für den ordnungsgemäßen Betrieb, wobei die "
+                + "Komponenten gemäß der Betriebsanleitung verbunden werden müssen [67].";
+        assertEquals(sentence, style.paragraph(sentence));
+        assertEquals(0, style.quotesCredited());
+        assertEquals(0, style.speakersLeft());
+        // the same for a claim of two sources
+        String two = "Die Komponenten müssen gemäß der Betriebsanleitung verbunden werden [49, 67].";
+        assertEquals(two, style.paragraph(two));
+        assertEquals(0, style.speakersLeft());
+        // a name with a noun behind it is a speaker, not a document: it stays and is counted
+        AttributionStyle named = mounting();
+        String speaker = "Für Mieter gelten laut Verbraucherzentrale Vorgaben, die der Vermieter nicht ändern darf [67].";
+        assertEquals(speaker, named.paragraph(speaker));
+        assertEquals(0, named.quotesCredited());
+        assertEquals(1, named.speakersLeft());
+        // more documents of the subject, also with an adjective before them, where the passage holds them
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        AttributionStyle.Source ntv = source("https://www.n-tv.de/ratgeber/balkonkraftwerk-montage.html", "n-tv",
+                false);
+        ntv.cites("Die Module müssen gemäß dem Montageplan befestigt werden. Der Wechselrichter darf laut Typenschild "
+                + "höchstens 800 Watt einspeisen. Die Anlage muss gemäß den Technischen Anschlussbedingungen "
+                + "angeschlossen werden.");
+        sources.put(67, ntv);
+        AttributionStyle documents = new AttributionStyle(sources);
+        for (String kept : new String[]{"Die Module müssen gemäß dem Montageplan befestigt werden [67].",
+                "Der Wechselrichter darf laut Typenschild höchstens 800 Watt einspeisen [67].",
+                "Die Anlage muss gemäß den Technischen Anschlussbedingungen angeschlossen werden [67]."}) {
+            assertEquals(kept, documents.paragraph(kept));
+        }
+        assertEquals(0, documents.quotesCredited());
+    }
 }
