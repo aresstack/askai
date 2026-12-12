@@ -1348,6 +1348,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     static final String EFFECT_DIVIDER = "phase-divider";
     /** PR 08: entering a phase warms its slot's model (plan 5.1, "Switching on 16 GB"). */
     static final String EFFECT_WARM_MODEL = "phase-model-warm";
+    /**
+     * Entering a phase, and the first message of a session (Concept): the technical log names each role's model, and
+     * the chat says once when the roles switch between models ({@link PhaseModels}).
+     */
+    static final String EFFECT_PHASE_MODELS = "phase-models";
     static final String EFFECT_CHANGE_NOTE = "change-note";
 
     private com.aresstack.askai.research.mcp.ResearchBotSessionGateway newBotGateway(
@@ -1446,6 +1451,60 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     }
 
     /**
+     * Say which model each role of a phase (or of the book run) runs on: always one technical line (also on STDERR,
+     * the app log), and one chat line in the session's language when the roles switch between local models, which
+     * loads a model each time. The chat line comes once per {@code key}, also across a recovery re-run. Best effort:
+     * without a port or a snapshot nothing is said, the calls themselves report what is missing.
+     *
+     * @param phaseId    the phase whose roles are meant, or {@link PhaseModels#BOOK_RUN_ID}
+     * @param key        the journal key of the chat line
+     * @param attributed the phase the chat line belongs to in the transcript
+     */
+    void reportPhaseModels(String phaseId, final String key, final String attributed) {
+        try {
+            reportPhaseModelsOrFail(phaseId, key, attributed);
+        } catch (RuntimeException failed) { // e.g. the UI thread did not answer in time: the run goes on
+            System.err.println("[research] the models of " + PhaseModels.name(phaseId, false)
+                    + " could not be reported: " + failed);
+        }
+    }
+
+    private void reportPhaseModelsOrFail(String phaseId, final String key, final String attributed) {
+        final com.aresstack.askai.agent.model.port.ModelPort port = hostContext == null ? null
+                : hostContext.getService(com.aresstack.askai.agent.model.port.ModelPort.class);
+        if (port == null) {
+            return;
+        }
+        java.util.List<PhaseModels.Role> roles;
+        try {
+            roles = PhaseModels.resolve(port.resources(), PhaseModels.rolesOf(phaseId));
+        } catch (RuntimeException unknown) {
+            System.err.println("[research] the models of " + PhaseModels.name(phaseId, false)
+                    + " could not be read: " + unknown.getMessage());
+            return;
+        }
+        String line = PhaseModels.logLine(phaseId, roles);
+        technicalLog(line);
+        System.err.println("[research] " + line);
+        final String text = PhaseModels.switchLine(phaseId, roles, playbook.isGerman());
+        if (text == null) {
+            return;
+        }
+        onUiAndWait(new Runnable() {
+            public void run() {
+                if (sink == null || journal.hasShown(key)) {
+                    return;
+                }
+                String id = "phase-models-" + key.replace(':', '-');
+                sink.appendInfoMessage(id, text);
+                journal.attribute(id, attributed);
+                journal.markShown(key);
+                persistJournalNow();
+            }
+        });
+    }
+
+    /**
      * Wire the first hooks of D3 into the session's transition engine. Each effect is idempotent per
      * transition id, because the recovery pass re-runs an effect whose {@code done} record is missing.
      */
@@ -1498,6 +1557,10 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     names.add(EFFECT_HYGIENE);
                     names.add(EFFECT_DIVIDER);
                     names.add(EFFECT_WARM_MODEL);
+                }
+                if (transition.changesPhase() || transition.getCommand()
+                        == com.aresstack.askai.research.state.ResearchCommandType.START) {
+                    names.add(EFFECT_PHASE_MODELS); // START: the session's first message begins Concept
                 }
                 if (!transition.getComment().isEmpty()
                         && transition.getCommand().name().startsWith("REQUEST_")) {
@@ -1565,6 +1628,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         engine.registerEffect(EFFECT_WARM_MODEL, new com.aresstack.askai.research.transition.TransitionEffect() {
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
                 warmPhaseModel(transition.getTo().getPhaseId());
+            }
+        });
+        engine.registerEffect(EFFECT_PHASE_MODELS, new com.aresstack.askai.research.transition.TransitionEffect() {
+            public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
+                String phase = transition.getTo().getPhaseId();
+                reportPhaseModels(phase, EFFECT_PHASE_MODELS + ":" + transition.getId(), phase);
             }
         });
         engine.registerEffect(EFFECT_CHANGE_NOTE, new com.aresstack.askai.research.transition.TransitionEffect() {
@@ -3978,7 +4047,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     : hostContext.getService(com.aresstack.askai.agent.model.port.ModelPort.class),
                     resources.outlineEmbeddings());
         }
-        return bookRunJob.start(resources.getProjectContext(), sessionLanguage.currentLanguage().getCode(), models,
+        String refused = bookRunJob.start(resources.getProjectContext(), sessionLanguage.currentLanguage().getCode(), models,
                 new com.aresstack.askai.research.bookrun.BookRunJob.Listener() {
                     public void progress(final String line) {
                         technicalLog("book-run -> " + line);
@@ -4012,6 +4081,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         });
                     }
                 }, fresh);
+        if (refused == null) {
+            String phase = resources.currentState().getPhaseId();
+            reportPhaseModels(PhaseModels.BOOK_RUN_ID, EFFECT_PHASE_MODELS + ":" + PhaseModels.BOOK_RUN_ID + ":"
+                    + System.currentTimeMillis(), phase);
+        }
+        return refused;
     }
 
     /**
