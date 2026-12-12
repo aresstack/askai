@@ -308,6 +308,72 @@ public class QueryPlannerContextFitTest {
         }
     }
 
+    /**
+     * The prompt of a later cycle with every part, pinned as the planner wrote it before job A16 (rendered by the
+     * code of 1a3f2362), so a change to the prompt builder shows here and not only against itself.
+     */
+    @Test
+    public void aLaterCycleRequestThatFitsIsSentAsBefore() {
+        String expected = "LANGUAGE\nGerman\n\n"
+                + "BOOK\nBalkonkraftwerk im Mehrfamilienhaus\n\n"
+                + "AREA OF THE BOOK\n"
+                + "IN SCOPE\n- Balkonkraftwerke bis 800 W im Mehrfamilienhaus\n\n"
+                + "EXCLUSIONS\n- Freiflaechenanlagen\n\n"
+                + "NODE\nAnmeldung\nPATH\nBalkonkraftwerk > Anmeldung\n\n"
+                + "BASE QUERY\nBalkonkraftwerk Anmeldung Netzbetreiber\n\n"
+                + "RESEARCH CYCLE\n2 (the queries under ALREADY SEARCHED left this node without enough sources)\n\n"
+                + "DOMAINS FOUND SO FAR\n- bundesnetzagentur.de\n- verbraucherzentrale.de\n\n"
+                + "WHAT THE PAGE WORKERS REPORTED\n"
+                + "- worker 1 read https://example.org/anmeldung: lists the steps of the grid operator\n"
+                + "- search \"Marktstammdatenregister Balkonkraftwerk Frist\" held for the next research cycle: "
+                + "the search budget of this cycle was spent\n"
+                + "- 1 more search the page workers suggested also waits for this cycle\n\n"
+                + "WHAT THE MATERIAL SHOWS\n- THIN: 2 distinct passages from 1 sources\n"
+                + "- found nothing: Balkonkraftwerk Anmeldung Formular\n\n"
+                + "NEW TOPICS IN THE MATERIAL\n- Mieterstrom\n\n"
+                + "PREFERRED SOURCES\n- bundesnetzagentur.de\n- Merkblatt\n\n"
+                + "ALREADY SEARCHED\n- Balkonkraftwerk Anmeldung Netzbetreiber\n- Balkonkraftwerk Anmeldung Formular\n"
+                + "- Balkonkraftwerk Ertrag Winter\n\n"
+                + "BLACKLIST\n- Werbung\n\n"
+                + "TASK: write at most 2 other search queries for the node, in German. Take another angle than the "
+                + "queries already searched: other publishers of evidence, other kinds of document, other sub-aspects.";
+        ConceptQueryPlan.Node node = new ConceptQueryPlan.Node("n2", "Anmeldung",
+                Arrays.asList("Balkonkraftwerk", "Anmeldung"), "root", "Balkonkraftwerk Anmeldung Netzbetreiber",
+                Arrays.asList("bundesnetzagentur.de", "verbraucherzentrale.de"),
+                Arrays.asList("worker 1 read https://example.org/anmeldung: lists the steps of the grid operator",
+                        "search \"Marktstammdatenregister Balkonkraftwerk Frist\" held for the next research cycle: "
+                                + "the search budget of this cycle was spent",
+                        "1 more search the page workers suggested also waits for this cycle"),
+                Arrays.asList("THIN: 2 distinct passages from 1 sources",
+                        "found nothing: Balkonkraftwerk Anmeldung Formular"));
+        ConceptQueryPlan.Request request = new ConceptQueryPlan.Request("de", "Balkonkraftwerk im Mehrfamilienhaus",
+                Collections.singletonList(node), Arrays.asList("Balkonkraftwerk Anmeldung Netzbetreiber",
+                "Balkonkraftwerk Anmeldung Formular", "Balkonkraftwerk Ertrag Winter"),
+                Collections.singletonList("Werbung"), 2, 2)
+                .withArea("IN SCOPE\n- Balkonkraftwerke bis 800 W im Mehrfamilienhaus\n\nEXCLUSIONS\n"
+                        + "- Freiflaechenanlagen")
+                .withNewTopics(Collections.singletonList("Mieterstrom"))
+                .withPreferredSources(Arrays.asList("bundesnetzagentur.de", "Merkblatt"));
+
+        assertEquals(expected, QueryPlanner.conceptPrompt(request, node, node.getBaseQuery(),
+                new LinkedHashSet<String>(request.getQueriesRun())));
+        for (int context : new int[]{0, 16384, 8192}) {
+            BoundChat chat = new BoundChat(context).answer("not json")
+                    .answer("{\"queries\":[\"Balkonkraftwerk Anmeldung Frist\"]}");
+            Run run = plan(chat, request);
+            assertEquals(2, chat.calls.size());
+            for (List<ChatMessage> call : chat.calls) {
+                assertEquals(QueryPlanner.CONCEPT_SYSTEM, call.get(0).getContent());
+                assertEquals(expected, call.get(1).getContent());
+            }
+            assertEquals(4, chat.calls.get(1).size());
+            assertEquals("not json", chat.calls.get(1).get(2).getContent());
+            assertFalse(run.log, run.log.contains("shortened"));
+            assertEquals(Arrays.asList("Balkonkraftwerk Anmeldung Netzbetreiber", "Balkonkraftwerk Anmeldung Frist"),
+                    run.node().queries());
+        }
+    }
+
     @Test
     public void anUnknownContextSendsTheLongRequestUnchanged() {
         BoundChat chat = new BoundChat(0).answer("{\"queries\":[\"Anmeldung Frist Netzbetreiber\"]}");
@@ -368,10 +434,92 @@ public class QueryPlannerContextFitTest {
                     + full + " to " + prompt.length() + " characters to fit the context of "
                     + context + " tokens: ALREADY SEARCHED without the " + hidden + " oldest of " + others.size()
                     + " searches of other nodes (the node's own 5 kept)"));
+            assertTrue(run.log, run.log.contains("; now prompt about " + tokens(sent) + " tokens (" + chars(sent)
+                    + " characters in all messages) + answer 256 + margin 1024"));
             assertFalse(run.log, run.log.contains("held searches"));
             assertEquals(Arrays.asList(query(OWN, 1), "Anmeldung Frist Netzbetreiber"), run.node().queries());
             assertEquals("", run.node().getNote());
         }
+    }
+
+    private static String heldSearch(int i) {
+        return "search \"Balkonkraftwerk Anmeldung Formular " + i + "\" held for the next research cycle: the search "
+                + "budget of this cycle was spent";
+    }
+
+    /** The count line of held searches not shown, in the host's words (SearchPlanCycles.heldNotes). */
+    private static String heldCount(int count) {
+        return count + (count == 1 ? " more search the page workers suggested also waits"
+                : " more searches the page workers suggested also wait") + " for this cycle";
+    }
+
+    private static ConceptQueryPlan.Request heldPlan(int held, String count, int topicChars) {
+        List<String> notes = new ArrayList<String>(Arrays.asList(
+                "worker 1 read https://example.org/a: nothing new on the registration",
+                "worker 2 read https://example.org/b: nothing new on the registration"));
+        for (int i = 1; i <= held; i++) {
+            notes.add(heldSearch(i));
+        }
+        if (count != null) {
+            notes.add(count);
+        }
+        String base = "Balkonkraftwerk Anmeldung Netzbetreiber";
+        ConceptQueryPlan.Node node = new ConceptQueryPlan.Node("n1", "Anmeldung", Arrays.asList("Anmeldung"), "",
+                base, Collections.<String>emptyList(), notes, Collections.<String>emptyList());
+        return new ConceptQueryPlan.Request("de", "Balkonkraftwerk", Collections.singletonList(node),
+                Collections.singletonList(base), Collections.<String>emptyList(), 2, 3)
+                .withNewTopics(Collections.singletonList(new String(new char[topicChars]).replace('\0', 'x')));
+    }
+
+    @Test
+    public void theLineThatCountsTheHeldSearchesCountsTheOnesACutLeavesOut() {
+        // {held searches, the host's count line (null: none), the number it names}
+        Object[][] cases = {{9, heldCount(4), 4}, {9, heldCount(1), 1}, {5, null, 0}};
+        for (int context : CONTEXTS) {
+            for (Object[] c : cases) {
+                int held = (Integer) c[0];
+                String count = (String) c[1];
+                int hostMore = (Integer) c[2];
+                // two and a half held searches over: the size of the call is linear in the topic's length
+                int probe = chars(probeCall(heldPlan(held, count, 100)));
+                int line = ("- " + heldSearch(1) + "\n").length();
+                int allowed = (context - ANSWER - MARGIN) * 3;
+                int full = allowed + 2 * line + line / 2;
+                ConceptQueryPlan.Request request = heldPlan(held, count, 100 + full - probe);
+                assertEquals(full, chars(probeCall(request)));
+                // the fewest held searches out that fit, with the count line as it then reads
+                int oldCount = count == null ? 0 : ("- " + count + "\n").length();
+                int out = 1;
+                while (full - out * line - oldCount + ("- " + heldCount(hostMore + out) + "\n").length() > allowed) {
+                    out++;
+                }
+                assertTrue(out > 1 && out < held);
+
+                BoundChat chat = new BoundChat(context).answer("{\"queries\":[\"Anmeldung Frist Netzbetreiber\"]}");
+                Run run = plan(chat, request);
+                assertEquals(1, chat.calls.size());
+                List<ChatMessage> sent = chat.calls.get(0);
+                assertFits(sent, context);
+                List<String> expected = new ArrayList<String>(Arrays.asList(
+                        "worker 1 read https://example.org/a: nothing new on the registration",
+                        "worker 2 read https://example.org/b: nothing new on the registration"));
+                for (int i = out + 1; i <= held; i++) {
+                    expected.add(heldSearch(i));
+                }
+                expected.add(heldCount(hostMore + out));
+                String prompt = sent.get(1).getContent();
+                assertEquals(expected, lines(section(prompt, "WHAT THE PAGE WORKERS REPORTED")));
+                assertTrue(run.log, run.log.contains("tokens: without the " + out + " oldest of " + held
+                        + " held searches; now prompt about "));
+            }
+        }
+    }
+
+    /** The call a request makes when nothing bounds it. */
+    private static List<ChatMessage> probeCall(ConceptQueryPlan.Request request) {
+        BoundChat chat = new BoundChat(0).answer("{\"queries\":[\"Anmeldung Frist Netzbetreiber\"]}");
+        plan(chat, request);
+        return chat.calls.get(0);
     }
 
     @Test
@@ -428,7 +576,8 @@ public class QueryPlannerContextFitTest {
                 steps += ("- " + other + "\n").length();
             }
             steps -= ("(" + others().size() + " earlier searches of the plan not shown)\n").length();
-            for (String held : heldNotes()) {
+            // the five held searches; their count line stays ("3 more" becomes "8 more", as long)
+            for (String held : heldNotes().subList(0, 5)) {
                 steps += ("- " + held + "\n").length();
             }
             for (String team : teamNotes().subList(0, 4)) {
@@ -452,8 +601,10 @@ public class QueryPlannerContextFitTest {
             List<String> searched = lines(section(prompt, "ALREADY SEARCHED"));
             assertEquals("(" + others().size() + " earlier searches of the plan not shown)", searched.get(0));
             assertEquals(ownLines(), searched.subList(1, searched.size()));
-            // 2. no held search; 3. the newest two reports
-            assertEquals(teamNotes().subList(4, 6), lines(section(prompt, "WHAT THE PAGE WORKERS REPORTED")));
+            // 3. the newest two reports; 2. no held search, the count line counts the five left out too
+            List<String> reports = new ArrayList<String>(teamNotes().subList(4, 6));
+            reports.add("8 more searches the page workers suggested also wait for this cycle");
+            assertEquals(reports, lines(section(prompt, "WHAT THE PAGE WORKERS REPORTED")));
             // 4. the first eight domains
             assertEquals(domains().subList(0, 8), lines(section(prompt, "DOMAINS FOUND SO FAR")));
             // 5. the newest query that found nothing
@@ -476,7 +627,7 @@ public class QueryPlannerContextFitTest {
             assertEquals(QueryPlanner.CONCEPT_SYSTEM, sent.get(0).getContent());
             // the log names every step, in its order
             String[] order = {"ALREADY SEARCHED without the " + others().size() + " oldest of " + others().size(),
-                    "without the 6 oldest of 6 held searches", "without the 4 oldest of 6 page worker reports",
+                    "without the 5 oldest of 5 held searches", "without the 4 oldest of 6 page worker reports",
                     "DOMAINS FOUND SO FAR without the last 12 of 20",
                     "without the 3 oldest of 4 queries that found nothing",
                     "AREA OF THE BOOK cut from " + area.length() + " to " + shownArea.length() + " characters"};
@@ -511,6 +662,11 @@ public class QueryPlannerContextFitTest {
             assertFalse(node.getNote(), node.getNote().contains("invalid planner answer"));
             int tokens = number(node.getNote(), "prompt about ", " tokens");
             assertTrue(tokens + ANSWER + MARGIN > context);
+            // the sizes add up by the stated rule: all characters / 3, of them the system prompt and the prompt
+            int all = number(node.getNote(), " tokens (", " characters in all messages, ");
+            int planner = number(node.getNote(), " characters in all messages, ", " of them the planner prompt)");
+            assertEquals((all + 2) / 3, tokens);
+            assertEquals(QueryPlanner.CONCEPT_SYSTEM.length(), all - planner);
             assertTrue(run.log, run.log.contains(
                     "[query-plan] concept planner prompt of node n3 not sent: prompt about "));
         }
@@ -551,6 +707,15 @@ public class QueryPlannerContextFitTest {
                     + "about "));
             assertTrue(note, note.endsWith("and nothing in the prompt can be shortened"));
             assertTrue(note, note.contains("exceed the model's context of " + context + " tokens"));
+            // the repair's size counts its answer and rejection too, and adds up by the stated rule
+            String sizes = note.substring(note.indexOf("; the repair was not sent"));
+            int tokens = number(sizes, "prompt about ", " tokens");
+            int all = number(sizes, " tokens (", " characters in all messages, ");
+            int planner = number(sizes, " characters in all messages, ", " of them the planner prompt)");
+            assertEquals((all + 2) / 3, tokens);
+            assertEquals(chars(chat.calls.get(0)) - QueryPlanner.CONCEPT_SYSTEM.length(), planner);
+            assertTrue(all - planner > QueryPlanner.CONCEPT_SYSTEM.length() + "not json at all".length());
+            assertTrue(tokens + ANSWER + MARGIN > context);
             assertTrue(run.log, run.log.contains("[query-plan] concept planner repair of node n1 not sent: "));
         }
     }
