@@ -1294,6 +1294,113 @@ public class BookRunJobTest {
         assertTrue("without the kept verdicts the source is lost to its questions", thinner > 0);
     }
 
+    /**
+     * A passage stays inside only for a question this run pursues: when the questions of the turned host's direct
+     * evidence were left unchecked by the last run and this run's check places them outside the fence, their passages
+     * go back among those set aside and the report names none held.
+     */
+    @Test
+    public void aHeldPassageGoesBackOutsideWhenThisRunsCheckPlacesItsQuestionsOutside() throws Exception {
+        ResearchProjectContext project = workspace();
+        finishedRun(project, bound(new Counting("slot research.evidence"), "m-0a1b2c"), false);
+        JsonObject before = result(project);
+        File folder = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        JsonObject stored = JsonParser.parseString(read(new File(folder, KeptVerdicts.FILE))).getAsJsonObject();
+        Map<String, Integer> texts = new LinkedHashMap<String, Integer>();
+        Map<String, Set<String>> answered = new LinkedHashMap<String, Set<String>>();
+        for (com.google.gson.JsonElement question : stored.getAsJsonArray("fragen")) {
+            for (com.google.gson.JsonElement given : question.getAsJsonObject().getAsJsonArray("urteile")) {
+                JsonObject verdict = given.getAsJsonObject();
+                if (verdict.get("urteil").getAsString().equals("BELEGT")) {
+                    String host = java.net.URI.create(verdict.get("quelleUrl").getAsString()).getHost();
+                    texts.merge(host, 1, Integer::sum);
+                    answered.computeIfAbsent(host, k -> new HashSet<String>())
+                            .add(question.getAsJsonObject().get("id").getAsString());
+                }
+            }
+        }
+        String host = null;
+        for (String candidate : texts.keySet()) {
+            if (host == null || texts.get(candidate) > texts.get(host)) {
+                host = candidate;
+            }
+        }
+        assertNotNull("the first run found direct evidence", host);
+        // the last run could not check the questions the host answers
+        File file = new File(folder, KeptOutline.FILE);
+        JsonObject result = JsonParser.parseString(read(file)).getAsJsonObject();
+        assertEquals(answered.get(host).size(), unchecked(result, answered.get(host)));
+        Files.write(file.toPath(), result.toString().getBytes(StandardCharsets.UTF_8));
+
+        Counting counted = new Counting("slot research.evidence");
+        MainModelChat model = new Outside(new Rerated(counted, host));
+        finishedRun(project, new BookRunJob.Models(model, model, model, ScriptedBookRun.vectors(), 1, 0,
+                "m-0a1b2c"), false);
+        JsonObject after = result(project);
+        assertEquals("no question of the held passages is pursued: none stays held", 0,
+                after.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt());
+        assertTrue("the host's passages are set aside: " + after.getAsJsonObject("korb"),
+                after.getAsJsonObject("korb").get("passagenAusserhalbWeidezaun").getAsInt()
+                        >= before.getAsJsonObject("korb").get("passagenAusserhalbWeidezaun").getAsInt() + 4);
+        for (String id : answered.get(host)) {
+            assertEquals(id, "AUSSERHALB", states(after).get(id));
+        }
+        assertEquals("nothing cited outside the fence", 0, after.getAsJsonObject("buch")
+                .get("zitiertAusserhalbWeidezaun").getAsInt());
+        assertFalse(read(new File(folder, "bericht.txt")).contains("Im Weidezaun gehalten"));
+    }
+
+    /** Marks the questions of a result's kept outline as unchecked; returns how many it marked. */
+    private static int unchecked(com.google.gson.JsonElement element, Set<String> ids) {
+        int marked = 0;
+        if (element.isJsonArray()) {
+            for (com.google.gson.JsonElement child : element.getAsJsonArray()) {
+                marked += unchecked(child, ids);
+            }
+        } else if (element.isJsonObject()) {
+            JsonObject object = element.getAsJsonObject();
+            if (object.has("weidezaun") && object.has("id") && ids.contains(object.get("id").getAsString())) {
+                object.addProperty("weidezaun", "UNGEPRUEFT");
+                return 1;
+            }
+            for (Map.Entry<String, com.google.gson.JsonElement> child : object.entrySet()) {
+                marked += unchecked(child.getValue(), ids);
+            }
+        }
+        return marked;
+    }
+
+    /** The scripted model whose check of questions against mission and fence places every question outside. */
+    private static final class Outside implements MainModelChat {
+        private final MainModelChat model;
+
+        Outside(MainModelChat model) {
+            this.model = model;
+        }
+
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return model.complete(messages, temperature, maxOutputTokens);
+        }
+
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            MainModelChatResult answer = model.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+            if (!messages.get(0).getContent().startsWith("Du prüfst Fragen eines Sachbuchs") || !answer.isOk()) {
+                return answer;
+            }
+            JsonObject checked = JsonParser.parseString(answer.getText()).getAsJsonObject();
+            for (com.google.gson.JsonElement verdict : checked.getAsJsonArray("urteile")) {
+                verdict.getAsJsonObject().addProperty("urteil", "AUSSEN");
+                verdict.getAsJsonObject().addProperty("grund", "Außerhalb des Weidezauns.");
+            }
+            return MainModelChatResult.ok(checked.toString());
+        }
+
+        public String modelName() {
+            return model.modelName();
+        }
+    }
+
     /** The sources of direct evidence of every question of a result, by its wording. */
     private static Map<String, Integer> sources(JsonObject result) {
         Map<String, Integer> out = new LinkedHashMap<String, Integer>();
