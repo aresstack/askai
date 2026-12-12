@@ -276,6 +276,8 @@ public final class BookRunExport {
         int speakersOnce;
         int speakersRepeated;
         int leadInsCut;
+        int soOpenersTurned;
+        int soOpenersLeft;
         int restated;
         int sameStatementRuns;
         int sameStatementSentences;
@@ -311,7 +313,10 @@ public final class BookRunExport {
             return speakersOnce;
         }
 
-        /** Speakers a paragraph named again for the source that already spoke in it that stayed (they open it). */
+        /**
+         * Speakers a paragraph named again for the source that already spoke in it that stayed: they open the sentence
+         * or are its subject, or their words are not exactly a name of the source (B8 of 12.12.2026).
+         */
         public int getSpeakersRepeated() {
             return speakersRepeated;
         }
@@ -322,6 +327,16 @@ public final class BookRunExport {
          */
         public int getLeadInsCut() {
             return leadInsCut;
+        }
+
+        /** Sentences that opened with "So X" of a cited source, now "Laut X" (A34, B8 of 12.12.2026). */
+        public int getSoOpenersTurned() {
+            return soOpenersTurned;
+        }
+
+        /** Sentences that open with "So X" of a cited source where "Laut X" would not read: left as written. */
+        public int getSoOpenersLeft() {
+            return soOpenersLeft;
         }
 
         /** Printed sentences that say one statement once per source ({@link TextShape#restates}). */
@@ -545,6 +560,8 @@ public final class BookRunExport {
                 weaknesses.speakersOnce += style.speakersOnce();
                 weaknesses.speakersRepeated += style.speakersRepeated();
                 weaknesses.leadInsCut += style.leadInsCut();
+                weaknesses.soOpenersTurned += style.soOpenersTurned();
+                weaknesses.soOpenersLeft += style.soOpenersLeft();
                 body.append(styled).append("\n\n");
             }
         }
