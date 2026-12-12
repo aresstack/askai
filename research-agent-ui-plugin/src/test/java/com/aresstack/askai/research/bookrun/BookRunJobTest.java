@@ -1490,6 +1490,135 @@ public class BookRunJobTest {
         assertTrue(drafting.count(EVIDENCE_ROLE) > 0);
     }
 
+    /**
+     * The closing run of 12.12.2026: after a follow-up research the second book's source profile placed a whole source
+     * outside the fence that the first book's profile had placed inside (same mission, same fence), so 25 verdicts of
+     * the first book, 4 of them direct evidence, were no longer among the candidates, and three questions lost a
+     * source. A kept verdict of direct evidence stays evidence of its question as long as its passage is in the
+     * basket: the passage stays inside the fence, the verdict is taken, no question gets thinner and the book cites
+     * nothing outside the fence. A run that drafts anew takes no verdicts and follows the profile.
+     */
+    @Test
+    public void aKeptVerdictOfDirectEvidenceHoldsItsPassageInsideTheFenceWhenTheProfileTurns() throws Exception {
+        ResearchProjectContext project = workspace();
+        finishedRun(project, bound(new Counting("slot research.evidence"), "m-0a1b2c"), false);
+        JsonObject before = result(project);
+        File folder = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        JsonObject stored = JsonParser.parseString(read(new File(folder, KeptVerdicts.FILE))).getAsJsonObject();
+        // the source with the most texts of direct evidence, and the questions it answers
+        Map<String, Set<String>> directTexts = new LinkedHashMap<String, Set<String>>();
+        Map<String, Set<String>> answered = new LinkedHashMap<String, Set<String>>();
+        Map<String, String> urlOf = new LinkedHashMap<String, String>();
+        for (com.google.gson.JsonElement question : stored.getAsJsonArray("fragen")) {
+            for (com.google.gson.JsonElement given : question.getAsJsonObject().getAsJsonArray("urteile")) {
+                JsonObject verdict = given.getAsJsonObject();
+                if (verdict.get("urteil").getAsString().equals("BELEGT")) {
+                    String source = verdict.get("quelleId").getAsString();
+                    urlOf.put(source, verdict.get("quelleUrl").getAsString());
+                    directTexts.computeIfAbsent(source, k -> new HashSet<String>())
+                            .add(verdict.get("textSchluessel").getAsString());
+                    answered.computeIfAbsent(source, k -> new HashSet<String>())
+                            .add(question.getAsJsonObject().get("id").getAsString());
+                }
+            }
+        }
+        String source = null;
+        for (String candidate : directTexts.keySet()) {
+            if (source == null || directTexts.get(candidate).size() > directTexts.get(source).size()) {
+                source = candidate;
+            }
+        }
+        assertNotNull("the first run found direct evidence", source);
+        String host = java.net.URI.create(urlOf.get(source)).getHost();
+
+        // the second run's profile places that source outside the fence: its texts of direct evidence stay inside
+        Counting counted = new Counting("slot research.evidence");
+        Heard heard = finishedRun(project, new BookRunJob.Models(new Rerated(counted, host), new Rerated(counted,
+                host), new Rerated(counted, host), ScriptedBookRun.vectors(), 1, 0, "m-0a1b2c"), false);
+        JsonObject after = result(project);
+        assertEquals("every text has its verdict: no evidence call", 0, counted.count(EVIDENCE_ROLE));
+        int held = after.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt();
+        assertTrue("held: " + held, held >= directTexts.get(source).size());
+        assertEquals(0, before.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt());
+        assertEquals("no question has fewer sources or another state", sources(before), sources(after));
+        assertEquals(states(before), states(after));
+        assertTrue(after.getAsJsonObject("lesung").get("urteileAusLetztemLauf").getAsInt() > 0);
+        assertEquals(0, after.getAsJsonObject("lesung").get("neuGeleseneTexte").getAsInt());
+        assertEquals("nothing cited outside the fence", 0, after.getAsJsonObject("buch")
+                .get("zitiertAusserhalbWeidezaun").getAsInt());
+        String summary = heard.await().getText();
+        assertTrue(summary, summary.contains("\n" + BookRunJob.heldInsideSummary(held) + "\n"));
+        assertEquals("Im Weidezaun gehalten: 1 Passage mit direktem Beleg aus dem letzten Lauf, die die "
+                + "Quellenbewertung dieses Laufs außerhalb sieht.", BookRunJob.heldInsideSummary(1));
+        String report = read(new File(folder, "bericht.txt"));
+        assertTrue(report, report.contains("- Im Weidezaun gehalten (die Belegprüfung des letzten Laufs fand in ihrem "
+                + "Text einen direkten Beleg; ein direkter Beleg bleibt Beleg seiner Frage, solange seine Passage im "
+                + "Korb liegt): " + held + (held == 1 ? " Passage" : " Passagen") + ", nach der Quellenbewertung "
+                + "dieses Laufs außerhalb: Quelle außerhalb des Weidezauns: Wasser.\n"));
+
+        // a run that drafts anew takes no verdicts: the profile sets the source aside and its questions lose it
+        Heard anew = finishedRun(project, new BookRunJob.Models(new Rerated(new Counting("slot research.evidence"),
+                host), new Rerated(new Counting(), host), new Rerated(new Counting(), host),
+                ScriptedBookRun.vectors(), 1, 0, "m-0a1b2c"), true);
+        assertFalse(anew.await().getText().contains("Im Weidezaun gehalten"));
+        JsonObject drafted = result(project);
+        assertEquals(0, drafted.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt());
+        int thinner = 0;
+        for (Map.Entry<String, Integer> question : sources(before).entrySet()) {
+            Integer now = sources(drafted).get(question.getKey());
+            thinner += now != null && now < question.getValue() ? 1 : 0;
+        }
+        assertTrue("without the kept verdicts the source is lost to its questions", thinner > 0);
+    }
+
+    /** The sources of direct evidence of every question of a result, by its wording. */
+    private static Map<String, Integer> sources(JsonObject result) {
+        Map<String, Integer> out = new LinkedHashMap<String, Integer>();
+        for (com.google.gson.JsonElement line : result.getAsJsonArray("fragen")) {
+            out.put(line.getAsJsonObject().get("frage").getAsString(), line.getAsJsonObject().get("belegtQuellen")
+                    .getAsInt());
+        }
+        return out;
+    }
+
+    /** The scripted model whose source profile places every source of one host outside the fence. */
+    private static final class Rerated implements MainModelChat {
+        private final MainModelChat model;
+        private final String host;
+
+        Rerated(MainModelChat model, String host) {
+            this.model = model;
+            this.host = host;
+        }
+
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return model.complete(messages, temperature, maxOutputTokens);
+        }
+
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            if (messages.get(0).getContent().startsWith("Du beschreibst Quellen")
+                    && messages.get(messages.size() - 1).getContent().contains(host)) {
+                JsonObject o = new JsonObject();
+                o.addProperty("anbieter", "Herausgeber");
+                o.addProperty("grund", "Erfundene Quelle des Tests.");
+                o.addProperty("quellenart", "SONSTIGE");
+                o.addProperty("rechtsraum", "DE");
+                o.addProperty("eigeninteresse", "NEIN");
+                o.addProperty("datum", "");
+                o.addProperty("gegenstand", "Wasser");
+                o.addProperty("zaun", "AUSSEN");
+                o.add("aussenTeile", new JsonArray());
+                return MainModelChatResult.ok(o.toString());
+            }
+            return model.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+        }
+
+        public String modelName() {
+            return model.modelName();
+        }
+    }
+
     /** The state of every question of a result, by id. */
     private static Map<String, String> states(JsonObject result) {
         Map<String, String> out = new LinkedHashMap<String, String>();

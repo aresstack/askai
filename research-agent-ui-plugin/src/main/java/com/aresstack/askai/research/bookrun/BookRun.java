@@ -300,8 +300,9 @@ public final class BookRun {
          * The evidence check's verdicts of the run whose outline this run takes ({@link #withKeptOutline}): a
          * question's verdict on a text still among its candidates stands, and the model is asked only for texts without
          * one ({@link EvidenceRounds}). They count only in a run that takes an outline; the caller hands over only
-         * verdicts of that outline's questions, judged by the same model under the same rules. Empty or {@code null}
-         * for none.
+         * verdicts of that outline's questions, judged by the same model under the same rules. A passage with a text
+         * of their direct evidence stays inside the fence even where this run's source profile places it outside
+         * ({@link BookRun#heldByDirectEvidence}). Empty or {@code null} for none.
          */
         public Settings withKeptVerdicts(Collection<EvidenceVerdict> value) {
             Settings copy = copy();
@@ -599,6 +600,8 @@ public final class BookRun {
         boolean kept;
         /** Passages set aside as saying nothing, the kind by passage id ({@link Settings#withStatementlessDropped}). */
         Map<String, String> statementless = Collections.emptyMap();
+        /** Passages kept inside by a kept verdict of direct evidence, the profile's reason by passage id. */
+        Map<String, String> heldInside = Collections.emptyMap();
         private Map<String, String> sourceNames;
 
         Opening(ResearchFence fence, List<BasketPassage> passages, Map<String, String> setAside,
@@ -654,6 +657,16 @@ public final class BookRun {
         /** Passages outside the fence by their source's profile, not clustered: the reason by passage id. */
         public Map<String, String> getSetAside() {
             return setAside;
+        }
+
+        /**
+         * Passages this run's source profile places outside the fence that stay inside all the same, because the last
+         * run's evidence check found direct evidence in their text ({@link BookRun#heldByDirectEvidence}): the reason
+         * the profile gives by passage id, in basket order. They are among {@link #getPassages()} and not among
+         * {@link #getSetAside()}; empty in a run that takes no verdicts of the last run.
+         */
+        public Map<String, String> getHeldInside() {
+            return Collections.unmodifiableMap(heldInside);
         }
 
         /**
@@ -850,8 +863,10 @@ public final class BookRun {
         /**
          * Distinct passages cited in the book whose source the profile places outside the fence. By construction this
          * is 0: the passages of such a source are set aside in {@link BookRun#open} and reach neither the evidence
-         * check nor the writer's passage lookup, and a marker can only name a passage of that lookup. The figure is
-         * the check of that invariant on the written text, not a measure that varies from run to run.
+         * check nor the writer's passage lookup, and a marker can only name a passage of that lookup. A passage a kept
+         * verdict of direct evidence holds inside ({@link Opening#getHeldInside()}) is inside for this run and not
+         * counted. The figure is the check of that invariant on the written text, not a measure that varies from run
+         * to run.
          */
         public int getCitedOutsideFence() {
             return citedOutsideFence;
@@ -1169,20 +1184,40 @@ public final class BookRun {
         log.accept("book run: " + profiles.size() + " source profiles" + failedNote(profileStep)
                 + (statementless.isEmpty() ? "" : ", " + statementless.size() + " passages without a statement set aside"));
 
-        // 2 passages outside the fence set aside by the profile and the heading path; the rest is clustered
+        // 2 passages outside the fence set aside by the profile and the heading path; the rest is clustered. In a
+        // run that takes the last run's outline and verdicts (same mission, same fence), a passage with a text the
+        // last run's check found direct evidence in stays inside, whatever this run's profile says of its source
+        Set<String> direct = keptDirectTexts(settings);
+        LocalDate today = dayOfRun(clock, ZoneId.systemDefault());
         Map<String, String> setAside = new LinkedHashMap<String, String>();
+        Map<String, String> heldInside = new LinkedHashMap<String, String>();
         List<BasketPassage> inside = new ArrayList<BasketPassage>();
         for (BasketPassage passage : passages) {
             String reason = outside(passage, profiles.get(passage.getSourceId()));
             if (reason.isEmpty()) {
                 inside.add(passage);
+            } else if (heldByDirectEvidence(direct, passage.text, settings, today)) {
+                inside.add(passage);
+                heldInside.put(passage.passageId, reason);
             } else {
                 setAside.put(passage.passageId, reason);
             }
         }
+        if (!heldInside.isEmpty()) {
+            Set<String> held = new LinkedHashSet<String>();
+            for (BasketPassage passage : inside) {
+                if (heldInside.containsKey(passage.passageId)) {
+                    held.add(passage.getSourceId());
+                }
+            }
+            log.accept("book run: " + heldInside.size() + " passages of " + held.size() + " sources kept inside the "
+                    + "fence although this run's source profile places them outside: the last run's evidence check "
+                    + "found direct evidence in their text (" + String.join(", ", held) + ")");
+        }
         if (settings.missionLed) {
             Opening byMission = openByMission(idea, passages, inside, setAside, profiles, steps, switches);
             byMission.statementless = statementless;
+            byMission.heldInside = heldInside;
             return byMission;
         }
         Step groupStep = begin(steps, "gruppierung");
@@ -1655,7 +1690,8 @@ public final class BookRun {
         log.accept("book run: " + sections.size() + " sections" + failedNote(writeStep) + ", " + switches.count
                 + " model switches");
         return new Result(opening, verdicts, plan, sections, report, lines, steps,
-                citedOutside(sections, opening.profiles), duplicates.getDropped(), evidenceTiers,
+                citedOutside(sections, opening.profiles, opening.heldInside.keySet()), duplicates.getDropped(),
+                evidenceTiers,
                 new ArrayList<StalePassages.Dropped>(stale.values()), read.getReadings());
     }
 
@@ -1716,6 +1752,43 @@ public final class BookRun {
     private boolean stopped() {
         BooleanSupplier asked = stop;
         return asked != null && asked.getAsBoolean();
+    }
+
+    /**
+     * The text keys of the last run's verdicts of direct evidence a run takes over ({@link Settings#withKeptVerdicts}):
+     * only in a run led by the mission that takes the last run's outline, as {@link #write} takes those verdicts only
+     * there; empty otherwise.
+     */
+    static Set<String> keptDirectTexts(Settings settings) {
+        Set<String> out = new LinkedHashSet<String>();
+        if (!settings.missionLed || settings.kept == null) {
+            return out;
+        }
+        for (EvidenceVerdict verdict : settings.keptVerdicts) {
+            String key = verdict.getTextKey();
+            if (verdict.getKind() == EvidenceVerdict.Kind.BELEGT && !key.isEmpty() && !key.startsWith("passage:")) {
+                out.add(key);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Whether a passage this run's source profile places outside the fence stays inside: its text is one the last
+     * run's check found direct evidence in ({@link #keptDirectTexts}), read as the check reads it. A kept verdict of
+     * direct evidence stays evidence of its question as long as its passage is in the basket: the follow-up research
+     * must never make an answer thinner. The closing run of 12.12.2026 lost a source for three questions after a
+     * follow-up research because the second book's profile placed the whole source outside the fence that the first
+     * book's profile had placed inside, with the same mission and the same fence; its 25 verdicts, 4 of them direct
+     * evidence, were in the verdicts of the last run but no longer among the candidates. A passage that announces a
+     * past date as coming stays out ({@link StalePassages}): that is what its text says, not a judgement that varies.
+     */
+    static boolean heldByDirectEvidence(Set<String> direct, String text, Settings settings, LocalDate today) {
+        if (direct.isEmpty() || !direct.contains(EvidenceBundleJudge.textKeyOf(text,
+                settings.judge.getPassageChars()))) {
+            return false;
+        }
+        return !settings.staleDropped || StalePassages.announced(text, today) == null;
     }
 
     /**
@@ -2065,14 +2138,17 @@ public final class BookRun {
 
     /**
      * The cited passages of a source outside the fence. 0 by construction (see {@link Result#getCitedOutsideFence()});
-     * counted from the written sections all the same, so a break of the invariant would show.
+     * counted from the written sections all the same, so a break of the invariant would show. A passage a kept verdict
+     * of direct evidence holds inside ({@code heldInside}) is inside for this run and not counted.
      */
-    private static int citedOutside(List<WrittenSection> sections, Map<String, SourceRating> profiles) {
+    static int citedOutside(List<WrittenSection> sections, Map<String, SourceRating> profiles,
+                            Set<String> heldInside) {
         Set<String> outside = new LinkedHashSet<String>();
         for (WrittenSection section : sections) {
             for (WrittenSection.Citation citation : section.getCitations().values()) {
                 SourceRating profile = profiles.get(citation.getSourceId());
-                if (profile != null && profile.getFit().getRelation() == SourceRating.Relation.AUSSEN) {
+                if (profile != null && profile.getFit().getRelation() == SourceRating.Relation.AUSSEN
+                        && !heldInside.contains(citation.getPassageId())) {
                     outside.add(citation.getPassageId());
                 }
             }

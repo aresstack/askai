@@ -24,6 +24,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -923,6 +924,59 @@ public class BookRunTest {
                 "book run: evidence round 6: 2 of 7 questions still short of 1 direct evidence texts from 1 sources",
                 "book run: evidence check read 17 passages in 17 calls for 7 questions: rule met for 6, cap reached "
                         + "for 1, candidates used up for 0"), filtered(log, "book run: evidence "));
+    }
+
+    /**
+     * What holds a passage the source profile places outside the fence inside: a kept verdict of direct evidence on its
+     * text, read as the check reads it, in a run led by the mission that takes the last run's outline (the only run
+     * that takes the verdicts). A lead or a verdict tied to a passage without words holds nothing, nor does a run that
+     * drafts its own outline; a passage that announces a past date as coming stays out while such passages are left out.
+     */
+    @Test
+    public void onlyAKeptVerdictOfDirectEvidenceInARunThatTakesTheOutlineHoldsAPassageInsideTheFence() {
+        com.aresstack.askai.research.evidence.EvidenceBundleJudge.Options judge =
+                com.aresstack.askai.research.evidence.EvidenceBundleJudge.Options.defaults();
+        String answers = "Eine Regenwasseranlage besteht aus einem Filter, einem Speicher und einer Pumpe.";
+        String leads = "Mehr zu den Bauteilen steht im Ratgeber der Stadtwerke.";
+        String stale = "Ab dem 25.05.2018 wird jedoch der § 26 BDSG (neu) maßgeblich.";
+        BookRun.Settings base = new BookRun.Settings("de", 4000, 0, 1, null, null, judge,
+                PlanSectionWriter.Options.defaults()).withMissionLed(true);
+        List<EvidenceVerdict> verdicts = Arrays.asList(
+                kept("F001", answers, judge, EvidenceVerdict.Kind.BELEGT),
+                kept("F001", leads, judge, EvidenceVerdict.Kind.HINWEIS),
+                kept("F002", stale, judge, EvidenceVerdict.Kind.BELEGT),
+                EvidenceVerdict.restored("F002", "p9", "s9", "https://a.example/9", "passage:p9",
+                        EvidenceVerdict.Kind.BELEGT, EvidenceVerdict.Kind.BELEGT, "", "", "m", 1, 1L));
+        KeptOutline outline = new KeptOutline("abc123", "de", 2, "slot research.evidence", "m-0a1b2c", "f00d",
+                "Regenwasser", Arrays.asList(new KeptOutline.KeptSection("thema-1-1", "Aufbau", "teil-1", "Anlage",
+                Arrays.asList(new KeptOutline.KeptQuestion("F001", "Woraus besteht die Anlage?",
+                        StockQuestions.Relation.INNEN, ""), new KeptOutline.KeptQuestion("F002",
+                        "Welcher Filter gehört dazu?", StockQuestions.Relation.INNEN, "")))));
+        BookRun.Settings taking = base.withKeptOutline(outline).withKeptVerdicts(verdicts);
+        java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 12);
+
+        Set<String> direct = BookRun.keptDirectTexts(taking);
+        assertEquals(new LinkedHashSet<String>(Arrays.asList(
+                com.aresstack.askai.research.evidence.EvidenceBundleJudge.textKeyOf(answers, judge.getPassageChars()),
+                com.aresstack.askai.research.evidence.EvidenceBundleJudge.textKeyOf(stale, judge.getPassageChars()))),
+                direct);
+        assertTrue(BookRun.heldByDirectEvidence(direct, answers, taking, today));
+        assertFalse("a lead holds nothing", BookRun.heldByDirectEvidence(direct, leads, taking, today));
+        assertFalse("out of date by its own words", BookRun.heldByDirectEvidence(direct, stale, taking, today));
+        assertTrue(BookRun.heldByDirectEvidence(direct, stale, taking.withStaleDropped(false), today));
+        assertTrue("a run that drafts its own outline takes no verdicts",
+                BookRun.keptDirectTexts(base.withKeptVerdicts(verdicts)).isEmpty());
+        assertTrue("nor does a run that groups the basket",
+                BookRun.keptDirectTexts(taking.withMissionLed(false)).isEmpty());
+        assertFalse(BookRun.heldByDirectEvidence(Collections.<String>emptySet(), answers, taking, today));
+    }
+
+    private static EvidenceVerdict kept(String question, String text,
+                                        com.aresstack.askai.research.evidence.EvidenceBundleJudge.Options judge,
+                                        EvidenceVerdict.Kind kind) {
+        return EvidenceVerdict.restored(question, "p-" + text.length(), "s1", "https://a.example/1",
+                com.aresstack.askai.research.evidence.EvidenceBundleJudge.textKeyOf(text, judge.getPassageChars()),
+                kind, kind, "", "", "m", 1, 1L);
     }
 
     /**
