@@ -153,7 +153,7 @@ public class BookRunJobTest {
     public void theReportCountsWhatTheBookSaysFromOneSourceOnly() {
         assertEquals("\nAngaben aus nur einer Quelle\n- Prozentangaben, die das Buch in einer Klammer der einen "
                 + "Quelle zuschreibt, aus der sie stammen: 2\n- Beantwortete Fragen, deren direkte Belege aus nur "
-                + "einer Quelle stammen: 14 (im Buch unter „Offene Fragen“ genannt)\n",
+                + "einer Quelle stammen: 14 (im Buch unter „Fragen mit nur einer belegenden Quelle“ genannt)\n",
                 BookRunJob.singleSourceReport(2, 14));
         assertEquals("\nAngaben aus nur einer Quelle\n- Prozentangaben, die das Buch in einer Klammer der einen "
                 + "Quelle zuschreibt, aus der sie stammen: 0\n- Beantwortete Fragen, deren direkte Belege aus nur "
@@ -211,13 +211,59 @@ public class BookRunJobTest {
                 WrittenSection.Status.FEHLER, "Zeitüberschreitung", "", 0, null, null, null, null, null, "modell",
                 "hash", 4, 0L, 0L);
 
-        assertEquals("\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 3 Sätze, davon 2 nicht "
-                + "gedeckt und 1 gedeckt, aber mit dem nicht gedeckten Satz davor entfernt, auf den er "
+        assertEquals("\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 3 Sätze, davon 0 ohne "
+                + "Quellenangabe, 2 nicht gedeckt und 1 gedeckt, aber mit dem Satz davor entfernt, auf den er "
                 + "zurückverweist. Die Zahlen des Auftragsberichts oben (Länge, Themen, Fragen) zählen diese Sätze "
-                + "mit.\n", BookRunJob.unprintedReport(Arrays.asList(section, failed)));
+                + "mit.\n- Teile, deren Antwort keine Passage zitierte und die der Schreiber ein zweites Mal schrieb: "
+                + "0.\n- Abschnitte, von denen nichts gedruckt wird: 0.\n",
+                BookRunJob.unprintedReport(Arrays.asList(section, failed)));
         assertEquals("printed also with 0: a missing line would read as not looked for",
-                "\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 0 Sätze.\n",
+                "\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 0 Sätze.\n- Teile, deren "
+                        + "Antwort keine Passage zitierte und die der Schreiber ein zweites Mal schrieb: 0.\n"
+                        + "- Abschnitte, von denen nichts gedruckt wird: 0.\n",
                 BookRunJob.unprintedReport(Collections.singletonList(failed)));
+    }
+
+    /**
+     * A18 of the closing run (12.12.2026): the local book printed three sections without a single citation, 57 of 264
+     * sentences without one. Only evidence is content: a sentence without a citation is not printed, a section of
+     * which nothing is left is told as a gap, and the report counts what was dropped and what the writer wrote twice.
+     */
+    @Test
+    public void theReportCountsSentencesWithoutACitationTheSecondAttemptsAndTheSectionsLeftWithNothing() {
+        String opens = "Das Solarmodul bildet die zentrale Komponente der Anlage.";
+        String weighs = "Ein Modul wiegt rund 20 Kilogramm [1].";
+        String named = "Kabel müssen für den Strom ausgelegt sein, so Solaranbieter-Vergleich.";
+        String alsoNamed = "Laut balkonkraftwerk.blog reicht ein Querschnitt von 1,5 Quadratmillimetern.";
+        List<WrittenSection.Citation> cited = Collections.singletonList(new WrittenSection.Citation(1, "p-1",
+                "hersteller", "Passage"));
+        Map<String, Integer> once = new LinkedHashMap<String, Integer>();
+        once.put("zweiterVersuch", 1);
+        WrittenSection modules = new WrittenSection("abschnitt-1-1", "Solarmodule", "Technik", 400,
+                WrittenSection.Status.OK, "", opens + " " + weighs, 15, cited, null,
+                Collections.singletonList(new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG, opens, "",
+                        "zitiert keine Passage", false)), null, once, "modell", "hash", 8, 0L, 0L);
+        Map<String, Integer> twice = new LinkedHashMap<String, Integer>();
+        twice.put("zweiterVersuch", 1);
+        twice.put("teileOhneBeleg", 1);
+        WrittenSection cables = new WrittenSection("abschnitt-1-5", "Kabel und Steckverbindungen", "Technik", 400,
+                WrittenSection.Status.OK, "", named + " " + alsoNamed, 20, null, null, Arrays.asList(
+                new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG, named, "", "zitiert keine Passage",
+                        false),
+                new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG, alsoNamed, "", "zitiert keine Passage",
+                        false)), null, twice, "modell", "hash", 8, 0L, 0L);
+
+        assertEquals(weighs, BookRunExport.withoutUncovered(modules));
+        assertEquals("", BookRunExport.withoutUncovered(cables));
+        assertEquals("\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 3 Sätze, davon 3 ohne "
+                + "Quellenangabe, 0 nicht gedeckt und 0 gedeckt, aber mit dem Satz davor entfernt, auf den sie "
+                + "zurückverweisen. Die Zahlen des Auftragsberichts oben (Länge, Themen, Fragen) zählen diese Sätze "
+                + "mit.\n- Teile, deren Antwort keine Passage zitierte und die der Schreiber ein zweites Mal schrieb: "
+                + "2; Teile, die am Ende keine Passage zitierten (auch ohne zweiten Versuch): 1.\n- Abschnitte, von denen nichts "
+                + "gedruckt wird: 1 („Kabel und Steckverbindungen“).\n",
+                BookRunJob.unprintedReport(Arrays.asList(modules, cables)));
+        assertEquals("the words the book prints, not those the writer wrote", 6,
+                BookRunJob.printedWords(BookRunExport.withoutUncovered(modules)));
     }
 
     /**
@@ -490,7 +536,7 @@ public class BookRunJobTest {
         }
 
         String book = read(new File(out, "buch.md"));
-        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\nDieses Buch ist aus "));
+        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\nDieses Buch zitiert "));
         assertTrue(book, book.contains("\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n"));
         assertTrue("the sources carry the titles and addresses of the workspace", book.contains(
                 "[1] Regenwasser im Haus nutzen. ") && book.contains("<https://wasserratgeber.example/"));
@@ -576,9 +622,10 @@ public class BookRunJobTest {
         // what the export counted while it made the book reaches the report and the figures
         int single = json.getAsJsonObject("buch").get("fragenAusEinerQuelle").getAsInt();
         int listed = 0;
-        int block = book.indexOf("Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n");
+        int block = book.indexOf("## Fragen mit nur einer belegenden Quelle\n\nDiese Fragen beantwortet das Buch, "
+                + "aber nur eine unabhängige Quelle belegt sie direkt; was es sonst dazu zitiert, gibt denselben Text wieder oder höchstens Hinweise:\n\n");
         assertTrue(book, block >= 0);
-        for (String line : book.substring(block).split("\n\n")[1].split("\n")) {
+        for (String line : book.substring(block).split("\n\n")[2].split("\n")) {
             listed += line.startsWith("- ") ? 1 : 0;
         }
         assertTrue("the question on the parts of the plant at least", single >= 1);
@@ -889,7 +936,8 @@ public class BookRunJobTest {
         assertFalse("no step after the outline: " + heard.lines, heard.lines.contains(
                 "Schritt 4 von 7: Prüfung der Fragen am Weidezaun …"));
         assertEquals("the book and the reports of the earlier run are untouched", before, files(out));
-        assertEquals("nothing else was put into the folder (book, four reports, the verdicts of the check)", 6,
+        assertEquals("nothing else was put into the folder (book, four reports, the verdicts of the check, the "
+                + "source profiles)", 7,
                 out.list().length);
     }
 
@@ -897,6 +945,8 @@ public class BookRunJobTest {
     private static final String OUTLINE_ROLE = "Du planst ein Sachbuch: Aus dem Buchauftrag entwirfst du die Gliederung";
     private static final String CHECK_ROLE = "Du prüfst Fragen eines Sachbuchs";
     private static final String EVIDENCE_ROLE = "Du prüfst für ein Sachbuch, welche Passagen";
+    /** The system prompt of a source profile. */
+    private static final String PROFILE_ROLE = "Du beschreibst Quellen";
 
     /** The scripted model, counting its structured calls by the role their system prompt names. */
     private static final class Counting implements MainModelChat {
@@ -921,7 +971,7 @@ public class BookRunJobTest {
         public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
                                                 String schemaJson) {
             String system = messages.get(0).getContent();
-            for (String role : Arrays.asList(OUTLINE_ROLE, CHECK_ROLE, EVIDENCE_ROLE)) {
+            for (String role : Arrays.asList(OUTLINE_ROLE, CHECK_ROLE, EVIDENCE_ROLE, PROFILE_ROLE)) {
                 if (system.startsWith(role)) {
                     calls.computeIfAbsent(role, key -> new AtomicInteger()).incrementAndGet();
                 }
@@ -1495,6 +1545,488 @@ public class BookRunJobTest {
         assertFalse(anew.lines.toString(), saidLine(anew, "Zum letzten Lauf lie"));
         assertEquals(0, result(project).getAsJsonObject("lauf").get("urteileAusLetztemLauf").getAsInt());
         assertTrue(drafting.count(EVIDENCE_ROLE) > 0);
+    }
+
+    /**
+     * The closing run of 12.12.2026: after a follow-up research the second book's source profile placed a whole source
+     * outside the fence that the first book's profile had placed inside (same mission, same fence), so 25 verdicts of
+     * the first book, 4 of them direct evidence, were no longer among the candidates, and three questions lost a
+     * source. A kept verdict of direct evidence stays evidence of its question as long as its passage is in the
+     * basket: the passage stays inside the fence, the verdict is taken, no question gets thinner and the book cites
+     * nothing outside the fence. A run that drafts anew takes no verdicts and follows the profile.
+     */
+    @Test
+    public void aKeptVerdictOfDirectEvidenceHoldsItsPassageInsideTheFenceWhenTheProfileTurns() throws Exception {
+        ResearchProjectContext project = workspace();
+        finishedRun(project, bound(new Counting("slot research.evidence"), "m-0a1b2c"), false);
+        JsonObject before = result(project);
+        File folder = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        JsonObject stored = JsonParser.parseString(read(new File(folder, KeptVerdicts.FILE))).getAsJsonObject();
+        // the source with the most texts of direct evidence, and the questions it answers
+        Map<String, Set<String>> directTexts = new LinkedHashMap<String, Set<String>>();
+        Map<String, Set<String>> answered = new LinkedHashMap<String, Set<String>>();
+        Map<String, String> urlOf = new LinkedHashMap<String, String>();
+        for (com.google.gson.JsonElement question : stored.getAsJsonArray("fragen")) {
+            for (com.google.gson.JsonElement given : question.getAsJsonObject().getAsJsonArray("urteile")) {
+                JsonObject verdict = given.getAsJsonObject();
+                if (verdict.get("urteil").getAsString().equals("BELEGT")) {
+                    String source = verdict.get("quelleId").getAsString();
+                    urlOf.put(source, verdict.get("quelleUrl").getAsString());
+                    directTexts.computeIfAbsent(source, k -> new HashSet<String>())
+                            .add(verdict.get("textSchluessel").getAsString());
+                    answered.computeIfAbsent(source, k -> new HashSet<String>())
+                            .add(question.getAsJsonObject().get("id").getAsString());
+                }
+            }
+        }
+        String source = null;
+        for (String candidate : directTexts.keySet()) {
+            if (source == null || directTexts.get(candidate).size() > directTexts.get(source).size()) {
+                source = candidate;
+            }
+        }
+        assertNotNull("the first run found direct evidence", source);
+        String host = java.net.URI.create(urlOf.get(source)).getHost();
+
+        // the second run's profile places that source outside the fence: its texts of direct evidence stay inside.
+        // A run that takes the profiles of the last run keeps the source inside; without them (a result of an older
+        // version) the profile is drawn anew and the hold is the safety net
+        Files.delete(new File(folder, KeptProfiles.FILE).toPath());
+        Counting counted = new Counting("slot research.evidence");
+        Heard heard = finishedRun(project, new BookRunJob.Models(new Rerated(counted, host), new Rerated(counted,
+                host), new Rerated(counted, host), ScriptedBookRun.vectors(), 1, 0, "m-0a1b2c"), false);
+        JsonObject after = result(project);
+        assertEquals("every text has its verdict: no evidence call", 0, counted.count(EVIDENCE_ROLE));
+        int held = after.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt();
+        int heldTexts = 0;
+        for (Map.Entry<String, Set<String>> texts : directTexts.entrySet()) {
+            heldTexts += host.equals(java.net.URI.create(urlOf.get(texts.getKey())).getHost())
+                    ? texts.getValue().size() : 0;
+        }
+        assertEquals("every text of direct evidence of the turned host, each in its own passage", heldTexts, held);
+        assertEquals(3, held);
+        assertEquals("the host's one passage without direct evidence is set aside",
+                before.getAsJsonObject("korb").get("passagenAusserhalbWeidezaun").getAsInt() + 1,
+                after.getAsJsonObject("korb").get("passagenAusserhalbWeidezaun").getAsInt());
+        assertEquals(0, before.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt());
+        assertEquals("no question has fewer sources or another state", sources(before), sources(after));
+        assertEquals(states(before), states(after));
+        assertTrue(after.getAsJsonObject("lesung").get("urteileAusLetztemLauf").getAsInt() > 0);
+        assertEquals(0, after.getAsJsonObject("lesung").get("neuGeleseneTexte").getAsInt());
+        assertEquals("nothing cited outside the fence", 0, after.getAsJsonObject("buch")
+                .get("zitiertAusserhalbWeidezaun").getAsInt());
+        String summary = heard.await().getText();
+        assertTrue(summary, summary.contains("\n" + BookRunJob.heldInsideSummary(held) + "\n"));
+        assertEquals("Im Weidezaun gehalten: 1 Passage mit direktem Beleg aus dem letzten Lauf, die die "
+                + "Quellenbewertung dieses Laufs außerhalb sieht.", BookRunJob.heldInsideSummary(1));
+        String report = read(new File(folder, "bericht.txt"));
+        assertTrue(report, report.contains("\nIm Weidezaun gehalten\n- 3 Passagen liegen nach der Quellenbewertung "
+                + "dieses Laufs außerhalb des Weidezauns und blieben doch darin: Die Belegprüfung des letzten Laufs "
+                + "fand in ihren Texten einen direkten Beleg zu einer Frage dieses Laufs, und ein direkter Beleg bleibt "
+                + "Beleg seiner Frage, solange seine Passage im Korb liegt:\n- Regenwasser im Haus nutzen: 3 Passagen "
+                + "(Quelle außerhalb des Weidezauns: Wasser)\n\n"));
+
+        // a run that drafts anew takes no verdicts: the profile sets the source aside and its questions lose it
+        Heard anew = finishedRun(project, new BookRunJob.Models(new Rerated(new Counting("slot research.evidence"),
+                host), new Rerated(new Counting(), host), new Rerated(new Counting(), host),
+                ScriptedBookRun.vectors(), 1, 0, "m-0a1b2c"), true);
+        assertFalse(anew.await().getText().contains("Im Weidezaun gehalten"));
+        assertFalse(read(new File(folder, "bericht.txt")).contains("Im Weidezaun gehalten"));
+        JsonObject drafted = result(project);
+        assertEquals(0, drafted.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt());
+        int thinner = 0;
+        for (Map.Entry<String, Integer> question : sources(before).entrySet()) {
+            Integer now = sources(drafted).get(question.getKey());
+            thinner += now != null && now < question.getValue() ? 1 : 0;
+        }
+        assertTrue("without the kept verdicts the source is lost to its questions", thinner > 0);
+    }
+
+    /**
+     * A passage stays inside only for a question this run pursues: when the questions of the turned host's direct
+     * evidence were left unchecked by the last run and this run's check places them outside the fence, their passages
+     * go back among those set aside and the report names none held.
+     */
+    @Test
+    public void aHeldPassageGoesBackOutsideWhenThisRunsCheckPlacesItsQuestionsOutside() throws Exception {
+        ResearchProjectContext project = workspace();
+        finishedRun(project, bound(new Counting("slot research.evidence"), "m-0a1b2c"), false);
+        JsonObject before = result(project);
+        File folder = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        JsonObject stored = JsonParser.parseString(read(new File(folder, KeptVerdicts.FILE))).getAsJsonObject();
+        Map<String, Integer> texts = new LinkedHashMap<String, Integer>();
+        Map<String, Set<String>> answered = new LinkedHashMap<String, Set<String>>();
+        for (com.google.gson.JsonElement question : stored.getAsJsonArray("fragen")) {
+            for (com.google.gson.JsonElement given : question.getAsJsonObject().getAsJsonArray("urteile")) {
+                JsonObject verdict = given.getAsJsonObject();
+                if (verdict.get("urteil").getAsString().equals("BELEGT")) {
+                    String host = java.net.URI.create(verdict.get("quelleUrl").getAsString()).getHost();
+                    texts.merge(host, 1, Integer::sum);
+                    answered.computeIfAbsent(host, k -> new HashSet<String>())
+                            .add(question.getAsJsonObject().get("id").getAsString());
+                }
+            }
+        }
+        String host = null;
+        for (String candidate : texts.keySet()) {
+            if (host == null || texts.get(candidate) > texts.get(host)) {
+                host = candidate;
+            }
+        }
+        assertNotNull("the first run found direct evidence", host);
+        // the last run could not check the questions the host answers
+        File file = new File(folder, KeptOutline.FILE);
+        JsonObject result = JsonParser.parseString(read(file)).getAsJsonObject();
+        assertEquals(answered.get(host).size(), unchecked(result, answered.get(host)));
+        Files.write(file.toPath(), result.toString().getBytes(StandardCharsets.UTF_8));
+        Files.delete(new File(folder, KeptProfiles.FILE).toPath()); // the profile is drawn anew and turns
+
+        Counting counted = new Counting("slot research.evidence");
+        MainModelChat model = new Outside(new Rerated(counted, host));
+        finishedRun(project, new BookRunJob.Models(model, model, model, ScriptedBookRun.vectors(), 1, 0,
+                "m-0a1b2c"), false);
+        JsonObject after = result(project);
+        assertEquals("no question of the held passages is pursued: none stays held", 0,
+                after.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt());
+        assertTrue("the host's passages are set aside: " + after.getAsJsonObject("korb"),
+                after.getAsJsonObject("korb").get("passagenAusserhalbWeidezaun").getAsInt()
+                        >= before.getAsJsonObject("korb").get("passagenAusserhalbWeidezaun").getAsInt() + 4);
+        for (String id : answered.get(host)) {
+            assertEquals(id, "AUSSERHALB", states(after).get(id));
+        }
+        assertEquals("nothing cited outside the fence", 0, after.getAsJsonObject("buch")
+                .get("zitiertAusserhalbWeidezaun").getAsInt());
+        assertFalse(read(new File(folder, "bericht.txt")).contains("Im Weidezaun gehalten"));
+    }
+
+    /** Marks the questions of a result's kept outline as unchecked; returns how many it marked. */
+    private static int unchecked(com.google.gson.JsonElement element, Set<String> ids) {
+        int marked = 0;
+        if (element.isJsonArray()) {
+            for (com.google.gson.JsonElement child : element.getAsJsonArray()) {
+                marked += unchecked(child, ids);
+            }
+        } else if (element.isJsonObject()) {
+            JsonObject object = element.getAsJsonObject();
+            if (object.has("weidezaun") && object.has("id") && ids.contains(object.get("id").getAsString())) {
+                object.addProperty("weidezaun", "UNGEPRUEFT");
+                return 1;
+            }
+            for (Map.Entry<String, com.google.gson.JsonElement> child : object.entrySet()) {
+                marked += unchecked(child.getValue(), ids);
+            }
+        }
+        return marked;
+    }
+
+    /** The scripted model whose check of questions against mission and fence places every question outside. */
+    private static final class Outside implements MainModelChat {
+        private final MainModelChat model;
+
+        Outside(MainModelChat model) {
+            this.model = model;
+        }
+
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return model.complete(messages, temperature, maxOutputTokens);
+        }
+
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            MainModelChatResult answer = model.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+            if (!messages.get(0).getContent().startsWith("Du prüfst Fragen eines Sachbuchs") || !answer.isOk()) {
+                return answer;
+            }
+            JsonObject checked = JsonParser.parseString(answer.getText()).getAsJsonObject();
+            for (com.google.gson.JsonElement verdict : checked.getAsJsonArray("urteile")) {
+                verdict.getAsJsonObject().addProperty("urteil", "AUSSEN");
+                verdict.getAsJsonObject().addProperty("grund", "Außerhalb des Weidezauns.");
+            }
+            return MainModelChatResult.ok(checked.toString());
+        }
+
+        public String modelName() {
+            return model.modelName();
+        }
+    }
+
+    /**
+     * A run that takes the last run's outline takes its source profiles: a source whose request is unchanged keeps its
+     * profile and its side of the fence, so a model that would now place a source outside does not move it; only a
+     * new source is profiled. A record the result does not name, and a run drafted anew, profile every source.
+     */
+    @Test
+    public void aRunThatTakesTheOutlineTakesTheProfilesOfUnchangedSourcesAndProfilesOnlyNewOnes() throws Exception {
+        ResearchProjectContext project = workspace();
+        Counting first = new Counting("slot research.evidence");
+        finishedRun(project, bound(first, "m-0a1b2c"), false);
+        int sources = first.count(PROFILE_ROLE);
+        assertTrue(sources > 1);
+        JsonObject before = result(project);
+        assertEquals(0, before.getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
+        assertEquals(sources, before.getAsJsonObject("lauf").get("steckbriefeNeu").getAsInt());
+        assertEquals(0, before.getAsJsonObject("lauf").get("steckbriefeOhneErgebnis").getAsInt());
+        File folder = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
+        KeptProfiles stored = KeptProfiles.read(folder, KeptProfiles.checksumOf(folder));
+        assertNotNull("the result names its profiles", stored);
+        assertEquals(sources, stored.size());
+        assertEquals("m-0a1b2c", stored.getBoundModel());
+        String host = hostOfMostDirectEvidence(folder);
+
+        // the same basket and model: no profile is asked, and a model that would turn a host turns nothing
+        Counting same = new Counting("slot research.evidence");
+        Heard heard = finishedRun(project, new BookRunJob.Models(new Rerated(same, host), new Rerated(same, host),
+                new Rerated(same, host), ScriptedBookRun.vectors(), 1, 0, "m-0a1b2c"), false);
+        assertEquals("every profile taken", 0, same.count(PROFILE_ROLE));
+        JsonObject after = result(project);
+        assertEquals(sources, after.getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
+        assertEquals(0, after.getAsJsonObject("lauf").get("steckbriefeNeu").getAsInt());
+        assertEquals("nothing held: nothing turned", 0, after.getAsJsonObject("korb")
+                .get("passagenImWeidezaunGehalten").getAsInt());
+        assertEquals(before.getAsJsonObject("korb").get("passagenAusserhalbWeidezaun"),
+                after.getAsJsonObject("korb").get("passagenAusserhalbWeidezaun"));
+        assertEquals(sources(before), sources(after));
+        assertEquals(states(before), states(after));
+        assertTrue(heard.lines.toString(), heard.lines.contains(BookRunJob.keptProfilesLine(sources)));
+        assertTrue(BookRunJob.keptProfilesLine(1).startsWith("Zum letzten Lauf liegt 1 Quellensteckbrief vor"));
+        assertTrue(BookRunJob.keptProfilesLine(2).startsWith("Zum letzten Lauf liegen 2 Quellensteckbriefe vor"));
+        assertTrue(BookRunJob.keptProfilesLine(2).endsWith("(dasselbe Modell, dieselben Vorgaben): Eine Quelle, die "
+                + "dort einen Steckbrief hat und deren Adresse, Titel, Textanfang und Überschriften unverändert sind, "
+                + "behält ihn und damit ihren Platz am Weidezaun; alle anderen Quellen bewertet das Modell neu."));
+        String summary = heard.await().getText();
+        assertTrue(summary, summary.contains("\n" + BookRunJob.keptProfilesSummary(sources, 0, 0) + "\n"));
+        assertEquals("Quellensteckbriefe: 7 aus dem letzten Lauf übernommen, 1 neu erstellt.",
+                BookRunJob.keptProfilesSummary(7, 1, 0));
+        assertEquals("Quellensteckbriefe: 7 aus dem letzten Lauf übernommen, 1 neu erstellt, 2 ohne Ergebnis.",
+                BookRunJob.keptProfilesSummary(7, 1, 2));
+        assertTrue(read(new File(folder, "bericht.txt")).contains("\n" + BookRunJob.keptProfilesSummary(sources, 0, 0)
+                + " Übernommen wird ein mit dem letzten Ergebnis gespeicherter Steckbrief, wenn Adresse, Titel, "
+                + "Textanfang und Überschriften seiner Quelle seither unverändert sind.\n"));
+        assertEquals("the record goes on", stored.toJsonText(), KeptProfiles.read(folder,
+                KeptProfiles.checksumOf(folder)).toJsonText());
+
+        // a follow-up research found a source the model gives no profile for: it is without result, not drawn, and
+        // the record keeps no profile of it
+        addFundingSource(project);
+        Counting failing = new Counting("slot research.evidence");
+        ProfileFails fails = new ProfileFails(failing, "foerderratgeber.example");
+        Heard failed = finishedRun(project, new BookRunJob.Models(fails, fails, fails, ScriptedBookRun.vectors(), 1,
+                0, "m-0a1b2c"), false);
+        assertTrue("the new source was asked", fails.failed.get() > 0);
+        assertEquals("every other profile taken", 0, failing.count(PROFILE_ROLE));
+        JsonObject partly = result(project);
+        assertEquals(sources, partly.getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
+        assertEquals(0, partly.getAsJsonObject("lauf").get("steckbriefeNeu").getAsInt());
+        assertEquals(1, partly.getAsJsonObject("lauf").get("steckbriefeOhneErgebnis").getAsInt());
+        String partlySummary = failed.await().getText();
+        assertTrue(partlySummary, partlySummary.contains("\n" + BookRunJob.keptProfilesSummary(sources, 0, 1) + "\n"));
+        assertTrue(read(new File(folder, "bericht.txt")).contains("\n" + BookRunJob.keptProfilesSummary(sources, 0, 1)
+                + BookRunJob.KEPT_PROFILES_RULE + "\n"));
+        assertEquals(sources, KeptProfiles.read(folder, KeptProfiles.checksumOf(folder)).size());
+
+        // the next run asks the model for it again: only it is profiled
+        Counting grown = new Counting("slot research.evidence");
+        Heard grew = finishedRun(project, bound(grown, "m-0a1b2c"), false);
+        assertEquals(1, grown.count(PROFILE_ROLE));
+        JsonObject third = result(project);
+        assertEquals(sources, third.getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
+        assertEquals(1, third.getAsJsonObject("lauf").get("steckbriefeNeu").getAsInt());
+        assertEquals(0, third.getAsJsonObject("lauf").get("steckbriefeOhneErgebnis").getAsInt());
+        assertTrue(grew.await().getText().contains("\n" + BookRunJob.keptProfilesSummary(sources, 1, 0) + "\n"));
+        assertEquals(sources + 1, KeptProfiles.read(folder, KeptProfiles.checksumOf(folder)).size());
+
+        // a record whose every request differs from this run's is handed over and takes nothing: the summary says so
+        File file = new File(folder, KeptProfiles.FILE);
+        JsonObject changed = JsonParser.parseString(read(file)).getAsJsonObject();
+        for (com.google.gson.JsonElement entry : changed.getAsJsonArray("quellen")) {
+            entry.getAsJsonObject().addProperty("anfrage", "0f");
+        }
+        rewriteProfiles(folder, changed.toString());
+        Counting other = new Counting("slot research.evidence");
+        Heard otherHeard = finishedRun(project, bound(other, "m-0a1b2c"), false);
+        assertTrue(otherHeard.lines.toString(), otherHeard.lines.contains(BookRunJob.keptProfilesLine(sources + 1)));
+        assertEquals(sources + 1, other.count(PROFILE_ROLE));
+        assertTrue(otherHeard.await().getText().contains("\n" + BookRunJob.keptProfilesSummary(0, sources + 1, 0)
+                + "\n"));
+        assertEquals(sources + 1, result(project).getAsJsonObject("lauf").get("steckbriefeNeu").getAsInt());
+
+        // profiles drawn under other rules (an older version of the program) are not taken: every source anew
+        String record = read(file);
+        String older = record.replaceFirst("\"steckbriefRegeln\": \"[0-9a-f]+\"", "\"steckbriefRegeln\": \"0f\"");
+        assertFalse(older.equals(record));
+        rewriteProfiles(folder, older);
+        Counting ruled = new Counting("slot research.evidence");
+        Heard rules = finishedRun(project, bound(ruled, "m-0a1b2c"), false);
+        assertTrue(rules.lines.toString(), rules.lines.contains("Die Vorgaben der Quellensteckbriefe haben sich mit "
+                + "einer neuen Programmversion geändert." + BookRunJob.PROFILES_ANEW));
+        assertEquals(sources + 1, ruled.count(PROFILE_ROLE));
+        assertEquals(0, result(project).getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
+        assertFalse(rules.await().getText().contains("Quellensteckbriefe:"));
+
+        // a record without any profile (a run whose every profile failed) promises nothing: every source anew
+        JsonObject empty = JsonParser.parseString(read(file)).getAsJsonObject();
+        empty.add("quellen", new JsonArray());
+        rewriteProfiles(folder, empty.toString());
+        assertEquals(0, KeptProfiles.read(folder, KeptProfiles.checksumOf(folder)).size());
+        Counting none = new Counting("slot research.evidence");
+        Heard noneHeard = finishedRun(project, bound(none, "m-0a1b2c"), false);
+        assertTrue(noneHeard.lines.toString(), noneHeard.lines.contains(BookRunJob.NO_PROFILES
+                + BookRunJob.PROFILES_ANEW));
+        assertEquals(sources + 1, none.count(PROFILE_ROLE));
+        assertFalse(noneHeard.await().getText().contains("Quellensteckbriefe:"));
+
+        // a record the result names that is no valid one is not taken: it says so, every source anew
+        JsonObject broken = JsonParser.parseString(read(file)).getAsJsonObject();
+        broken.getAsJsonArray("quellen").get(0).getAsJsonObject().remove("quelleId");
+        rewriteProfiles(folder, broken.toString());
+        Counting unreadable = new Counting("slot research.evidence");
+        Heard unread = finishedRun(project, bound(unreadable, "m-0a1b2c"), false);
+        assertTrue(unread.lines.toString(), unread.lines.contains(BookRunJob.PROFILES_UNREADABLE
+                + BookRunJob.PROFILES_ANEW));
+        assertEquals("Die Quellensteckbriefe des letzten Laufs sind nicht lesbar. Die Quellensteckbriefe werden für "
+                + "jede Quelle neu erstellt.", BookRunJob.PROFILES_UNREADABLE + BookRunJob.PROFILES_ANEW);
+        assertEquals(sources + 1, unreadable.count(PROFILE_ROLE));
+        assertFalse(unread.await().getText().contains("Quellensteckbriefe:"));
+
+        // a model the platform cannot name keeps the outline, but not the profiles: every source anew
+        Counting unnamed = new Counting("slot research.evidence");
+        Heard nameless = finishedRun(project, bound(unnamed, ""), false);
+        assertTrue(result(project).getAsJsonObject("lauf").get("gliederungAusLetztemLauf").getAsBoolean());
+        assertTrue(nameless.lines.toString(), nameless.lines.contains("Das Modell der Quellensteckbriefe ist nicht "
+                + "sicher dasselbe wie im letzten Lauf." + BookRunJob.PROFILES_ANEW));
+        assertEquals(sources + 1, unnamed.count(PROFILE_ROLE));
+        assertFalse(nameless.await().getText().contains("Quellensteckbriefe:"));
+
+        // a record the result does not name is never taken: every source is profiled anew
+        Files.write(file.toPath(), read(file).replace("\"INNEN\"", "\"AUSSEN\"").getBytes(StandardCharsets.UTF_8));
+        Counting tampered = new Counting("slot research.evidence");
+        Heard told = finishedRun(project, bound(tampered, "m-0a1b2c"), false);
+        assertTrue(told.lines.toString(), told.lines.contains(BookRunJob.NO_PROFILES + BookRunJob.PROFILES_ANEW));
+        assertEquals(sources + 1, tampered.count(PROFILE_ROLE));
+        assertEquals(0, result(project).getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
+        assertFalse(told.await().getText().contains("Quellensteckbriefe:"));
+
+        // a run drafted anew takes no profiles
+        Counting drafting = new Counting("slot research.evidence");
+        Heard anew = finishedRun(project, bound(drafting, "m-0a1b2c"), true);
+        assertFalse(anew.lines.toString(), saidLine(anew, "Zum letzten Lauf liegen " + (sources + 1)
+                + " Quellensteckbriefe"));
+        assertEquals(sources + 1, drafting.count(PROFILE_ROLE));
+        assertEquals(0, result(project).getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
+    }
+
+    /** Writes {@code text} as the stored source profiles and names it in the result, as a run would. */
+    private static void rewriteProfiles(File folder, String text) throws Exception {
+        File file = new File(folder, KeptProfiles.FILE);
+        String was = read(file);
+        Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8));
+        File figures = new File(folder, KeptOutline.FILE);
+        String result = read(figures);
+        assertTrue(result.contains(KeptVerdicts.sha256(was)));
+        Files.write(figures.toPath(), result.replace(KeptVerdicts.sha256(was), KeptVerdicts.sha256(text))
+                .getBytes(StandardCharsets.UTF_8));
+        assertEquals(KeptVerdicts.sha256(text), KeptProfiles.checksumOf(folder));
+    }
+
+    /** The scripted model that answers no valid profile for the sources whose request names {@code marker}. */
+    private static final class ProfileFails implements MainModelChat {
+        private final MainModelChat model;
+        private final String marker;
+        final AtomicInteger failed = new AtomicInteger();
+
+        ProfileFails(MainModelChat model, String marker) {
+            this.model = model;
+            this.marker = marker;
+        }
+
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return model.complete(messages, temperature, maxOutputTokens);
+        }
+
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            if (messages.get(0).getContent().startsWith(PROFILE_ROLE)
+                    && messages.stream().anyMatch(message -> message.getContent().contains(marker))) {
+                failed.incrementAndGet();
+                return MainModelChatResult.ok("Dazu kann ich nichts sagen.");
+            }
+            return model.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+        }
+
+        public String modelName() {
+            return model.modelName();
+        }
+    }
+
+    /** The host of the sources with the most texts of direct evidence in the verdicts a run kept. */
+    private static String hostOfMostDirectEvidence(File folder) throws Exception {
+        JsonObject stored = JsonParser.parseString(read(new File(folder, KeptVerdicts.FILE))).getAsJsonObject();
+        Map<String, Integer> texts = new LinkedHashMap<String, Integer>();
+        for (com.google.gson.JsonElement question : stored.getAsJsonArray("fragen")) {
+            for (com.google.gson.JsonElement given : question.getAsJsonObject().getAsJsonArray("urteile")) {
+                JsonObject verdict = given.getAsJsonObject();
+                if (verdict.get("urteil").getAsString().equals("BELEGT")) {
+                    texts.merge(java.net.URI.create(verdict.get("quelleUrl").getAsString()).getHost(), 1,
+                            Integer::sum);
+                }
+            }
+        }
+        String host = null;
+        for (String candidate : texts.keySet()) {
+            if (host == null || texts.get(candidate) > texts.get(host)) {
+                host = candidate;
+            }
+        }
+        assertNotNull("the first run found direct evidence", host);
+        return host;
+    }
+
+    /** The sources of direct evidence of every question of a result, by its wording. */
+    private static Map<String, Integer> sources(JsonObject result) {
+        Map<String, Integer> out = new LinkedHashMap<String, Integer>();
+        for (com.google.gson.JsonElement line : result.getAsJsonArray("fragen")) {
+            out.put(line.getAsJsonObject().get("frage").getAsString(), line.getAsJsonObject().get("belegtQuellen")
+                    .getAsInt());
+        }
+        return out;
+    }
+
+    /** The scripted model whose source profile places every source of one host outside the fence. */
+    private static final class Rerated implements MainModelChat {
+        private final MainModelChat model;
+        private final String host;
+
+        Rerated(MainModelChat model, String host) {
+            this.model = model;
+            this.host = host;
+        }
+
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return model.complete(messages, temperature, maxOutputTokens);
+        }
+
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            if (messages.get(0).getContent().startsWith("Du beschreibst Quellen")
+                    && messages.get(messages.size() - 1).getContent().contains(host)) {
+                JsonObject o = new JsonObject();
+                o.addProperty("anbieter", "Herausgeber");
+                o.addProperty("grund", "Erfundene Quelle des Tests.");
+                o.addProperty("quellenart", "SONSTIGE");
+                o.addProperty("rechtsraum", "DE");
+                o.addProperty("eigeninteresse", "NEIN");
+                o.addProperty("datum", "");
+                o.addProperty("gegenstand", "Wasser");
+                o.addProperty("zaun", "AUSSEN");
+                o.add("aussenTeile", new JsonArray());
+                return MainModelChatResult.ok(o.toString());
+            }
+            return model.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+        }
+
+        public String modelName() {
+            return model.modelName();
+        }
     }
 
     /** The state of every question of a result, by id. */

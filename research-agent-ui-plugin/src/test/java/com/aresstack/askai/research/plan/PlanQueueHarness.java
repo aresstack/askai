@@ -40,6 +40,8 @@ final class PlanQueueHarness {
     int plannerQueries = 3;
     /** Whether the planner answers at once; otherwise {@link #deliver()} answers. */
     boolean autoAnswer = true;
+    /** The planner's answer to every request when set; {@code null} = {@link #plannerQueries} numbered queries. */
+    ConceptQueryPlan.Result plannerAnswer;
     private SearchPlanQueue.Replanned pendingAnswer;
     private ConceptQueryPlan.Request pendingRequest;
     SearchPlanQueue queue;
@@ -132,8 +134,14 @@ final class PlanQueueHarness {
         return queue;
     }
 
-    /** The planner's answer: {@link #plannerQueries} numbered queries per requested node ({@link #cycleQuery}). */
+    /**
+     * The planner's answer: {@link #plannerAnswer} when set, else {@link #plannerQueries} numbered queries per
+     * requested node ({@link #cycleQuery}).
+     */
     ConceptQueryPlan.Result answer(ConceptQueryPlan.Request request) {
+        if (plannerAnswer != null) {
+            return plannerAnswer;
+        }
         List<ConceptQueryPlan.NodePlan> plans = new ArrayList<ConceptQueryPlan.NodePlan>();
         for (ConceptQueryPlan.Node node : request.getNodes()) {
             List<String> queries = new ArrayList<String>();

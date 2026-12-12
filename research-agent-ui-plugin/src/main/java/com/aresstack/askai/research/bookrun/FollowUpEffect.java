@@ -247,6 +247,8 @@ public final class FollowUpEffect {
         final Map<String, Set<String>> carriers;
         /** The verdicts the check took from the last run ({@link KeptVerdicts}); 0 when it judged every text anew. */
         final int kept;
+        /** The source profiles the run took from the last run ({@link KeptProfiles}); 0 when it drew every one. */
+        final int profilesKept;
 
         Evidence(List<EvidenceVerdict> verdicts, Map<String, EvidenceRounds.Reading> readings, ReadingRule rule,
                  Map<String, Set<String>> carriers) {
@@ -261,7 +263,14 @@ public final class FollowUpEffect {
          */
         Evidence(List<EvidenceVerdict> verdicts, Map<String, EvidenceRounds.Reading> readings, ReadingRule rule,
                  Map<String, Set<String>> carriers, int kept) {
+            this(verdicts, readings, rule, carriers, kept, 0);
+        }
+
+        /** @param profilesKept the source profiles the run took from the last run */
+        Evidence(List<EvidenceVerdict> verdicts, Map<String, EvidenceRounds.Reading> readings, ReadingRule rule,
+                 Map<String, Set<String>> carriers, int kept, int profilesKept) {
             this.kept = Math.max(0, kept);
+            this.profilesKept = Math.max(0, profilesKept);
             this.known = verdicts != null;
             this.verdicts = verdicts == null ? Collections.<EvidenceVerdict>emptyList() : verdicts;
             this.readings = readings == null ? Collections.<String, EvidenceRounds.Reading>emptyMap() : readings;
@@ -466,7 +475,8 @@ public final class FollowUpEffect {
                     result.getVerdicts(), result.getReadings(), ReadingRule.of(settings,
                     settings.getBundleContextTokens()).withStatementless(settings.isStatementlessDropped(),
                     result.getOpening().getStatementless().size()), carriers(result.getOpening().getPassages(), stale,
-                    passageChars), EvidenceRounds.totals(result.getReadings().values()).getKept()));
+                    passageChars), EvidenceRounds.totals(result.getReadings().values()).getKept(),
+                    result.getOpening().getProfilesKept().size()));
         }
 
         /** What this run made of them, on its basket. */
@@ -596,7 +606,9 @@ public final class FollowUpEffect {
             int stateChanged = 0;
             int changedByFound = 0;
             int changedUnjudged = 0;
+            int gained = 0;
             List<Moved> moved = new ArrayList<Moved>();
+            List<Moved> thinner = new ArrayList<Moved>();
             for (Line line : earlier) {
                 if (searchedWordings.contains(line.wording)) {
                     continue;
@@ -614,6 +626,10 @@ public final class FollowUpEffect {
                     stateChanged += otherState ? 1 : 0;
                     if (otherState) {
                         moved.add(new Moved(line, now));
+                    } else if (sourcesNow > sourcesBefore) {
+                        gained++;
+                    } else {
+                        thinner.add(new Moved(line, now));
                     }
                     if (judged(now, evidence, attributed)) {
                         changedByFound += attributed.containsKey(now.getQuestion().getId()) ? 1 : 0;
@@ -649,7 +665,7 @@ public final class FollowUpEffect {
             return new FollowUpEffect(time, finished, kept, entries, compared, changed, stateChanged,
                     attributable ? changedByFound : -1, attributable ? changedUnjudged : 0, readsOtherwise,
                     found != null, inBasket, withoutPassages, outside).with(moved, inBasketWithoutSearch,
-                    evidence.kept);
+                    evidence.kept).withSources(gained, thinner).withProfiles(evidence.profilesKept);
         }
 
         /** Whether a search of the follow-up counted the source. */
@@ -1104,6 +1120,12 @@ public final class FollowUpEffect {
     private int inBasketWithoutSearch;
     /** The verdicts this run's check took from the last run. */
     private int keptVerdicts;
+    /** Of the other questions that changed only their number of sources, those that have more now. */
+    private int gainedSources;
+    /** Of the other questions that changed only their number of sources, those that have fewer now, in order. */
+    private List<Moved> thinner = Collections.emptyList();
+    /** The source profiles this run took from the last run. */
+    private int profilesKept;
 
     FollowUpEffect(String time, boolean finished, boolean kept, List<Entry> entries, int compared, int changed,
                    int stateChanged, int changedByFound, int changedUnjudged, List<String> readsOtherwise, boolean sourcesKnown,
@@ -1122,6 +1144,26 @@ public final class FollowUpEffect {
         this.inBasket = inBasket;
         this.withoutPassages = withoutPassages;
         this.outside = outside;
+    }
+
+    /**
+     * This block with the direction of the other questions that changed only their number of sources: how many have
+     * more now, and those that have fewer (the closing run of 12.12.2026 said "15 nur die Zahl ihrer Quellen" where 12
+     * had more and 3 fewer; research must never make an answer thinner, so a loss is named).
+     */
+    FollowUpEffect withSources(int gained, List<Moved> fewer) {
+        this.gainedSources = gained;
+        this.thinner = Collections.unmodifiableList(new ArrayList<Moved>(fewer));
+        return this;
+    }
+
+    /**
+     * This block with the number of source profiles the run took from the last one: then only the sources without a
+     * kept profile were rated anew, and the block does not name a new rating of all sources as a cause.
+     */
+    FollowUpEffect withProfiles(int kept) {
+        this.profilesKept = Math.max(0, kept);
+        return this;
     }
 
     /** This block with the other questions whose state changed, the sources without a search, the kept verdicts. */
@@ -1242,11 +1284,20 @@ public final class FollowUpEffect {
                     .append(onlySources > 0 ? onlySources + " nur" : stateChanged > 0 ? "keine weitere" : "keine")
                     .append(" die Zahl ihrer Quellen");
             if (changed > 0) {
-                text.append(keptVerdicts > 0 ? " (die Belegprüfung hat " + count(keptVerdicts, "Urteil", "Urteile")
+                text.append(" (");
+                if (onlySources > 0) {
+                    // "keine mehr" would read as "none any more": the numbers say it
+                    text.append(gainedSources).append(" jetzt mit mehr, ").append(thinner.size())
+                            .append(" mit weniger; ");
+                }
+                // with the profiles of the last run only sources without a kept profile were rated anew
+                String rating = profilesKept > 0 ? "die Bewertung der Quellen ohne übernommenen Steckbrief"
+                        : "die neue Bewertung der Quellen";
+                text.append(keptVerdicts > 0 ? "die Belegprüfung hat " + count(keptVerdicts, "Urteil", "Urteile")
                         + " des letzten Laufs übernommen und nur Texte ohne Urteil neu gelesen; es wirken neue "
-                        + "Quellen, die neue Bewertung der Quellen"
-                        : " (die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu wirken "
-                        + "neue Quellen, die neue Bewertung der Quellen")
+                        + "Quellen, " + rating
+                        : "die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu wirken "
+                        + "neue Quellen, " + rating)
                         .append(readsOtherwise.isEmpty() ? " und das neue Schreiben" : ", das neue Schreiben und "
                                 + "das andere Lesen")
                         .append(" auf alle Fragen)");
@@ -1264,7 +1315,18 @@ public final class FollowUpEffect {
             int named = 0;
             for (Moved question : moved) {
                 if (named == limit) {
-                    text.append("\n- … und ").append(moved.size() - named).append(" weitere in bericht.txt.");
+                    text.append("\n- … und ").append(moved.size() - named).append(" weitere mit neuem Stand in "
+                            + "bericht.txt.");
+                    break;
+                }
+                text.append("\n- ").append(question.describe()).append('.');
+                named++;
+            }
+            named = 0;
+            for (Moved question : thinner) {
+                if (named == limit) {
+                    text.append("\n- … und ").append(thinner.size() - named).append(" weitere mit weniger Quellen in "
+                            + "bericht.txt.");
                     break;
                 }
                 text.append("\n- ").append(question.describe()).append('.');
@@ -1315,7 +1377,15 @@ public final class FollowUpEffect {
             changedState.add(question.toJson());
         }
         json.add("uebrigeMitNeuemStand", changedState);
+        json.addProperty("uebrigeMitMehrQuellen", gainedSources);
+        json.addProperty("uebrigeMitWenigerQuellen", thinner.size());
+        JsonArray fewer = new JsonArray();
+        for (Moved question : thinner) {
+            fewer.add(question.toJson());
+        }
+        json.add("uebrigeMitWenigerQuellenListe", fewer);
         json.addProperty("urteileAusLetztemLauf", keptVerdicts);
+        json.addProperty("steckbriefeAusLetztemLauf", profilesKept);
         if (changedByFound >= 0) {
             json.addProperty("uebrigeGeaendertMitQuellenDerNachrecherche", changedByFound);
             if (changedUnjudged > 0) {

@@ -397,6 +397,12 @@ public final class WebSearchApplicationService {
         this.openPagesListener = listener;
     }
 
+    /**
+     * Why a page worker's suggested search is dropped: the page it read was not useful. The host names it in its own
+     * words in a German session.
+     */
+    public static final String PAGE_NOT_USEFUL = "the page was not useful";
+
     public void setSuggestionSink(SuggestionSink sink) {
         this.suggestionSink = sink;
     }
@@ -416,7 +422,7 @@ public final class WebSearchApplicationService {
             return;
         }
         for (String query : queries) {
-            String reason = useful ? null : "the page was not useful";
+            String reason = useful ? null : PAGE_NOT_USEFUL;
             listener.status(reason == null ? "page worker suggests search \"" + query + "\" (from " + pageUrl + ")"
                     : "page worker search \"" + query + "\" dropped: " + reason);
             sink.suggested(query, pageUrl, reason);

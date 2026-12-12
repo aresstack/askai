@@ -314,7 +314,7 @@ public final class SearchPlanCycles {
         if (verdict.getReason() == SearchHygiene.Reason.NO_WORDS) {
             query = proposal.replaceAll("\\s+", " ").trim();
             if (SearchHygiene.check(query, null, null).getReason() != SearchHygiene.Reason.NO_WORDS) {
-                reason = "no search word besides blacklist terms";
+                reason = SearchHygiene.NO_WORD_BESIDES_BLACKLIST;
             }
         }
         SearchPlanEntry entry = SearchPlanEntry.submit(ids.next(), record.getPhase(), node.getId(), node.getLabel(),

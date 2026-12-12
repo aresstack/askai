@@ -393,11 +393,11 @@ public final class EvidenceGaps {
             List<String> findings = new ArrayList<String>();
             findings.add(weakness == null ? statusLine(node) : "WEAK: " + weakness);
             if (node.status != Status.MISSING && !node.keyTerms.isEmpty()) {
-                findings.add("the material so far is about: " + join(node.keyTerms));
+                findings.add(MATERIAL_ABOUT + join(node.keyTerms));
             }
             List<String> nothing = foundNothing(entries, node.nodeId, maxFailed);
             if (!nothing.isEmpty()) {
-                findings.add("found nothing: " + String.join("; ", nothing));
+                findings.add(FOUND_NOTHING + String.join("; ", nothing));
             }
             byNode.put(node.nodeId, findings);
         }
@@ -469,6 +469,20 @@ public final class EvidenceGaps {
         }
         return new Gaps(SOURCE_COUNTS, byNode, Collections.<String>emptyList(), Collections.<String>emptyList(),
                 covered, weak);
+    }
+
+    /** How a node's finding names its key terms so far. */
+    static final String MATERIAL_ABOUT = "the material so far is about: ";
+    /** How a node's finding names its queries that brought no source. */
+    static final String FOUND_NOTHING = "found nothing: ";
+    /** All passages of a REDUNDANT status line ({@link #statusLine}), read back for its German form. */
+    private static final java.util.regex.Pattern REDUNDANT_PASSAGES =
+            java.util.regex.Pattern.compile("^REDUNDANT: (\\d{1,9}) passages but only ");
+
+    /** All passages a REDUNDANT finding names ("REDUNDANT: 20 passages but only 4 distinct, ..."), {@code -1} else. */
+    static int redundantPassages(String finding) {
+        java.util.regex.Matcher m = REDUNDANT_PASSAGES.matcher(finding == null ? "" : finding);
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
     }
 
     private static String statusLine(NodeEvidence node) {

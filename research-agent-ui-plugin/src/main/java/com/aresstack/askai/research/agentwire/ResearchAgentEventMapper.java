@@ -247,6 +247,32 @@ public final class ResearchAgentEventMapper {
                 .messages(publicMessage, requestId);
     }
 
+    /**
+     * A reason token of the runtime as a failed search carries it ({@code SEARCH_TECHNICAL_PROBLEM},
+     * {@code RERANKER_TIMEOUT}, {@code UNKNOWN}): upper case letters and digits, words joined by "_".
+     */
+    private static final java.util.regex.Pattern REASON_TOKEN =
+            java.util.regex.Pattern.compile("[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*");
+
+    /** Whether {@code text} is a bare reason token of the runtime ({@link #REASON_TOKEN}), never shown as it is. */
+    public static boolean isReasonToken(String text) {
+        return text != null && REASON_TOKEN.matcher(text.trim()).matches();
+    }
+
+    /**
+     * The German phrase of a failed web search for a longer line, e.g. the search plan's pause ("… (zuletzt:
+     * Websuche technisch fehlgeschlagen)"): the first sentence of the chat's own line for the reason token
+     * ({@link #manualSearchFailureText}) without its period; the longer line says itself what to do next. An unknown
+     * or missing token gets the general phrase "Websuche fehlgeschlagen".
+     */
+    public static String searchFailurePhrase(String reason) {
+        String text = manualSearchFailureText(reason == null ? null : reason.trim());
+        int end = text.indexOf(". ");
+        String first = end < 0 ? text : text.substring(0, end);
+        return first.endsWith(".") ? first.substring(0, first.length() - 1) : first;
+    }
+
+    /** The German chat line of a failed web search for the runtime's reason token. */
     private static String manualSearchFailureText(String reason) {
         if ("SEARCH_UNAVAILABLE".equals(reason)) {
             return "Websuche nicht verfügbar.";

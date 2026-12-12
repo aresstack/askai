@@ -1,9 +1,11 @@
 package com.aresstack.askai.research.planwriter;
 
+import com.aresstack.askai.research.runtime.writer.CitationValidator;
 import org.junit.Test;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -41,6 +43,64 @@ public class TextShapeTest {
     static final String BLEND = "Während der klassische Einsatz erfolgt das System am Balkongeländer, so n-tv.de an, "
             + "dass auch andere Orte wie die Fassade, die Terrasse, eine Hauswand oder Garagen- und Flachdächer infrage "
             + "kommen [29].";
+
+    /** Section 2.1 of book A of the closing run (A19): one rule in six sentences in a row, one per source. */
+    static final String ONE_RULE_SIX_TIMES = "Die Anmeldepflichten für Balkonkraftwerke gegenüber dem zuständigen "
+            + "Netzbetreiber unterliegen spezifischen gesetzlichen Regelungen [10, 29]. In vielen Fällen reicht der "
+            + "Eintrag im Marktstammdatenregister aus, so Mini-Solar [34]. Laut Balkonkraftwerk-Hero entfällt die "
+            + "separate Meldung beim Netzbetreiber also unter der Bedingung, dass die Leistungsgrenzen eingehalten "
+            + "werden und auf eine Einspeisevergütung verzichtet wird [35]. Laut Energie-Experten ist eine Anmeldung "
+            + "beim Netzbetreiber seit 2024 nicht mehr nötig [10]. Laut Mini-Solar entfällt die separate Anmeldung "
+            + "beim Netzbetreiber in vielen Fällen, da der Eintrag im Marktstammdatenregister ausreicht [34]. Laut "
+            + "Solartechnik-Helfer ist die gesonderte Anmeldung beim Netzbetreiber seit dem Solarpaket I von 2024 "
+            + "nicht mehr erforderlich [36]. Laut Solar-Fachberater entfällt die frühere zusätzliche Anmeldung beim "
+            + "Netzbetreiber für Steckersolargeräte [37]. Laut Bundesnetzagentur entfällt die Verpflichtung zur "
+            + "Meldung beim Netzbetreiber für Steckersolargeräte innerhalb der genannten Leistungsgrenzen bei "
+            + "unentgeltlicher Abnahme [33].\n\nDie Registrierung erfolgt im Marktstammdatenregister der "
+            + "Bundesnetzagentur [32, 33].";
+
+    @Test
+    public void neighbouringSentencesThatSayOneRuleOncePerSourceAreOneRun() {
+        List<List<CitationValidator.Sentence>> runs = PlanSectionWriter.sameStatementRuns(ONE_RULE_SIX_TIMES);
+        assertEquals(1, runs.size());
+        assertEquals(6, runs.get(0).size());
+        assertTrue(runs.get(0).get(0).getText().startsWith("Laut Balkonkraftwerk-Hero"));
+        assertTrue(runs.get(0).get(5).getText().startsWith("Laut Bundesnetzagentur"));
+
+        assertTrue(TextShape.sameStatement("Laut Energie-Experten ist eine Anmeldung beim Netzbetreiber seit 2024 "
+                + "nicht mehr nötig [10].", "Laut Solartechnik-Helfer ist die gesonderte Anmeldung beim Netzbetreiber "
+                + "seit dem Solarpaket I von 2024 nicht mehr erforderlich [36]."));
+        for (String[] two : new String[][]{
+                // another figure, a contrast, another statement on the same thing
+                {"Die Preise liegen zwischen 300 und 500 Euro [3].", "Die Preise liegen zwischen 600 und 900 Euro [4]."},
+                {"Ein Mikro-Wechselrichter wandelt den Gleichstrom eines Moduls um [1].", "Im Gegensatz dazu wandelt "
+                        + "ein String-Wechselrichter den Gleichstrom vieler Module um [2]."},
+                {"Die Anmeldung beim Netzbetreiber erfolgt online [3].", "Die Anlage braucht einen Wechselrichter mit "
+                        + "höchstens 800 Watt [4]."},
+                // one denies what the other states
+                {"Eine Anmeldung beim Netzbetreiber ist seit 2024 nötig [1].", "Laut Stadt B ist eine Anmeldung beim "
+                        + "Netzbetreiber seit 2024 nicht mehr nötig [2]."},
+                {"Die Meldung beim Netzbetreiber ist für Steckersolargeräte Pflicht [1].", "Die Meldung beim "
+                        + "Netzbetreiber entfällt für Steckersolargeräte [2]."},
+                {"Laut Stadt A entfällt die Anmeldung beim Netzbetreiber seit 2024 [1].", "Laut Stadt B entfällt die "
+                        + "Anmeldung beim Netzbetreiber seit 2024 nicht [2]."},
+                {"Mieter dürfen ein Balkonkraftwerk ohne Zustimmung des Vermieters anbringen [1].", "Laut Mieterbund "
+                        + "dürfen Mieter ein Balkonkraftwerk nur mit Zustimmung des Vermieters anbringen [2]."}}) {
+            assertFalse(two[1], TextShape.sameStatement(two[0], two[1]));
+        }
+        // "nicht nur … sondern auch" and "entfallen auf" deny nothing
+        assertTrue(TextShape.sameStatement("Ein Balkonkraftwerk senkt nicht nur die Stromrechnung, sondern auch den "
+                + "Netzbezug [1].", "Laut Stadt B senkt ein Balkonkraftwerk die Stromrechnung und den Netzbezug [2]."));
+        assertTrue(TextShape.sameStatement("Auf die Module entfallen rund 60 Prozent der Kosten einer Anlage [1].",
+                "Die Module machen rund 60 Prozent der Kosten einer Anlage aus [2]."));
+        // the same passage again is no other source; a sentence without a marker ends a run
+        assertTrue(PlanSectionWriter.sameStatementRuns("Tempo 30 senkt den Lärm in Wohnstraßen [1]. Tempo 30 "
+                + "senkt den Lärm in Wohnstraßen deutlich [1].").isEmpty());
+        assertTrue(PlanSectionWriter.sameStatementRuns("Tempo 30 senkt den Lärm in Wohnstraßen [1]. Tempo 30 "
+                + "senkt den Lärm in Wohnstraßen deutlich.").isEmpty());
+        assertEquals(1, PlanSectionWriter.sameStatementRuns("Tempo 30 senkt den Lärm in Wohnstraßen [1]. Laut "
+                + "Stadt B senkt Tempo 30 den Lärm in Wohnstraßen spürbar [2].").size());
+    }
 
     @Test
     public void oneStatementOncePerSourceIsFoundAndTwoStatementsAreNot() {

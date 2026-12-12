@@ -159,6 +159,55 @@ public final class SourceRater {
         this.fence = fence;
     }
 
+    /**
+     * The whole request of one source's rating as {@link #rate} first sends it: the system prompt, the prompt (address,
+     * host, title, the start of the text, with a fence the fence and the source's headings), the answer schema, the
+     * answer budget and the temperature. The same request asks the model the same: a book run that takes the last
+     * run's profiles takes the profile of a source whose request is unchanged and asks only for the others.
+     */
+    public String request(SourceSample sample) {
+        KnownDomains.Entry suggestion = known.suggest(sample.getHost().isEmpty() ? sample.getAddress()
+                : sample.getHost());
+        boolean withFence = fence != null;
+        return (german ? SYSTEM_DE : SYSTEM_EN) + "\n\n" + prompt(sample, suggestion, options.getPassageChars(), german,
+                fence) + "\n\n" + schema(withFence) + "\n\n" + (ANSWER_TOKENS + (withFence ? FENCE_ANSWER_TOKENS : 0))
+                + " " + TEMPERATURE;
+    }
+
+    /**
+     * The fixed rules of a rating with a fence in a language, what no source and no fence changes: the system prompt,
+     * the instructions of the prompt (the kinds of source, legal space, self-interest, date and the fence verdict, as
+     * the prompt of a source without any address, text or heading under an empty fence gives them), the answer
+     * schema, the answer budget and the temperature, the turn that asks again after an invalid answer, the number of
+     * attempts, the default length of the text start and the limits of title and mission, and the version of how an
+     * answer becomes a profile ({@link #ANSWER_HANDLING}). A new version of the program that changes any of them
+     * changes this text.
+     */
+    public static String rules(String language) {
+        boolean german = !"en".equalsIgnoreCase(language == null ? "" : language.trim());
+        return (german ? SYSTEM_DE : SYSTEM_EN) + "\n\n" + prompt(BLANK, null, 0, german, ResearchFence.of(""))
+                + "\n\n" + schema(true) + "\n\n" + (ANSWER_TOKENS + FENCE_ANSWER_TOKENS) + " " + TEMPERATURE
+                + "\n\n" + again("", german) + "\n\n" + ATTEMPTS + " " + Options.DEFAULT_PASSAGE_CHARS + " "
+                + TITLE_CHARS + " " + MISSION_CHARS + " " + ANSWER_HANDLING;
+    }
+
+    /**
+     * The version of how an answer becomes a profile ({@link #parse}: the fields it requires, what it cuts and how
+     * it reads the date); part of {@link #rules}, so profiles kept from a run before a change of it are drawn anew.
+     * Raise it with every such change.
+     */
+    static final int ANSWER_HANDLING = 1;
+
+    /** The turn that asks the model again after an invalid answer, naming its {@code problem}. */
+    static String again(String problem, boolean german) {
+        return (german ? "Deine Antwort war ungültig: " : "Your answer was invalid: ") + problem
+                + (german ? "\nAntworte noch einmal, nur mit dem JSON-Objekt." : "\nAnswer again with the JSON object only.");
+    }
+
+    /** A source without address, title, text or headings: its prompt is the bare instructions ({@link #rules}). */
+    private static final SourceSample BLANK = new SourceSample("", "", "", "", "",
+            Collections.<String>emptyList());
+
     /** One source: at most {@link #ATTEMPTS} calls. */
     public SourceRating rate(SourceSample sample) {
         KnownDomains.Entry suggestion = known.suggest(sample.getHost().isEmpty() ? sample.getAddress()
@@ -196,9 +245,7 @@ public final class SourceRater {
             }
             problem = "invalid answer: " + parsed.problem;
             messages.add(ChatMessage.assistant(text));
-            messages.add(ChatMessage.user((german ? "Deine Antwort war ungültig: " : "Your answer was invalid: ")
-                    + parsed.problem + (german ? "\nAntworte noch einmal, nur mit dem JSON-Objekt."
-                    : "\nAnswer again with the JSON object only.")));
+            messages.add(ChatMessage.user(again(parsed.problem, german)));
         }
         log("source rating failed for " + sample.getHost() + ": " + problem);
         return failed(sample, suggestion, problem, answers);

@@ -323,7 +323,8 @@ public final class WrittenSection {
      * Counts by name: {@code saetze}, {@code mitBeleg}, {@code gedeckt}, {@code teilweise}, {@code nichtGedeckt},
      * {@code ungeprueft}, {@code alsTatsache}, {@code rechtsraumOffen}, {@code zurueck}, {@code ueberarbeitet},
      * {@code markiert}, {@code ohneBeleg}, {@code schreibAufrufe}, {@code neuAufrufe}, {@code pruefPaare},
-     * {@code pruefGefragt}, {@code passagen}, {@code belegt}, {@code hinweise}, {@code kernpunkte}; after
+     * {@code pruefGefragt}, {@code passagen}, {@code belegt}, {@code hinweise}, {@code kernpunkte}; where a part of
+     * the writer cited no passage {@code zweiterVersuch} and, where it still cited none, {@code teileOhneBeleg}; after
      * {@link #withText} also {@code doppeltEntfernt}.
      */
     public Map<String, Integer> getCounts() {

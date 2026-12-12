@@ -118,7 +118,7 @@ public class BookRunSessionTest {
             assertTrue(name, new File(out, name).isFile());
         }
         String book = new String(Files.readAllBytes(new File(out, "buch.md").toPath()), StandardCharsets.UTF_8);
-        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\nDieses Buch ist aus "));
+        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\nDieses Buch zitiert "));
         assertTrue(book, book.contains("\n\n## Inhalt\n"));
         assertTrue("the open question of the mission is named in the book", book.contains("- "
                 + ScriptedBookRun.UNANSWERED));

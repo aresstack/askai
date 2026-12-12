@@ -689,6 +689,7 @@ public final class BookRunJob {
             settings = settings.withKeptOutline(kept);
             if (kept != null) {
                 settings = settings.withKeptVerdicts(keptVerdicts(folder, kept, settings, models, run, listener));
+                settings = settings.withKeptProfiles(keptProfiles(folder, settings, models, run, listener));
             }
             run.kept = kept != null;
             // what the last run and its follow-up research left: read before this run writes over the result
@@ -932,6 +933,71 @@ public final class BookRunJob {
         return verdicts;
     }
 
+    /**
+     * The source profiles of the last run when this run takes its outline and the rating is the same: the same model
+     * bound to the research model's slot, the same rules ({@link KeptProfiles#whyNot}). Says in the chat which it is.
+     *
+     * @return the kept profiles by source id; empty when every source is profiled anew
+     */
+    private Map<String, KeptProfiles.Kept> keptProfiles(File folder, BookRun.Settings settings, Models models, Run run,
+                                                        Listener listener) {
+        KeptProfiles earlier;
+        try {
+            earlier = KeptProfiles.read(folder, KeptProfiles.checksumOf(folder));
+        } catch (IOException unreadable) {
+            log.accept("book run: the source profiles of the last run cannot be read: " + unreadable.getMessage());
+            say(run, listener, PROFILES_UNREADABLE + PROFILES_ANEW);
+            return Collections.emptyMap();
+        }
+        if (earlier == null || earlier.size() == 0) {
+            // a run of an older version, a folder only partly written, or a run whose every profile failed: no
+            // profiles that belong to the result
+            say(run, listener, NO_PROFILES + PROFILES_ANEW);
+            return Collections.emptyMap();
+        }
+        String why = earlier.whyNot(models.boundResearchModel, settings.getLanguage());
+        if (!why.isEmpty()) {
+            say(run, listener, why + PROFILES_ANEW);
+            return Collections.emptyMap();
+        }
+        say(run, listener, keptProfilesLine(earlier.size()));
+        return earlier.getProfiles();
+    }
+
+    /** The line that says the run takes the source profiles of the last run. */
+    static String keptProfilesLine(int profiles) {
+        return "Zum letzten Lauf " + (profiles == 1 ? "liegt " : "liegen ") + count(profiles, "Quellensteckbrief",
+                "Quellensteckbriefe") + " vor (dasselbe Modell, dieselben Vorgaben): Eine Quelle, die dort einen "
+                + "Steckbrief hat und deren Adresse, Titel, Textanfang und Überschriften unverändert sind, behält ihn "
+                + "und damit ihren Platz am Weidezaun; alle anderen Quellen bewertet das Modell neu.";
+    }
+
+    /** What the report says of the profiles a run takes from the last one. */
+    static final String KEPT_PROFILES_RULE = " Übernommen wird ein mit dem letzten Ergebnis gespeicherter Steckbrief, "
+            + "wenn Adresse, Titel, Textanfang und Überschriften seiner Quelle seither unverändert sind.";
+    /** The end of a line that says why the run takes no profiles of the last run. */
+    static final String PROFILES_ANEW = " Die Quellensteckbriefe werden für jede Quelle neu erstellt.";
+    /** No profiles belong to the last result: an older version of the program, or a folder only partly written. */
+    static final String NO_PROFILES = "Zum letzten Ergebnis liegen keine Quellensteckbriefe vor.";
+    /** The stored profiles cannot be read. */
+    static final String PROFILES_UNREADABLE = "Die Quellensteckbriefe des letzten Laufs sind nicht lesbar.";
+
+    /**
+     * The line of the summary and the report on the profiles of a run that was handed the last run's profiles:
+     * {@code "Quellensteckbriefe: 130 aus dem letzten Lauf übernommen, 3 neu erstellt, 1 ohne Ergebnis."}; the last
+     * part only when the model gave no valid profile for a source.
+     */
+    static String keptProfilesSummary(int kept, int drawn, int failed) {
+        return "Quellensteckbriefe: " + kept + " aus dem letzten Lauf übernommen, " + drawn + " neu erstellt"
+                + (failed > 0 ? ", " + failed + " ohne Ergebnis" : "") + ".";
+    }
+
+    /** The line of the summary and the report on the profiles of a run, from its opening. */
+    static String keptProfilesSummary(BookRun.Opening opening) {
+        return keptProfilesSummary(opening.getProfilesKept().size(), opening.getProfilesDrawn(),
+                opening.getProfilesFailed());
+    }
+
     /** The line that says the check takes the verdicts of the last run. */
     static String keptVerdictsLine(int verdicts) {
         // the number the check takes is known only once it has read: a text no longer among the passages of its
@@ -1051,47 +1117,86 @@ public final class BookRunJob {
     }
 
     /**
-     * The sentences the sections hold and the book does not print, for the report: those the sentence check left
-     * marked as not covered, and the covered ones taken out with one of them because they point back at it
-     * ({@link BookRunExport#withoutUncovered}). The mission report above is made from the sections as written, so
-     * its words, its counts of sentences and its "behandelt" include them; with this number they can be read
+     * The sentences the sections hold and the book does not print, for the report: those without any citation
+     * (A18 of the closing run: only evidence is content), those the sentence check left marked as not covered, and
+     * the covered ones taken out with one of them because they point back at it ({@link BookRunExport#withoutUncovered});
+     * then the parts the writer wrote a second time because their answer cited no passage, those that cited none even
+     * then, and the sections of which nothing is left. The mission report above is made from the sections as written,
+     * so its words, its counts of sentences and its "behandelt" include them; with these numbers they can be read
      * against the book. Printed also with 0, as {@link #singleSourceReport}.
      */
     static String unprintedReport(List<WrittenSection> sections) {
+        int uncited = 0;
         int uncovered = 0;
         int withOne = 0;
+        int seconds = 0;
+        int stillUncited = 0;
+        List<String> emptied = new ArrayList<String>();
         for (WrittenSection section : sections) {
+            seconds += section.count("zweiterVersuch");
+            stillUncited += section.count("teileOhneBeleg");
             if (!section.isOk() || section.getText().trim().isEmpty()) {
                 continue;
             }
+            Set<String> withoutSource = new LinkedHashSet<String>();
             Set<String> marked = new LinkedHashSet<String>();
             for (WrittenSection.Mark mark : section.getMarks()) {
                 if (mark.getKind() == WrittenSection.Mark.Kind.NICHT_GEDECKT) {
                     marked.add(mark.getSentence().trim());
+                } else if (mark.getKind() == WrittenSection.Mark.Kind.OHNE_BELEG) {
+                    withoutSource.add(mark.getSentence().trim());
                 }
             }
             List<String> printed = new ArrayList<String>();
-            for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(
-                    BookRunExport.withoutUncovered(section))) {
+            String left = BookRunExport.withoutUncovered(section);
+            for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(left)) {
                 printed.add(sentence.getText());
+            }
+            if (left.isEmpty()) {
+                emptied.add("„" + section.getTitle() + "“");
             }
             for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(section.getText().trim())) {
                 if (printed.remove(sentence.getText())) {
                     continue;
                 }
-                if (marked.contains(sentence.getText().trim())) {
+                if (withoutSource.contains(sentence.getText().trim())) {
+                    uncited++;
+                } else if (marked.contains(sentence.getText().trim())) {
                     uncovered++;
                 } else {
                     withOne++;
                 }
             }
         }
-        int all = uncovered + withOne;
-        return "\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: " + count(all, "Satz", "Sätze")
-                + (all == 0 ? "." : ", davon " + uncovered + " nicht gedeckt und " + withOne + " gedeckt, aber mit "
-                + "dem nicht gedeckten Satz davor entfernt, auf den " + (withOne == 1 ? "er zurückverweist"
-                : "sie zurückverweisen") + ". Die Zahlen des Auftragsberichts oben (Länge, Themen, Fragen) zählen "
-                + "diese Sätze mit.") + "\n";
+        int all = uncited + uncovered + withOne;
+        StringBuilder out = new StringBuilder("\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: ")
+                .append(count(all, "Satz", "Sätze"));
+        if (all == 0) {
+            out.append('.');
+        } else {
+            out.append(", davon ").append(uncited).append(" ohne Quellenangabe, ").append(uncovered)
+                    .append(" nicht gedeckt und ").append(withOne).append(" gedeckt, aber mit dem Satz davor entfernt, ")
+                    .append("auf den ").append(withOne == 1 ? "er zurückverweist" : "sie zurückverweisen")
+                    .append(". Die Zahlen des Auftragsberichts oben (Länge, Themen, Fragen) zählen diese Sätze mit.");
+        }
+        // two figures, not one and a part of it: a part whose second call did not fit the writer's context ends
+        // without a citation and without a second attempt (the review of 12.12.2026)
+        out.append("\n- Teile, deren Antwort keine Passage zitierte und die der Schreiber ein zweites Mal schrieb: ")
+                .append(seconds).append(stillUncited == 0 ? "" : "; Teile, die am Ende keine Passage zitierten (auch "
+                        + "ohne zweiten Versuch): " + stillUncited).append('.');
+        out.append("\n- Abschnitte, von denen nichts gedruckt wird: ").append(emptied.size())
+                .append(emptied.isEmpty() ? "." : " (" + String.join(", ", emptied) + ").").append('\n');
+        return out.toString();
+    }
+
+    /** The words of a text as the book prints them, its citation markers left out. */
+    static int printedWords(String text) {
+        int n = 0;
+        for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(text)) {
+            String plain = sentence.plainText().trim();
+            n += plain.isEmpty() ? 0 : plain.split("\\s+").length;
+        }
+        return n;
     }
 
     /**
@@ -1192,7 +1297,7 @@ public final class BookRunJob {
         return "\nAngaben aus nur einer Quelle\n- Prozentangaben, die das Buch in einer Klammer der einen Quelle "
                 + "zuschreibt, aus der sie stammen: " + figureNotes + "\n- Beantwortete Fragen, deren "
                 + "direkte Belege aus nur einer Quelle stammen: " + questions
-                + (questions > 0 ? " (im Buch unter „Offene Fragen“ genannt)" : "") + "\n";
+                + (questions > 0 ? " (im Buch unter „" + BookRunExport.SINGLE_HEADING_DE + "“ genannt)" : "") + "\n";
     }
 
     /**
@@ -1324,6 +1429,15 @@ public final class BookRunJob {
         line.addProperty("neuGeleseneTexte", reading.getFresh());
     }
 
+    /**
+     * {@code "Im Weidezaun gehalten: 4 Passagen mit direktem Beleg aus dem letzten Lauf, die die Quellenbewertung
+     * dieses Laufs außerhalb sieht."} ({@link BookRun.Opening#getHeldInside()})
+     */
+    static String heldInsideSummary(int passages) {
+        return "Im Weidezaun gehalten: " + count(passages, "Passage", "Passagen") + " mit direktem Beleg aus dem "
+                + "letzten Lauf, die die Quellenbewertung dieses Laufs außerhalb sieht.";
+    }
+
     /** {@code "Belegprüfung: 412 Urteile aus dem letzten Lauf übernommen, 96 Texte neu gelesen."} */
     static String keptVerdictsSummary(EvidenceRounds.Totals reading) {
         return "Belegprüfung: " + count(reading.getKept(), "Urteil", "Urteile") + " aus dem letzten Lauf übernommen, "
@@ -1384,7 +1498,12 @@ public final class BookRunJob {
                     + "Quellenart zuerst, dann folgte der Rest nach Nähe.\n"
                     : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
         }
+        if (result.getOpening().isProfilesOffered()) {
+            report.append("\n").append(keptProfilesSummary(result.getOpening())).append(KEPT_PROFILES_RULE)
+                    .append('\n');
+        }
         report.append(readingReport(result));
+        report.append(heldReport(result.getOpening(), basket));
         report.append(statementlessReport(result.getOpening().getStatementless()));
         report.append(staleReport(result.getStalePassages(), basket));
         report.append(duplicatesReport(result.getDuplicates()));
@@ -1403,14 +1522,30 @@ public final class BookRunJob {
     static String weaknessReport(List<WrittenSection> sections, BookRunExport.Weaknesses weaknesses) {
         int back = 0;
         int fixed = 0;
+        int[] runs = new int[7];
         for (WrittenSection section : sections) {
             back += section.getCounts().getOrDefault("formZurueck", 0);
             fixed += section.getCounts().getOrDefault("formBehoben", 0);
+            runs[0] += section.getCounts().getOrDefault("gleicheAussageFolgen", 0);
+            runs[1] += section.getCounts().getOrDefault("gleicheAussageSaetze", 0);
+            runs[2] += section.getCounts().getOrDefault("gleicheAussageZusammengefasst", 0);
+            runs[3] += section.getCounts().getOrDefault("gleicheAussageSaetzeWeniger", 0);
+            runs[4] += section.getCounts().getOrDefault("gleicheAussageAufrufe", 0);
+            runs[5] += section.getCounts().getOrDefault("gleicheAussageKontextGekuerzt", 0);
+            runs[6] += section.getCounts().getOrDefault("gleicheAussageKontextZuGross", 0);
         }
         Map<String, Integer> shapes = shapeCounts(sections);
         return "\nTextschwächen\n- Sätze, die der Schreiber wegen ihrer Form neu fassen sollte (eine Aussage je "
                 + "Quelle wiederholt, Rückbezug am Abschnittsanfang, zwei Satzbaupläne in einem): " + back
                 + ", davon behoben: " + fixed
+                + "\n- Folgen benachbarter Sätze, die eine Aussage je Quelle wiederholen, gefunden: " + runs[0]
+                + " mit " + runs[1] + " Sätzen, dem Schreiber zum Zusammenfassen gegeben: " + runs[4]
+                + (runs[0] > runs[4] ? " (nicht gegeben: " + (runs[0] - runs[4]) + ", weil ein Satz ungeprüft war, "
+                + "nicht mehr dastand oder der Aufruf nicht passte; nicht gepasst: " + runs[6] + ")" : "")
+                + (runs[5] > 0 ? " (Aufrufe gekürzt: " + runs[5] + ")" : "")
+                + "; zusammengefasst (nur wo gedeckt): " + runs[2] + ", Sätze dadurch weniger: " + runs[3]
+                + "; im Buch verblieben: " + weaknesses.getSameStatementRuns() + " mit "
+                + weaknesses.getSameStatementSentences() + " Sätzen"
                 + "\n- Quellen, die als Wort ihrer Adresse sprachen (\u201elaut Balkonkraftwerk\u201c), mit dem Namen "
                 + "des Buchs genannt: " + weaknesses.getSitesNamed()
                 + "\n- Rollen oder erfundene Sprecher statt der Quelle (\u201elaut einem Anbieter\u201c), durch den "
@@ -1418,6 +1553,10 @@ public final class BookRunJob {
                 + "\n- Sprecher, die eine zitierte Quelle wiedergibt, mit \u201e(zitiert nach \u2026)\u201c gekennzeichnet: "
                 + weaknesses.getQuotesCredited()
                 + "\n- Sprecher, die keine der zitierten Quellen sind, unverändert: " + weaknesses.getSpeakersLeft()
+                + "\n- Sprecher, die ein Absatz für dieselbe Quelle erneut nannte, herausgenommen: "
+                + weaknesses.getSpeakersOnce() + ", stehen geblieben, wo das Herausnehmen den Satz brechen könnte "
+                + "(etwa am Satzanfang, als Satzgegenstand, mit einem Zusatz hinter dem Namen oder in Klammern): "
+                + weaknesses.getSpeakersRepeated()
                 + "\n- Abschnitte mit weniger als " + BookRunExport.MIN_SENTENCES + " Sätzen, in einen Nachbarn "
                 + "eingefügt: " + weaknesses.getFolded()
                 + "\n- Im Buch verbliebene Sätze, die eine Aussage je Quelle wiederholen: " + weaknesses.getRestated()
@@ -1537,6 +1676,51 @@ public final class BookRunJob {
         return "\nPassagen ohne Aussage\n- " + statementless.size() + (one ? " Passage sagt" : " Passagen sagen")
                 + " nichts, was ein Buch belegen kann, und " + (one ? "wurde" : "wurden")
                 + " vor dem Lauf beiseitegelegt: " + String.join(", ", parts) + ".\n";
+    }
+
+    /**
+     * The passages a kept verdict of direct evidence held inside the fence ({@link BookRun.Opening#getHeldInside()}),
+     * for the report: per source its title (else its id), how many passages and why this run's source profile places
+     * them outside. Empty when none was held.
+     */
+    static String heldReport(BookRun.Opening opening, SourceBasket basket) {
+        Map<String, String> held = opening.getHeldInside();
+        if (held.isEmpty()) {
+            return "";
+        }
+        Map<String, String> titles = new LinkedHashMap<String, String>();
+        for (SourceBasket.SourceRef source : basket == null ? new ArrayList<SourceBasket.SourceRef>()
+                : basket.getSources()) {
+            titles.put(source.getSourceId(), source.getTitle() == null ? "" : source.getTitle().trim());
+        }
+        Map<String, Integer> passages = new LinkedHashMap<String, Integer>();
+        Map<String, Set<String>> reasons = new LinkedHashMap<String, Set<String>>();
+        for (BookRun.BasketPassage passage : opening.getPassages()) {
+            String reason = held.get(passage.getPassageId());
+            if (reason != null) {
+                String source = passage.getSourceId();
+                passages.put(source, passages.containsKey(source) ? passages.get(source) + 1 : 1);
+                if (!reasons.containsKey(source)) {
+                    reasons.put(source, new LinkedHashSet<String>());
+                }
+                reasons.get(source).add(reason.endsWith(".") ? reason.substring(0, reason.length() - 1) : reason);
+            }
+        }
+        boolean one = held.size() == 1;
+        StringBuilder report = new StringBuilder("\nIm Weidezaun gehalten\n- ")
+                .append(count(held.size(), "Passage", "Passagen"))
+                .append(one ? " liegt" : " liegen").append(" nach der Quellenbewertung dieses Laufs außerhalb des "
+                        + "Weidezauns und ").append(one ? "blieb" : "blieben").append(" doch darin: Die Belegprüfung "
+                        + "des letzten Laufs fand in ").append(one ? "ihrem Text" : "ihren Texten")
+                .append(" einen direkten Beleg zu einer Frage dieses Laufs, und ein direkter Beleg bleibt Beleg seiner "
+                        + "Frage, solange seine Passage im Korb liegt:\n");
+        for (Map.Entry<String, Integer> source : passages.entrySet()) {
+            String title = titles.get(source.getKey());
+            report.append("- ").append(title == null || title.isEmpty() ? source.getKey() : title).append(": ")
+                    .append(count(source.getValue(), "Passage", "Passagen")).append(" (")
+                    .append(String.join("; ", reasons.get(source.getKey()))).append(")\n");
+        }
+        return report.toString();
     }
 
     /**
@@ -1735,13 +1919,15 @@ public final class BookRunJob {
         int written = 0;
         Set<String> cited = new LinkedHashSet<String>();
         for (WrittenSection section : result.getSections()) {
-            // written is what the book prints: a section whose every sentence the check found uncovered leaves no
-            // text in the export, and a run of such sections alone is no book (it must not replace an earlier one)
-            if (!section.isOk() || BookRunExport.withoutUncovered(section).isEmpty()) {
+            // written is what the book prints: a section whose every sentence the check found uncovered, or none of
+            // which cites a passage, leaves no text in the export, and a run of such sections alone is no book (it
+            // must not replace an earlier one); its words are those the book prints
+            String printed = section.isOk() ? BookRunExport.withoutUncovered(section) : "";
+            if (printed.isEmpty()) {
                 continue;
             }
             written++;
-            words += section.getWords();
+            words += printedWords(printed);
             for (WrittenSection.Citation citation : section.getCitations().values()) {
                 if (citation.getSourceId() != null && !citation.getSourceId().isEmpty()) {
                     cited.add(citation.getSourceId());
@@ -1866,6 +2052,9 @@ public final class BookRunJob {
         run.addProperty("kontextTokens", models.contextTokens);
         run.addProperty("gliederungAusLetztemLauf", result.getOpening().isKept());
         run.addProperty("urteileAusLetztemLauf", EvidenceRounds.totals(result.getReadings().values()).getKept());
+        run.addProperty("steckbriefeAusLetztemLauf", result.getOpening().getProfilesKept().size());
+        run.addProperty("steckbriefeNeu", result.getOpening().getProfilesDrawn());
+        run.addProperty("steckbriefeOhneErgebnis", result.getOpening().getProfilesFailed());
         run.addProperty("modell", models.research.modelName());
         run.addProperty("schreibModell", models.writer.modelName());
         run.addProperty("pruefModell", models.check.modelName());
@@ -1874,6 +2063,7 @@ public final class BookRunJob {
         stock.addProperty("quellen", basket.getBasket().getSources().size());
         stock.addProperty("passagen", basket.getPassageCount());
         stock.addProperty("passagenAusserhalbWeidezaun", result.getOpening().getSetAside().size());
+        stock.addProperty("passagenImWeidezaunGehalten", result.getOpening().getHeldInside().size());
         stock.addProperty("passagenVeraltet", result.getStalePassages().size());
         stock.addProperty("passagenOhneAussage", result.getOpening().getStatementless().size());
         JsonObject statementlessKinds = new JsonObject();
@@ -1908,8 +2098,12 @@ public final class BookRunJob {
         weak.addProperty("sprecherErsetzt", weaknesses.getSpeakersNamed());
         weak.addProperty("zitiertNach", weaknesses.getQuotesCredited());
         weak.addProperty("sprecherOffen", weaknesses.getSpeakersLeft());
+        weak.addProperty("sprecherImAbsatzHerausgenommen", weaknesses.getSpeakersOnce());
+        weak.addProperty("sprecherImAbsatzWiederholt", weaknesses.getSpeakersRepeated());
         weak.addProperty("abschnitteEingefuegt", weaknesses.getFolded());
         weak.addProperty("aussageJeQuelle", weaknesses.getRestated());
+        weak.addProperty("gleicheAussageFolgenImBuch", weaknesses.getSameStatementRuns());
+        weak.addProperty("gleicheAussageSaetzeImBuch", weaknesses.getSameStatementSentences());
         weak.addProperty("rueckbezugAmAnfang", weaknesses.getPointsBackAtStart());
         weak.addProperty("zweiSatzbauplaene", weaknesses.getBlended());
         weak.addProperty("zuschreibungenGeaendert", book.getAttributionChanges().size());
@@ -1990,6 +2184,13 @@ public final class BookRunJob {
                     .toJsonText();
             out.files.put(KeptVerdicts.FILE, verdicts);
             run.addProperty(KeptVerdicts.CHECKSUM_KEY, KeptVerdicts.sha256(verdicts));
+            // the source profiles beside them: the next run that takes this outline keeps a source on its side of
+            // the fence as long as its request is unchanged
+            String keptProfiles = KeptProfiles.of(result.getOpening().getProfiles(),
+                    result.getOpening().getProfileRequests(), settings.getKeptProfiles(), models.boundResearchModel,
+                    settings.getLanguage()).toJsonText();
+            out.files.put(KeptProfiles.FILE, keptProfiles);
+            run.addProperty(KeptProfiles.CHECKSUM_KEY, KeptVerdicts.sha256(keptProfiles));
         }
         if (effect != null) {
             json.add(FollowUpEffect.KEY, effect.toJson());
@@ -2028,6 +2229,12 @@ public final class BookRunJob {
         EvidenceRounds.Totals reading = EvidenceRounds.totals(result.getReadings().values());
         if (reading.getKept() > 0) {
             text.append(keptVerdictsSummary(reading)).append('\n');
+        }
+        if (result.getOpening().isProfilesOffered()) {
+            text.append(keptProfilesSummary(result.getOpening())).append('\n');
+        }
+        if (!result.getOpening().getHeldInside().isEmpty()) {
+            text.append(heldInsideSummary(result.getOpening().getHeldInside().size())).append('\n');
         }
         text.append("Modellaufrufe: ").append(calls).append(", davon ").append(failedCalls)
                 .append(" fehlgeschlagen.");
