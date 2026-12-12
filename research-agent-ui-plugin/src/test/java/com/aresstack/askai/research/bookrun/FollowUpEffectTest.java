@@ -893,6 +893,21 @@ public class FollowUpEffectTest {
                         Collections.<String, java.util.Set<String>>emptyMap())).text(FollowUpEffect.CHAT_LINES);
         assertTrue(anew, anew.contains("(1 jetzt mit mehr, 0 mit weniger; die Belegprüfung schwankt schon zwischen "
                 + "zwei Läufen auf demselben Korb;"));
+        assertTrue(anew, anew.contains("die neue Bewertung der Quellen"));
+
+        // a run that kept the source profiles of the last one rated only new or changed sources anew
+        FollowUpEffect profiled = FollowUpEffect.read(folder).after(lines, true, new HashSet<String>(Arrays.asList(
+                "s1")), Collections.<String>emptySet(), new FollowUpEffect.Evidence(verdicts, readings(), null,
+                Collections.<String, java.util.Set<String>>emptyMap(), 41, 130));
+        String text = profiled.text(FollowUpEffect.CHAT_LINES);
+        assertTrue(text, text.contains("übernommen und nur Texte ohne Urteil neu gelesen; es wirken neue Quellen, die "
+                + "Bewertung der Quellen ohne übernommenen Steckbrief und das neue Schreiben auf alle Fragen)"));
+        assertFalse(text, text.contains("die neue Bewertung der Quellen"));
+        assertEquals(130, profiled.toJson().get("steckbriefeAusLetztemLauf").getAsInt());
+        assertEquals(0, FollowUpEffect.read(folder).after(lines, true, new HashSet<String>(Arrays.asList("s1")),
+                Collections.<String>emptySet(), new FollowUpEffect.Evidence(verdicts, readings(), null,
+                        Collections.<String, java.util.Set<String>>emptyMap(), 41)).toJson()
+                .get("steckbriefeAusLetztemLauf").getAsInt());
     }
 
     /**
