@@ -483,7 +483,8 @@ public class ResearchLoopTest {
         assertTrue("the queued bing URL was visited only AFTER resolution",
                 loop.getProgress().alreadyVisited("https://www.bing.com/deep/result"));
         assertTrue("the wait phase was visible", fx.progressTokens.contains("WAITING_FOR_USER"));
-        assertFalse("waiting for the user must never exhaust the time budget",
+        // The wait counts against the time budget now; a challenge solved well within it leaves the run going.
+        assertFalse("a challenge solved within the time budget does not exhaust it",
                 reason == ResearchStopReason.TIME_BUDGET_EXHAUSTED);
     }
 

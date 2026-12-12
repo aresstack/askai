@@ -692,11 +692,13 @@ public class PlanSectionWriterStockTest {
         assertCriterion(result, "S4", 3, 3, true);
         assertCriterion(result, "S5", 0, 2, false);
         assertEquals(36, result.getAsJsonObject("S5").getAsJsonObject("gesamt").get("wert").getAsLong());
-        assertEquals("Wien by its material: 3 passages with text x 70 instead of 300", 270,
+        // the lead of the open question q3 is no longer handed to the writer (PlanSectionWriter version 5), so the
+        // section's material is its two passages of direct evidence; with the lead it was 3 x 70 and 270 in all
+        assertEquals("Wien by its material: 2 passages with text x 70 instead of 300", 200,
                 result.getAsJsonObject("S5").getAsJsonObject("gesamt").get("von").getAsLong());
-        assertEquals(210, vienna.get("zielNachStoff").getAsInt());
+        assertEquals(140, vienna.get("zielNachStoff").getAsInt());
         assertEquals(300, vienna.get("zielwoerter").getAsInt());
-        assertEquals(3, vienna.get("passagenMitText").getAsInt());
+        assertEquals(2, vienna.get("passagenMitText").getAsInt());
         JsonObject uncapped = result.getAsJsonObject("S5").getAsJsonObject("ungedeckelt");
         assertEquals(0, uncapped.get("wert").getAsInt());
         assertEquals(2, uncapped.get("von").getAsInt());

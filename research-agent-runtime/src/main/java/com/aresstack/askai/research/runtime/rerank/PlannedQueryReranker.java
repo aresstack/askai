@@ -23,6 +23,7 @@ public final class PlannedQueryReranker implements CandidateReranker {
     private final boolean keywordsChosen;
     private final AtomicBoolean fellBack = new AtomicBoolean();
     private volatile SourcePreferenceRanking preference = SourcePreferenceRanking.NONE;
+    private volatile SourceKindOrder kindOrder = SourceKindOrder.NONE;
 
     /**
      * @param primary    the chosen ranking, {@code null} when it could not be built
@@ -63,6 +64,15 @@ public final class PlannedQueryReranker implements CandidateReranker {
         return this;
     }
 
+    /**
+     * The order by kind of source: before the mission's preference and before the top N are kept, so the register of
+     * an authority below the cut is read instead of the fifth shop above it ({@link SourceKindOrder}).
+     */
+    public PlannedQueryReranker withKindOrder(SourceKindOrder order) {
+        this.kindOrder = order == null ? SourceKindOrder.NONE : order;
+        return this;
+    }
+
     /** Whether a call of this search was ranked by BM25 because the chosen ranking was unavailable. */
     public boolean fellBackToKeywords() {
         return !keywordsChosen && fellBack.get();
@@ -86,7 +96,7 @@ public final class PlannedQueryReranker implements CandidateReranker {
         if (result == null) {
             result = keywords.rerank(query, candidates, cancellation);
         }
-        return limited(result);
+        return limited(query, result);
     }
 
     @Override
@@ -114,7 +124,9 @@ public final class PlannedQueryReranker implements CandidateReranker {
                 || outcome == SearchResultRerankingOutcome.BUDGET_EXHAUSTED;
     }
 
-    private SearchResultRerankingResult limited(SearchResultRerankingResult result) {
+    private SearchResultRerankingResult limited(String query, SearchResultRerankingResult result) {
+        // The general order by kind first; the mission's own preference after it, so what the mission names wins.
+        result = kindOrder.applyTo(query, result);
         SourcePreferenceRanking p = preference;
         if (!p.isNone() && result.selected.size() > 1) {
             result = new SearchResultRerankingResult(result.outcome, result.reranked, p.apply(result.selected),

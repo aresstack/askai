@@ -1,0 +1,10 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>FAQ-Daten</title>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"Fragen","mainEntity":{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Brauche ich einen Elektriker?","acceptedAnswer":{"@type":"Answer","text":"<p>Für den Anschluss an eine normale Steckdose ist <b>kein</b> Elektriker nötig.</p>"}},{"@type":"Question","name":"Wie viel Strom liefert ein Gerät?","acceptedAnswer":{"@type":"Answer","text":"Ein kleines Gerät liefert im Jahr einige hundert Kilowattstunden."}}]}}]}</script>
+</head><body>
+<main>
+<h1>Fragen und Antworten</h1>
+<div><button aria-expanded="false">Brauche ich einen Elektriker?</button></div>
+<div><button aria-expanded="false">Wie viel Strom liefert ein Gerät?</button></div>
+</main>
+<script type="application/json" id="expect">{"contains":["Brauche ich einen Elektriker?\nFür den Anschluss an eine normale Steckdose ist kein Elektriker nötig.","Wie viel Strom liefert ein Gerät?\nEin kleines Gerät liefert im Jahr einige hundert Kilowattstunden."],"absent":["<p>","<b>"],"folds":2,"drops":0}</script>
+</body></html>

@@ -87,7 +87,10 @@ public class SectionWriterTest {
         String failed = "Die Rate stieg deutlich an. Das war wichtig.";
         ScriptedChat chat = new ScriptedChat().answer(failed).answer("Die Rate stieg weiter an. Ohne Beleg.");
         SectionDraft draft = new SectionWriter(chat, null).write(assignment(6));
-        assertEquals(2, chat.requests.size());
+        // the repaired answer cites nothing either: a second attempt follows (SectionWriterSecondAttemptTest), and
+        // with none scripted it fails, so the repaired answer stays
+        assertEquals(3, chat.requests.size());
+        assertEquals(1, draft.getUncitedParts());
         List<ChatMessage> repair = chat.requests.get(1);
         for (ChatMessage m : repair) {
             assertFalse("the failed answer is never sent back", m.getRole() == ChatMessage.Role.ASSISTANT);
@@ -394,6 +397,10 @@ public class SectionWriterTest {
     @Test
     public void aSectionIsWrittenInOnePartPerCallTargetAndAtMostOnePerKeyPoint() {
         assertEquals(3, SectionAssignment.partCount(1100, 450, 4));
+        assertEquals("eleven key points fit one part", 1, SectionAssignment.partCount(450, 450, 11));
+        assertEquals("twelve do not", 2, SectionAssignment.partCount(450, 450, 12));
+        assertEquals(4, SectionAssignment.partCount(900, 450, 40));
+        assertEquals(3, SectionAssignment.partCount(0, 450, 30));
         assertEquals(2, SectionAssignment.partCount(1100, 450, 2));
         assertEquals(1, SectionAssignment.partCount(0, 450, 4));
         assertEquals(1, SectionAssignment.partCount(1100, 450, 0));

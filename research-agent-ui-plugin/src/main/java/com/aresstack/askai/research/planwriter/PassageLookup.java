@@ -21,6 +21,8 @@ public interface PassageLookup {
         private final String text;
         private final String sourceKind;
         private final String legalSpace;
+        private final String sourceName;
+        private int tier;
 
         /**
          * @param sourceKind the kind of the source (component 16, e.g. {@code HERSTELLER_HANDEL}, {@code VERBAND});
@@ -30,6 +32,17 @@ public interface PassageLookup {
          */
         public Passage(String passageId, String sourceId, String sourceUrl, String text, String sourceKind,
                        String legalSpace) {
+            this(passageId, sourceId, sourceUrl, text, sourceKind, legalSpace, "");
+        }
+
+        /**
+         * @param sourceName the name the book gives the source where it is not the site's own name (the host of a
+         *                   site whose name is a word of the language: "balkonkraftwerk.blog"); {@code ""} leaves the
+         *                   naming to the writer ({@link PlanSectionWriter#sourceName})
+         */
+        public Passage(String passageId, String sourceId, String sourceUrl, String text, String sourceKind,
+                       String legalSpace, String sourceName) {
+            this.sourceName = clean(sourceName);
             this.passageId = clean(passageId);
             this.sourceId = clean(sourceId);
             this.sourceUrl = clean(sourceUrl);
@@ -68,6 +81,26 @@ public interface PassageLookup {
 
         public String getLegalSpace() {
             return legalSpace;
+        }
+
+        /** The name the book gives the source, {@code ""} when the writer names it by its site. */
+        public String getSourceName() {
+            return sourceName;
+        }
+
+        /**
+         * The tier the run gave the source (1 first to 3; the book run's tiers by host and self-interest, A17);
+         * {@code 0} when the run gave none and the tier follows the kind alone.
+         */
+        public int getTier() {
+            return tier;
+        }
+
+        /** This passage with the tier the run gave its source (1 to 3); {@code 0} leaves the kind to decide. */
+        public Passage withTier(int tier) {
+            Passage copy = new Passage(passageId, sourceId, sourceUrl, text, sourceKind, legalSpace, sourceName);
+            copy.tier = tier >= 1 && tier <= 3 ? tier : 0;
+            return copy;
         }
 
         private static String clean(String value) {

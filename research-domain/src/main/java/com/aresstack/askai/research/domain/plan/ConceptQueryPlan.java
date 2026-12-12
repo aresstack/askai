@@ -254,18 +254,44 @@ public final class ConceptQueryPlan {
         }
     }
 
+    /** {@link NodePlan#getFailure()}: the request did not fit the model's context, nothing was sent. */
+    public static final String FAILURE_CONTEXT = "context";
+    /** {@link NodePlan#getFailure()}: the model call failed (unreachable, timeout, refused). */
+    public static final String FAILURE_CALL = "call";
+    /**
+     * {@link NodePlan#getFailure()}: the model answered, but no answer was usable, also after the repair. An answer
+     * whose every query was already searched, blacklisted or repeated is no failure: the node has nothing new.
+     */
+    public static final String FAILURE_INVALID = "invalid";
+    /** {@link NodePlan#getFailure()}: any other error of the planner. */
+    public static final String FAILURE_ERROR = "error";
+    /** {@link NodePlan#getFailure()}: the run was stopped before or during this node's call, so it got no answer. */
+    public static final String FAILURE_STOPPED = "stopped";
+
     /** The plan of one node: its base query, the accepted variants and a note when the planner fell back. */
     public static final class NodePlan {
         private final String nodeId;
         private final String baseQuery;
         private final List<String> variants;
         private final String note;
+        private final String failure;
 
         public NodePlan(String nodeId, String baseQuery, List<String> variants, String note) {
+            this(nodeId, baseQuery, variants, note, "");
+        }
+
+        /**
+         * @param failure why the planner produced no answer for this node ({@link #FAILURE_CONTEXT},
+         *                {@link #FAILURE_CALL}, {@link #FAILURE_INVALID}, {@link #FAILURE_ERROR},
+         *                {@link #FAILURE_STOPPED}); "" when it answered (also with nothing new) or no variants were
+         *                wanted
+         */
+        public NodePlan(String nodeId, String baseQuery, List<String> variants, String note, String failure) {
             this.nodeId = text(nodeId);
             this.baseQuery = text(baseQuery);
             this.variants = copy(variants);
             this.note = text(note);
+            this.failure = text(failure);
         }
 
         public String getNodeId() {
@@ -283,6 +309,20 @@ public final class ConceptQueryPlan {
         /** Why the node has only its base query (invalid answer, model failure); empty otherwise. */
         public String getNote() {
             return note;
+        }
+
+        /**
+         * Why the planner produced no answer for this node ({@link #FAILURE_CONTEXT}, {@link #FAILURE_CALL},
+         * {@link #FAILURE_INVALID}, {@link #FAILURE_ERROR}, {@link #FAILURE_STOPPED}); "" when it answered, also with
+         * nothing new, or no variants were wanted.
+         */
+        public String getFailure() {
+            return failure;
+        }
+
+        /** Whether the planner should have answered for this node and did not (failed, did not fit, stopped). */
+        public boolean isFailed() {
+            return !failure.isEmpty();
         }
 
         /** The base query (when usable) followed by the variants. */

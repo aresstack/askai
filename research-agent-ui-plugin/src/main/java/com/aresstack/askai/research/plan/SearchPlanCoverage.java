@@ -16,6 +16,10 @@ import java.util.Set;
  * 2026-11-09 declared all five nodes covered after six of nineteen queries that way. A node whose query budget is
  * spent, or that has no pending entry left, without the minimum is <em>exhausted</em>: no further automatic query
  * runs for it in this cycle, and it stays uncovered until a later cycle covers it. Any other node is <em>open</em>.
+ * <p>
+ * These states steer the dispatch within a cycle. Whether a node counts as covered for the plan's outcome, the gate,
+ * the next cycle's planner and the plan's end is one rule, {@link #covered}: its sources and no finding in the last
+ * cycle check.
  */
 public final class SearchPlanCoverage {
 
@@ -30,6 +34,7 @@ public final class SearchPlanCoverage {
         private final int cycles;
         private final int preferenceQueries;
         private final int idleCycles;
+        private final int deepeningCycles;
 
         /** One research cycle: the plan ends when its queries ran. */
         public Caps(int sourcesPerNode, int queriesPerNode, int phaseSources) {
@@ -45,11 +50,12 @@ public final class SearchPlanCoverage {
          *                       is left; the cap only stops a plan that would run away. 0 = no cap
          */
         public Caps(int sourcesPerNode, int queriesPerNode, int phaseSources, int cycles) {
-            this(sourcesPerNode, queriesPerNode, phaseSources, cycles, 0, 0);
+            this(sourcesPerNode, queriesPerNode, phaseSources, cycles, 0, 0, -1);
         }
 
         private Caps(int sourcesPerNode, int queriesPerNode, int phaseSources, int cycles, int preferenceQueries,
-                     int idleCycles) {
+                     int idleCycles, int deepeningCycles) {
+            this.deepeningCycles = Math.max(-1, deepeningCycles);
             this.preferenceQueries = Math.max(0, preferenceQueries);
             this.idleCycles = Math.max(0, idleCycles);
             this.sourcesPerNode = Math.max(1, sourcesPerNode);
@@ -77,7 +83,24 @@ public final class SearchPlanCoverage {
         }
 
         public Caps withIdleCycles(int idle) {
-            return new Caps(sourcesPerNode, queriesPerNode, phaseSources, cycles, preferenceQueries, idle);
+            return new Caps(sourcesPerNode, queriesPerNode, phaseSources, cycles, preferenceQueries, idle,
+                    deepeningCycles);
+        }
+
+        /**
+         * The bound on deepening: once every active node has its sources at a cycle boundary, a node the cycle check
+         * still finds thin gets at most this many further research cycles before the plan ends; 0 = none, the plan
+         * ends at the first boundary at which every node has its sources; {@code -1} = no bound (caps built without
+         * the setting).
+         */
+        public int getDeepeningCycles() {
+            return deepeningCycles;
+        }
+
+        /** The same caps with the bound on deepening ({@link #getDeepeningCycles()}); a negative value = no bound. */
+        public Caps withDeepeningCycles(int deepening) {
+            return new Caps(sourcesPerNode, queriesPerNode, phaseSources, cycles, preferenceQueries, idleCycles,
+                    deepening);
         }
 
         /** The query budget of a node up to and including the given cycle. */
@@ -86,11 +109,21 @@ public final class SearchPlanCoverage {
         }
 
         /**
+         * The searches of a node up to and including the given cycle beside which a page worker's suggestion may
+         * still run: "Queries per node" a cycle, without the mission's publisher queries, which are kept for those
+         * ({@link #withPreferenceQueries}). A cycle of five nodes thus runs at most 20 searches with the defaults.
+         */
+        public int workerQueriesUpTo(int cycle) {
+            return queriesPerNode * Math.max(1, cycle);
+        }
+
+        /**
          * The same caps with the mission's publisher queries per node and cycle ({@link SourcePreference}) on top of
          * the planner's budget, so a preferred-source query is never skipped as over budget.
          */
         public Caps withPreferenceQueries(int perNodeAndCycle) {
-            return new Caps(sourcesPerNode, queriesPerNode, phaseSources, cycles, perNodeAndCycle, idleCycles);
+            return new Caps(sourcesPerNode, queriesPerNode, phaseSources, cycles, perNodeAndCycle, idleCycles,
+                    deepeningCycles);
         }
 
         /** The mission's publisher queries per node and cycle on top of {@link #getQueriesPerNode()}. */
@@ -153,13 +186,29 @@ public final class SearchPlanCoverage {
         private final Set<String> sources;
         private final Set<String> domains;
         private final int queriesRun;
+        private final boolean hasItsSources;
 
         NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun) {
+            this(nodeId, state, sources, domains, queriesRun, state == State.COVERED);
+        }
+
+        NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun,
+                     boolean hasItsSources) {
             this.nodeId = nodeId;
             this.state = state;
             this.sources = Collections.unmodifiableSet(sources);
             this.domains = Collections.unmodifiableSet(domains);
             this.queriesRun = queriesRun;
+            this.hasItsSources = hasItsSources;
+        }
+
+        /**
+         * Whether the node has the sources of a covered node ({@link Caps#getSourcesPerNode()} from at least
+         * {@link #MIN_DOMAINS} domains), whatever of it is still pending or running: {@link State#COVERED} also
+         * waits for those, so a node with a planned search is never covered.
+         */
+        public boolean hasItsSources() {
+            return hasItsSources;
         }
 
         public String getNodeId() {
@@ -184,6 +233,28 @@ public final class SearchPlanCoverage {
     }
 
     private SearchPlanCoverage() {
+    }
+
+    /**
+     * The one rule for "covered": a node is covered when it has its sources ({@link NodeCoverage#hasItsSources}) and
+     * the last cycle check (the gap review's verdict) has no finding for it. The plan's outcome, the gate, the
+     * planner of the next cycle and the plan's end all ask this.
+     *
+     * @param verdict the gaps of the last cycle boundary; {@code null} = no check yet
+     */
+    public static boolean covered(NodeCoverage nc, EvidenceGaps.Gaps verdict) {
+        return nc != null && nc.hasItsSources()
+                && (verdict == null || !verdict.getEvidenceByNode().containsKey(nc.getNodeId()));
+    }
+
+    /**
+     * {@link #covered} at a cycle boundary, where a node with a search still pending is not done yet. The cycle's
+     * own entries have all run by then, so this differs only for a search of the node added while the gap review
+     * waited (the user's own, e.g. through the Sources assistant) or one whose record write was lost: such a node is
+     * planned again, as {@link State#COVERED} always had it.
+     */
+    static boolean coveredAtBoundary(NodeCoverage nc, EvidenceGaps.Gaps verdict) {
+        return covered(nc, verdict) && nc.getState() == State.COVERED;
     }
 
     /** The coverage of every active node of the record, in concept order. */
@@ -220,7 +291,8 @@ public final class SearchPlanCoverage {
                 }
             }
             State state;
-            if (sources.size() >= caps.getSourcesPerNode() && hosts.size() >= MIN_DOMAINS && !pending) {
+            boolean enough = sources.size() >= caps.getSourcesPerNode() && hosts.size() >= MIN_DOMAINS;
+            if (enough && !pending) {
                 state = State.COVERED;
             } else if (run >= caps.queriesUpTo(Math.max(1, caps.getCycles())) || !pending) {
                 // exhausted for now: the queue plans another cycle for it while cycles are left
@@ -228,7 +300,7 @@ public final class SearchPlanCoverage {
             } else {
                 state = State.OPEN;
             }
-            out.put(node.getId(), new NodeCoverage(node.getId(), state, sources, hosts, run));
+            out.put(node.getId(), new NodeCoverage(node.getId(), state, sources, hosts, run, enough));
         }
         return out;
     }

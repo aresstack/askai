@@ -1,0 +1,73 @@
+# Live search plan of 11 Dec 2026 (session f588c09c, Phase 2 with the research team), as stored at 07:55 CET.
+# One line per entry in the order it was submitted: seconds after the first, origin, node (0 = root), query.
+# Nodes: 0=Balkonkraftwerke | 1=Technik und Komponenten | 2=Rechtliche Regeln und Anmeldung | 3=Wirtschaftlichkeit und Förderung | 4=Montage, Sicherheit und Fehler
+0	base	2	Rechtliche Regeln und Anmeldung Balkonkraftwerke
+0	base	0	Balkonkraftwerke Technik Recht Wirtschaftlichkeit
+0	base	4	Montage, Sicherheit und Fehler Balkonkraftwerke
+0	base	3	Wirtschaftlichkeit und Förderung Balkonkraftwerke
+0	base	1	Technik und Komponenten Balkonkraftwerke
+132	worker	0	Marktstammdatenregister Anmeldung Balkonkraftwerk VDE-AR-N 4105 Balkonkraftwerk
+148	worker	0	Solarpaket 1 Umsetzung Details
+148	worker	0	VDE-AR-N 4105:2024-07 Erläuterung
+165	worker	0	Marktstammdatenregister Bundesnetzagentur
+166	worker	0	DIN VDE V 0126-95 Steckersolargeräte
+171	worker	0	Solarpaket I Details, Marktstammdatenregister Anmeldung Balkonkraftwerk
+295	worker	0	VDE-AR-N 4105 Konformitätserklärung Beispiel
+304	worker	0	DIN VDE V 0126-95
+305	worker	0	VDE-AR-N 4105:2026-03
+938	worker	0	VDE-AR-N 4105 2026 Fassung Details
+957	worker	0	DIN VDE V 0126-95
+958	worker	0	VDE-AR-N 4105:2026
+980	worker	0	Solarpaket I Details
+981	worker	0	VDE-AR-N 4105 2026
+1062	worker	0	VDE Normen Balkon-PV Steckerfrage
+1062	worker	0	Marktstammdatenregister Anmeldung Balkonkraftwerk
+1068	worker	0	Solarpaket I Details
+1079	worker	0	Solarpaket I Umsetzung Details
+1095	worker	0	Solarpaket 1 Bundesnetzagentur Registrierung Balkonkraftwerk
+1176	worker	0	VDE-AR-N 4105 2024 Erläuterung
+1176	worker	0	netzbildende Wechselrichter technische Anforderungen FNN
+1211	worker	0	VDE-AR-N 4105 2026 Formular F.1.2
+1211	worker	0	Solarspitzengesetz 60 Prozent Begrenzung
+1234	worker	0	VDE-AR-N 4105:2026-03
+1239	worker	0	VDE-AR-N 4105 2024 Novellierung PV-Anlagen
+1336	worker	0	Marktstammdatenregisterverordnung MaStRV
+1336	worker	0	Registrierung Solaranlagen MaStR FAQ
+1358	worker	0	Marktstammdatenregister Anmeldung Balkonkraftwerk
+1452	worker	0	DIN VDE 0100-712
+1453	worker	0	DIN VDE V 0628-1
+1466	worker	0	DIN VDE V 0126-95
+1466	worker	0	VDE-AR N4105
+1484	worker	0	DIN VDE V 0126-95
+1613	worker	0	Solarpaket I Details, Marktstammdatenregister Anmeldung Balkonkraftwerk
+1625	worker	0	Marktstammdatenregisterverordnung
+1626	worker	0	Solarpaket I Erneuerbare-Energien-Gesetz Details
+1637	worker	0	Solarpaket I Details
+1637	worker	0	Marktstammdatenregister Anmeldung Balkonkraftwerk
+1655	worker	0	Marktstammdatenregister Anmeldung Anleitung
+1656	worker	0	rechtlicher Anspruch Balkonkraftwerk Mieter
+1739	worker	0	VDE-AR-N-4105:2018-11
+1744	worker	0	VDE-AR-N 4105 Anforderungen Wirkleistungssteuerung VDE-AR-N 4105 dynamische Netzstützung Balkonkraftwerk
+1751	worker	0	Marktstammdatenregister Anmeldung PV-Anlage
+1752	worker	0	VDE-AR-N 4105 800 VA Grenze
+1781	worker	0	Marktstammdatenregister Anmeldung Balkonkraftwerk
+1781	worker	0	Solarpaket I 800 VA Regelung Details
+1859	worker	0	VDE-AR-N 4105:2026-03
+1859	worker	0	Marktstammdatenregister Anmeldung Balkonkraftwerk
+1867	worker	0	DIN VDE V 0126-95
+1868	worker	0	DIN VDE 0628-1
+1874	worker	0	DIN VDE V 0126-95
+1875	worker	0	Wieland Energiesteckvorrichtung Balkonkraftwerk
+1949	worker	0	VDE-AR-N 4105 2026 updates details
+1949	worker	0	VDE-AR-N 4105 requirements for plug-in solar devices
+1960	worker	0	VDE-AR-N 4105 2026 Änderungen
+1968	worker	0	VDE-AR-N 4105:2026-03
+1972	worker	0	DIN VDE V 0126-95:2025-12
+1973	worker	0	VDE V 0100-551-1
+2077	worker	0	VDE-AR-N 4105:2026-03 Formular F 1.2
+2078	worker	0	ZEREZ Register FGW
+2083	worker	0	DIN VDE V 0126-95:2025-12
+2084	worker	0	VDE V 0100-551-1
+2089	worker	0	VDE-AR-N 4105 2026 Änderungen Details
+2092	worker	0	DIN VDE V 0126-95:2025-12
+2108	worker	0	VDE-AR-N 4105:2023 Konformitätserklärung Muster

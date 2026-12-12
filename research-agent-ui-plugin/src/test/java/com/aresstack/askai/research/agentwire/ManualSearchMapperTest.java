@@ -35,6 +35,37 @@ public class ManualSearchMapperTest {
         assertEquals("3 Treffer", e.getText());
     }
 
+    /**
+     * Waiting on a page's security check counts against a search's time budget, so a search can end with checked
+     * pages nobody unlocked: its chat line says how many were given up for time, and the count follows the
+     * accepted-source count in the public message (before the keyword marker the plan looks for at the end).
+     */
+    @Test
+    public void completedSaysHowManyCheckedPagesWereGivenUpForTime() {
+        ResearchBackendEvent e = ResearchAgentEventMapper.mapMessage("p1",
+                "#RSX1# manual_search_completed request_id=R1 results=2 status=TIME_BUDGET_EXHAUSTED"
+                        + " challenge_pages_given_up=3").build();
+        assertEquals("completed", e.getTitle());
+        assertEquals("2 Treffer · 3 Seiten mit Sicherheitsprüfung aus Zeitgründen aufgegeben", e.getText());
+        assertEquals("2 challenge_pages_given_up=3", e.getPublicMessage());
+
+        ResearchBackendEvent one = ResearchAgentEventMapper.mapMessage("p1",
+                "#RSX1# manual_search_completed request_id=R2 results=0 status=TIME_BUDGET_EXHAUSTED"
+                        + " challenge_pages_given_up=1 ranked_by=keywords").build();
+        assertEquals("0 Treffer · 1 Seite mit Sicherheitsprüfung aus Zeitgründen aufgegeben", one.getText());
+        assertEquals("0 challenge_pages_given_up=1 keywords", one.getPublicMessage());
+    }
+
+    /** A line without the field (an older runtime, an ordinary search) means none: the plain hit count. */
+    @Test
+    public void anAbsentGivenUpCountMeansNone() {
+        ResearchBackendEvent e = ResearchAgentEventMapper.mapMessage("p1",
+                "#RSX1# manual_search_completed request_id=R1 results=3 status=RESULTS ranked_by=keywords").build();
+        assertEquals("3 Treffer", e.getText());
+        assertEquals("3 keywords", e.getPublicMessage());
+        assertEquals("", ResearchAgentEventMapper.challengePagesGivenUpNote(0));
+    }
+
     @Test
     public void anUnavailableFailureIsUserReadable() {
         String line = "#RSX1# manual_search_failed request_id=R1 reason=SEARCH_UNAVAILABLE";

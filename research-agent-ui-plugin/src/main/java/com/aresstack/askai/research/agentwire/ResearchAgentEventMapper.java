@@ -13,7 +13,27 @@ import com.aresstack.askai.research.backend.ResearchBackendEventType;
  */
 public final class ResearchAgentEventMapper {
 
+    /**
+     * The field of a finished search ({@code manual_search_completed}) that counts the pages with a security check
+     * (captcha, bot check) given up because the search's time ran out while they waited; the same name marks the
+     * count in the event's public message.
+     */
+    public static final String CHALLENGE_PAGES_GIVEN_UP = "challenge_pages_given_up";
+
     private ResearchAgentEventMapper() {
+    }
+
+    /**
+     * What the chat line of a finished search says about pages with a security check that were given up for time,
+     * e.g. "3 Seiten mit Sicherheitsprüfung aus Zeitgründen aufgegeben"; empty for none. Waiting on such a check
+     * counts against a search's time budget, so an unattended search can end with pages nobody unlocked — the line
+     * says so instead of leaving the user to wonder why they were not read.
+     */
+    public static String challengePagesGivenUpNote(int pages) {
+        if (pages <= 0) {
+            return "";
+        }
+        return pages + (pages == 1 ? " Seite" : " Seiten") + " mit Sicherheitsprüfung aus Zeitgründen aufgegeben";
     }
 
     /** The one in-place progress card per run is addressed by this stable id. */
@@ -197,10 +217,17 @@ public final class ResearchAgentEventMapper {
         } else if (ResearchRunWire.TYPE_MANUAL_SEARCH_COMPLETED.equals(type)) {
             subKind = "completed";
             int results = ResearchRunWire.intField(f, "results");
-            message = results == 1 ? "1 Treffer" : results + " Treffer";
+            // Pages behind a security check that the search gave up because its time ran out; a line without
+            // the field (an older runtime, an ordinary search) reads 0 and keeps its plain hit count.
+            int givenUp = Math.max(0, ResearchRunWire.intField(f, CHALLENGE_PAGES_GIVEN_UP));
+            message = (results == 1 ? "1 Treffer" : results + " Treffer")
+                    + (givenUp > 0 ? " · " + challengePagesGivenUpNote(givenUp) : "");
             // The raw accepted-source count for the session's post-search decision (review button or not);
-            // plan PR 14 appends " keywords" when a planned query was ranked by BM25 as a fallback.
+            // the given-up count follows as its own token when there is one (the session's line for a search
+            // without sources says it too); plan PR 14 appends " keywords" when a planned query was ranked by
+            // BM25 as a fallback.
             publicMessage = Integer.toString(results)
+                    + (givenUp > 0 ? " " + CHALLENGE_PAGES_GIVEN_UP + "=" + givenUp : "")
                     + ("keywords".equals(f.get("ranked_by")) ? " keywords" : "");
         } else if (ResearchRunWire.TYPE_MANUAL_SEARCH_REVIEW.equals(type)) {
             subKind = "review_" + (f.get("state") == null ? "" : f.get("state").trim());

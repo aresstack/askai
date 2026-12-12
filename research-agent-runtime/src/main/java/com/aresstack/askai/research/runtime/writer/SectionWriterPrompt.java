@@ -22,8 +22,8 @@ public final class SectionWriterPrompt {
     static final int GLOSSARY_CHARS = 400;
 
     static final String NUMBERED_RULE = "- Put the passage number in square brackets, like [2], after each claim "
-            + "it supports. Every sentence with a fact cites at least one passage. Use only numbers that exist under "
-            + "PASSAGES.\n";
+            + "it supports. Every sentence cites at least one passage; the book leaves out a sentence without one. "
+            + "Use only numbers that exist under PASSAGES.\n";
 
     /**
      * The citation rule of {@link CitationFormat#SENTENCE_TAGS}, in the words of the SUI-1 model card: cite the
@@ -32,8 +32,8 @@ public final class SectionWriterPrompt {
     static final String SENTENCE_TAG_RULE = "- Each passage under PASSAGES is a <text> block whose sentences are wrapped "
             + "in unique 8-character hex tags, like <a1b2c3d4>Sentence.</a1b2c3d4>. Cite inline, in square brackets, "
             + "right after the claim: the tag of each sentence that supports it, like [<a1b2c3d4>]. Every sentence "
-            + "with a fact cites at least one tag. Use only tags that exist under PASSAGES, and never write a tag "
-            + "anywhere else in your text.\n";
+            + "cites at least one tag: the book leaves out a sentence without one. Use only tags that exist under "
+            + "PASSAGES, and never write a tag anywhere else in your text.\n";
 
     static final String SYSTEM =
             "You write one section of a non-fiction book from numbered source passages, and from nothing else.\n"
@@ -174,6 +174,31 @@ public final class SectionWriterPrompt {
                 + "what no passage supports. Never speak with a passage author's \"we\" or \"our\". Write in ")
                 .append(a.getBookLanguage()).append('.');
         messages.add(ChatMessage.user(sb.toString()));
+        return messages;
+    }
+
+    /**
+     * A second attempt (A18 of the closing run, 12.12.2026): the first call plus one instruction, for a part whose
+     * answer, after its repair, cites no passage at all. The local writer named its sources in words ("…, so X.")
+     * and wrote no number, and the repair's list of uncited sentences did not change that; a book prints no sentence
+     * without a citation, so the instruction says that every sentence needs one and that a name is none. Like the
+     * repair it never shows the failed answer.
+     */
+    public static List<ChatMessage> everySentenceCited(SectionAssignment a) {
+        List<ChatMessage> messages = first(a);
+        boolean tags = a.getCitationFormat() == CitationFormat.SENTENCE_TAGS;
+        String example = tags ? "[<a1b2c3d4>]" : "[" + (a.getPassages().isEmpty() ? 1
+                : a.getPassages().get(0).getNumber()) + "]";
+        SectionAssignment.PartContext part = a.getPartContext();
+        messages.add(ChatMessage.user("The previous answers to this request cited no passage: not one sentence "
+                + "carried a citation like " + example + ". A source named in words (\"according to X\", \", so X\") "
+                + "is no citation, and the book prints no sentence without one. "
+                + (part != null && part.count > 1 ? "Write this part again (part " + (part.index + 1) + " of "
+                + part.count + "). " : "Write the section again. ")
+                + "End every sentence with the " + (tags ? "tag of the passage sentence" : "number of the passage")
+                + " it comes from in square brackets, like " + example + ", also a sentence that names its source. "
+                + "Cite only a passage that states the sentence's claim, and leave out any sentence no passage "
+                + "states. Write in " + a.getBookLanguage() + "."));
         return messages;
     }
 

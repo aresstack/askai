@@ -243,8 +243,18 @@ public final class WebSearchApplicationService {
     /** Frontier URLs deferred because their family is challenge-locked (QUEUED_DOMAIN_BLOCKED). */
     private final List<FrontierEntry> deferredUrls =
             java.util.Collections.synchronizedList(new ArrayList<FrontierEntry>());
-    /** Time spent waiting for the USER (manual challenge) — never counted against the time budget. */
-    private long waitedForUserMillis;
+    /**
+     * Time the watching user deliberately held the run back: the inter-page delay slider and the pause button.
+     * Only this is left out of the time budget. Waiting on a page's security check is NOT: an unattended run once
+     * spent 15 minutes in one search waiting for a person who never came, so that wait counts like any other time
+     * of the search, and every wait on a check ends when the budget does.
+     */
+    private volatile long deliberatePauseMillis;
+    /**
+     * Set when the time budget is what stops the run. Whatever still waits on a security check at that moment (the
+     * page being waited on, the pages deferred behind a site's check) is then given up for time and counted.
+     */
+    private volatile boolean timeRanOut;
     private long lastChallengeProbeAt;
     /** Research HUD: the user paused autonomous navigation (Pause button); resumed via the overlay. */
     private volatile boolean hudPaused;
@@ -274,7 +284,10 @@ public final class WebSearchApplicationService {
      * with the target 8 ended with 9).
      */
     private final Object acceptGate = new Object();
-    /** Soft cap for an in-page user-wait (consent/challenge) so a stuck wait self-parks; Skip is the immediate escape. */
+    /**
+     * Soft cap for an in-page user-wait (consent/challenge) so a stuck wait self-parks; Skip is the immediate escape.
+     * The search's time budget can end the wait earlier, since the wait counts against it.
+     */
     private static final long HUD_USER_WAIT_TIMEOUT_MILLIS = 180_000L;
     /**
      * Research HUD master switch. Default ON; {@code -Daskai.research.hud.enabled=false} forces the no-op path
@@ -601,6 +614,9 @@ public final class WebSearchApplicationService {
                 }
             }
         }
+        if (timeRanOut) {
+            giveUpDeferredPagesForTime();
+        }
         // HUD lifecycle: after a terminal outcome the browser may stay open, but the overlay must stop
         // pretending a page is being visited — controls off, state visibly final. Best-effort like every
         // other HUD render; a dead browser is simply skipped.
@@ -741,7 +757,8 @@ public final class WebSearchApplicationService {
             probeChallengesIfDue(frontier);
             if (frontier.isEmpty() && !deferredUrls.isEmpty() && !challengedFamilies.isEmpty()) {
                 // WAITING_FOR_USER: only challenge-bound work is left. Wait cooperatively (short
-                // cancel-aware ticks, ~1/s probes), without failing any navigation or time budget.
+                // cancel-aware ticks, ~1/s probes) without failing any navigation, but on the time budget:
+                // an unattended search must not wait without end for a person who may never come.
                 ResearchStopReason wait = waitForManualChallenge(frontier);
                 if (wait != null) {
                     return wait;
@@ -1660,7 +1677,7 @@ public final class WebSearchApplicationService {
                 String challengedUrl = pr.url == null || pr.url.trim().isEmpty() ? url : pr.url.trim();
                 String challengedFamily = familyOf(challengedUrl);
                 listener.attention("CAPTCHA", challengedFamily, challengedUrl, false);
-                // a solvable challenge has no business timeout: cooperative wait
+                // a solvable challenge: cooperative wait, bounded by the page's cap and the search's time budget
                 return resolvedIfRead("CAPTCHA", challengedFamily, challengedUrl, waitForUserThenRead(url));
             case ACCESS_BLOCKED:
                 // TERMINAL block: nothing to solve — never wait for the user, never accept. Skip this URL and
@@ -1710,20 +1727,28 @@ public final class WebSearchApplicationService {
     }
 
     /**
-     * Wait cooperatively for the user to clear a challenge / consent wall (no business timeout, cancel stays
-     * immediate, the wait is compensated), re-probing each tick until the page is heuristically readable, then
-     * read it. Returns {@code null} on cancel/stop (the page stays parked).
+     * Wait cooperatively for the user to clear a challenge / consent wall (cancel stays immediate), re-probing
+     * each tick until the page is heuristically readable, then read it. The wait counts against the search's time
+     * budget and ends with it, even before the page's own cap: a person who solves the check in time still gets
+     * the page read, but an unattended run does not spend its time on pages nobody will unlock. A page the budget
+     * or its own cap ends the wait on is counted as given up for time (a page the user skips is not). Returns {@code null} on cancel/stop/timeout (the page
+     * stays parked).
      */
     private String waitForUserThenRead(String url)
             throws ToolInvoker.ToolFailure, ToolInvoker.EndpointUnavailable {
         long deadline = clock.currentTimeMillis() + HUD_USER_WAIT_TIMEOUT_MILLIS;
         while (true) {
             if (stopReasonNow() != null || cancelled.get()) {
+                if (timeRanOut) {
+                    giveUpForTime(WebAcquisitionText.canonicalish(url), url);
+                }
                 return null;
             }
             // HUD: show a live countdown and let the user Skip this page (the escape from a stuck wait) or
             // Pause. Skip / a lapsed countdown park the page (empty full text); READABLE-only acceptance holds.
-            int remaining = (int) Math.max(0, (deadline - clock.currentTimeMillis()) / 1000L);
+            // The countdown is whichever ends first: the page's cap or the search's time.
+            long left = Math.min(deadline - clock.currentTimeMillis(), timeBudgetLeftMillis());
+            int remaining = (int) Math.max(0, left / 1000L);
             renderHud("WAITING_FOR_USER", "Waiting for you to resolve this page", true, remaining);
             for (ResearchHudCommand command : pollHudCommands()) {
                 if (command.type == ResearchHudCommand.Type.SKIP) {
@@ -1746,9 +1771,12 @@ public final class WebSearchApplicationService {
             }
             if (clock.currentTimeMillis() >= deadline) {
                 listener.status("[browser] user-wait timed out, parked: " + url);
+                // Nobody solved the check within the page's own cap: given up for time as well (a parked page is
+                // not read again in this search), so the search's line counts it with the others.
+                progress.challengePageGivenUpForTime(WebAcquisitionText.canonicalish(url));
                 return null;
             }
-            waitedForUserMillis += tickWait();
+            checkWaitTick();
             if (heuristicReadable(reprobe())) {
                 return callBrowser("web_read", args());
             }
@@ -1995,9 +2023,10 @@ public final class WebSearchApplicationService {
 
     /**
      * Wait the user-set inter-page delay before opening the next page. The delay is a deliberate slow-down for a
-     * watching user, so it is NOT counted against the time budget (accumulated into {@code waitedForUserMillis},
-     * like a manual wait). Cancel/stop, the NEXT button and the SKIP button all end it immediately; the slider can
-     * be adjusted live. Returns a stop reason on cancel/stop, else {@code null} to proceed.
+     * watching user, so it is NOT counted against the time budget (accumulated into {@code deliberatePauseMillis},
+     * like the pause button; waiting on a security check is not such a pause and does count). Cancel/stop, the
+     * NEXT button and the SKIP button all end it immediately; the slider can be adjusted live. Returns a stop
+     * reason on cancel/stop, else {@code null} to proceed.
      */
     private ResearchStopReason interPageDelay() {
         if (skipNextInterPageDelay) {
@@ -2036,11 +2065,15 @@ public final class WebSearchApplicationService {
             if (hudPaused) {
                 return null; // a pause during the delay abandons it; the loop-top pause gate takes over
             }
-            waitedForUserMillis += tickWait(); // excluded from the time budget
+            deliberatePauseMillis += tickWait(); // excluded from the time budget
         }
     }
 
-    /** While the user paused navigation, wait (cancel-aware) instead of opening the next page. */
+    /**
+     * While the user paused navigation, wait (cancel-aware) instead of opening the next page. Pausing is the
+     * watching user's deliberate decision, so this time is left out of the time budget like the inter-page delay;
+     * otherwise a run resumed after a long pause would end for time at once.
+     */
     private ResearchStopReason awaitResumeIfPaused() {
         boolean announced = false;
         while (hudPaused) {
@@ -2056,13 +2089,34 @@ public final class WebSearchApplicationService {
                 announced = true;
             }
             renderHud("PAUSED", "Paused — resume to continue", false, ResearchHudState.NO_COUNTDOWN);
-            tickWait();
+            deliberatePauseMillis += tickWait(); // excluded from the time budget
             applyHudPauseResume();
         }
         if (announced) {
             listener.status("[browser] resumed");
         }
         return null;
+    }
+
+    /**
+     * One tick of a wait on a security check: it counts against the time budget, unless the watching user paused
+     * the run meanwhile (the pause is the user's deliberate slow-down and stays out of the budget, also during
+     * such a wait).
+     */
+    private void checkWaitTick() {
+        long waited = tickWait();
+        if (hudPaused) {
+            deliberatePauseMillis += waited;
+        }
+    }
+
+    /**
+     * A tick of a wait on a site's or the search page's check, which has no page overlay loop of its own: it reads
+     * the overlay's Pause/Resume first, so a pause pressed there is seen and kept out of the budget.
+     */
+    private void pausableCheckWait() {
+        applyHudPauseResume();
+        checkWaitTick();
     }
 
     /** Sleep one probe interval (cancel stays immediate via the loop's checks); returns the time waited. */
@@ -2184,9 +2238,10 @@ public final class WebSearchApplicationService {
 
     /**
      * The cooperative wait while the SERP itself is challenge-blocked (seed phase, nothing usable
-     * yet): cancel stays immediate, the waited time is compensated (never a budget failure), the
-     * challenge is probed about once per second, and the card shows WAITING_FOR_USER. Returns a stop
-     * reason, or {@code null} when the challenge resolved and the engines are worth asking again.
+     * yet): cancel stays immediate, the challenge is probed about once per second, and the card shows
+     * WAITING_FOR_USER. The waited time counts against the time budget and the wait ends with it — the
+     * engines' checked result pages are then given up for time. Returns a stop reason, or {@code null}
+     * when the challenge resolved and the engines are worth asking again.
      */
     private ResearchStopReason waitForSerpChallengeResolution(List<FrontierEntry> frontier) {
         String family = challengedFamilies.isEmpty() ? "" : challengedFamilies.iterator().next();
@@ -2198,9 +2253,17 @@ public final class WebSearchApplicationService {
             if (browserGone) {
                 return ResearchStopReason.MCP_UNAVAILABLE;
             }
-            long tickStart = clock.currentTimeMillis();
-            clock.sleepMillis(challengeProbeIntervalMillis);
-            waitedForUserMillis += Math.max(0, clock.currentTimeMillis() - tickStart);
+            ResearchStopReason stop = stopReasonNow();
+            if (stop != null) {
+                if (timeRanOut) {
+                    // No hit is known yet: what is given up is the search page of each engine still checked.
+                    for (String engine : new ArrayList<String>(challengedFamilies)) {
+                        giveUpForTime(engine, "search page of " + engine);
+                    }
+                }
+                return stop;
+            }
+            pausableCheckWait();
             probeChallengesIfDue(frontier);
         }
         return browserClosedByUser ? ResearchStopReason.USER_CANCELLED : null;
@@ -2232,23 +2295,31 @@ public final class WebSearchApplicationService {
             // flipped browserClosedByUser inside callBrowser — the gates end the run as the user's.)
         }
         if (!deferredUrls.isEmpty()) {
-            // Re-queue everything whose family is unlocked again (still-locked URLs re-defer on pull).
+            // Re-queue everything whose family is unlocked again (still-locked URLs re-defer on pull). The
+            // entries themselves leave the deferred list: their requeued copies are new objects without equals,
+            // so removing the copies removed nothing, and a page whose check was solved stayed "deferred" (and
+            // was given up for time at the end although its site was open again).
+            List<FrontierEntry> unlocked = new ArrayList<FrontierEntry>();
             List<FrontierEntry> requeue = new ArrayList<FrontierEntry>();
-            for (FrontierEntry deferred : deferredUrls) {
-                if (!challengedFamilies.contains(familyOf(deferred.getUrl()))) {
-                    requeue.add(deferred.requeued());
+            synchronized (deferredUrls) {
+                for (FrontierEntry deferred : deferredUrls) {
+                    if (!challengedFamilies.contains(familyOf(deferred.getUrl()))) {
+                        unlocked.add(deferred);
+                        requeue.add(deferred.requeued());
+                    }
                 }
+                deferredUrls.removeAll(unlocked);
             }
-            deferredUrls.removeAll(requeue);
             frontier.addAll(requeue);
         }
     }
 
     /**
-     * The cooperative wait while ONLY challenge-bound work remains: cancel stays immediate, the time
-     * budget is compensated (waiting for the user is never a budget failure), the challenge is probed
-     * about once per second, and the card shows WAITING_FOR_USER. Returns a stop reason or {@code null}
-     * when the frontier has work again.
+     * The cooperative wait while ONLY challenge-bound work remains: cancel stays immediate, the challenge
+     * is probed about once per second, and the card shows WAITING_FOR_USER. The waited time counts against
+     * the time budget and the wait ends with it (it used to wait without end, as long as nobody came);
+     * the deferred pages are then given up for time when the run ends. Returns a stop reason or
+     * {@code null} when the frontier has work again.
      */
     private ResearchStopReason waitForManualChallenge(List<FrontierEntry> frontier) {
         String family = challengedFamilies.isEmpty() ? "" : challengedFamilies.iterator().next();
@@ -2263,9 +2334,11 @@ public final class WebSearchApplicationService {
             if (cancelled.get()) {
                 return ResearchStopReason.USER_CANCELLED;
             }
-            long tickStart = clock.currentTimeMillis();
-            clock.sleepMillis(challengeProbeIntervalMillis);
-            waitedForUserMillis += Math.max(0, clock.currentTimeMillis() - tickStart);
+            ResearchStopReason stop = stopReasonNow();
+            if (stop != null) {
+                return stop; // the time budget included: execute() then gives the deferred pages up for time
+            }
+            pausableCheckWait();
             probeChallengesIfDue(frontier);
             if (browserClosedByUser) {
                 return ResearchStopReason.USER_CANCELLED; // the window close IS the user's answer
@@ -2317,11 +2390,51 @@ public final class WebSearchApplicationService {
         if (progress.getConsecutiveErrors() >= budget.getMaxConsecutiveErrors()) {
             return ResearchStopReason.ERROR_BUDGET_EXHAUSTED;
         }
-        // Waiting for the USER (manual challenge) is never budgeted time.
-        if (clock.currentTimeMillis() - startedAt - waitedForUserMillis >= budget.getMaxDurationMillis()) {
+        if (timeBudgetLeftMillis() <= 0) {
+            timeRanOut = true;
             return completionPolicy.labelExhaustion(ResearchStopReason.TIME_BUDGET_EXHAUSTED, progress);
         }
         return null;
+    }
+
+    /**
+     * How much of the time budget is left. All time since the start counts, waiting on a page's security check
+     * included; only the watching user's deliberate pauses (delay slider, pause button) are left out.
+     */
+    private long timeBudgetLeftMillis() {
+        return budget.getMaxDurationMillis() - (clock.currentTimeMillis() - startedAt - deliberatePauseMillis);
+    }
+
+    /**
+     * A page that still waited on a security check when the time budget ran out: given up for time. It is counted
+     * once (by {@code key}: its canonical URL, or the engine's site for a checked search page) so the end of the
+     * search can say how many such pages it gave up.
+     */
+    private void giveUpForTime(String key, String shown) {
+        if (progress.challengePageGivenUpForTime(key)) {
+            listener.status("[browser] time budget spent while waiting on a security check, given up: " + shown);
+        }
+    }
+
+    /**
+     * The run stopped for time while pages were still deferred behind their site's security check: they are given
+     * up for time as well (a page already read through another address is not, nor one whose site is open again). Without wait-for-user such pages
+     * are left behind by choice, not for time, and are not counted.
+     */
+    private void giveUpDeferredPagesForTime() {
+        if (!challengeWaitForUser) {
+            return;
+        }
+        List<FrontierEntry> left;
+        synchronized (deferredUrls) {
+            left = new ArrayList<FrontierEntry>(deferredUrls);
+        }
+        for (FrontierEntry entry : left) {
+            String canonical = WebAcquisitionText.canonicalish(entry.getUrl());
+            if (!progress.alreadyVisited(canonical) && challengedFamilies.contains(familyOf(entry.getUrl()))) {
+                giveUpForTime(canonical, entry.getUrl());
+            }
+        }
     }
 
     // ------------------------------------------------------------------ tool plumbing

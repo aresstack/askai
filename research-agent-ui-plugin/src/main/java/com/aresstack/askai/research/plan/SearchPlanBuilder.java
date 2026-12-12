@@ -93,7 +93,9 @@ public final class SearchPlanBuilder {
         if (planner != null && variants > 0 && !toPlan.isEmpty()) {
             LinkedHashSet<String> run = new LinkedHashSet<String>();
             for (SearchPlanEntry entry : entries.values()) {
-                if (entry.getStatus() != SearchPlanEntry.Status.PENDING) {
+                // a page worker's search held for a later cycle never ran: no "already searched" for the planner
+                if (entry.getStatus() != SearchPlanEntry.Status.PENDING
+                        && !SearchPlanProgress.neverRanSuggestion(entry)) {
                     run.add(entry.getQuery());
                 }
             }

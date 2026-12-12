@@ -150,7 +150,8 @@ public final class ResearchToolPolicy {
 
     private static McpToolContribution sourceOverviewTool(final ResearchControlContext ctx) {
         return McpToolContribution.of("source_overview",
-                "Counts per source status and the ten newest source titles.",
+                "Counts per source status, the searches that found the sources (oldest first) and the ten "
+                        + "newest source titles.",
                 new McpToolHandler() {
                     public McpToolResult invoke(McpToolCall call) {
                         return McpToolResult.ok(SourceOverview.render(
@@ -411,15 +412,21 @@ public final class ResearchToolPolicy {
                                         return Long.compare(b.getCapturedAt(), a.getCapturedAt());
                                     }
                                 });
+                        // A caller may only LOWER the configured limits: the review that does not fit its
+                        // model's context asks for the same material shorter (A16).
+                        int maximumSources = lowered(ctx.reviewContextMaximumSources(),
+                                call.getString("max_sources"));
+                        int maximumCharacters = lowered(ctx.reviewContextMaximumCharactersPerSource(),
+                                call.getString("max_characters_per_source"));
                         StringBuilder sb = new StringBuilder();
                         int rendered = 0;
                         for (ResearchSourceRecord record : reviewable) {
-                            if (rendered >= ctx.reviewContextMaximumSources()) {
+                            if (rendered >= maximumSources) {
                                 sb.append("(").append(reviewable.size() - rendered)
                                   .append(" further sources not shown in this review context)\n");
                                 break;
                             }
-                            appendSource(sb, record, ctx.reviewContextMaximumCharactersPerSource());
+                            appendSource(sb, record, maximumCharacters);
                             rendered++;
                         }
                         return McpToolResult.ok(sb.length() == 0
@@ -435,7 +442,19 @@ public final class ResearchToolPolicy {
                         "Only sources found by THIS manual-search request (empty = no id scoping; "
                                 + "untagged legacy sources fall back to the time window)"),
                 McpToolParameter.string("source_ids", false,
-                        "Only these source ids, comma separated (empty = no id filter)"));
+                        "Only these source ids, comma separated (empty = no id filter)"),
+                McpToolParameter.string("max_sources", false,
+                        "Show at most this many sources, best ranked first (empty or 0 = the configured number; "
+                                + "never more than it)"),
+                McpToolParameter.string("max_characters_per_source", false,
+                        "Cut each source text to at most this many characters (empty or 0 = the configured "
+                                + "length; never more than it)"));
+    }
+
+    /** The configured limit, or the caller's lower positive one. */
+    static int lowered(int configured, String requested) {
+        long wanted = parseLong(requested);
+        return wanted > 0 && wanted < configured ? (int) wanted : configured;
     }
 
     /** The comma-separated ids of {@code source_review_context}'s {@code source_ids}; empty = no filter. */

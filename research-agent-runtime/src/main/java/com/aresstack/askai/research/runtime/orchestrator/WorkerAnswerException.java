@@ -6,9 +6,10 @@ import com.google.gson.JsonParser;
 
 /**
  * A worker role's structured answer is unusable; the message is the reason the worker sends back to the model
- * (ADR 0001, 4.2: code never interprets free text, a reader never repairs an answer silently).
+ * (ADR 0001, 4.2: code never interprets free text, a reader never repairs an answer silently). Not final: a reader may
+ * mark a well-formed answer that only offers nothing new ({@link QueryPlanner.NoNewQuery}).
  */
-final class WorkerAnswerException extends Exception {
+class WorkerAnswerException extends Exception {
 
     WorkerAnswerException(String message) {
         super(message);
