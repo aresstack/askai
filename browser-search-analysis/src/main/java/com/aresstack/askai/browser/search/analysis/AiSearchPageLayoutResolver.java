@@ -111,14 +111,9 @@ public final class AiSearchPageLayoutResolver implements SearchPageLayoutResolve
                 return result(SearchPageLayoutResolverOutcome.CANCELLED, snapshotId, null, attempts,
                         "cancelled before attempt " + attemptNumber);
             }
-            if (attemptNumber > 1 && retryDelay.await(backoffMillis(policy, attemptNumber),
-                    request.cancellationSignal) == RetryDelayResult.CANCELLED) {
-                return result(SearchPageLayoutResolverOutcome.CANCELLED, snapshotId, null, attempts,
-                        "cancelled during backoff before attempt " + attemptNumber);
-            }
-
-            // The request must fit the model's context (A16). Measured before the budget gate: a
-            // request that is not sent costs no inference.
+            // The request must fit the model's context (A16). Measured before the backoff and the
+            // budget gate, as it does not depend on time: a request that is not sent neither waits
+            // nor costs an inference.
             SearchPageLayoutPromptFit.Fitted fitted = SearchPageLayoutPromptFit.fit(promptFactory, artifact,
                     ai, attemptNumber, previousResponse, previousViolations, boundContextTokens());
             if (!fitted.isSendable()) {
@@ -126,8 +121,10 @@ public final class AiSearchPageLayoutResolver implements SearchPageLayoutResolve
                 return result(SearchPageLayoutResolverOutcome.AI_UNAVAILABLE, snapshotId, null, attempts,
                         fitted.detail);
             }
-            if (fitted.isCut()) {
-                contextNotes.add(fitted.note);
+            if (attemptNumber > 1 && retryDelay.await(backoffMillis(policy, attemptNumber),
+                    request.cancellationSignal) == RetryDelayResult.CANCELLED) {
+                return result(SearchPageLayoutResolverOutcome.CANCELLED, snapshotId, null, attempts,
+                        "cancelled during backoff before attempt " + attemptNumber);
             }
 
             InferenceBudgetDecision budget = budgetGate.beforeInference(new InferenceBudgetRequest(
@@ -141,6 +138,9 @@ public final class AiSearchPageLayoutResolver implements SearchPageLayoutResolve
                         attempts, "inference budget " + budget + " before attempt " + attemptNumber);
             }
 
+            if (fitted.isCut()) {
+                contextNotes.add(fitted.note); // logged for a request that goes out
+            }
             StructuredInferenceResult inference = port.execute(new StructuredInferenceRequest(
                     ai.modelProfileId, promptFactory.systemPrompt(ai), fitted.userPrompt,
                     ai.maximumOutputTokens, ai.temperature, ai.reasoningEffort, attemptNumber,

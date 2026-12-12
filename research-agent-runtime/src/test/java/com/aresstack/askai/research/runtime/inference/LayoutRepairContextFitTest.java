@@ -102,11 +102,16 @@ public class LayoutRepairContextFitTest {
         return messages.get(messages.size() - 1).getContent();
     }
 
-    /** 24 candidates under the preferred region c-01, each with a structure signature of {@code signature} chars. */
+    /**
+     * 24 candidates (the region c-01 under the column c-00), each with a structure signature of {@code signature}
+     * chars, as the analysis offers a page it is not sure about: every candidate preferred.
+     */
     private static SearchPageAnalysisArtifact page(int signature) {
         List<SearchPageContainerCandidate> candidates = new ArrayList<SearchPageContainerCandidate>();
+        List<String> ids = new ArrayList<String>();
         for (int i = 0; i < 24; i++) {
             String id = i < 10 ? "c-0" + i : "c-" + i;
+            ids.add(id);
             String parent = i == 0 ? "" : i == 1 ? "c-00" : i <= 11 ? "c-01" : "c-00";
             StringBuilder skeleton = new StringBuilder("div(");
             while (skeleton.length() < signature - 1) {
@@ -125,7 +130,7 @@ public class LayoutRepairContextFitTest {
         }
         return new SearchPageAnalysisArtifact("analysis-fit-1", "fit", 1L, "fp", "balkonkraftwerk anmelden",
                 EngineFamily.GENERIC, "https://engine.example/search?q=balkonkraftwerk+anmelden", "Results",
-                MechanicalConfidenceOutcome.LOW_CONFIDENCE, 0.3, Collections.singletonList("c-01"), candidates,
+                MechanicalConfidenceOutcome.LOW_CONFIDENCE, 0.3, ids, candidates,
                 Collections.<String>emptyList(), Collections.<String>emptyList(), "digest");
     }
 

@@ -7,6 +7,7 @@ import com.aresstack.askai.browser.search.LegacyBrowserSearchSettings;
 import com.aresstack.askai.browser.search.inference.CancellationSignal;
 import com.aresstack.askai.browser.search.inference.InferenceBudgetGate;
 import com.aresstack.askai.browser.search.inference.RetryDelay;
+import com.aresstack.askai.browser.search.inference.RetryDelayResult;
 import com.aresstack.askai.browser.search.inference.StructuredInferenceRequest;
 import com.aresstack.askai.browser.search.layout.EngineFamily;
 import com.aresstack.askai.browser.search.layout.MechanicalConfidenceOutcome;
@@ -49,6 +50,8 @@ public class AiLayoutContextFitTest {
     private static final int SMALL_CONTEXT = 8_192;
     private static final int MARGIN = 1_024;
     private static final int WIDE = 2_400;
+    /** An answer budget that leaves a low-confidence repair at 16,384 room only without its 14 lowest candidates. */
+    private static final int LOCAL_REPAIR_BUDGET = 11_500;
 
     private final LegacyBrowserSearchSettings defaults = LegacyBrowserSearchDefaults.create();
     private final SearchPageLayoutPromptFactory factory = new SearchPageLayoutPromptFactory();
@@ -185,7 +188,7 @@ public class AiLayoutContextFitTest {
         }
         // Exactly the cut order: signatures, excerpts, previous answer, then the candidates, rendered by the real
         // factory; the violations whole.
-        String previous = rejected.substring(0, 1_500);
+        String previous = cutText(rejected, 1_500);
         SearchPageAnalysisArtifact sentView = view(page, 200, 80, new HashSet<String>(leftOut));
         assertEquals(factory.userPrompt(sentView, ai) + factory.repairSuffix(sentView, previous, violations, true,
                 true), repair.userPrompt);
@@ -230,7 +233,7 @@ public class AiLayoutContextFitTest {
         assertFalse(fits(repair.systemPrompt, factory.userPrompt(shortView, ai)
                 + factory.repairSuffix(shortView, rejected, violations, true, true), 2_000, SMALL_CONTEXT));
         assertEquals("signatures, excerpts, then the previous answer cut to 1,500 characters",
-                factory.userPrompt(shortView, ai) + factory.repairSuffix(shortView, rejected.substring(0, 1_500),
+                factory.userPrompt(shortView, ai) + factory.repairSuffix(shortView, cutText(rejected, 1_500),
                         violations, true, true), repair.userPrompt);
         for (String violation : violations) {
             assertTrue("violation kept whole: " + violation, repair.userPrompt.contains("\n- " + violation));
@@ -306,10 +309,19 @@ public class AiLayoutContextFitTest {
         ScriptedStructuredInferencePort port = new ScriptedStructuredInferencePort()
                 .thenSuccess(answerNaming(page, "c-01", invented, 0)).thenSuccess(validAnswer(page))
                 .withContext(SMALL_CONTEXT);
-        SearchPageLayoutResolverResult result = resolver(port).resolve(request(page, ai(2_000)));
+        final List<Long> waits = new ArrayList<Long>();
+        RetryDelay recording = new RetryDelay() {
+            public RetryDelayResult await(long delayMillis, CancellationSignal cancellationSignal) {
+                waits.add(delayMillis);
+                return RetryDelayResult.COMPLETED;
+            }
+        };
+        SearchPageLayoutResolverResult result = new AiSearchPageLayoutResolver(port, defaults.extraction,
+                InferenceBudgetGate.ALLOW_ALL, recording).resolve(request(page, ai(2_000)));
 
         assertEquals(SearchPageLayoutResolverOutcome.AI_UNAVAILABLE, result.outcome);
         assertEquals("only the first attempt went out", 1, port.callCount());
+        assertTrue("a repair that is not sent does not wait its backoff first: " + waits, waits.isEmpty());
         assertEquals("the rejected first attempt stays in the history", 1, result.attempts.size());
         assertEquals(90, result.attempts.get(0).violations.size());
         assertTrue(result.diagnostic, result.diagnostic.startsWith(
@@ -319,6 +331,95 @@ public class AiLayoutContextFitTest {
                 "exceed the context of 8192 tokens; not sent"));
         assertEquals(2, result.contextNotes.size());
         assertEquals(result.diagnostic, result.contextNotes.get(1));
+    }
+
+    // ---- (d) a low-confidence page: the analysis prefers every candidate, so the parent rule keeps the prompt whole
+
+    @Test
+    public void aLowConfidenceRepairLeavesOutChildrenBeforeTheirParents() {
+        // The real low-confidence shape: every candidate preferred. The region c-01 (0.05) and the side module c-12
+        // (0.06) score lowest of the page; both stay while a shown candidate names them as parent=, and c-12 goes
+        // only after its three children c-13..c-15. Cases: {context, answer budget, whether c-12 goes too}. The
+        // first is the shape the review found at 8,192 (20 violations, a previous answer of 2,400 characters),
+        // where the region used to go first; the other two leave out more, past c-12 and into the blocks.
+        int[][] cases = {{SMALL_CONTEXT, 2_000, 0}, {SMALL_CONTEXT, 3_500, 1}, {LOCAL_CONTEXT, LOCAL_REPAIR_BUDGET, 1}};
+        for (int[] c : cases) {
+            int context = c[0];
+            int budget = c[1];
+            boolean pastTheModule = c[2] == 1;
+            SearchPageAnalysisArtifact page = lowConfidencePage("low");
+            AiLayoutResolverSettings ai = ai(budget);
+            String rejected = answerNaming(page, "c-01", invented(20), 2_400);
+            ScriptedStructuredInferencePort port = new ScriptedStructuredInferencePort()
+                    .thenSuccess(rejected).thenSuccess(validAnswer(page)).withContext(context);
+            SearchPageLayoutResolverResult result = resolver(port).resolve(request(page, ai));
+
+            assertEquals(SearchPageLayoutResolverOutcome.RESOLVED, result.outcome);
+            assertEquals(2, port.callCount());
+            StructuredInferenceRequest repair = port.requests.get(1);
+            assertFits(repair, context);
+            List<String> leftOut = leftOut(page, repair.userPrompt);
+            assertFalse("candidates had to go at " + context + "/" + budget, leftOut.isEmpty());
+            assertEquals("c-12 goes only after c-13..c-15 at " + context + "/" + budget + ": " + leftOut,
+                    pastTheModule, leftOut.contains("c-12"));
+            assertTrue("down to the floor at most", 24 - leftOut.size() >= 8);
+            List<String> order = lowConfidenceLeaveOutOrder().subList(0, leftOut.size());
+            assertEquals("children before their parents, otherwise the lowest score first at " + context,
+                    new HashSet<String>(order), new HashSet<String>(leftOut));
+            assertTrue("the region and the column stay although they score lowest",
+                    shown(page, repair.userPrompt).containsAll(Arrays.asList("c-00", "c-01", "c-02")));
+            assertParentsAllowed(repair.userPrompt);
+
+            List<String> violations = result.attempts.get(0).violations;
+            assertEquals(20, violations.size());
+            String previous = cutText(rejected, 1_500);
+            SearchPageAnalysisArtifact sentView = view(page, 200, 80, new HashSet<String>(leftOut));
+            assertEquals(factory.userPrompt(sentView, ai) + factory.repairSuffix(sentView, previous, violations,
+                    true, true), repair.userPrompt);
+            // Not further than needed: with the last one that went still in, the prompt would not fit.
+            Set<String> oneFewer = new HashSet<String>(order.subList(0, order.size() - 1));
+            SearchPageAnalysisArtifact widerView = view(page, 200, 80, oneFewer);
+            assertFalse(fits(repair.systemPrompt, factory.userPrompt(widerView, ai) + factory.repairSuffix(
+                    widerView, previous, violations, true, true), budget, context));
+            String note = result.contextNotes.get(result.contextNotes.size() - 1);
+            assertTrue(note, note.contains(", " + leftOut.size() + " lowest-scored candidates left out ("
+                    + join(order) + "), " + (24 - leftOut.size()) + " shown (prompt about "));
+        }
+    }
+
+    @Test
+    public void aLowConfidencePageAtItsShortestKeepsItsRegionWithItsBlocks() {
+        // Below the floor on a low-confidence page: the eight that stay are the column, the region and the six
+        // top-scored blocks, never a block without its region.
+        SearchPageAnalysisArtifact page = lowConfidencePage("low");
+        ScriptedStructuredInferencePort port = new ScriptedStructuredInferencePort()
+                .thenSuccess(validAnswer(page)).withContext(SMALL_CONTEXT);
+        SearchPageLayoutResolverResult result = resolver(port).resolve(request(page, ai(6_000)));
+
+        assertEquals(SearchPageLayoutResolverOutcome.AI_UNAVAILABLE, result.outcome);
+        assertEquals(0, port.callCount());
+        assertTrue(result.diagnostic, result.diagnostic.contains("16 lowest-scored candidates left out ("
+                + join(lowConfidenceLeaveOutOrder().subList(0, 16)) + "), 8 shown, floor 8 candidates): "));
+    }
+
+    @Test
+    public void theTopScoredCandidateStandsForAPreferenceOfEveryCandidate() {
+        SearchPageAnalysisArtifact low = lowConfidencePage("low");
+        assertEquals("every candidate preferred: the top-scored one and its parent",
+                new HashSet<String>(Arrays.asList("c-02", "c-01")), SearchPageLayoutPromptFit.protectedIds(low));
+        SearchPageAnalysisArtifact high = page("high", 0);
+        assertEquals("one preferred: it and its parent", new HashSet<String>(Arrays.asList("c-01", "c-00")),
+                SearchPageLayoutPromptFit.protectedIds(high));
+    }
+
+    @Test
+    public void aCutTextEndsWithTheMarkAndKeepsItsLimit() {
+        assertEquals("abc\u2026", SearchPageLayoutPromptFit.cut("abcdefgh", 4));
+        assertEquals(4, SearchPageLayoutPromptFit.cut("abcdefgh", 4).length());
+        assertEquals("abcd", SearchPageLayoutPromptFit.cut("abcd", 4));
+        assertEquals("abcdefgh", SearchPageLayoutPromptFit.cut("abcdefgh", 0));
+        assertEquals("a surrogate pair is never split", "ab\u2026",
+                SearchPageLayoutPromptFit.cut("ab\uD83D\uDE00cdef", 4));
     }
 
     // ---- the log channel: the coordinator's diagnostics, which the research runtime prints
@@ -377,8 +478,10 @@ public class AiLayoutContextFitTest {
     /**
      * A result page as the analysis offers it: the page column c-00 and the organic region c-01 the analysis
      * prefers (the two lowest scores of the page), ten result blocks c-02..c-11 under the region and twelve other
-     * containers c-12..c-23 (navigation, ads, side modules) under the column, scored 0.42 down to 0.20. The first {@code wide} candidates
-     * carry a full-width depth-3 structure signature of 2,400 characters, the others one of about 120.
+     * containers c-12..c-23 (navigation, ads, side modules) under the column, scored 0.42 down to 0.20. The first
+     * {@code wide} candidates carry a full-width depth-3 structure signature of 2,400 characters, the others one of
+     * about 120. A single preferred container is what the analysis offers for a page it read with high confidence
+     * but could not extract; the region scores low here on purpose, so the protection, not the score, keeps it.
      */
     static SearchPageAnalysisArtifact page(String snapshotId, int wide) {
         List<SearchPageContainerCandidate> candidates = new ArrayList<SearchPageContainerCandidate>();
@@ -396,8 +499,76 @@ public class AiLayoutContextFitTest {
         return new SearchPageAnalysisArtifact("analysis-" + snapshotId + "-1", snapshotId, 1L, "fp-" + snapshotId,
                 "balkonkraftwerk anmelden netzbetreiber", EngineFamily.GENERIC,
                 "https://engine.example/search?q=balkonkraftwerk+anmelden+netzbetreiber", "Search results",
-                MechanicalConfidenceOutcome.LOW_CONFIDENCE, 0.3, Collections.singletonList("c-01"), candidates,
+                MechanicalConfidenceOutcome.HIGH_CONFIDENCE, 0.8, Collections.singletonList("c-01"), candidates,
                 Collections.<String>emptyList(), Collections.<String>emptyList(), "digest");
+    }
+
+    /**
+     * The same page as the analysis offers it when it is not sure (LOW_CONFIDENCE): every candidate preferred, every
+     * structure wide. The region c-01 (0.05) holds the ten blocks c-02..c-11 (0.80 down to 0.71); the side module
+     * c-12 (0.06) holds c-13..c-15 (0.30 down to 0.28); c-16..c-23 (0.27 down to 0.20) and c-01 and c-12 sit under the
+     * column c-00 (0.10).
+     */
+    static SearchPageAnalysisArtifact lowConfidencePage(String snapshotId) {
+        List<SearchPageContainerCandidate> candidates = new ArrayList<SearchPageContainerCandidate>();
+        List<String> ids = new ArrayList<String>();
+        for (int i = 0; i < 24; i++) {
+            String parent = i == 0 ? "" : i <= 1 || i == 12 || i >= 16 ? "c-00" : i <= 11 ? "c-01" : "c-12";
+            double score = i == 0 ? 0.10 : i == 1 ? 0.05 : i <= 11 ? 0.82 - i * 0.01 : i == 12 ? 0.06
+                    : 0.43 - i * 0.01;
+            candidates.add(new SearchPageContainerCandidate(id(i), parent, i <= 1 ? "main" : "div", "",
+                    Collections.<String>emptyList(), excerptText(i), 900, 600, 1, 6, 1, 0, 5,
+                    new RenderedBox(300, 120 + i * 40, 680, 120), 1.0, i == 1, 0.1, 0.2, 0.0, 0.0, "", false,
+                    signature(WIDE, i), i >= 2 && i <= 11 ? 9 : 0, "html>body>div", scores(i), round3(score), ""));
+            ids.add(id(i));
+        }
+        return new SearchPageAnalysisArtifact("analysis-" + snapshotId + "-1", snapshotId, 1L, "fp-" + snapshotId,
+                "balkonkraftwerk anmelden netzbetreiber", EngineFamily.GENERIC,
+                "https://engine.example/search?q=balkonkraftwerk+anmelden+netzbetreiber", "Search results",
+                MechanicalConfidenceOutcome.LOW_CONFIDENCE, 0.3, ids, candidates,
+                Collections.<String>emptyList(), Collections.<String>emptyList(), "digest");
+    }
+
+    /**
+     * The order the candidates of {@link #lowConfidencePage} go: the leaves by score (c-23 up to c-13), then c-12
+     * once its children are gone, then the blocks c-11 up to c-02; c-00 and c-01 never while a block is shown.
+     */
+    private static List<String> lowConfidenceLeaveOutOrder() {
+        List<String> order = new ArrayList<String>();
+        for (int i = 23; i >= 13; i--) {
+            order.add(id(i));
+        }
+        order.add("c-12");
+        for (int i = 11; i >= 2; i--) {
+            order.add(id(i));
+        }
+        return order;
+    }
+
+    private static List<String> invented(int count) {
+        List<String> ids = new ArrayList<String>();
+        for (int i = 0; i < count; i++) {
+            ids.add("x-" + (901 + i));
+        }
+        return ids;
+    }
+
+    /** Every parent= the prompt's candidate list shows names an allowed id, or no candidate at all. */
+    private static void assertParentsAllowed(String userPrompt) {
+        String marker = "inventing an id is a hard failure:\n[";
+        int start = userPrompt.indexOf(marker) + marker.length();
+        Set<String> allowed = new HashSet<String>(Arrays.asList(
+                userPrompt.substring(start, userPrompt.indexOf(']', start)).split(", ")));
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("- id=(\\S+) parent=(\\S+) ").matcher(userPrompt);
+        int rows = 0;
+        while (m.find()) {
+            rows++;
+            assertTrue(m.group(1) + " is allowed", allowed.contains(m.group(1)));
+            String parent = m.group(2);
+            assertTrue(m.group(1) + " names parent=" + parent + ", which is not among the allowed ids " + allowed,
+                    "-".equals(parent) || allowed.contains(parent));
+        }
+        assertEquals("one row for each allowed id", allowed.size(), rows);
     }
 
     private static String id(int index) {
@@ -436,6 +607,11 @@ public class AiLayoutContextFitTest {
                 new SearchPageSignalScore("TITLE_LINKS", 0.5), new SearchPageSignalScore("VISUAL_CENTER", 0.3));
     }
 
+    /** A cut text as the fit sends it: its first {@code limit - 1} characters and the mark (0 = whole). */
+    private static String cutText(String text, int limit) {
+        return limit > 0 && text.length() > limit ? text.substring(0, limit - 1) + "\u2026" : text;
+    }
+
     /** The view the fit renders: signatures and excerpts cut (0 = whole), the given candidates left out. */
     private static SearchPageAnalysisArtifact view(SearchPageAnalysisArtifact page, int signatureChars,
                                                    int excerptChars, Set<String> leftOut) {
@@ -444,10 +620,8 @@ public class AiLayoutContextFitTest {
             if (leftOut.contains(c.containerId)) {
                 continue;
             }
-            String signature = signatureChars > 0 && c.structureSignature.length() > signatureChars
-                    ? c.structureSignature.substring(0, signatureChars) : c.structureSignature;
-            String excerpt = excerptChars > 0 && c.textExcerpt.length() > excerptChars
-                    ? c.textExcerpt.substring(0, excerptChars) : c.textExcerpt;
+            String signature = cutText(c.structureSignature, signatureChars);
+            String excerpt = cutText(c.textExcerpt, excerptChars);
             shown.add(new SearchPageContainerCandidate(c.containerId, c.parentContainerId, c.tagName, c.role,
                     c.semanticFlags, excerpt, c.totalTextLength, c.nonLinkTextLength, c.headingCount, c.linkCount,
                     c.sameHostLinkCount, c.sameRegistrableDomainLinkCount, c.externalDomainLinkCount,
