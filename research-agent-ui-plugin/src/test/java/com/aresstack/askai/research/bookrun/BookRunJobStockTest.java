@@ -31,8 +31,9 @@ import static org.junit.Assert.assertTrue;
  * {@code writerModel}, {@code checkModel}, {@code einbettung}, {@code numCtx}, {@code kapazitaet},
  * {@code timeoutSekunden}, {@code stunden} (how long the test waits, default 6), {@code rangJeHost} (true, as the
  * app: one tier per host in the run, a self-interested page in the third; false: the tier of each source's kind
- * alone, as before A17) and {@code api=openai} with {@code apiUrl} / {@code apiKeyEnv} as in
- * {@link BookRunStockTest}.
+ * alone, as before A17), {@code guteStufe} (empty keeps the app's stop rule; 1 lets the tier clause of the stop rule
+ * of the evidence check be met only by a first-tier source, to measure that rule) and {@code api=openai} with
+ * {@code apiUrl} / {@code apiKeyEnv} as in {@link BookRunStockTest}.
  */
 public class BookRunJobStockTest {
 
@@ -72,8 +73,14 @@ public class BookRunJobStockTest {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<BookRunJob.Outcome> outcome = new AtomicReference<BookRunJob.Outcome>();
         boolean hostTiers = Boolean.parseBoolean(System.getProperty(P + "rangJeHost", "true"));
+        String goodTier = System.getProperty(P + "guteStufe", "").trim();
         BookRunJob job = new BookRunJob(null, line -> say("log", line))
-                .tuning(settings -> settings.withHostTiers(hostTiers));
+                .tuning(settings -> {
+                    BookRun.Settings tuned = settings.withHostTiers(hostTiers);
+                    return goodTier.isEmpty() ? tuned : tuned.withEvidenceRounds(new EvidenceRounds(
+                            EvidenceRounds.DEFAULT_MAX_CALLS, EvidenceRounds.DEFAULT_MIN_DIRECT,
+                            EvidenceRounds.DEFAULT_MIN_SOURCES, Integer.parseInt(goodTier)));
+                });
         String refusal = job.start(project, System.getProperty(P + "sprache", ""), models, new BookRunJob.Listener() {
             @Override
             public void progress(String line) {
