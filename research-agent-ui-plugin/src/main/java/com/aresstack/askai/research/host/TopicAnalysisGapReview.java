@@ -53,6 +53,15 @@ public final class TopicAnalysisGapReview implements SearchPlanQueue.GapReview {
         default String domainOf(String sourceId) {
             return "";
         }
+
+        /**
+         * Whether the source counts as read ({@code SourceEligibility.isEvidence}: page text long enough, or the
+         * user's confirmation), as the plan's coverage counts sources. Only a read source makes a node's primary count
+         * ({@link #primaryCount}). The default takes every source as read.
+         */
+        default boolean isRead(String sourceId) {
+            return true;
+        }
     }
 
     private final Inputs inputs;
@@ -195,20 +204,32 @@ public final class TopicAnalysisGapReview implements SearchPlanQueue.GapReview {
     }
 
     /**
-     * The sources of the node's passages whose address is primary
+     * The read sources of the node's passages whose address is primary
      * ({@link com.aresstack.askai.research.plan.PrimarySources#isPrimaryAddress}), whatever search found them;
-     * {@code -1} when unknown: without inputs or coverage, or when no source of the node has a known domain.
+     * {@code -1} when unknown: without inputs or coverage ({@link #primaryCount}).
      */
     static int primarySources(TopicAnalysisSnapshot snapshot, EvidenceReport.NodeEvidence node, Inputs inputs) {
         if (inputs == null || node.getCoverage() == null || snapshot.analysis() == null) {
             return -1;
         }
+        List<String> sourceIds = new ArrayList<String>();
+        for (String passageId : node.getCoverage().getPassageIds()) {
+            sourceIds.add(snapshot.analysis().sourceOf(passageId));
+        }
+        return primaryCount(sourceIds, inputs);
+    }
+
+    /**
+     * Of the sources of a node's passages, those read ({@link Inputs#isRead}) whose address is primary, each once;
+     * {@code -1} when no read source of them has a known domain. A source too short to count as read gives no
+     * primary source, as it gives the node no coverage.
+     */
+    static int primaryCount(Collection<String> sourceIds, Inputs inputs) {
         java.util.Set<String> seen = new java.util.HashSet<String>();
         java.util.Set<String> primary = new java.util.HashSet<String>();
         boolean known = false;
-        for (String passageId : node.getCoverage().getPassageIds()) {
-            String sourceId = snapshot.analysis().sourceOf(passageId);
-            if (sourceId == null || sourceId.isEmpty() || !seen.add(sourceId)) {
+        for (String sourceId : sourceIds) {
+            if (sourceId == null || sourceId.isEmpty() || !seen.add(sourceId) || !inputs.isRead(sourceId)) {
                 continue;
             }
             String domain = inputs.domainOf(sourceId);
@@ -245,6 +266,19 @@ public final class TopicAnalysisGapReview implements SearchPlanQueue.GapReview {
     public static Inputs inputs(final Supplier<SharedTopicDiscovery> discovery, final Supplier<List<String>> blacklist,
                                 final com.aresstack.askai.plugin.api.service.WorkspaceStateStore store,
                                 final java.util.function.Function<String, String> domains) {
+        return inputs(discovery, blacklist, store, domains, null);
+    }
+
+    /**
+     * The adapter over the session's settings store and its sources.
+     *
+     * @param domains the domain of an accepted source; {@code null} = unknown
+     * @param read    whether a source counts as read ({@link Inputs#isRead}); {@code null} = every source
+     */
+    public static Inputs inputs(final Supplier<SharedTopicDiscovery> discovery, final Supplier<List<String>> blacklist,
+                                final com.aresstack.askai.plugin.api.service.WorkspaceStateStore store,
+                                final java.util.function.Function<String, String> domains,
+                                final java.util.function.Predicate<String> read) {
         return new Inputs() {
             public String domainOf(String sourceId) {
                 if (domains == null) {
@@ -252,6 +286,10 @@ public final class TopicAnalysisGapReview implements SearchPlanQueue.GapReview {
                 }
                 String domain = domains.apply(sourceId);
                 return domain == null ? "" : domain;
+            }
+
+            public boolean isRead(String sourceId) {
+                return read == null || read.test(sourceId);
             }
 
             public SharedTopicDiscovery discovery() {

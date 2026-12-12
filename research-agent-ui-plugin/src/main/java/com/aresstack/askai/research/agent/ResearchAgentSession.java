@@ -2635,6 +2635,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                 return record == null ? "" : com.aresstack.askai.research.host.TopicAnalysisInputs
                                         .host(record.getUrl());
                             }
+                        }, new java.util.function.Predicate<String>() {
+                            public boolean test(String sourceId) {
+                                // read as the plan's coverage counts a source: its primary address counts only then
+                                return com.aresstack.askai.research.sources.SourceEligibility.isEvidence(
+                                        project.getSourceRepository().get(sourceId));
+                            }
                         })));
         // every source carries the phase and the plan entry of the search that found it
         final com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
