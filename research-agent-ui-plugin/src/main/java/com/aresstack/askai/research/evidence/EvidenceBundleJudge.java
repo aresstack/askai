@@ -451,7 +451,15 @@ public final class EvidenceBundleJudge {
      * ({@link #judge}); {@code ""} for a passage without words, which is always asked.
      */
     public String textKey(Candidate candidate) {
-        return PassageText.key(EvidenceJudge.read(candidate.getPassage().getText(), options.getPassageChars()));
+        return textKeyOf(candidate.getPassage().getText(), options.getPassageChars());
+    }
+
+    /**
+     * The key a check that reads {@code passageChars} characters of a passage knows the passage's text by
+     * ({@link #textKey}); {@code ""} for a passage without words.
+     */
+    public static String textKeyOf(String passageText, int passageChars) {
+        return PassageText.key(EvidenceJudge.read(passageText, passageChars));
     }
 
     /**

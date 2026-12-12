@@ -1202,6 +1202,14 @@ public final class BookRunJob {
                     + "stehen; das Modell wurde nach ihnen nicht gefragt): ").append(totals.getKept())
                     .append("; neu gelesene Texte: ").append(totals.getFresh()).append(".\n");
         }
+        Map<String, String> held = result.getOpening().getHeldInside();
+        if (!held.isEmpty()) {
+            out.append("- Im Weidezaun gehalten (die Belegprüfung des letzten Laufs fand in ihrem Text einen direkten "
+                    + "Beleg; ein direkter Beleg bleibt Beleg seiner Frage, solange seine Passage im Korb liegt): ")
+                    .append(count(held.size(), "Passage", "Passagen")).append(", nach der Quellenbewertung dieses "
+                    + "Laufs außerhalb: ").append(String.join("; ", new java.util.LinkedHashSet<String>(held.values())))
+                    .append(".\n");
+        }
         for (Map.Entry<String, EvidenceRounds.Reading> reading : readings.entrySet()) {
             out.append("- ").append(reading.getKey()).append(": ").append(reading.getValue().describe())
                     .append('\n');
@@ -1295,6 +1303,15 @@ public final class BookRunJob {
         line.addProperty("lesungEnde", reading.getEnd().name());
         line.addProperty("urteileAusLetztemLauf", reading.getKept());
         line.addProperty("neuGeleseneTexte", reading.getFresh());
+    }
+
+    /**
+     * {@code "Im Weidezaun gehalten: 4 Passagen mit direktem Beleg aus dem letzten Lauf, die die Quellenbewertung
+     * dieses Laufs außerhalb sieht."} ({@link BookRun.Opening#getHeldInside()})
+     */
+    static String heldInsideSummary(int passages) {
+        return "Im Weidezaun gehalten: " + count(passages, "Passage", "Passagen") + " mit direktem Beleg aus dem "
+                + "letzten Lauf, die die Quellenbewertung dieses Laufs außerhalb sieht.";
     }
 
     /** {@code "Belegprüfung: 412 Urteile aus dem letzten Lauf übernommen, 96 Texte neu gelesen."} */
@@ -1794,6 +1811,7 @@ public final class BookRunJob {
         stock.addProperty("quellen", basket.getBasket().getSources().size());
         stock.addProperty("passagen", basket.getPassageCount());
         stock.addProperty("passagenAusserhalbWeidezaun", result.getOpening().getSetAside().size());
+        stock.addProperty("passagenImWeidezaunGehalten", result.getOpening().getHeldInside().size());
         stock.addProperty("passagenVeraltet", result.getStalePassages().size());
         stock.addProperty("passagenOhneAussage", result.getOpening().getStatementless().size());
         JsonObject statementlessKinds = new JsonObject();
@@ -1943,6 +1961,9 @@ public final class BookRunJob {
         EvidenceRounds.Totals reading = EvidenceRounds.totals(result.getReadings().values());
         if (reading.getKept() > 0) {
             text.append(keptVerdictsSummary(reading)).append('\n');
+        }
+        if (!result.getOpening().getHeldInside().isEmpty()) {
+            text.append(heldInsideSummary(result.getOpening().getHeldInside().size())).append('\n');
         }
         text.append("Modellaufrufe: ").append(calls).append(", davon ").append(failedCalls)
                 .append(" fehlgeschlagen.");
