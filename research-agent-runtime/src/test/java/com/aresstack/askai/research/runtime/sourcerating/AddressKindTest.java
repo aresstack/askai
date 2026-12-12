@@ -93,9 +93,39 @@ public class AddressKindTest {
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://landesamt-x.or.at/x"));
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://bundesministerium.xn--p1ai/x"));
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("www.bundesnetzagentur.de › DE › Vportal"));
-        // text glued to the ending is not read as a domain anyone can buy
+        // a regional ending a state administration uses for itself is read like a country code
+        assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://www.schulministerium.nrw/x"));
+        assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://www.landesamt-x.bayern/x"));
+        // a non-Latin ending, in Unicode or punycode, is read like a country code (they are not told apart)
+        assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://bundesamt.\u043e\u043d\u043b\u0430\u0439\u043d/x"));
+        // text glued to the host is not read as part of it
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("www.bundesnetzagentur.de\u203aDE\u203aVportal"));
+        assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME,
+                RULES.of("www.bundesnetzagentur.de\u203aSharedDocs\u203aLeitfaden.pdf"));
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("bundesnetzagentur.de,"));
+        assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("landesamt-x.or.at,"));
+        assertGuess(1, AddressKind.Reason.PUBLIC_DOMAIN, RULES.of("www.bmf.gv.at,"));
+        assertGuess(1, AddressKind.Reason.PUBLIC_DOMAIN, RULES.of("www.hse.gov.uk\u203ax"));
+    }
+
+    @Test
+    public void aConsumerAdviceNameOnADomainAnyoneCanBuyIsNoConsumerAdviceCentre() {
+        // round 5 and 6S read it: a consumer advice name on .org
+        assertGuess(2, AddressKind.Reason.NONE, RULES.of("https://www.verbraucherzentrale-finanzen.org/"));
+        assertGuess(2, AddressKind.Reason.NONE, RULES.of("https://verbraucherzentrale-x.com/x"));
+        assertGuess(2, AddressKind.Reason.NONE, RULES.of("https://vzbv.shop/x"));
+        assertGuess(1, AddressKind.Reason.CONSUMER_ADVICE, RULES.of("https://www.verbraucherzentrale.nrw/x"));
+        assertGuess(1, AddressKind.Reason.CONSUMER_ADVICE,
+                RULES.of("https://verbraucherzentrale-energieberatung.de/neue-norm/"));
+    }
+
+    @Test
+    public void theHostEndsAtTheFirstCharacterAHostCannotHold() {
+        assertEquals("bundesnetzagentur.de", AddressKind.hostPart("bundesnetzagentur.de\u203ade\u203avportal"));
+        assertEquals("bmf.gv.at", AddressKind.hostPart("bmf.gv.at,"));
+        assertEquals("x.de", AddressKind.hostPart("x.de.\u00a0y"));
+        assertEquals("", AddressKind.hostPart("[2001"));
+        assertEquals("b\u00fcndes-amt_x.de", AddressKind.hostPart("b\u00fcndes-amt_x.de"));
     }
 
     @Test
@@ -128,6 +158,10 @@ public class AddressKindTest {
         assertTrue(!AddressKind.commercialDomain("x.xn--p1ai".split("\\.")));
         assertTrue(!AddressKind.commercialDomain("x.de\u203ade\u203avportal".split("\\.")));
         assertTrue(!AddressKind.commercialDomain(new String[0]));
+        assertTrue(AddressKind.commercialDomain(new String[]{"X", "COM"}));
+        assertTrue(!AddressKind.commercialDomain("x.nrw".split("\\.")));
+        assertTrue(!AddressKind.commercialDomain("x.wien".split("\\.")));
+        assertTrue(AddressKind.commercialDomain("x.berlin-shop".split("\\.")));
         assertTrue(!AddressKind.commercialDomain("x.or.at".split("\\.")));
         assertTrue(!AddressKind.commercialDomain("localhost".split("\\.")));
     }
