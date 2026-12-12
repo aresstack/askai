@@ -55,12 +55,17 @@ public final class ModelPortSettings {
 
     /**
      * The writer (writer blind comparison) and the question draft of Concept (question probe of 2026-11-21:
-     * gemma4:12b passed, gemma4:e2b failed) ship with {@code gemma4:12b}.
+     * gemma4:12b passed, gemma4:e2b failed) ship with {@code gemma4:12b}. So do the two slots the book run reads
+     * beside the writer, the evidence check and the sentence check: the book run is proven with gemma4:12b on all
+     * three (real runs of 2026-12-10), the sentence check on gemma4:e2b found only 28 of 47 covered pairs (stock
+     * test of 2026-11-22), and one model for the three spares the run a change of model per section.
      */
     private static Map<String, String> shippedSlotModels() {
         Map<String, String> models = new LinkedHashMap<String, String>();
         models.put("phase.draft.writer", "gemma4:12b");
         models.put("phase.scoping.questions", "gemma4:12b");
+        models.put("phase.research.evidence", "gemma4:12b");
+        models.put("phase.draft.check", "gemma4:12b");
         return Collections.unmodifiableMap(models);
     }
     /** The prefix of the research phase slots ({@code phase.<phase id>}, plan 5.1). */
@@ -72,17 +77,35 @@ public final class ModelPortSettings {
     public static final java.util.List<String> HELPER_SLOTS = java.util.Collections.unmodifiableList(
             java.util.Arrays.asList("scope", "judge", "layout-repair"));
     /**
+     * The phase slot whose MODEL a helper slot inherits when it has none of its own, like a role sub-slot inherits
+     * its phase: the scope check serves Concept, the page judge and the SERP repair serve the searches, whose home is
+     * Sources. So a model set for the phases also fills these roles, instead of {@link #DEFAULT_MODEL} without a
+     * word (12 Dec 2026: with gemma4:12b set for the phases, the roles alternated with gemma4:e2b, 36 to 45 s per
+     * switch). The thinking mode does not follow the phase: the helpers keep their own (their small answer budgets).
+     */
+    public static final Map<String, String> HELPER_PHASE_SLOTS = helperPhaseSlots();
+
+    private static Map<String, String> helperPhaseSlots() {
+        Map<String, String> phases = new LinkedHashMap<String, String>();
+        phases.put("scope", "phase.scoping");
+        phases.put("judge", "phase.research");
+        phases.put("layout-repair", "phase.research");
+        return Collections.unmodifiableMap(phases);
+    }
+    /**
      * The slots the settings panel offers out of the box: the default slot, the four research phase slots and
      * their role sub-slots (plan 5.1), the helper slots and the slots of the opt-in orchestrator (lane F/G).
      * Every other slot name a plugin uses resolves the same way (exact, parent, default); this list only
-     * decides what is shown.
+     * decides what is shown. A slot that ships with its own model ({@link #DEFAULT_SLOT_MODELS}) must be listed:
+     * a reader of the port's view that does not find a slot takes the binding of its phase, which would then
+     * name another model and another context than the call gets.
      */
     public static final java.util.List<String> DEFAULT_SLOTS = java.util.Collections.unmodifiableList(
             java.util.Arrays.asList(DEFAULT_SLOT, "phase.scoping", "phase.scoping.questions", "phase.research",
                     "phase.research.planner",
-                    "phase.research.worker",
+                    "phase.research.worker", "phase.research.evidence",
                     "phase.outline", "phase.outline.labels", "phase.outline.briefs", "phase.draft",
-                    "phase.draft.writer", "scope", "judge", "layout-repair", "orchestrator", "planner",
+                    "phase.draft.writer", "phase.draft.check", "scope", "judge", "layout-repair", "orchestrator", "planner",
                     "verifier", "synthesis"));
     public static final String DEFAULT_KEEP_ALIVE = "5m";
     public static final int DEFAULT_IMPLICIT_WAIT_SECONDS = 600;
@@ -168,17 +191,19 @@ public final class ModelPortSettings {
 
     /**
      * The model a slot resolves to (plan 5.1): the slot's own model, else its parent's (the last
-     * {@code .segment} stripped, repeatedly), else the {@link #DEFAULT_SLOT}'s, else {@link #DEFAULT_MODEL}.
-     * A slot with a shipped model ({@link #DEFAULT_SLOT_MODELS}) uses it instead of the default slot's. Never the chat model.
+     * {@code .segment} stripped, repeatedly), for a helper slot else the model of the phase it serves
+     * ({@link #HELPER_PHASE_SLOTS}), else the {@link #DEFAULT_SLOT}'s, else {@link #DEFAULT_MODEL}.
+     * A slot with a shipped model ({@link #DEFAULT_SLOT_MODELS}) uses it instead of the default slot's. Never the chat
+     * model. A helper passes over an inherited phase model that cannot turn thinking off ({@link #passedOver}).
      */
     public String resolveModel(String slot) {
         String shipped = slot == null ? null : DEFAULT_SLOT_MODELS.get(slot);
-        for (String name : chain(slot)) {
+        for (String name : modelChain(slot)) {
             if (shipped != null && DEFAULT_SLOT.equals(name)) {
                 return shipped;
             }
             String value = slotModels.get(name);
-            if (value != null) {
+            if (value != null && !passedOver(slot, name, value)) {
                 return value;
             }
         }
@@ -321,6 +346,38 @@ public final class ModelPortSettings {
         String name = model == null ? "" : model.trim().toLowerCase(java.util.Locale.ROOT);
         String fam = family == null ? "" : family.toLowerCase(java.util.Locale.ROOT).replace("-", "");
         return name.startsWith("gpt-oss") || fam.equals("gptoss");
+    }
+
+    /**
+     * The order a MODEL is looked up in: {@link #chain}, and for a helper slot the phase it serves before the default
+     * slot ({@code judge}: judge, phase.research, default).
+     */
+    static java.util.List<String> modelChain(String slot) {
+        java.util.List<String> names = chain(slot);
+        String served = slot == null ? null : HELPER_PHASE_SLOTS.get(slot.trim());
+        if (served != null && !names.contains(served)) {
+            names.add(names.size() - 1, served);
+        }
+        return names;
+    }
+
+    /**
+     * True when a helper slot passes over a model it only inherits from its phase because that model cannot turn
+     * thinking off (plan 4.1, rule 3): the helper could not run on it at all, so it goes on to the default slot, as
+     * it did before it inherited. Its own model and the default slot's are never passed over; they fail loudly before
+     * the call. Judged by name more widely than the call's check, because a wrong inheritance is silent: the name
+     * after its last {@code /} (an API vendor prefix, an Ollama {@code hf.co/...} path) containing gpt-oss, so a GGUF
+     * build such as {@code hf.co/unsloth/gpt-oss-20b-GGUF} is passed over too. A tag that hides the family in its
+     * name is only seen at the call (the provider asks Ollama for the family).
+     */
+    static boolean passedOver(String slot, String name, String model) {
+        String own = slot == null ? "" : slot.trim();
+        if (!isHelperSlot(own) || own.equals(name) || DEFAULT_SLOT.equals(name)) {
+            return false;
+        }
+        String judged = model == null ? "" : model.trim().toLowerCase(java.util.Locale.ROOT);
+        judged = judged.substring(judged.lastIndexOf('/') + 1);
+        return isLevelOnlyModel(judged, null) || judged.contains("gpt-oss") || judged.contains("gptoss");
     }
 
     /** The exact slot, its parents and the default slot, in resolution order. */

@@ -496,6 +496,30 @@ public final class ResearchRuntimeSettings {
     public static final String KEY_PLAN_IDLE_CYCLES = "research.plan.idleCycles";
     public static final int DEFAULT_PLAN_IDLE_CYCLES = 2;
     /**
+     * The bound on deepening: once every concept node has its sources at a cycle boundary, a node the cycle check
+     * still finds thin gets at most this many further research cycles; then the plan ends and names it. 0 = the plan
+     * ends at the first boundary at which every node has its sources. The user's own searches never count.
+     */
+    public static final String KEY_PLAN_DEEPENING_CYCLES = "research.plan.deepeningCycles";
+    public static final int DEFAULT_PLAN_DEEPENING_CYCLES = 3;
+    /**
+     * The primary source rule: a concept node counts as covered only once one of its read sources comes from a
+     * primary publisher (a law or standards text, an authority, a scientific publisher, by the address alone). A node
+     * without one gets one further research cycle that searches for one; if that finds none, the plan ends and names
+     * it. Default ON; off = a node is covered by its evidence alone, as before.
+     */
+    public static final String KEY_PLAN_PRIMARY_SOURCE = "research.plan.primarySource";
+
+    public static boolean loadPlanPrimarySource(WorkspaceStateStore store) {
+        return store == null || store.getBoolean(KEY_PLAN_PRIMARY_SOURCE, true);
+    }
+
+    public static void savePlanPrimarySource(WorkspaceStateStore store, boolean on) {
+        if (store != null) {
+            store.putBoolean(KEY_PLAN_PRIMARY_SOURCE, on);
+        }
+    }
+    /**
      * Repair plan step 1: when the scope names no length, the length the mission states ("20 bis 30 Seiten") becomes
      * the deliverable of the frozen concept, and Phase 3 reads it the same way from a concept frozen without one.
      * Default ON; off = the deliverable stays empty as before.
@@ -731,9 +755,12 @@ public final class ResearchRuntimeSettings {
                 loadNonNegativeInt(store, KEY_PLAN_PHASE_SOURCES, DEFAULT_PLAN_PHASE_SOURCES),
                 loadNonNegativeInt(store, KEY_PLAN_CYCLES, DEFAULT_PLAN_CYCLES))
                 .withIdleCycles(loadNonNegativeInt(store, KEY_PLAN_IDLE_CYCLES, DEFAULT_PLAN_IDLE_CYCLES))
+                .withDeepeningCycles(loadNonNegativeInt(store, KEY_PLAN_DEEPENING_CYCLES,
+                        DEFAULT_PLAN_DEEPENING_CYCLES))
                 .withPreferenceQueries(loadSourcePreferenceEnabled(store)
                         ? loadNonNegativeInt(store, KEY_SOURCE_PREFERENCE_QUERIES, DEFAULT_SOURCE_PREFERENCE_QUERIES)
-                        : 0);
+                        : 0)
+                .withPrimarySource(loadPlanPrimarySource(store));
     }
 
     // ------------------------------------------------------------------ Sources: the mission's source preference
@@ -1265,6 +1292,13 @@ public final class ResearchRuntimeSettings {
      */
     public static final String KEY_USE_AI_RERANKER = "research.runtime.useAiReranker";
 
+    /**
+     * The reading order by source kind (default ON): of the hits a search reads, the first half keeps the order of
+     * relevance and the rest is read by the kind of source its address shows (public bodies, law and science first,
+     * shops and company blogs last). OFF = the order of relevance alone. Applies to NEW sessions.
+     */
+    public static final String KEY_SEARCH_KIND_ORDER = "research.search.kindOrder";
+
     // ---- ADR 0001 lane F: the orchestrated research run (limits are settings, never constants) ----------
 
     /** "Orchestrated research" (default OFF = the single autonomous research loop). */
@@ -1379,6 +1413,16 @@ public final class ResearchRuntimeSettings {
     public static void saveUseAiReranker(WorkspaceStateStore store, boolean enabled) {
         if (store != null) {
             store.putBoolean(KEY_USE_AI_RERANKER, enabled);
+        }
+    }
+
+    public static boolean loadSearchKindOrder(WorkspaceStateStore store) {
+        return store == null || store.getBoolean(KEY_SEARCH_KIND_ORDER, true);
+    }
+
+    public static void saveSearchKindOrder(WorkspaceStateStore store, boolean enabled) {
+        if (store != null) {
+            store.putBoolean(KEY_SEARCH_KIND_ORDER, enabled);
         }
     }
 

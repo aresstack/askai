@@ -107,6 +107,99 @@ public class ScopingBriefApprovalTest {
      * PR 07 reverses the old no-content gate for exactly two structural cases: a concept without
      * first-level cards and an empty mission. The submit-scope tag shows the reason while disabled.
      */
+    /**
+     * No silent model choice: the session's first message begins Concept, the technical log names each role's
+     * model, and the chat says once, in the session's language, that the roles switch between two models.
+     */
+    @Test
+    public void theConceptStartNamesEachRolesModelAndSaysOnceThatTheRolesSwitchModels() throws Exception {
+        Fx fx = new Fx(portWith(binding("default", "gemma4:e2b"), binding("phase.scoping", "gemma4:e2b"),
+                binding("phase.scoping.questions", "gemma4:12b")));
+        fx.session.dispatch(ResearchCommandType.START, null);
+        assertTrue(fx.resources.transitions().awaitEffects(5000));
+
+        assertTrue("technical: " + fx.sink.technical, fx.sink.technical.contains("[phase-models] Concept: "
+                + "phase.scoping=gemma4:e2b, phase.scoping.questions=gemma4:12b, scope=gemma4:e2b, "
+                + "judge=gemma4:e2b, layout-repair=gemma4:e2b"));
+        assertEquals("infos: " + fx.sink.infos, 1, countContaining(fx.sink.infos,
+                "Concept switches between gemma4:e2b and gemma4:12b, which costs load time."));
+    }
+
+    @Test
+    public void rolesOnOneModelAreLoggedWithoutAChatLine() throws Exception {
+        Fx fx = new Fx(portWith(binding("default", "gemma4:12b")));
+        fx.session.dispatch(ResearchCommandType.START, null);
+        assertTrue(fx.resources.transitions().awaitEffects(5000));
+
+        assertTrue("technical: " + fx.sink.technical, fx.sink.technical.contains("[phase-models] Concept: "
+                + "phase.scoping=gemma4:12b, phase.scoping.questions=gemma4:12b, scope=gemma4:12b, "
+                + "judge=gemma4:12b, layout-repair=gemma4:12b"));
+        assertEquals("infos: " + fx.sink.infos, 0, countContaining(fx.sink.infos, "switches between"));
+    }
+
+    private static List<String> planLabels(
+            List<com.aresstack.askai.research.domain.plan.ConceptQueryPlan.Node> nodes) {
+        List<String> labels = new ArrayList<String>();
+        for (com.aresstack.askai.research.domain.plan.ConceptQueryPlan.Node node : nodes) {
+            labels.add(node.getLabel());
+        }
+        return labels;
+    }
+
+    private static int countContaining(List<String> lines, String text) {
+        int count = 0;
+        for (String line : lines) {
+            if (line != null && line.contains(text)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static com.aresstack.askai.agent.model.port.resource.SlotBinding binding(String slot, String model) {
+        return new com.aresstack.askai.agent.model.port.resource.SlotBinding(
+                com.aresstack.askai.agent.model.port.ModelSlot.of(slot), "ollama",
+                com.aresstack.askai.agent.model.port.resource.ModelHandle.of("ollama-" + model.replace(':', '-')),
+                16384, model);
+    }
+
+    /** A port that only answers the resource view; any call or warm-up would be a test error. */
+    private static com.aresstack.askai.agent.model.port.ModelPort portWith(
+            final com.aresstack.askai.agent.model.port.resource.SlotBinding... bindings) {
+        return new com.aresstack.askai.agent.model.port.ModelPort() {
+            public java.util.concurrent.CompletableFuture<com.aresstack.askai.agent.model.port.resource.SlotReservation>
+                    reserve(com.aresstack.askai.agent.model.port.resource.SlotRequest request) {
+                throw new AssertionError("no model call expected");
+            }
+
+            public com.aresstack.askai.agent.model.port.ModelCall chat(
+                    com.aresstack.askai.agent.model.port.resource.SlotReservation reservation,
+                    com.aresstack.askai.agent.model.port.ChatRequest request,
+                    com.aresstack.askai.agent.model.port.ChatListener listener) {
+                throw new AssertionError("no model call expected");
+            }
+
+            public com.aresstack.askai.agent.model.port.ModelCall chat(
+                    com.aresstack.askai.agent.model.port.ChatRequest request,
+                    com.aresstack.askai.agent.model.port.ChatListener listener) {
+                throw new AssertionError("no model call expected");
+            }
+
+            public java.util.concurrent.CompletableFuture<Void> warm(
+                    com.aresstack.askai.agent.model.port.ModelSlot slot) {
+                return java.util.concurrent.CompletableFuture.completedFuture(null);
+            }
+
+            public com.aresstack.askai.agent.model.port.resource.ResourceSnapshot resources() {
+                return new com.aresstack.askai.agent.model.port.resource.ResourceSnapshot(java.time.Instant.now(),
+                        java.util.Collections.singletonList(new com.aresstack.askai.agent.model.port.resource
+                                .ModelEndpoint("ollama", "Ollama",
+                                com.aresstack.askai.agent.model.port.resource.ModelEndpoint.Kind.LOCAL, -1, true)),
+                        java.util.Arrays.asList(bindings), null, null, true);
+            }
+        };
+    }
+
     @Test
     public void submitOnAnEmptyConceptOrAnEmptyMissionIsRefusedWithAReason() {
         Fx fx = new Fx();
@@ -178,6 +271,76 @@ public class ScopingBriefApprovalTest {
         assertTrue(fx.session.bookManifest().conceptPins().size() == 1);
         assertTrue("divider: " + fx.sink.infos, fx.sink.infos.toString()
                 .contains("Phase 2: Sources, started by you (concept revision 1)"));
+    }
+
+    /** Round 6T: a card holding the mission's exclusions is no theme; its sub-cards go to the blacklist at submit. */
+    @Test
+    public void anExclusionCardsSubCardsGoToTheBlacklistAtSubmitAndTheDividerSaysSoOnce() throws Exception {
+        Fx fx = new Fx();
+        toSubmittableConcept(fx);
+        // the mission names the sub-cards it leaves out; "tasks" names a theme card and stays off the blacklist
+        assertEquals(null, fx.session.editMission("Plugin isolation. Desktop toolkits such as Swing and AWT are not "
+                + "covered."));
+        addCard(fx, "Out of scope");
+        assertTrue(fx.session.conceptBranchService().addCards(java.util.Collections.singletonList("Out of scope"),
+                java.util.Arrays.asList("Swing", "AWT", "tasks")).isApplied());
+
+        assertEquals(ScopingApprovalOutcome.SUCCESS, fx.session.approveScopingBriefAndContinue());
+
+        java.util.List<String> exclusions = fx.session.currentScopeDraft().getExclusions();
+        assertEquals(java.util.Arrays.asList("Swing", "AWT"), exclusions);
+        FrozenConcept frozen = fx.session.frozenConcept();
+        assertTrue(frozen.getPin().getBlacklist().toString(), frozen.getPin().getBlacklist().contains("Swing"));
+        assertEquals(java.util.Arrays.asList("Tasks", "Applets"), planLabels(
+                com.aresstack.askai.research.plan.ConceptPlanNodes.of(frozen.getApprovedDocument(),
+                        frozen.getEffectiveDocument(), null, frozen.getMission(), frozen.getPin().getBlacklist())));
+        assertEquals("infos: " + fx.sink.infos, 1, countContaining(fx.sink.infos,
+                "The search plan treats the card \"Out of scope\" as what the mission excludes, not as a theme: no "
+                        + "search, no coverage check, no primary source. Its sub-cards are on the blacklist: Swing, AWT."));
+
+        // a reopen and a second submit say it once more, for the new transition, and add nothing twice
+        assertTrue(fx.session.dispatch(ResearchCommandType.REOPEN_CONCEPT, null).isAccepted());
+        toScopingRunning(fx);
+        assertEquals(ScopingApprovalOutcome.SUCCESS, fx.session.approveScopingBriefAndContinue());
+        assertEquals("infos: " + fx.sink.infos, 2, countContaining(fx.sink.infos, "\"Out of scope\""));
+        assertEquals(1, java.util.Collections.frequency(fx.session.currentScopeDraft().getExclusions(), "Swing"));
+    }
+
+    /** A mission that leaves nothing out: a card titled like exclusions stays a theme and nothing is said. */
+    @Test
+    public void withoutAnExclusionInTheMissionTheCardStaysATheme() throws Exception {
+        Fx fx = new Fx();
+        toSubmittableConcept(fx);
+        addCard(fx, "Exclusions");
+
+        assertEquals(ScopingApprovalOutcome.SUCCESS, fx.session.approveScopingBriefAndContinue());
+
+        assertEquals("infos: " + fx.sink.infos, 0, countContaining(fx.sink.infos, "what the mission excludes"));
+        FrozenConcept frozen = fx.session.frozenConcept();
+        assertEquals(java.util.Arrays.asList("Tasks", "Applets", "Exclusions"), planLabels(
+                com.aresstack.askai.research.plan.ConceptPlanNodes.of(frozen.getApprovedDocument(),
+                        frozen.getEffectiveDocument(), null, frozen.getMission(), frozen.getPin().getBlacklist())));
+    }
+
+    /** The concept of round 6T: an exclusion card without sub-cards adds nothing to the blacklist. */
+    @Test
+    public void anEmptyExclusionCardIsNamedAtSubmitAndAddsNothingToTheBlacklist() throws Exception {
+        Fx fx = new Fx();
+        toSubmittableConcept(fx);
+        assertEquals(null, fx.session.editMission("Plugin isolation. Applets in the browser are out of scope."));
+        addCard(fx, "Exclusions");
+
+        assertEquals(ScopingApprovalOutcome.SUCCESS, fx.session.approveScopingBriefAndContinue());
+
+        assertTrue(fx.session.currentScopeDraft().getExclusions().isEmpty());
+        assertEquals("infos: " + fx.sink.infos, 1, countContaining(fx.sink.infos,
+                "The search plan treats the card \"Exclusions\" as what the mission excludes, not as a theme: no "
+                        + "search, no coverage check, no primary source."));
+        assertEquals("infos: " + fx.sink.infos, 0, countContaining(fx.sink.infos, "sub-cards"));
+        FrozenConcept frozen = fx.session.frozenConcept();
+        assertEquals(java.util.Arrays.asList("Tasks", "Applets"), planLabels(
+                com.aresstack.askai.research.plan.ConceptPlanNodes.of(frozen.getApprovedDocument(),
+                        frozen.getEffectiveDocument(), null, frozen.getMission(), frozen.getPin().getBlacklist())));
     }
 
     @Test
@@ -461,6 +624,10 @@ public class ScopingBriefApprovalTest {
         final ResearchAgentSession session;
 
         Fx() {
+            this(null);
+        }
+
+        Fx(com.aresstack.askai.agent.model.port.ModelPort port) {
             final ProductiveResearchSessionResources[] holder = new ProductiveResearchSessionResources[1];
             ResearchControlEndpoint control = new ResearchControlEndpoint(registry, "s1", 7L,
                     new ResearchControlContext() {
@@ -494,7 +661,7 @@ public class ScopingBriefApprovalTest {
             resources = new ProductiveResearchSessionResources("s1", new OoResearchStateMachine("s1"),
                     null, null, null, tempProjectContext(), control, null, null, null);
             holder[0] = resources;
-            session = new ResearchAgentSession(backend, null, new PlainHost(sink), "s1", "p1", resources);
+            session = new ResearchAgentSession(backend, null, new PlainHost(sink, port), "s1", "p1", resources);
             session.activate();
         }
     }
@@ -597,9 +764,16 @@ public class ScopingBriefApprovalTest {
 
     private static final class PlainHost implements AgentHostContext {
         private final AgentConversationSink sink;
+        private final com.aresstack.askai.agent.model.port.ModelPort port;
 
-        PlainHost(AgentConversationSink sink) {
+        PlainHost(AgentConversationSink sink, com.aresstack.askai.agent.model.port.ModelPort port) {
             this.sink = sink;
+            this.port = port;
+        }
+
+        @Override
+        public <T> T getService(Class<T> type) {
+            return type == com.aresstack.askai.agent.model.port.ModelPort.class ? type.cast(port) : null;
         }
 
         public UiExecutor getUiExecutor() {
@@ -646,10 +820,16 @@ public class ScopingBriefApprovalTest {
     private static final class RecordingSink implements AgentConversationSink {
         final List<String> problems = new ArrayList<String>();
         final List<String> infos = new ArrayList<String>();
+        final List<String> technical = new ArrayList<String>();
 
         @Override
         public void appendInfoMessage(String messageId, String markdown) {
             infos.add(markdown);
+        }
+
+        @Override
+        public void appendTechnicalLog(String line) {
+            technical.add(line);
         }
 
         public void appendUserMessage(String messageId, String markdown) {

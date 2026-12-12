@@ -30,13 +30,20 @@ public final class TeamAgentResult {
     private final PhaseAssistantOutput output;
     private final String validatedCommand;
     private final String detail;
+    private final boolean shorterMessageHelps;
 
     private TeamAgentResult(Status status, PhaseAssistantOutput output, String validatedCommand,
                             String detail) {
+        this(status, output, validatedCommand, detail, false);
+    }
+
+    private TeamAgentResult(Status status, PhaseAssistantOutput output, String validatedCommand,
+                            String detail, boolean shorterMessageHelps) {
         this.status = status;
         this.output = output;
         this.validatedCommand = validatedCommand;
         this.detail = detail == null ? "" : detail;
+        this.shorterMessageHelps = shorterMessageHelps;
     }
 
     public static TeamAgentResult ok(PhaseAssistantOutput output, String validatedCommand) {
@@ -49,7 +56,16 @@ public final class TeamAgentResult {
 
     /** {@code detail} is the visible "Context too large for <model>" sentence with the sizes. */
     public static TeamAgentResult contextTooLarge(String detail) {
-        return new TeamAgentResult(Status.CONTEXT_TOO_LARGE, null, null, detail);
+        return contextTooLarge(detail, false);
+    }
+
+    /**
+     * As above; {@code shorterMessageHelps} says whether the user's own message is large enough that a shorter one
+     * could make the request fit (A16: at 8,192 the Concept profile alone is larger than the room, so only a model
+     * with a larger context helps there).
+     */
+    public static TeamAgentResult contextTooLarge(String detail, boolean shorterMessageHelps) {
+        return new TeamAgentResult(Status.CONTEXT_TOO_LARGE, null, null, detail, shorterMessageHelps);
     }
 
     public static TeamAgentResult unusableAnswer(String detail) {
@@ -89,5 +105,10 @@ public final class TeamAgentResult {
 
     public String getDetail() {
         return detail;
+    }
+
+    /** For {@link Status#CONTEXT_TOO_LARGE}: whether a shorter user message could make the request fit. */
+    public boolean isShorterMessageHelpful() {
+        return shorterMessageHelps;
     }
 }

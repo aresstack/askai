@@ -31,7 +31,7 @@ import java.util.Set;
  * Test tooling: a basket from a file, read through an in-memory {@link BasketReader}, and what a run made of it
  * written to a folder. Two inputs:
  * <ul>
- * <li>a test basket ({@code korb-kontrolliert.json}): {@code weidezaun} and {@code passagen} with {@code id},
+ * <li>a test basket ({@code korb-kontrolliert.json}): optionally {@code buchtitel}, then {@code weidezaun} and {@code passagen} with {@code id},
  * {@code quelle}, {@code url}, {@code titel}, {@code ueberschrift}, {@code text} and the expected class {@code art}
  * (never sent to the model);</li>
  * <li>the stock of 17 Nov on the owner's machine: {@code replay-corpus.json} (mission, language, passages with
@@ -42,6 +42,8 @@ import java.util.Set;
 final class BasketStock implements BasketReader {
 
     String title = "";
+    /** Whether {@link #title} is the title of the book (the stock of 17 Nov) or only names the test basket. */
+    boolean titleIsBook;
     String language = "de";
     int targetWords;
     ResearchFence fence;
@@ -68,6 +70,10 @@ final class BasketStock implements BasketReader {
         JsonObject root = JsonParser.parseReader(in).getAsJsonObject();
         BasketStock stock = new BasketStock();
         stock.title = text(root, "titel");
+        if (!text(root, "buchtitel").isEmpty()) {
+            stock.title = text(root, "buchtitel");
+            stock.titleIsBook = true;
+        }
         stock.language = text(root, "sprache").isEmpty() ? "de" : text(root, "sprache");
         stock.targetWords = root.has("zielWoerter") ? root.get("zielWoerter").getAsInt() : 0;
         JsonObject fence = root.getAsJsonObject("weidezaun");
@@ -97,6 +103,7 @@ final class BasketStock implements BasketReader {
         stock.language = text(root, "language").isEmpty() ? "de" : text(root, "language");
         stock.targetWords = targetWords;
         stock.fence = ResearchFence.of(text(root, "mission"));
+        stock.titleIsBook = !stock.title.isEmpty();
         Map<String, SourceBasket.SourceRef> sources = new LinkedHashMap<String, SourceBasket.SourceRef>();
         for (JsonElement element : root.getAsJsonArray("passages")) {
             JsonObject p = element.getAsJsonObject();
@@ -200,15 +207,46 @@ final class BasketStock implements BasketReader {
         return json;
     }
 
-    /** The whole run as {@code fragen.*}, {@code ergebnis.json}, {@code buch.md} and {@code bericht.txt}. */
-    JsonObject write(BookRun.Result result, File out, JsonObject run) throws IOException {
+    /**
+     * The whole run as {@code fragen.*}, {@code ergebnis.json}, {@code buch.md} and {@code bericht.txt}. The book is
+     * the app's export, and behind the question lines the report holds the blocks the app writes there
+     * ({@link BookRunJob#closingReport}): a missing block would read as "not looked for".
+     *
+     * @param settings the settings the run was made with; the report states those that decide how much it read
+     */
+    JsonObject write(BookRun.Result result, File out, JsonObject run, BookRun.Settings settings)
+            throws IOException {
         writeOpening(result.getOpening(), out, run);
+        // the book as a reader gets it (numbers through the whole book, list of sources), with what the export
+        // counted while it made it
+        BookRunExport.Book book = BookRunExport.book(titleIsBook ? title : "", result, basket, language);
         JsonObject json = new JsonObject();
         json.addProperty("korb", title);
         json.add("lauf", run);
         steps(json, result.getSteps());
         json.addProperty("modellwechsel", result.getModelSwitches());
         json.addProperty("zitiertAusserhalbWeidezaun", result.getCitedOutsideFence());
+        json.addProperty("doppelteSaetzeEntfernt", result.getDuplicates().size());
+        json.addProperty("prozentangabenMitQuellenzusatz", book.getFigureNotes());
+        json.addProperty("fragenAusEinerQuelle", book.getSingleSourceQuestions());
+        json.addProperty("passagenVeraltet", result.getStalePassages().size());
+        JsonArray stale = new JsonArray();
+        for (StalePassages.Dropped dropped : result.getStalePassages()) {
+            JsonObject s = new JsonObject();
+            s.addProperty("passage", dropped.getPassageId());
+            s.addProperty("quelle", dropped.getSourceId());
+            s.addProperty("ankuendigung", dropped.getPhrase());
+            s.addProperty("datum", dropped.getDate().toString());
+            stale.add(s);
+        }
+        json.add("veraltetePassagen", stale);
+        JsonObject tiers = new JsonObject();
+        tiers.addProperty("direkteBelege", result.getEvidenceTiers().total());
+        for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {
+            tiers.addProperty("rang" + tier, result.getEvidenceTiers().count(tier));
+            tiers.addProperty("rang" + tier + "Prozent", result.getEvidenceTiers().percent(tier));
+        }
+        json.add("belegeNachQuellenrang", tiers);
         JsonArray questionLines = new JsonArray();
         Map<String, Integer> states = new LinkedHashMap<String, Integer>();
         for (BookRun.QuestionLine line : result.getQuestionLines()) {
@@ -220,11 +258,15 @@ final class BasketStock implements BasketReader {
             q.addProperty("abschnitt", line.getSection());
             q.addProperty("grund", line.getReason());
             q.addProperty("belegt", line.getDirect());
+            q.addProperty("belegtQuellen", line.getDirectSources());
             q.addProperty("hinweise", line.getLeads());
+            q.addProperty("ohneUrteil", line.getFailed());
+            BookRunJob.readingFields(q, result.getReadings().get(line.getQuestion().getId()));
             questionLines.add(q);
             states.merge(line.getState().name(), 1, Integer::sum);
         }
         json.add("fragen", questionLines);
+        json.add("lesung", BookRunJob.readingTotals(result));
         JsonObject coverage = new JsonObject();
         for (Map.Entry<String, Integer> state : states.entrySet()) {
             coverage.addProperty(state.getKey(), state.getValue());
@@ -244,11 +286,18 @@ final class BasketStock implements BasketReader {
         if (!classes.isEmpty()) {
             json.add("klassen", classes(result));
         }
+        // the sentences the report counts as claims stated as a fact, under "buch" as the app writes them
+        JsonObject printed = new JsonObject();
+        printed.add("alsTatsache", BookRunJob.statedAsFact(result.getReport(), book,
+                result.getOpening().getProfiles()));
+        json.add("buch", printed);
         json.add("bericht", result.getReport().toJson());
         String pretty = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(json);
         Files.write(new File(out, "ergebnis.json").toPath(), pretty.getBytes(StandardCharsets.UTF_8));
-        Files.write(new File(out, "buch.md").toPath(), result.book().getBytes(StandardCharsets.UTF_8));
-        StringBuilder report = new StringBuilder(result.getReport().text(ZoneId.of("Europe/Berlin")));
+        // the book and the raw sections
+        Files.write(new File(out, "buch.md").toPath(), book.getMarkdown().getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(out, "buch-roh.md").toPath(), result.book().getBytes(StandardCharsets.UTF_8));
+        StringBuilder report = new StringBuilder(result.getReport().text(ZoneId.of("Europe/Berlin"), book));
         report.append("\n\nFragen aus dem Korb\n");
         for (BookRun.QuestionLine line : result.getQuestionLines()) {
             report.append("- ").append(line.getQuestion().getId()).append(' ').append(line.getState()).append(": ")
@@ -256,7 +305,10 @@ final class BasketStock implements BasketReader {
                     .append(line.getSection().isEmpty() ? "" : " → " + line.getSection())
                     .append(line.getReason().isEmpty() ? "" : " (" + line.getReason() + ")").append('\n');
         }
+        report.append(BookRunJob.closingReport(result, basket, settings, book));
         Files.write(new File(out, "bericht.txt").toPath(), report.toString().getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(out, "zuschreibungen.md").toPath(), BookRunJob.attributionChanges(title,
+                book.getAttributionChanges()).getBytes(StandardCharsets.UTF_8));
         return json;
     }
 
@@ -270,6 +322,8 @@ final class BasketStock implements BasketReader {
             s.addProperty("schritt", step.getName());
             s.addProperty("aufrufe", step.getCalls());
             s.addProperty("fehlgeschlagen", step.getFailures());
+            s.addProperty("arbeit", step.getTasks());
+            s.addProperty("arbeitOhneErgebnis", step.getFailedTasks());
             s.addProperty("promptTokens", step.getPromptTokens());
             s.addProperty("antwortTokens", step.getAnswerTokens());
             s.addProperty("sekunden", step.getMillis() / 1000.0);

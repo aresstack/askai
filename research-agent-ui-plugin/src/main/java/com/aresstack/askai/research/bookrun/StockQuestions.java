@@ -93,6 +93,89 @@ public final class StockQuestions {
         }
     }
 
+    /** A section of the outline the mission gives: its title and the questions it answers. */
+    public static final class OutlineSection {
+        private final String title;
+        private final List<String> questions;
+
+        OutlineSection(String title, List<String> questions) {
+            this.title = title;
+            this.questions = Collections.unmodifiableList(new ArrayList<String>(questions));
+        }
+
+        public String getTitle() {
+            return title;
+        }
+
+        public List<String> getQuestions() {
+            return questions;
+        }
+    }
+
+    /** A chapter of the outline the mission gives. */
+    public static final class OutlineChapter {
+        private final String title;
+        private final List<OutlineSection> sections;
+
+        OutlineChapter(String title, List<OutlineSection> sections) {
+            this.title = title;
+            this.sections = Collections.unmodifiableList(new ArrayList<OutlineSection>(sections));
+        }
+
+        public String getTitle() {
+            return title;
+        }
+
+        public List<OutlineSection> getSections() {
+            return sections;
+        }
+    }
+
+    /** The outline drafted from mission and fence alone: chapters, sections and the questions of each section. */
+    public static final class Outline {
+        private final String title;
+        private final List<OutlineChapter> chapters;
+        private final String problem;
+
+        Outline(String title, List<OutlineChapter> chapters, String problem) {
+            this.title = title;
+            this.chapters = Collections.unmodifiableList(new ArrayList<OutlineChapter>(chapters));
+            this.problem = problem;
+        }
+
+        /** The title of the book as the model gave it; {@code ""} when no call succeeded. */
+        public String getTitle() {
+            return title;
+        }
+
+        public List<OutlineChapter> getChapters() {
+            return chapters;
+        }
+
+        /** Why there is no outline; {@code ""} when the drafting succeeded. */
+        public String getProblem() {
+            return problem;
+        }
+
+        public int sectionCount() {
+            int n = 0;
+            for (OutlineChapter chapter : chapters) {
+                n += chapter.sections.size();
+            }
+            return n;
+        }
+
+        public int questionCount() {
+            int n = 0;
+            for (OutlineChapter chapter : chapters) {
+                for (OutlineSection section : chapter.sections) {
+                    n += section.questions.size();
+                }
+            }
+            return n;
+        }
+    }
+
     /** A question's relation to the mission and its fence. */
     public enum Relation { INNEN, AUSSEN, UNKLAR, UNGEPRUEFT }
 
@@ -187,6 +270,13 @@ public final class StockQuestions {
             + "Auftrag beantworten muss. Antworte nur mit JSON.";
     static final String MISSION_SYSTEM_EN = "You plan a non-fiction book: you say which questions of fact the book must "
             + "answer by its mission. Answer only with JSON.";
+    static final String OUTLINE_SYSTEM_DE = "Du planst ein Sachbuch: Aus dem Buchauftrag entwirfst du die "
+            + "Gliederung, mit Kapiteln, Abschnitten und den Sachfragen, die jeder Abschnitt beantwortet. Antworte nur "
+            + "mit JSON.";
+    static final String OUTLINE_SYSTEM_EN = "You plan a non-fiction book: from the book's mission you draft the "
+            + "outline, with chapters, sections and the questions of fact each section answers. Answer only with JSON.";
+    /** Answer tokens the outline call gets per section it is asked for, besides the title. */
+    static final int OUTLINE_ANSWER_TOKENS_PER_SECTION = 220;
     static final String CHECK_SYSTEM_DE = "Du prüfst Fragen eines Sachbuchs gegen den Buchauftrag und seinen "
             + "Weidezaun. Antworte nur mit JSON.";
     static final String CHECK_SYSTEM_EN = "You check questions of a non-fiction book against the book's mission and "
@@ -266,6 +356,220 @@ public final class StockQuestions {
                     + "of questions).");
         }
         return text.toString();
+    }
+
+    // ------------------------------------------------------------------------------------------------- outline
+
+    /**
+     * The outline of the book from mission and fence alone (one call, one more when the answer is no valid outline):
+     * the chapters follow the main themes the mission names, every section has a title and the questions of fact it
+     * answers. No passage is read: what the stock does not answer shows later as a gap, not as a missing section of
+     * the plan.
+     *
+     * <p>Both calls send the same request at temperature 0, so the same request in the same budget would bring the
+     * same answer once more. An answer that was cut off, or that is no outline, is therefore asked for again with
+     * twice the room for the answer, as far as the context window holds it beside the prompt; a call that failed
+     * for another reason (time, provider) is repeated as it was.
+     *
+     * @param sections the number of sections the book's length holds (a wish to the model, not a limit of the
+     *                 method); at least 1
+     */
+    public Outline draftOutline(int sections) {
+        int wanted = Math.max(1, sections);
+        int answerTokens = Math.max(options.draftAnswerTokens, 400 + OUTLINE_ANSWER_TOKENS_PER_SECTION * wanted);
+        String system = german ? OUTLINE_SYSTEM_DE : OUTLINE_SYSTEM_EN;
+        String prompt = outlinePrompt(wanted);
+        int widened = widened(answerTokens, system, prompt);
+        String problem = "";
+        for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
+            MainModelChatResult result = call(system, prompt, answerTokens, outlineSchema());
+            if (!result.isOk()) {
+                problem = "model call failed (" + result.getStatus() + "): " + result.getDetail();
+                if (result.getStatus() == MainModelChatResult.Status.INVALID_RESPONSE || result.isCutOff()) {
+                    answerTokens = widened;
+                }
+                continue;
+            }
+            JsonObject answer = object(result.getText());
+            if (answer == null || !answer.has("kapitel") || !answer.get("kapitel").isJsonArray()) {
+                problem = result.isCutOff() ? "the answer was cut off at " + answerTokens + " tokens"
+                        : "the answer is no object with a list \"kapitel\"";
+                answerTokens = widened;
+                continue;
+            }
+            Set<String> seen = new LinkedHashSet<String>();
+            List<OutlineChapter> chapters = new ArrayList<OutlineChapter>();
+            for (JsonElement c : answer.getAsJsonArray("kapitel")) {
+                if (!c.isJsonObject()) {
+                    continue;
+                }
+                JsonObject chapter = c.getAsJsonObject();
+                List<OutlineSection> list = new ArrayList<OutlineSection>();
+                JsonElement sectionList = chapter.get("abschnitte");
+                if (sectionList != null && sectionList.isJsonArray()) {
+                    for (JsonElement e : sectionList.getAsJsonArray()) {
+                        if (!e.isJsonObject()) {
+                            continue;
+                        }
+                        JsonObject section = e.getAsJsonObject();
+                        List<String> questions = new ArrayList<String>();
+                        JsonElement questionList = section.get("fragen");
+                        if (questionList != null && questionList.isJsonArray()) {
+                            for (JsonElement q : questionList.getAsJsonArray()) {
+                                String text = q.isJsonPrimitive() ? clean(q.getAsString()) : "";
+                                // a question stands once in the book: its first section keeps it
+                                if (!text.isEmpty() && seen.add(wording(text))) {
+                                    questions.add(text);
+                                }
+                            }
+                        }
+                        String title = text(section, "titel");
+                        if (!title.isEmpty() && !questions.isEmpty()) {
+                            list.add(new OutlineSection(title, questions));
+                        }
+                    }
+                }
+                String title = text(chapter, "titel");
+                if (!title.isEmpty() && !list.isEmpty()) {
+                    chapters.add(new OutlineChapter(title, list));
+                }
+            }
+            if (chapters.isEmpty()) {
+                problem = "the outline has no chapter with a section and a question";
+                answerTokens = widened;
+                continue;
+            }
+            Outline outline = new Outline(text(answer, "titel"), chapters, "");
+            log.accept("outline of the mission: " + chapters.size() + " chapters, " + outline.sectionCount()
+                    + " sections, " + outline.questionCount() + " questions");
+            return outline;
+        }
+        log.accept("outline of the mission failed: " + problem);
+        return new Outline("", Collections.<OutlineChapter>emptyList(), problem);
+    }
+
+    /**
+     * The room for the answer of a second attempt: twice the first, as far as the context window holds it beside
+     * system text and prompt, and never less than the first.
+     */
+    private int widened(int answerTokens, String system, String prompt) {
+        int promptTokens = (int) Math.ceil((system.length() + prompt.length()) / options.charsPerToken);
+        long room = Math.min(2L * answerTokens, (long) options.contextTokens - promptTokens);
+        return (int) Math.max(answerTokens, room);
+    }
+
+    /**
+     * What makes two questions of an outline the same question: letters and digits compared, case and punctuation
+     * ignored. This is how the research memory compares wordings when it takes a question in; a question the outline
+     * repeated in other punctuation would be merged there into its first wording and then stand in no section of the
+     * plan under its own id.
+     */
+    static String wording(String text) {
+        return text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+    }
+
+    /**
+     * What keeps the questions of the chapters on law and cost with the book: without it the model asked about the
+     * law at large ("Welche Informationspflichten haben Arbeitgeber gegenüber den Beschäftigten?" in a book on
+     * wearables), and the passages nearest to such a question never name what the book is about.
+     */
+    static final String OUTLINE_SUBJECT_DE =
+            "Jede Frage nennt den Gegenstand des Buchs beim Namen, auch in Rechts- und Kostenkapiteln.";
+    static final String OUTLINE_SUBJECT_EN =
+            "Every question names the subject of the book by its name, also in chapters on law and cost.";
+
+    /**
+     * What keeps the outline to what the mission orders and every matter in one place (the review of the second real
+     * book, 10.12.2026): the outline spent its second largest section of a chapter on an outlook no one had asked
+     * for, and it planned sections that asked about the same matter, which then drew the same passages and told them
+     * twice. The second sentence of the one-place rule (job B4, 11.12.2026): the Hanse book asked about the decisions
+     * of the Hanseatic diets in a section on the league's order, beside the section whose title named the diets, so
+     * both told the same; a question goes to the section whose title names its matter. It is said of the question,
+     * not of the title, so a title that names the book's subject (which every question names) claims no question.
+     * Changing it changes the fingerprint of the request, so every kept outline is drafted anew once.
+     */
+    static final String OUTLINE_NO_OUTLOOK_DE = "kein Ausblick (außer der Auftrag verlangt einen)";
+    static final String OUTLINE_NO_OUTLOOK_EN = "no outlook unless the mission asks for one";
+    static final String OUTLINE_ONE_PLACE_DE =
+            "Jede Sache gehört in genau einen Abschnitt; zwei Abschnitte fragen nie nach demselben. Nennt der "
+                    + "Titel eines Abschnitts die Sache einer Frage, steht die Frage in diesem Abschnitt.";
+    static final String OUTLINE_ONE_PLACE_EN =
+            "Every matter belongs to exactly one section; two sections never ask about the same thing. When a "
+                    + "section's title names the matter of a question, the question stands in that section.";
+
+    String outlinePrompt(int sections) {
+        return outlinePrompt(fence, german, sections);
+    }
+
+    /**
+     * The whole request of the outline but the model: system text, prompt and schema. A kept outline
+     * ({@link KeptOutline}) remembers its fingerprint, so a run whose request differs (another fence, language or
+     * length, or rules of the outline changed by a new version of the program) drafts anew.
+     */
+    static String outlineRequest(ResearchFence fence, String language, int sections) {
+        boolean german = !"en".equalsIgnoreCase(language == null ? "" : language.trim());
+        return (german ? OUTLINE_SYSTEM_DE : OUTLINE_SYSTEM_EN) + "\n" + outlinePrompt(fence == null
+                ? ResearchFence.of("") : fence, german, Math.max(1, sections)) + "\n" + outlineSchema();
+    }
+
+    private static String outlinePrompt(ResearchFence fence, boolean german, int sections) {
+        StringBuilder text = new StringBuilder(fence.describe(german, MISSION_CHARS));
+        if (german) {
+            text.append("Entwirf die Gliederung dieses Buchs aus seinem Auftrag.\n"
+                    + "- Die Kapitel folgen den Hauptthemen, die der Auftrag nennt, in seiner Reihenfolge. Nennt er "
+                    + "keine, bilde die Kapitel so, dass sie zusammen alles abdecken, was der Auftrag verlangt.\n"
+                    + "- Das ganze Buch hat etwa ").append(sections).append(sections == 1 ? " Abschnitt" : " Abschnitte")
+                    .append(", ungefähr gleich auf die Kapitel verteilt.\n"
+                    + "- Jeder Abschnitt hat einen kurzen Titel und ein oder zwei Sachfragen, die er beantwortet. "
+                    + "Jede Frage ist ein vollständiger Fragesatz, der für sich allein verständlich ist und nach "
+                    + "Tatsachen fragt, die sich mit Quellen belegen lassen. " + OUTLINE_SUBJECT_DE + "\n"
+                    + "- Alles bleibt innerhalb von Rand, Ausschlüssen, räumlichem und zeitlichem Rahmen.\n"
+                    + "- Keine Einleitung, kein Fazit, " + OUTLINE_NO_OUTLOOK_DE + ", kein Abschnitt über das Buch "
+                    + "selbst, keine Meinungsfrage, keine Frage zweimal.\n"
+                    + "- " + OUTLINE_ONE_PLACE_DE + "\n"
+                    + "Antworte nur mit JSON: \"titel\" (der Titel des Buchs) und \"kapitel\" (Liste; je Kapitel "
+                    + "\"titel\" und \"abschnitte\"; je Abschnitt \"titel\" und \"fragen\").");
+        } else {
+            text.append("Draft the outline of this book from its mission.\n"
+                    + "- The chapters follow the main themes the mission names, in its order. If it names none, form "
+                    + "the chapters so that together they cover everything the mission demands.\n"
+                    + "- The whole book has about ").append(sections).append(sections == 1 ? " section" : " sections")
+                    .append(", spread about evenly over the chapters.\n"
+                    + "- Every section has a short title and one or two questions of fact it answers. Every question "
+                    + "is a complete question that stands on its own and asks for facts that sources can support. "
+                    + OUTLINE_SUBJECT_EN + "\n"
+                    + "- Everything stays within the edge, the exclusions, place and time.\n"
+                    + "- No introduction, no conclusion, " + OUTLINE_NO_OUTLOOK_EN + ", no section about the book "
+                    + "itself, no question of opinion, no question twice.\n"
+                    + "- " + OUTLINE_ONE_PLACE_EN + "\n"
+                    + "Answer only with JSON: \"titel\" (the title of the book) and \"kapitel\" (a list; per chapter "
+                    + "\"titel\" and \"abschnitte\"; per section \"titel\" and \"fragen\").");
+        }
+        return text.toString();
+    }
+
+    static String outlineSchema() {
+        JsonObject string = new JsonObject();
+        string.addProperty("type", "string");
+        JsonObject questions = new JsonObject();
+        questions.addProperty("type", "array");
+        questions.add("items", string.deepCopy());
+        JsonObject sectionProperties = new JsonObject();
+        sectionProperties.add("titel", string.deepCopy());
+        sectionProperties.add("fragen", questions);
+        JsonObject sections = new JsonObject();
+        sections.addProperty("type", "array");
+        sections.add("items", object(sectionProperties, "titel", "fragen"));
+        JsonObject chapterProperties = new JsonObject();
+        chapterProperties.add("titel", string.deepCopy());
+        chapterProperties.add("abschnitte", sections);
+        JsonObject chapters = new JsonObject();
+        chapters.addProperty("type", "array");
+        chapters.add("items", object(chapterProperties, "titel", "abschnitte"));
+        JsonObject properties = new JsonObject();
+        properties.add("titel", string);
+        properties.add("kapitel", chapters);
+        return object(properties, "titel", "kapitel").toString();
     }
 
     // ------------------------------------------------------------------------------------------------- draft

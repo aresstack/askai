@@ -70,6 +70,17 @@ public final class ConceptBranchService {
     private final java.util.List<String> pendingDiagnostics = new java.util.ArrayList<String>();
     private DiagnosticSink diagnosticSink;
     private LifecycleListener lifecycleListener;
+    private volatile TitleSource titleSource;
+
+    /**
+     * Where the host takes the concept's title from while the envelope has none: the title the mission quotes. No
+     * tool writes the envelope's title, so without this the concept stayed {@code "title":""} although the mission
+     * named the book in quotation marks (live run of 2026-12-11).
+     */
+    public interface TitleSource {
+        /** The title, or {@code null}/empty when there is none. */
+        String title();
+    }
 
     /** Technical-log lines from identity recovery/migration (buffered until a sink exists). */
     public interface DiagnosticSink {
@@ -96,6 +107,40 @@ public final class ConceptBranchService {
     public ConceptBranchService(FileConceptStore store) {
         this.store = store;
         ensureIdentity();
+    }
+
+    /**
+     * The host's title for a concept whose envelope has none; written with the next change the concept gets, never
+     * over a title that is there.
+     */
+    public void setTitleSource(TitleSource source) {
+        this.titleSource = source;
+    }
+
+    /** The candidate with the host's title when its envelope's title is empty; the same element otherwise. */
+    private JsonElement withTitle(JsonElement candidate) {
+        TitleSource source = titleSource;
+        if (source == null || !candidate.isJsonObject()) {
+            return candidate;
+        }
+        JsonElement current = candidate.getAsJsonObject().get("title");
+        boolean empty = current == null || current.isJsonNull()
+                || current.isJsonPrimitive() && current.getAsString().trim().isEmpty();
+        if (!empty) {
+            return candidate;
+        }
+        String title;
+        try {
+            title = source.title();
+        } catch (RuntimeException unavailable) {
+            return candidate;
+        }
+        if (title == null || title.trim().isEmpty()) {
+            return candidate;
+        }
+        JsonObject titled = candidate.getAsJsonObject().deepCopy();
+        titled.addProperty("title", title.trim());
+        return titled;
     }
 
     /** Buffered recovery/migration diagnostics flush into the sink as soon as one exists. */
@@ -1870,6 +1915,12 @@ public final class ConceptBranchService {
         boolean sameEpoch = identity != null && identityAfter.epoch().equals(identity.epoch());
         if (boundaryReason == null && sameEpoch && documentHash.equals(confirmedDocumentHash)) {
             return new EditResult(true, store.workingRevision(), null);
+        }
+        // a real change: it carries the mission's title along while the envelope has none (the identity holds no title)
+        JsonElement titled = withTitle(candidate);
+        if (titled != candidate) {
+            candidateJson = GSON.toJson(titled);
+            documentHash = FileConceptStore.sha256(candidateJson);
         }
         long committed = store.commitPair(candidateJson,
                 identityAfter.stampedJson(store.workingRevision() + 1, documentHash),

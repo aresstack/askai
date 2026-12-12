@@ -244,6 +244,52 @@ public class SourceRaterTest {
                 SourceRater.parse("{\"anbieter\":\"\",\"grund\":\"x\"," + valid + "}").problem);
     }
 
+    /**
+     * The Hanse book of 11.12.2026 listed a museum's calendar page as "19.11.1367" and a page on customs books as
+     * "1371": the model gave the date of the event the page is about. A date before 1900 or after the day of the
+     * rating is none; the address may still show one.
+     */
+    @Test
+    public void aDateOfWhatThePageIsAboutIsNoDateOfTheSource() {
+        Script chat = new Script()
+                .answer("kalenderblatt", rating("Museum", "SONSTIGE", "OHNE", "NEIN", "1367-11-19"))
+                .answer("pfundzoll", rating("Museum", "SONSTIGE", "OHNE", "NEIN", "1371"))
+                .answer("zukunft", rating("Blog", "SONSTIGE", "OHNE", "NEIN", "2027-01"))
+                .answer("adresse", rating("Zeitung", "FACHPRESSE", "DE", "NEIN", "1356"));
+        SourceRater rater = rater(chat, KnownDomains.none(), 1);
+
+        assertEquals("", rater.rate(sample("s15", "https://museum.example/kalenderblatt", "1367", "Text")).getDate());
+        assertEquals("", rater.rate(sample("s49", "https://museum.example/pfundzoll", "Zollbücher", "Text"))
+                .getDate());
+        assertEquals("after the day of the rating", "",
+                rater.rate(sample("s7", "https://blog.example/zukunft", "Ausblick", "Text")).getDate());
+        assertEquals("the address shows the date", "2023-05",
+                rater.rate(sample("s8", "https://zeitung.example/2023/05/adresse", "Artikel", "Text")).getDate());
+        String prompt = chat.requests.get(0).get(1).getContent();
+        assertTrue(prompt, prompt.contains("sonst leer. Nicht das Datum eines Ereignisses oder Zeitraums, von dem der "
+                + "Text handelt.\n"));
+        String english = SourceRater.prompt(sample("s1", "https://a.example/x", "T", "Text"), null, 200, false);
+        assertTrue(english, english.contains("else empty. Not the date of an event or period the text is about.\n"));
+    }
+
+    @Test
+    public void aDateIsKeptBetween1900AndTheDayOfTheRating() {
+        String at = "2026-11-21T22:00:00Z";
+        for (String kept : new String[]{"1900", "1999-12", "2024-02-29", "2026-11", "2026-11-21",
+                "2026-11-22"}) {
+            assertEquals(kept, kept, SourceRater.plausible(kept, at));
+        }
+        for (String none : new String[]{"1899", "1367-11-19", "2026-11-23", "2026-12", "2027", "2024-13",
+                "2023-02-29", "2024-00", "", "17.05.2023", "2024-3"}) {
+            assertEquals(none, "", SourceRater.plausible(none, at));
+        }
+        assertEquals("an address with a date after the rating", "",
+                SourceRater.sourceDate("", "https://x.de/2099/01/artikel", at));
+        assertEquals("2023-05", SourceRater.sourceDate("1371", "https://x.de/2023/05/artikel", at));
+        assertEquals("2024", SourceRater.sourceDate("2024", "https://x.de/2023/05/artikel", at));
+        assertEquals("no time of the rating: today is the end", "1990", SourceRater.plausible("1990", ""));
+    }
+
     @Test
     public void datesFromAddresses() {
         assertEquals("2021-11-03", SourceRater.dateOf("https://x.de/news-2021-11-03.html"));
@@ -449,5 +495,81 @@ public class SourceRaterTest {
         assertEquals(2, chat.calls.get());
         assertTrue(rating.isOk());
         assertEquals(SourceRating.Relation.UNKLAR, rating.getFit().getRelation());
+    }
+
+    /**
+     * The request of a source is what its first call sends (system prompt, prompt, schema, answer budget and
+     * temperature): the same source with the same fence asks the same, another start of the text, other headings,
+     * another title or another fence ask otherwise, and the rules are part of every request.
+     */
+    @Test
+    public void theRequestOfASourceIsWhatItsFirstCallSends() {
+        final List<String> sent = new ArrayList<String>();
+        MainModelChat chat = new MainModelChat() {
+            public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+                throw new UnsupportedOperationException();
+            }
+
+            public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature,
+                                                    int maxOutputTokens, String schemaJson) {
+                if (sent.isEmpty()) {
+                    sent.add(messages.get(0).getContent() + "\n\n" + messages.get(1).getContent() + "\n\n" + schemaJson
+                            + "\n\n" + maxOutputTokens + " " + temperature);
+                }
+                return MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE, "test");
+            }
+
+            public String modelName() {
+                return "m";
+            }
+        };
+        SourceRater rater = new SourceRater(chat, KnownDomains.none(), "de", new SourceRater.Options(1, 200), null,
+                CLOCK, ResearchFence.of("Auftrag: Regenwasser im Haus"));
+        SourceSample sample = new SourceSample("s1", "https://nord.example/a", "Titel", "", "Der Anfang.",
+                Arrays.asList("A", "A > B"));
+        rater.rate(sample);
+        assertEquals(sent.get(0), rater.request(sample));
+        assertTrue(rater.request(sample).startsWith(SourceRater.SYSTEM_DE));
+        assertTrue(rater.request(sample).contains(SourceRater.schema(true)));
+        assertEquals(rater.request(sample), rater.request(new SourceSample("s2", "https://nord.example/a", "Titel",
+                "", "Der Anfang.", Arrays.asList("A", "A > B"))));
+        for (SourceSample other : Arrays.asList(
+                new SourceSample("s1", "https://nord.example/a", "Titel", "", "Ein anderer Anfang.",
+                        Arrays.asList("A", "A > B")),
+                new SourceSample("s1", "https://nord.example/a", "Titel", "", "Der Anfang.",
+                        Arrays.asList("A", "A > C")),
+                new SourceSample("s1", "https://nord.example/a", "Anderer Titel", "", "Der Anfang.",
+                        Arrays.asList("A", "A > B")),
+                new SourceSample("s1", "https://nord.example/b", "Titel", "", "Der Anfang.",
+                        Arrays.asList("A", "A > B")))) {
+            assertFalse(other.toString(), rater.request(sample).equals(rater.request(other)));
+        }
+        assertFalse("another fence", rater.request(sample).equals(new SourceRater(chat, KnownDomains.none(), "de",
+                new SourceRater.Options(1, 200), null, CLOCK, ResearchFence.of("Auftrag: Brunnen")).request(sample)));
+        assertTrue(SourceRater.rules("de").startsWith(SourceRater.SYSTEM_DE));
+        assertTrue(SourceRater.rules("en").startsWith(SourceRater.SYSTEM_EN));
+        assertTrue(SourceRater.rules("de").contains(SourceRater.schema(true)));
+        // the rules hold the instructions of the prompt, so a version that changes them changes the rules
+        String request = rater.request(sample);
+        String kinds = request.substring(request.indexOf("Quellenarten:"), request.indexOf("Weidezaun des Buchs:"));
+        assertTrue(kinds.contains("Eigeninteresse:") && kinds.contains("Datum:"));
+        assertTrue(kinds, SourceRater.rules("de").contains(kinds));
+        String verdict = request.substring(request.indexOf("gegenstand: in einem Satz"),
+                request.indexOf(SourceRater.schema(true)));
+        assertTrue(verdict.contains("Im Zweifel UNKLAR, nie AUSSEN."));
+        assertTrue(verdict, SourceRater.rules("de").contains(verdict));
+        SourceRater english = new SourceRater(chat, KnownDomains.none(), "en", new SourceRater.Options(1, 200), null,
+                CLOCK, ResearchFence.of("Mission: rainwater in the house"));
+        String englishRequest = english.request(sample);
+        String englishKinds = englishRequest.substring(englishRequest.indexOf("Kinds of source"),
+                englishRequest.indexOf("Weidezaun (fence) of the book:"));
+        assertTrue(englishKinds, SourceRater.rules("en").contains(englishKinds));
+        assertFalse(SourceRater.rules("de").contains("Kinds of source"));
+        assertFalse(SourceRater.rules("de").contains("Regenwasser"));
+        // and the turn that asks again after an invalid answer
+        assertTrue(SourceRater.rules("de").contains(SourceRater.again("", true)));
+        assertTrue(SourceRater.rules("en").contains(SourceRater.again("", false)));
+        assertEquals("Deine Antwort war ungültig: kein JSON\nAntworte noch einmal, nur mit dem JSON-Objekt.",
+                SourceRater.again("kein JSON", true));
     }
 }

@@ -211,6 +211,137 @@ public class VisibleAttributionTest {
                 + "Hersteller erkannte die Kamera Fußgänger [1] und Radfahrer [2].", 2, MAKER));
     }
 
+    /**
+     * The books of 11.12.2026: the writer is shown the speaker after the verb or at the end of the sentence. That
+     * names the speaker of the claim in its own part, and the code reads no more: a frame behind a long front or a tag
+     * at the end does not reach the claims of other parts (whether it speaks for them is for the check's model to
+     * say). Four adversarial checks found no rule without a model that tells a verb going on with the same subject
+     * from a new clause well enough ("[1] und damit sinkt …", "[1] und gut 80 Prozent …", ", so profitieren
+     * Unternehmen"), and the code may only clear a mark, never set one.
+     */
+    @Test
+    public void aSpeakerAfterTheVerbOrAtTheEndNamesTheSpeakerOfItsOwnPart() {
+        assertTrue(named("Das Modul hält laut Sturzwacht 25 Jahre [1].", 1, MAKER, "Sturzwacht"));
+        assertTrue(named("Das Modul hält 25 Jahre, so Sturzwacht [1].", 1, MAKER, "Sturzwacht"));
+        assertTrue(named("Das Modul hält 25 Jahre [1], so Sturzwacht.", 1, MAKER, "Sturzwacht"));
+        assertTrue(named("Die Zahl der Anlagen verdoppelt sich bis 2030, so der Verband [1].", 1, ASSOCIATION));
+        String atEnd = "Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so Sturzwacht.";
+        assertTrue(named(atEnd, 2, MAKER, "Sturzwacht"));
+        assertFalse("a tag at the end names the speaker of its own part only", named(atEnd, 1, MAKER, "Sturzwacht"));
+        String afterVerb = "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht rund 800 Kilowattstunden [1] "
+                + "und senkt die Stromrechnung um 200 Euro [2].";
+        assertTrue(named(afterVerb, 1, MAKER, "Sturzwacht"));
+        assertFalse("behind a long front the frame names the speaker of its own part only", named(afterVerb, 2, MAKER,
+                "Sturzwacht"));
+        // what the checks of 11.12.2026 found a wider rule would have cleared
+        for (String other : new String[]{
+                "Die Stadt misst weniger Lärm [1] und die Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
+                "Die Stadt misst weniger Lärm [1] und jede Kamera erkennt jedes Fahrzeug [2], so der Hersteller.",
+                "Die Anlage kostet rund 600 Euro [1] und gut 80 Prozent der Käufer sind zufrieden [2], so Sturzwacht.",
+                "Die Kamera erkennt 99 Prozent der Fußgänger [1] und damit sinkt die Zahl der Unfälle um ein Drittel "
+                        + "[2], so der Hersteller.",
+                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre, so der Hersteller [2]).",
+                "Die Anlage kostet rund 600 Euro [1] – der Speicher hält 15 Jahre, so Sturzwacht [2].",
+                "Die Kamera erkennt Stürze in drei Sekunden [1], der Notruf geht automatisch an die Angehörigen, so "
+                        + "Sturzwacht [2].",
+                "Das Modul liefert 800 Watt [1] und hält laut Solarix 25 Jahre [2], so Sturzwacht.",
+                "Das Modul liefert 800 Watt [1] und hält gemäß Solarix 25 Jahre [2], so Sturzwacht.",
+                "Die Anlage spart 200 Euro im Jahr [1] und senkt die Stromkosten um ein Drittel [2], so profitieren "
+                        + "Unternehmen.",
+                "The module costs about 600 euros [1] and users save 200 euros a year [2], says Sturzwacht."}) {
+            assertFalse(other, named(other, 1, MAKER, "Sturzwacht"));
+        }
+        for (String inside : new String[]{
+                "Die Stadt Köln testet seit März eine laut Hersteller 99 Prozent genaue Kamera [1] und senkt damit "
+                        + "die Zahl der Unfälle um ein Fünftel [2].",
+                "Viele Pflegeheime setzen inzwischen das laut Sturzwacht wartungsfreie System [1] ein und senken so "
+                        + "die Zahl der Stürze um ein Drittel [2].",
+                "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht 800 Kilowattstunden [1], die Stadt Köln "
+                        + "fördert jede Anlage mit 200 Euro [2].",
+                "Ein Balkonkraftwerk mit zwei Modulen erzeugt laut Sturzwacht rund 800 Kilowattstunden [1] und damit "
+                        + "sparen viele Haushalte 200 Euro im Jahr [2].",
+                "Das Modell Solo 800 von Sturzwacht liefert laut Hersteller 800 Watt [1] und hält laut Stiftung "
+                        + "Warentest 25 Jahre [2].",
+                "Die Anlage spart 30 Prozent Strom [1], so können Unternehmen und Haushalte ihre Kosten um ein Drittel "
+                        + "senken [2]."}) {
+            assertFalse(inside, named(inside, 2, MAKER, "Sturzwacht"));
+        }
+    }
+
+    /**
+     * The B4 runs of 11.12.2026: the sentence check counted six sentences as a maker's claim stated as a fact although
+     * they end with ", so" and the cited source's name before a group that cites the same passage again. That tag
+     * names the speaker of the sentence, also of the claims its earlier groups cite; only the source's own name lifts
+     * (a role word, another source's name or a tag before another passage's group stays a tag of its own part), and
+     * only from the last ";" on.
+     */
+    @Test
+    public void theSourcesNameAtTheEndBeforeItsOwnGroupNamesTheSpeakerOfTheSentence() {
+        String region = "Regional-Photovoltaik";
+        assertTrue(named("Viele Kommunen, insbesondere größere, bieten diese Mittel an, um den Ausbau erneuerbarer "
+                + "Energien zu unterstützen [4], so Regional-Photovoltaik [4].", 4, MAKER, region));
+        String between = "Ein zu geringer Eigenverbrauch führt dazu, dass ein Teil des erzeugten Solarstroms ungenutzt "
+                + "bleibt [3], wobei überschüssiger Strom bei Balkonkraftwerken meist unvergütet ins Netz fließt [2], so "
+                + "Regional-Photovoltaik [3].";
+        assertTrue(named(between, 3, MAKER, region));
+        assertFalse("the other source's claim keeps its own speaker", named(between, 2, MAKER, region));
+        assertTrue(named("Die finanzielle Unterstützung wird von einigen Kommunen, einzelnen Bundesländern sowie "
+                + "regionalen Energieversorgern [3] oder von vielen Städten, Gemeinden und einzelnen Bundesländern "
+                + "[5, 6] bereitgestellt, so Regional-Photovoltaik [6].", 6, MAKER, region));
+        assertTrue(named("Es gibt 500 W bifaziale Solarmodule von Solakon [2, 4] sowie von Solarway [2], so der "
+                + "Ratgeber Solarwissen [4].", 4, MAKER, "Ratgeber Solarwissen"));
+        assertTrue(named("Das Modul hält 25 Jahre [1] und liefert 800 Watt [1], so Sturzwacht weiter [1].", 1, MAKER,
+                "Sturzwacht"));
+        for (String other : new String[]{
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre [2], so Sturzwacht [2].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre, so der Hersteller [1].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre, so Solarix [1].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre, so Sturzwachter [1].",
+                "Das Modul liefert 800 Watt [1]; die Anlage hält 25 Jahre, so Sturzwacht [1].",
+                "Das Modul liefert 800 Watt [1], so Sturzwacht [1], und hält 25 Jahre [1].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre [1], so Sturzwacht und Solarix [1].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre [1], so ein Test von Sturzwacht [1].",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre [1], so Sturzwacht.",
+                "Das Modul liefert 800 Watt [1] und hält 25 Jahre [1] so Sturzwacht [1]."}) {
+            assertFalse(other, named(other, 1, MAKER, "Sturzwacht"));
+        }
+        assertFalse("only the cited source's name lifts", named("Das Modul liefert 800 Watt [1] und hält 25 Jahre "
+                + "[1], so Sturzwacht [1].", 1, MAKER));
+        // the review of the lift: another sentence the splitter left whole, a bracket or a quotation
+        for (String other : new String[]{
+                "Die Anlage kostet rund 600 Euro [1]. Der Speicher hält 15 Jahre, so Sturzwacht [1].",
+                "Kostet die Anlage nur 600 Euro [1]? Der Speicher hält 15 Jahre, so Sturzwacht [1].",
+                "Die Anlage kostet rund 600 Euro [1]. iPhone-Nutzer steuern den Speicher per App, so Sturzwacht [1].",
+                "Die Anlage kostet rund 600 Euro [1] und erreicht die Effizienzklasse A. Der Speicher hält 15 Jahre, "
+                        + "so Sturzwacht [1].",
+                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre, so Sturzwacht [1])",
+                "Die Anlage kostet rund 600 Euro [1] (der Speicher hält 15 Jahre, so Sturzwacht [1].)",
+                "Die Anlage kostet rund 600 Euro [1] und ein Käufer schreibt: „Hält ewig, so Sturzwacht [1]!“",
+                "Die Anlage kostet rund 600 Euro [1], auf der Packung steht: „Der Speicher hält 15 Jahre, so "
+                        + "Sturzwacht [1].“",
+                "Die Anlage kostet rund 600 Euro [1] und ein Käufer schreibt: \"Hält ewig, so Sturzwacht [1].\""}) {
+            assertFalse(other, named(other, 1, MAKER, "Sturzwacht"));
+        }
+        // the form the writer of an English book is shown
+        assertTrue(named("The module delivers 800 watts [1] and lasts 25 years [1], says Sturzwacht [1].", 1, MAKER,
+                "Sturzwacht"));
+        assertTrue(named("The module delivers 800 watts [1] and lasts 25 years [1], according to Sturzwacht [1].", 1,
+                MAKER, "Sturzwacht"));
+    }
+
+    /** A group the name at the end lifts needs no frame search: a long sentence stays fast (the review of the lift). */
+    @Test(timeout = 2000)
+    public void aLongSentenceWithTheNameAtTheEndStaysFast() {
+        StringBuilder sentence = new StringBuilder();
+        while (sentence.length() < 5000) {
+            sentence.append("Das Modul liefert rund 800 Watt [1] und ");
+        }
+        String text = sentence.append("hält 25 Jahre, so Sturzwacht [1].").toString();
+        long start = System.nanoTime();
+        assertTrue(named(text, 1, MAKER, "Sturzwacht"));
+        assertTrue("ms: " + (System.nanoTime() - start) / 1000000, System.nanoTime() - start < 500_000_000L);
+    }
+
     @Test
     public void theSourcesSiteIsANameOfItsSpeaker() {
         Collection<String> names = VisibleAttribution.namesOf("https://www.verkehrstechnik-nord.example/kameras");

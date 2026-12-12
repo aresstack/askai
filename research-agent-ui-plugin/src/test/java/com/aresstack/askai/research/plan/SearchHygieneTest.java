@@ -217,5 +217,50 @@ public class SearchHygieneTest {
         assertEquals("", verdict.getDetail());
         assertEquals("admitted", verdict.toString());
         assertFalse(verdict.getSameWordsOtherSite().iterator().hasNext());
+        assertEquals("", verdict.text(true));
+    }
+
+    // ----- the reason in German (A24) -----
+
+    /**
+     * A German session's chat names each reason in German, the earlier search and the blacklist entry as written in
+     * German quotes; the English reason, which the plan stores and logs, stays as it was.
+     */
+    @Test
+    public void everyReasonHasItsGermanTextAndTheEnglishOneStays() {
+        TypedBlacklist blacklist = TypedBlacklist.of(Arrays.asList("Betriebsrat", "amazon.de"));
+        StringBuilder tooLong = new StringBuilder("Wearable");
+        while (tooLong.length() <= ConceptQueryPlan.MAX_QUERY_LENGTH) {
+            tooLong.append(" x");
+        }
+        SearchHygiene.Verdict[] verdicts = {check("site:baua.de"), check("ab"), check(tooLong.toString()),
+                check("Sensoren Baustellen DGUV Richtlinien Wearables",
+                        "DGUV Richtlinien Wearables Sensoren Baustellen"),
+                check("Recht und Betriebsrat Wearables", blacklist), check("Smart PPE site:amazon.de", blacklist)};
+        String[] english = {"no search word", "shorter than 3 characters", "longer than 160 characters",
+                "repeats the search \"DGUV Richtlinien Wearables Sensoren Baustellen\"", "blacklist \"Betriebsrat\"",
+                "blacklist \"amazon.de\""};
+        String[] german = {"kein Suchwort", "kürzer als 3 Zeichen", "länger als 160 Zeichen",
+                "wiederholt die Suche „DGUV Richtlinien Wearables Sensoren Baustellen“",
+                "Sperrliste „Betriebsrat“", "Sperrliste „amazon.de“"};
+        for (int i = 0; i < verdicts.length; i++) {
+            assertEquals(english[i], verdicts[i].text());
+            assertEquals(english[i], verdicts[i].text(false));
+            assertEquals(english[i], verdicts[i].toString());
+            assertEquals(german[i], verdicts[i].text(true));
+            // the reason as the plan stores and reports it, read back for the chat of a German session
+            assertEquals(german[i], SearchHygiene.germanReason(verdicts[i].text()));
+        }
+        assertEquals("kein Suchwort außer Begriffen der Sperrliste",
+                SearchHygiene.germanReason(SearchHygiene.NO_WORD_BESIDES_BLACKLIST));
+        assertEquals("no search word besides blacklist terms", SearchHygiene.NO_WORD_BESIDES_BLACKLIST);
+        assertEquals("a search with quotes of its own stays as written", "wiederholt die Suche „\"Smart PPE\" Helm“",
+                SearchHygiene.germanReason("repeats the search \"\"Smart PPE\" Helm\""));
+        assertEquals("a bound read back as stored", "kürzer als 5 Zeichen",
+                SearchHygiene.germanReason("shorter than 5 characters"));
+        assertNull("another reason is none of the hygiene's",
+                SearchHygiene.germanReason("outside the Weidezaun: near no concept node of the mind map"));
+        assertNull(SearchHygiene.germanReason("repeats the search"));
+        assertNull(SearchHygiene.germanReason(null));
     }
 }
