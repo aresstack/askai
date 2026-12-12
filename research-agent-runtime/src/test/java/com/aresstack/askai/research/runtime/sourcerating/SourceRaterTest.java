@@ -566,5 +566,10 @@ public class SourceRaterTest {
         assertTrue(englishKinds, SourceRater.rules("en").contains(englishKinds));
         assertFalse(SourceRater.rules("de").contains("Kinds of source"));
         assertFalse(SourceRater.rules("de").contains("Regenwasser"));
+        // and the turn that asks again after an invalid answer
+        assertTrue(SourceRater.rules("de").contains(SourceRater.again("", true)));
+        assertTrue(SourceRater.rules("en").contains(SourceRater.again("", false)));
+        assertEquals("Deine Antwort war ungültig: kein JSON\nAntworte noch einmal, nur mit dem JSON-Objekt.",
+                SourceRater.again("kein JSON", true));
     }
 }
