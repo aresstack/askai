@@ -308,6 +308,10 @@ public final class CitationValidator {
      */
     public Result validate(String answer, int passageCount, Set<String> written, RepeatCheck.Memory earlier) {
         RepeatCheck.Memory near = (earlier == null ? RepeatCheck.none() : earlier).copy();
+        // a sentence with a citation is a repeat only of one with a citation: one without is not printed in a book
+        // that prints only evidence (A18), so the cited sentence that says the same must stay (the second review of
+        // B5, 12.12.2026); an uncited sentence is a repeat of any
+        RepeatCheck.Memory nearCited = near.copy();
         List<String> stripped = new ArrayList<String>();
         List<String> gapLines = new ArrayList<String>();
         List<String> questionPoints = new ArrayList<String>();
@@ -347,6 +351,7 @@ public final class CitationValidator {
             current.append(line);
         }
         Set<String> seen = new HashSet<String>(written == null ? Collections.<String>emptySet() : written);
+        Set<String> seenCited = new HashSet<String>(seen);
         Set<String> prose = new HashSet<String>(seen); // what the text says: no open point
         Set<String> openPoints = new HashSet<String>();
         for (String point : gapLines) {
@@ -364,14 +369,26 @@ public final class CitationValidator {
             List<Sentence> kept = new ArrayList<Sentence>();
             // the paragraph's sentences join the memory only when it stays prose (not an uncited question block)
             RepeatCheck.Memory paragraph = near.copy();
+            RepeatCheck.Memory paragraphCited = nearCited.copy();
             for (Sentence sentence : sentences(text)) {
                 String plain = sentence.plainText();
                 String key = key(plain);
-                if (!key.isEmpty() && (!seen.add(key) || paragraph.repeats(plain))) {
+                boolean cites = !sentence.getCited().isEmpty();
+                if (!key.isEmpty() && (cites ? seenCited.contains(key) || paragraphCited.repeats(plain)
+                        : seen.contains(key) || paragraph.repeats(plain))) {
                     repeated.add(sentence.getText());
                     continue;
                 }
+                if (!key.isEmpty()) {
+                    seen.add(key);
+                    if (cites) {
+                        seenCited.add(key);
+                    }
+                }
                 paragraph.remember(plain);
+                if (cites) {
+                    paragraphCited.remember(plain);
+                }
                 kept.add(sentence);
             }
             if (kept.isEmpty()) {
@@ -391,6 +408,7 @@ public final class CitationValidator {
                 prose.add(key(sentence.plainText()));
             }
             near = paragraph;
+            nearCited = paragraphCited;
             paragraphs.add(new Paragraph(kept));
         }
         List<String> gaps = new ArrayList<String>();

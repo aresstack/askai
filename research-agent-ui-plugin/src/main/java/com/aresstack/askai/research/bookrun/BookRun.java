@@ -717,6 +717,7 @@ public final class BookRun {
         private final int failed;
         private final int directSources;
         private final String sectionId;
+        private final boolean sectionUnprinted;
 
         QuestionLine(Question question, State state, String section, String reason, int direct, int leads,
                      int failed) {
@@ -735,6 +736,15 @@ public final class BookRun {
          */
         QuestionLine(Question question, State state, String section, String reason, int direct, int leads,
                      int failed, int directSources, String sectionId) {
+            this(question, state, section, reason, direct, leads, failed, directSources, sectionId, false);
+        }
+
+        /**
+         * @param sectionUnprinted whether the question's section was written and the book prints none of its
+         *                         sentences because none cites a passage
+         */
+        QuestionLine(Question question, State state, String section, String reason, int direct, int leads,
+                     int failed, int directSources, String sectionId, boolean sectionUnprinted) {
             this.question = question;
             this.state = state;
             this.section = section;
@@ -744,6 +754,17 @@ public final class BookRun {
             this.failed = failed;
             this.directSources = Math.max(0, directSources);
             this.sectionId = sectionId == null ? "" : sectionId;
+            this.sectionUnprinted = sectionUnprinted;
+        }
+
+        /**
+         * Whether the question's section was written and the book prints none of its sentences for want of
+         * citations: none of them cites a passage, its writer named its sources in words only (A18 of the closing
+         * run), or the ones that cite point back at one that does not. Such a section
+         * stands in the book as a gap, like one with leads only, not as text; its open questions say so.
+         */
+        public boolean isSectionUnprinted() {
+            return sectionUnprinted;
         }
 
         public Question getQuestion() {
@@ -2095,8 +2116,10 @@ public final class BookRun {
     /**
      * Every question with where it is answered or why it stays open or outside. A question is answered where a
      * sentence the book prints cites one of its direct passages: a sentence the sentence check left marked as not
-     * covered is not printed ({@link BookRunExport#withoutUncovered}) and answers nothing, nor does a covered sentence
-     * taken out with it because it points back at it, so a question whose only such sentences they were stays open.
+     * covered is not printed ({@link BookRunExport#withoutUncovered}) and answers nothing, nor does one without any
+     * citation, nor a covered sentence taken out with one of them because it points back at it, so a question whose
+     * only such sentences they were stays open. A question whose section was written and prints no sentence at all
+     * says so ({@link QuestionLine#isSectionUnprinted}): the text treated it, without a source the book can name.
      * A question whose section lost its only sentence on a direct passage because an earlier section says the same
      * from that passage is answered there: the line names the section that keeps the sentence, and its reason says
      * that the question's own section does not hold it. That holds only where the kept sentence cites that passage
@@ -2153,10 +2176,15 @@ public final class BookRun {
             String answeredIn = planned == null ? "" : planned.getTitle();
             String answeredInId = planned == null ? "" : planned.getId();
             String elsewhere = "";
+            boolean unprinted = false;
             if (done != null && done.isOk()) {
                 Set<Integer> printed = new LinkedHashSet<Integer>();
-                for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(
-                        BookRunExport.withoutUncovered(done))) {
+                String left = BookRunExport.withoutUncovered(done);
+                // the case of A18: written, and nothing printed for want of citations: no sentence cites a passage,
+                // or the cited ones point back at one that does not (a section with an uncovered sentence keeps the
+                // reason below)
+                unprinted = left.isEmpty() && BookRunExport.emptiedByUncited(done);
+                for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(left)) {
                     printed.addAll(sentence.getCited());
                 }
                 for (WrittenSection.Citation citation : done.getCitations().values()) {
@@ -2209,14 +2237,18 @@ public final class BookRun {
                         : "kein Beleg im Korb")
                         : planned == null ? "nicht im Abschnittsplan"
                         : done == null || !done.isOk() ? "Abschnitt nicht geschrieben"
+                        : unprinted && BookRunExport.uncitedOnly(done) ? "Abschnitt geschrieben, aber ohne eine "
+                        + "Quellenangabe, also kein Satz davon im Buch"
+                        : unprinted ? "Abschnitt geschrieben, aber seine Sätze mit Quellenangabe verwiesen auf "
+                        + "solche ohne, also kein Satz davon im Buch"
                         // not all of them need be uncovered: a covered one that points back goes with one that is
                         : uncovered ? "Abschnitt zitiert den direkten Beleg der Frage nur in Sätzen, die nicht im "
-                        + "Buch stehen (nicht gedeckt oder mit einem nicht gedeckten Satz entfernt)"
+                        + "Buch stehen (nicht gedeckt, ohne Quellenangabe oder mit einem solchen Satz entfernt)"
                         : "Abschnitt zitiert keinen direkten Beleg der Frage";
             }
             out.add(new QuestionLine(question, state, cited ? answeredIn : "", reason, direct, leads, failed,
                     evidence == null || direct == 0 ? 0 : evidence.getIndependentSources(),
-                    cited ? answeredInId : ""));
+                    cited ? answeredInId : "", !cited && unprinted));
         }
         return out;
     }

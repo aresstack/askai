@@ -203,7 +203,12 @@ public class BookRunTest {
         String book = BookRunExport.markdown("", result, stock.basket, "de");
         // the wording of the frame is the export's (BookRunExportTest); here: the run gives it title, outline and
         // sections in the order of the mission
-        assertTrue(book, book.startsWith("# Regenwasser im eigenen Haus\n\nDieses Buch ist aus "));
+        assertTrue(book, book.startsWith("# Regenwasser im eigenen Haus\n\nDieses Buch zitiert "));
+        // A21 of the closing run: the figure a reader can count in the list first, then what the run read, of how many
+        assertTrue(book, book.startsWith("# Regenwasser im eigenen Haus\n\nDieses Buch zitiert 5 Quellen. Gelesen "
+                + "wurden dafür Passagen aus 5 von 7 gesammelten Quellen. "));
+        assertEquals("the list of sources holds as many as the opening says", 5, book.substring(book.indexOf(
+                "## Quellen")).split("\n\\[\\d+\\] ", -1).length - 1);
         assertTrue(book, book.contains(" Die Ziffern in eckigen Klammern nennen die Quelle einer Aussage; das "
                 + "Verzeichnis steht unter „Quellen“. "));
         // "Aufbau der Anlage" is written as one sentence: it stands under the heading of the next section of its
@@ -795,7 +800,7 @@ public class BookRunTest {
         String bookOfRun = new String(java.nio.file.Files.readAllBytes(new File(out, "buch.md").toPath()),
                 java.nio.charset.StandardCharsets.UTF_8);
         int single = 0;
-        int listed = bookOfRun.indexOf("Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n");
+        int listed = bookOfRun.indexOf("Diese Fragen beantwortet das Buch, aber nur eine unabhängige Quelle belegt sie direkt; was es sonst dazu zitiert, gibt denselben Text wieder oder höchstens Hinweise:\n\n");
         for (String line : listed < 0 ? new String[0] : bookOfRun.substring(listed).split("\n\n")[1].split("\n")) {
             single += line.startsWith("- ") ? 1 : 0;
         }

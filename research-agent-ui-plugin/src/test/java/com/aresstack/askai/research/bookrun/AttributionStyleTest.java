@@ -529,4 +529,126 @@ public class AttributionStyleTest {
         assertEquals("Die Eigenverbrauchsquote liegt bei 66 % (Angabe von rechner-portal.de) [3].",
                 style.paragraph("Die Eigenverbrauchsquote liegt bei 66 % [3]."));
     }
+
+    /**
+     * A20 of the closing run (12.12.2026): a paragraph of book B said „laut Blueparc“ five times for one source. A
+     * source is named once per paragraph: the next sentences that cite only it lose a speaker that names it again
+     * where the sentence stays whole without it (", so X" at the end, "laut X" after the first words); one that opens
+     * the sentence stays and is counted. After another source has spoken the first is named again.
+     */
+    @Test
+    public void aSourceIsNamedOncePerParagraph() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(2, source("https://www.blueparc.de/balkonkraftwerk-ratgeber/", "Blueparc", true));
+        sources.put(5, source("https://www.verbraucherzentrale.de/wissen/energie/", "Verbraucherzentrale", false));
+        AttributionStyle style = new AttributionStyle(sources);
+        String paragraph = "Ein Balkonkraftwerk lässt sich einfach anschließen, so Blueparc [2]. Der Wechselrichter "
+                + "ist laut Blueparc kompakt [2]. Die Module halten 25 Jahre, so Blueparc [2]. Laut Blueparc ist die "
+                + "Montage in einer Stunde erledigt [2]. Die Anmeldung ist laut Verbraucherzentrale Pflicht [5]. Der "
+                + "Speicher ist teuer, so Blueparc [2].";
+
+        assertEquals("Ein Balkonkraftwerk lässt sich einfach anschließen, so Blueparc [2]. Der Wechselrichter ist "
+                + "kompakt [2]. Die Module halten 25 Jahre [2]. Laut Blueparc ist die Montage in einer Stunde erledigt "
+                + "[2]. Die Anmeldung ist laut Verbraucherzentrale Pflicht [5]. Der Speicher ist teuer, so Blueparc "
+                + "[2].", style.paragraph(paragraph));
+        assertEquals(2, style.speakersOnce());
+        assertEquals("an opening speaker stays: without it the verb would come first", 1, style.speakersRepeated());
+        assertEquals(2, style.changes().size());
+        assertTrue(style.changes().get(0).kinds.contains(AttributionStyle.SPEAKER_ONCE));
+
+        // the next paragraph names its sources anew; a sentence of two sources keeps its speakers
+        AttributionStyle next = new AttributionStyle(sources);
+        String two = "Der Wechselrichter ist laut Blueparc kompakt [2]. Die Anlage ist laut Blueparc und "
+                + "Verbraucherzentrale sicher [2, 5].";
+        assertEquals(two, next.paragraph(two));
+        assertEquals("Der Speicher ist teuer, so Blueparc [2].", next.paragraph("Der Speicher ist teuer, so "
+                + "Blueparc [2]."));
+        assertEquals(0, next.speakersOnce());
+    }
+
+    /**
+     * The wrong and misspelt speakers of the second book of round 5 (fehlerliste A20): "so Netze-Bw" of a publisher
+     * "Netze BW GmbH", "so die Kanzlei-Herftner" of kanzlei-herfurtner.de behind ", so", "Das Balkonwerk-Kompendium
+     * führt … auf" of balkonkraftwerk-kompendium.de, and "laut Solarkasten [7, 61]" for two other sources.
+     */
+    @Test
+    public void theWrongAndMisspeltSpeakersOfRoundFiveArePutRight() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(7, source("https://www.rechner-portal.de/balkonkraftwerk-ausrichtung/", "", false));
+        sources.put(32, source("https://solarkasten.de/ratgeber/balkonkraftwerk-zaehler-rueckwaerts/", "", false));
+        sources.put(42, source("https://www.netze-bw.de/stromeinspeisung/balkonkraftwerk-anmelden", "Netze BW GmbH",
+                false));
+        sources.put(50, source("https://kanzlei-herfurtner.de/balkonkraftwerk-mietrecht/", "Kanzlei Herfurtner",
+                false));
+        sources.put(60, source("https://www.balkonkraftwerk-kompendium.de/wirtschaftlichkeit/speicher",
+                "Manuel Hilgert", false));
+        sources.put(61, source("https://www.cosci.de/balkonkraftwerk/", "", false));
+        sources.get(7).cites("Eine gute Ausrichtung nach Süden bringt den höchsten Ertrag.");
+        sources.get(61).cites("Die Ausrichtung entscheidet über einen attraktiven Ertrag.");
+
+        assertEquals("Wer eine Vergütung wünscht, meldet die Anlage wie eine größere an, so Netze BW [42].",
+                new AttributionStyle(sources).paragraph("Wer eine Vergütung wünscht, meldet die Anlage wie eine "
+                        + "größere an, so Netze-Bw [42]."));
+        assertEquals("Ein Mieter haftet für Schäden an der Mietsache, so die Kanzlei Herfurtner [50].",
+                new AttributionStyle(sources).paragraph("Ein Mieter haftet für Schäden an der Mietsache, so die "
+                        + "Kanzlei-Herftner [50]."));
+        assertEquals("Das Balkonkraftwerk-Kompendium führt ein Komplettset für 420 Euro auf [60].",
+                new AttributionStyle(sources).paragraph("Das Balkonwerk-Kompendium führt ein Komplettset für 420 Euro "
+                        + "auf [60]."));
+        AttributionStyle two = new AttributionStyle(sources);
+        assertEquals("Eine gute Ausrichtung trägt laut Rechner-Portal und laut Cosci zu einem attraktiven Ertrag bei [7, "
+                + "61].", two.paragraph("Eine gute Ausrichtung trägt laut Solarkasten zu einem attraktiven Ertrag "
+                + "bei [7, 61]."));
+        assertEquals(0, two.speakersLeft());
+
+        // a passage that names the other source quotes it; a role and an example after ", so" stay
+        sources.get(61).cites("Solarkasten rechnet mit 15 Prozent mehr Ertrag.");
+        AttributionStyle quoted = new AttributionStyle(sources);
+        String same = "Eine gute Ausrichtung trägt laut Solarkasten zu einem attraktiven Ertrag bei [7, 61].";
+        assertEquals(same, quoted.paragraph(same));
+        assertEquals(1, quoted.speakersLeft());
+        // a compound of the language beside a source of almost that name stays as written
+        Map<Integer, AttributionStyle.Source> compound = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        compound.put(4, source("https://www.solarmodule-vergleich.de/preise/", "", false));
+        String generic = "Ein Solarmodul-Vergleich zeigt große Preisunterschiede [4].";
+        assertEquals(generic, new AttributionStyle(compound).paragraph(generic));
+        for (String stays : new String[]{
+                "Mehrere Ratgeber nennen Ertragsrechner, so Solarkasten [7, 61].",
+                "Eine gute Ausrichtung trägt laut Experten zu einem attraktiven Ertrag bei [7, 61]."}) {
+            assertEquals(stays, new AttributionStyle(sources).paragraph(stays));
+        }
+    }
+
+    @Test
+    public void aRepeatedSpeakerGoesOnlyWhereTheSentenceStaysWhole() {
+        AttributionStyle.Source blueparc = source("https://www.blueparc.de/balkonkraftwerk-ratgeber/", "Blueparc",
+                true);
+        assertEquals("Der Wechselrichter ist kompakt [2].", AttributionStyle.withoutRepeatedSpeaker(
+                "Der Wechselrichter ist laut Blueparc kompakt [2].", blueparc));
+        assertEquals("Der Wechselrichter ist kompakt [2].", AttributionStyle.withoutRepeatedSpeaker(
+                "Der Wechselrichter ist, laut Blueparc, kompakt [2].", blueparc));
+        assertEquals("Der Wechselrichter ist kompakt [2].", AttributionStyle.withoutRepeatedSpeaker(
+                "Der Wechselrichter ist kompakt laut Blueparc [2].", blueparc));
+        assertEquals("Der Wechselrichter ist kompakt [2].", AttributionStyle.withoutRepeatedSpeaker(
+                "Der Wechselrichter ist kompakt, so Blueparc [2].", blueparc));
+        assertEquals("Der Wechselrichter ist kompakt [2].", AttributionStyle.withoutRepeatedSpeaker(
+                "Der Wechselrichter ist nach Angaben von Blueparc kompakt [2].", blueparc));
+        // a speaker behind a comma at the end leaves no comma before the marker
+        assertEquals("Der Wechselrichter ist kompakt [2].", AttributionStyle.withoutRepeatedSpeaker(
+                "Der Wechselrichter ist kompakt, laut Blueparc [2].", blueparc));
+        // "Doch" in the first place is no conjunction before it
+        assertEquals("Doch ist eine Anmeldung beim Netzbetreiber nicht nötig [2].", AttributionStyle
+                .withoutRepeatedSpeaker("Doch ist laut Blueparc eine Anmeldung beim Netzbetreiber nicht nötig [2].",
+                        blueparc));
+        for (String stays : new String[]{"Laut Blueparc ist der Wechselrichter kompakt [2].",
+                "Zudem liegt laut Blueparc der Ertrag bei 600 kWh im Jahr [2].",
+                "Im Sommer liefert nach Angaben von Blueparc der Wechselrichter 800 Watt [2].",
+                "Auch laut Blueparc ist der Wechselrichter kompakt [2].",
+                "Aber auch laut Blueparc ist der Wechselrichter kompakt [2].",
+                "Und laut Blueparc ist der Wechselrichter kompakt [2].",
+                "Der Wechselrichter ist laut dem Hersteller kompakt [2].",
+                "Der Wechselrichter ist laut Verbraucherzentrale kompakt [2]."}) {
+            assertEquals(stays, AttributionStyle.withoutRepeatedSpeaker(stays, blueparc));
+        }
+    }
 }

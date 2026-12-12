@@ -26,6 +26,8 @@ public final class SectionDraft {
     private final int calls;
     private final int wordCount;
     private final List<ContextCut> contextCuts;
+    private final int secondAttempts;
+    private final int uncitedParts;
 
     SectionDraft(boolean ok, String failure, String text, Map<Integer, EvidencePassage> citations,
                  List<ClaimFlag> flags, List<String> gaps, List<String> strippedMarkers, String modelLabel,
@@ -37,6 +39,19 @@ public final class SectionDraft {
     SectionDraft(boolean ok, String failure, String text, Map<Integer, EvidencePassage> citations,
                  List<ClaimFlag> flags, List<String> gaps, List<String> strippedMarkers, String modelLabel,
                  String promptHash, int calls, int wordCount, List<ContextCut> contextCuts) {
+        this(ok, failure, text, citations, flags, gaps, strippedMarkers, modelLabel, promptHash, calls, wordCount,
+                contextCuts, 0, 0);
+    }
+
+    /**
+     * @param secondAttempts the parts whose answer cited no passage and that were written once more, each sent
+     *                       second attempt once ({@link SectionWriterPrompt#everySentenceCited})
+     * @param uncitedParts   the parts whose kept answer cites no passage even so: none of their sentences is printed
+     */
+    SectionDraft(boolean ok, String failure, String text, Map<Integer, EvidencePassage> citations,
+                 List<ClaimFlag> flags, List<String> gaps, List<String> strippedMarkers, String modelLabel,
+                 String promptHash, int calls, int wordCount, List<ContextCut> contextCuts, int secondAttempts,
+                 int uncitedParts) {
         this.ok = ok;
         this.failure = failure == null ? "" : failure;
         this.text = text == null ? "" : text;
@@ -50,6 +65,8 @@ public final class SectionDraft {
         this.wordCount = wordCount;
         this.contextCuts = Collections.unmodifiableList(new ArrayList<ContextCut>(
                 contextCuts == null ? Collections.<ContextCut>emptyList() : contextCuts));
+        this.secondAttempts = Math.max(0, secondAttempts);
+        this.uncitedParts = Math.max(0, uncitedParts);
     }
 
     static SectionDraft failed(String reason, String promptHash, int calls) {
@@ -125,5 +142,21 @@ public final class SectionDraft {
      */
     public List<ContextCut> getContextCuts() {
         return contextCuts;
+    }
+
+    /**
+     * The parts whose answer, after its repair, cited no passage at all and that were written once more with the
+     * rule that every sentence needs its citation (A18 of the closing run, 12.12.2026); 0 when every part cited.
+     */
+    public int getSecondAttempts() {
+        return secondAttempts;
+    }
+
+    /**
+     * The parts whose kept answer cites no passage even after the second attempt (or because it did not fit the
+     * writer's context): their text stays in the draft, and a book prints none of its sentences.
+     */
+    public int getUncitedParts() {
+        return uncitedParts;
     }
 }

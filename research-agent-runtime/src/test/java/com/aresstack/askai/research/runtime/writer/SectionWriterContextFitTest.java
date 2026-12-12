@@ -232,11 +232,15 @@ public class SectionWriterContextFitTest {
         }
         uncited.append(" Es ist laut [1].");
         int context = firstCall(a) + 40;
-        Chat chat = new Chat().answer(uncited.toString()).answer("Repariert [1].");
+        Chat chat = new Chat().answer(uncited.toString()).answer("Wieder ohne Beleg.");
         List<String> log = new ArrayList<String>();
         SectionDraft draft = new SectionWriter(chat, log::add).withContext(context).write(a);
 
-        assertEquals("no repair call", 1, chat.requests.size());
+        // no repair call; no sentence of the answer is without an error, so the shorter second attempt that asks
+        // for a citation in every sentence is sent (A18), and its uncited answer leaves the first one standing
+        assertEquals("no repair call", 2, chat.requests.size());
+        assertTrue(log.toString(), log.toString().contains("a second attempt that cites every sentence"));
+        assertEquals(1, draft.getSecondAttempts());
         assertTrue(draft.isOk());
         assertTrue(draft.getText().contains("Ohne Beleg steht hier"));
         ContextCut cut = draft.getContextCuts().get(0);

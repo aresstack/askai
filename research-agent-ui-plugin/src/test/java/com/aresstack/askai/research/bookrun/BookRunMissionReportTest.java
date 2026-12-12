@@ -197,7 +197,7 @@ public class BookRunMissionReportTest {
                 open.getState());
         assertEquals("", open.getSection());
         assertEquals("Abschnitt zitiert den direkten Beleg der Frage nur in Sätzen, die nicht im Buch stehen (nicht "
-                + "gedeckt oder mit einem nicht gedeckten Satz entfernt)", open.getReason());
+                + "gedeckt, ohne Quellenangabe oder mit einem solchen Satz entfernt)", open.getReason());
         List<BookRun.QuestionLine> openLines = new ArrayList<BookRun.QuestionLine>(lines);
         openLines.set(at, open);
         String printed = BookRunExport.markdown("", result.getOpening(), result.getSections(), lines, stock.basket,
@@ -214,6 +214,40 @@ public class BookRunMissionReportTest {
                 + " Die Quellen enthalten dazu Angaben"));
         assertTrue(book, book.substring(book.indexOf("## Offene Fragen")).contains("- " + question.getText()
                 + " Die Quellen enthalten dazu Angaben, der Text des Buchs greift sie aber nicht auf.\n"));
+
+        // A18 of the closing run: the writer named its sources in words and cited none by number; the book prints
+        // none of these sentences, and the question says that its section stands in the book as a gap
+        StringBuilder named = new StringBuilder();
+        List<WrittenSection.Mark> none = new ArrayList<WrittenSection.Mark>();
+        for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(own.getText())) {
+            String plain = sentence.plainText();
+            named.append(named.length() == 0 ? "" : " ").append(plain);
+            none.add(new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG, plain, "", "zitiert keine Passage",
+                    false));
+        }
+        List<WrittenSection> uncited = new ArrayList<WrittenSection>(result.getSections());
+        uncited.set(where, new WrittenSection(own.getSectionId(), own.getTitle(), own.getChapterTitle(),
+                own.getTargetWords(), own.getStatus(), own.getFailure(), named.toString(), own.getWords(),
+                Collections.<WrittenSection.Citation>emptyList(), own.getGaps(), none, own.getWithoutText(),
+                own.getCounts(), own.getModel(), own.getPromptHash(), own.getVersion(), own.getTimeMillis(),
+                own.getMillis()));
+        assertEquals("", BookRunExport.withoutUncovered(uncited.get(where)));
+        BookRun.QuestionLine gap = BookRun.questionLines(questions, memory, result.getPlan(), uncited,
+                result.getVerdicts(), Collections.<BookDuplicates.Dropped>emptyList()).get(at);
+        assertEquals(BookRun.QuestionLine.State.OFFEN, gap.getState());
+        assertEquals("Abschnitt geschrieben, aber ohne eine Quellenangabe, also kein Satz davon im Buch",
+                gap.getReason());
+        assertTrue(gap.isSectionUnprinted());
+        assertFalse("a section that prints its sentences is no gap", open.isSectionUnprinted());
+        List<BookRun.QuestionLine> gapLines = new ArrayList<BookRun.QuestionLine>(lines);
+        gapLines.set(at, gap);
+        String withGap = BookRunExport.markdown("", result.getOpening(), uncited, gapLines, stock.basket, "de", ZONE,
+                "DE");
+        assertTrue(withGap, withGap.substring(withGap.indexOf("## Offene Fragen")).contains("- " + question.getText()
+                + " Die Quellen enthalten dazu Angaben; der Abschnitt dazu ließ sich aber nicht mit Quellenangaben "
+                + "schreiben und fehlt deshalb im Buch.\n"));
+        assertTrue(withGap, withGap.contains("„" + own.getTitle() + "“" + (own.getChapterTitle().isEmpty() ? ""
+                : " im Kapitel „" + own.getChapterTitle() + "“") + ": Sein Text nannte zu keinem Satz eine Quelle"));
 
         // the same sentences taken out as repeats of another section: answered there, and the line says so
         List<String> kept = new ArrayList<String>(others);

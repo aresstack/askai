@@ -62,16 +62,19 @@ public final class SectionWriter {
     private final SentenceVectors sentences;
     private final SentenceSimilarity similarity;
     private final int contextTokens;
+    /** Whether a sentence points back at the one before it; such a one goes with an uncited one ({@link #citedOnly}). */
+    private final java.util.function.Predicate<String> pointsBack;
 
     /**
      * @param chat the transport of the {@code phase.draft.writer} slot ({@code ResearchModelSlots.PHASE_DRAFT_WRITER})
      * @param log  receives one line per stripped marker and per extra call; never source text
      */
     public SectionWriter(MainModelChat chat, Consumer<String> log) {
-        this(chat, log, null, 0);
+        this(chat, log, null, 0, null);
     }
 
-    private SectionWriter(MainModelChat chat, Consumer<String> log, SentenceVectors sentences, int contextTokens) {
+    private SectionWriter(MainModelChat chat, Consumer<String> log, SentenceVectors sentences, int contextTokens,
+                          java.util.function.Predicate<String> pointsBack) {
         if (chat == null) {
             throw new IllegalArgumentException("chat must not be null");
         }
@@ -83,6 +86,7 @@ public final class SectionWriter {
         this.sentences = sentences;
         this.similarity = sentences == null ? SentenceSimilarity.none() : new SentenceSimilarity(sentences, this.log);
         this.contextTokens = contextTokens;
+        this.pointsBack = pointsBack;
     }
 
     /**
@@ -95,7 +99,16 @@ public final class SectionWriter {
         if (tokens < 0) {
             throw new IllegalArgumentException("context tokens must be >= 0");
         }
-        return new SectionWriter(chat, log, sentences, tokens);
+        return new SectionWriter(chat, log, sentences, tokens, pointsBack);
+    }
+
+    /**
+     * The same writer that knows which sentences point back at the one before them ("Dies gilt auch …"): the book
+     * leaves such a sentence out with an uncited one it follows, so the repeat memory of the section's later parts
+     * does not hold it either ({@link #citedOnly}). Without it ({@code null}, the default) every cited sentence counts.
+     */
+    public SectionWriter withPointsBack(java.util.function.Predicate<String> pointsBack) {
+        return new SectionWriter(chat, log, sentences, contextTokens, pointsBack);
     }
 
     /** The context the calls of one section are fitted into; 0 = none known, no check. */
@@ -118,7 +131,7 @@ public final class SectionWriter {
      * sentence says the same in other words as carrying ({@link ClaimCarryCheck.Criteria#getMinSimilarity()}).
      */
     public SectionWriter withSentenceVectors(SentenceVectors sentences) {
-        return new SectionWriter(chat, log, sentences, contextTokens);
+        return new SectionWriter(chat, log, sentences, contextTokens, pointsBack);
     }
 
     /** A writer on the host's model port, bound to {@code phase.draft.writer} (falls back to {@code phase.draft}). */
@@ -131,11 +144,15 @@ public final class SectionWriter {
         List<SectionAssignment> parts = parts(assignment);
         // what the book already says: every other written section; each part adds its own sentences
         java.util.Set<String> written = new java.util.HashSet<String>();
+        List<String> printed = new ArrayList<String>();
         for (String text : assignment.getWrittenSections()) {
-            written.addAll(CitationValidator.sentenceKeys(text));
+            // a sentence that cites nothing is not printed (A18): a later sentence that says it with a citation is no
+            // repeat of it
+            printed.add(citedOnly(text, pointsBack));
+            written.addAll(CitationValidator.sentenceKeys(citedOnly(text, pointsBack)));
         }
         RepeatCheck.Memory book = new RepeatCheck(assignment.getRepeats(), assignment.getCarry(), similarity)
-                .memory(assignment.getWrittenSections());
+                .memory(printed);
         if (!assignment.getWrittenSections().isEmpty()) {
             log.accept("section " + assignment.getSectionId() + ": repeat check against " + book.size()
                     + " sentences of " + assignment.getWrittenSections().size() + " other written sections");
@@ -155,6 +172,8 @@ public final class SectionWriter {
         String model = "";
         int calls = 0;
         int words = 0;
+        int seconds = 0;
+        int uncited = 0;
         int paragraphOffset = 0;
         String digest = assignment.getPreviousDigest();
         PartContextCriteria context = assignment.getPartContextCriteria();
@@ -174,6 +193,8 @@ public final class SectionWriter {
                     parts.size() > 1 ? "part " + (index + 1) + " of " + parts.size() : "", packed));
             calls += draft.getCalls();
             cuts.addAll(draft.getContextCuts());
+            seconds += draft.getSecondAttempts();
+            uncited += draft.getUncitedParts();
             if (hash.isEmpty()) {
                 hash = draft.getPromptHash();
             }
@@ -199,11 +220,11 @@ public final class SectionWriter {
             model = draft.getModelLabel().isEmpty() ? model : draft.getModelLabel();
             words += draft.getWordCount();
             digest = lastSentences(draft.getText());
-            written.addAll(CitationValidator.sentenceKeys(draft.getText()));
-            book.rememberText(draft.getText());
+            written.addAll(CitationValidator.sentenceKeys(citedOnly(draft.getText(), pointsBack)));
+            book.rememberText(citedOnly(draft.getText(), pointsBack));
         }
         return new SectionDraft(true, "", text.toString(), new java.util.TreeMap<Integer, EvidencePassage>(citations),
-                flags, gaps, stripped, model, hash, calls, words, cuts);
+                flags, gaps, stripped, model, hash, calls, words, cuts, seconds, uncited);
     }
 
     /**
@@ -260,6 +281,8 @@ public final class SectionWriter {
         /** The pack's passages in the order the part's calls number them; null where those are the pack's numbers. */
         final List<EvidencePassage> packed;
         final List<ContextCut> cuts = new ArrayList<ContextCut>();
+        /** Second attempts sent for an answer that cited no passage ({@link #secondAttempt}). */
+        int secondAttempts;
 
         Scope(int context, Set<Integer> keep, String part, List<EvidencePassage> packed) {
             this.context = context;
@@ -402,7 +425,9 @@ public final class SectionWriter {
                         + " words, " + fixed.repairable().size() + " citation errors");
                 int before = supportedWords(checked.result, errors);
                 int after = supportedWords(fixed.result, fixed.repairable());
-                if (after < before) {
+                if (after < before || after == before && uncited(fixed) && !checked.result.citedNumbers()
+                        .isEmpty()) {
+                    // on a tie the answer that cites stays: a book prints nothing of one that cites nothing (A18)
                     log.accept("section " + a.getSectionId() + ": kept the first answer (" + before
                             + " words without an error, the repaired one " + after + ")");
                 } else {
@@ -410,6 +435,7 @@ public final class SectionWriter {
                 }
             }
         }
+        checked = secondAttempt(a, checked, written, book, calls, model, scope);
         checked = topUp(a, checked, written, book, calls, model, scope);
         for (String marker : checked.result.getStrippedMarkers()) {
             log.accept("section " + a.getSectionId() + ": stripped unknown marker " + marker + " (k = "
@@ -425,7 +451,135 @@ public final class SectionWriter {
         }
         return new SectionDraft(true, "", checked.result.text(), citations, checked.flags(),
                 checked.result.getGaps(), checked.result.getStrippedMarkers(), model[0], hash, calls[0],
-                checked.result.wordCount(), scope.cuts);
+                checked.result.wordCount(), scope.cuts, scope.secondAttempts,
+                uncited(checked) ? 1 : 0);
+    }
+
+    /**
+     * The text with only its sentences that cite a passage, paragraph by paragraph: what a book prints of it (A18 of
+     * the closing run, 12.12.2026). The repeat memory holds only these, so a sentence the book leaves out does not
+     * make a later one that cites the same claim a repeat.
+     */
+    static String citedOnly(String text) {
+        return citedOnly(text, null);
+    }
+
+    /**
+     * {@link #citedOnly(String)} without the sentences that follow an uncited one in its paragraph and point back at
+     * it ({@code pointsBack}), one after the other, as the book leaves them out with it.
+     */
+    static String citedOnly(String text, java.util.function.Predicate<String> pointsBack) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (String paragraph : text.split("\\n\\s*\\n")) {
+            StringBuilder kept = new StringBuilder();
+            boolean dropping = false;
+            for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(paragraph)) {
+                dropping = sentence.getCited().isEmpty()
+                        || dropping && pointsBack != null && pointsBack.test(sentence.getText());
+                if (!dropping) {
+                    kept.append(kept.length() == 0 ? "" : " ").append(sentence.getText());
+                }
+            }
+            if (kept.length() > 0) {
+                out.append(out.length() == 0 ? "" : "\n\n").append(kept);
+            }
+        }
+        return out.toString();
+    }
+
+    /** Whether a checked answer has prose and cites no passage of the part's pack (unknown numbers are stripped). */
+    private static boolean uncited(Checked checked) {
+        return checked.result.wordCount() > 0 && checked.result.citedNumbers().isEmpty();
+    }
+
+    /**
+     * Whether a checked answer cites but has no word outside a sentence with a citation error
+     * ({@link #citationErrors}): no valid citation either (the second review of B5, 12.12.2026: an answer whose every sentence is flagged, kept on a tie with its
+     * uncited repair, had no second attempt).
+     */
+    private static boolean withoutSupport(Checked checked) {
+        return checked.result.wordCount() > 0 && !checked.result.citedNumbers().isEmpty()
+                && supportedWords(checked.result, citationErrors(checked)) == 0;
+    }
+
+    /**
+     * The errors of a checked answer that make a citation invalid: no marker, a number or a quotation no cited passage
+     * holds, a claim no cited passage carries; not the voice of a source, which a second attempt on citations does
+     * not mend.
+     */
+    private static List<ClaimFlag> citationErrors(Checked checked) {
+        List<ClaimFlag> out = new ArrayList<ClaimFlag>();
+        for (ClaimFlag flag : checked.repairable()) {
+            if (flag.getKind() != ClaimFlag.Kind.FIRST_PERSON_VOICE) {
+                out.add(flag);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A part whose answer, after its repair, has prose and cites no passage counts as failed (A18 of the closing run,
+     * 12.12.2026: the local writer wrote three sections with names instead of numbers, "…, so X.", and its repair did
+     * not change that). It is written once more with the rule that every sentence needs its citation
+     * ({@link SectionWriterPrompt#everySentenceCited}); that answer is checked like the first and kept when it cites a
+     * passage. Otherwise the part keeps its answer: a book prints none of its sentences, and the draft counts the part
+     * ({@link SectionDraft#getUncitedParts}). An answer of GAP lines only is no failure: it says the passages lack it.
+     * An answer that cites but has no word outside a sentence with a citation error ({@link #withoutSupport}) has no
+     * valid citation either and gets the same second attempt; it is replaced only by one with more such words.
+     */
+    private Checked secondAttempt(SectionAssignment a, Checked checked, java.util.Set<String> written,
+                                  RepeatCheck.Memory book, int[] calls, String[] model, Scope scope) {
+        boolean flagged = withoutSupport(checked);
+        if (!uncited(checked) && !flagged) {
+            return checked;
+        }
+        PromptFit.Fitted call = fit(a, SectionWriterPrompt::everySentenceCited, "second attempt", scope);
+        if (!call.fits()) {
+            log.accept("section " + a.getSectionId() + ": the answer cites no passage; no second attempt, its call "
+                    + "does not fit the writer's context");
+            return checked;
+        }
+        log.accept("section " + a.getSectionId() + (flagged ? ": every sentence of the answer has a citation "
+                + "error" : ": the answer cites no passage") + "; a second attempt that cites every sentence");
+        scope.secondAttempts++;
+        String again = answer(a, call.messages, calls, model, scope, "second attempt continuation");
+        if (again == null) {
+            log.accept("section " + a.getSectionId() + ": the second attempt failed (" + lastFailure + "); none of "
+                    + "the part's sentences cites a passage");
+            return checked;
+        }
+        Checked second = check(again, a, written, book);
+        if (flagged) {
+            int before = supportedWords(checked.result, citationErrors(checked));
+            int after = supportedWords(second.result, citationErrors(second));
+            if (second.result.citedNumbers().isEmpty() || after <= before) {
+                log.accept("section " + a.getSectionId() + ": kept the first answer (" + before + " words without an "
+                        + "error, the second attempt " + after + ")");
+                return checked;
+            }
+            log.accept("section " + a.getSectionId() + ": second attempt of " + second.result.wordCount() + " words "
+                    + "citing " + second.result.citedNumbers().size() + " passages, " + after + " without an error");
+            return second;
+        }
+        if (second.result.citedNumbers().isEmpty() && second.result.wordCount() == 0
+                && !second.result.getGaps().isEmpty()) {
+            // the second attempt left out what no passage states and named the open points: the passages lack it
+            log.accept("section " + a.getSectionId() + ": the second attempt reports " + second.result.getGaps()
+                    .size() + " open points and no sentence a passage states");
+            return second;
+        }
+        if (second.result.citedNumbers().isEmpty()) {
+            log.accept("section " + a.getSectionId() + ": the second attempt cites no passage either; none of the "
+                    + "part's sentences cites a passage");
+            return checked;
+        }
+        log.accept("section " + a.getSectionId() + ": second attempt of " + second.result.wordCount() + " words "
+                + "citing " + second.result.citedNumbers().size() + " passages, " + second.repairable().size()
+                + " citation errors");
+        return second;
     }
 
     /**
