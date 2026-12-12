@@ -164,6 +164,9 @@ public final class PageWorker implements PageJudge {
     /** The answer budget the fit reserves when the call has no answer limit of its own (the setting's default). */
     static final int DEFAULT_ANSWER_TOKENS = 512;
 
+    /** What the page's header line gets when its text is cut. */
+    private static final String CUT_MARK = ", cut";
+
     /** The page worker role: the Sources phase's worker slot (falls back to the Sources model), thinking off. */
     public static final ResearchRole ROLE = ResearchRole.builder("page-worker", ResearchModelSlots.PHASE_RESEARCH_WORKER)
             .purpose("reads one opened page for the research team and judges it as a source")
@@ -257,10 +260,10 @@ public final class PageWorker implements PageJudge {
     }
 
     @Override
-    public Verdict judge(final Page page) {
-        final List<AgentMessage> inbox = mailbox.takeInbox(taskId);
+    public Verdict judge(Page page) {
+        List<AgentMessage> inbox = mailbox.takeInbox(taskId);
         String[] notSent = new String[1];
-        final Shape first = fit(page, inbox, new Shape(pageCharacters, page.getLinks().size(), 0), 0,
+        Shape first = fit(page, inbox, new Shape(pageCharacters, page.getLinks().size(), 0), 0,
                 "request for " + page.getUrl(), notSent);
         if (first == null) {
             mailbox.release(inbox); // shown again at the next page
@@ -275,38 +278,40 @@ public final class PageWorker implements PageJudge {
                     + (outcome.getFailure().isEmpty() ? "" : ": " + outcome.getFailure()) + "; no repair)");
             return null;
         }
-        final String answer = outcome.getText();
-        // the shape of the call whose answer is used, and why the repair brought nothing
-        final Shape[] used = new Shape[]{first};
-        final String[] repairFailure = new String[1];
-        WorkerAnswerParser.Result parsed = new WorkerAnswerParser(maxFollow, first.links, maxSearch).parse(answer,
-                new WorkerAnswerParser.Repair() {
-                    public String retry(String instruction) {
-                        Shape again = fit(page, inbox, first, answer.length() + instruction.length(),
-                                "repair request for " + page.getUrl(), repairFailure);
-                        if (again == null) {
-                            return null;
-                        }
-                        List<Turn> repair = turns(page, inbox, again);
-                        repair.add(Turn.assistant(answer));
-                        repair.add(Turn.user(instruction));
-                        Reply second = model.call(repair);
-                        if (second.isFailed()) {
-                            repairFailure[0] = "the repair call failed"
-                                    + (second.getFailure().isEmpty() ? "" : ": " + second.getFailure());
-                            return null;
-                        }
-                        used[0] = again;
-                        return second.getText();
-                    }
-                });
+        String answer = outcome.getText();
+        // Each answer is read with the links its own call showed. A repair that was cut to fewer links reads its
+        // answer with those, so a number it did not show never takes the place of a shown one among the FOLLOW picks.
+        WorkerAnswerParser.Result parsed = new WorkerAnswerParser(maxFollow, first.links, maxSearch).parse(answer);
+        Shape shape = first; // the shape of the call whose answer is used
+        String repairFailure = null; // why the repair brought nothing
+        if (!parsed.isOk()) {
+            // the one repair of WorkerAnswerParser, fitted like the first call with the earlier answer counted
+            String instruction = WorkerAnswerParser.REPAIR_INSTRUCTION;
+            String[] repairNotSent = new String[1];
+            Shape again = fit(page, inbox, first, answer.length() + instruction.length(),
+                    "repair request for " + page.getUrl(), repairNotSent);
+            if (again == null) {
+                repairFailure = repairNotSent[0];
+            } else {
+                List<Turn> repair = turns(page, inbox, again);
+                repair.add(Turn.assistant(answer));
+                repair.add(Turn.user(instruction));
+                Reply second = model.call(repair);
+                if (second.isFailed()) {
+                    repairFailure = "the repair call failed"
+                            + (second.getFailure().isEmpty() ? "" : ": " + second.getFailure());
+                } else {
+                    parsed = new WorkerAnswerParser(maxFollow, again.links, maxSearch).parse(second.getText());
+                    shape = again;
+                }
+            }
+        }
         if (!parsed.isOk()) {
             mailbox.release(inbox); // shown again at the next page
             log("no usable answer for " + page.getUrl() + " (" + parsed.getFailure()
-                    + (repairFailure[0] == null ? "" : "; " + repairFailure[0]) + ")");
+                    + (repairFailure == null ? "" : "; " + repairFailure) + ")");
             return null;
         }
-        Shape shape = used[0];
         mailbox.acknowledge(shape.shown(inbox));
         mailbox.release(shape.leftOut(inbox)); // left out to fit the context: shown again at the next page
         WorkerAnswer worker = parsed.getAnswer();
@@ -314,12 +319,7 @@ public final class PageWorker implements PageJudge {
             String reply = mailbox.send(taskId, message.getRecipient(), message.getText()).getReply();
             log("message to " + message.getRecipient() + ": " + reply);
         }
-        List<Integer> follow = new ArrayList<Integer>();
-        for (Integer number : worker.getFollow()) {
-            if (number <= shape.links) { // a repair that showed fewer links cannot pick the others
-                follow.add(number);
-            }
-        }
+        List<Integer> follow = worker.getFollow();
         boolean isUseful = worker.getUsefulness() == WorkerAnswer.Usefulness.YES
                 || worker.getUsefulness() == WorkerAnswer.Usefulness.PARTLY;
         synchronized (this) {
@@ -384,7 +384,7 @@ public final class PageWorker implements PageJudge {
         String text = page.getText();
         boolean cut = text.length() > textCap;
         sb.append("\nPAGE ").append(page.getUrl()).append(" (").append(page.getTitle()).append(", ")
-                .append(text.length()).append(" characters").append(cut ? ", cut" : "").append("):\n")
+                .append(text.length()).append(" characters").append(cut ? CUT_MARK : "").append("):\n")
                 .append(cut ? text.substring(0, textCap) : text).append("\n");
         List<String> links = page.getLinks();
         sb.append("\nLINKS (numbered):\n");
@@ -496,24 +496,41 @@ public final class PageWorker implements PageJudge {
 
     /**
      * The longest page text in {@code [lo, hi]} with which the call fits; {@code lo} when even that does not fit
-     * (the next step then goes on from there).
+     * (the next step then goes on from there). {@code lo} is shorter than the page, so the text is cut there;
+     * {@code hi} may be the whole page.
+     *
+     * <p>The call is built once, at {@code lo}, and the other lengths are derived from it: while the text is cut, the
+     * call grows by exactly one character per character of page text, and the whole page drops the cut mark. So the
+     * whole page is tried first, because without the mark it can fit where a text cut a few characters shorter does
+     * not, and below it the search runs where the length only grows. The result is built and measured once more, so
+     * a page of megabytes is never built over and over.</p>
      */
     private int longestText(Page page, List<AgentMessage> inbox, Shape shape, int extraChars, int context,
                             int budget, int lo, int hi) {
-        if (!fits(measure(page, inbox, shape.withText(lo), extraChars), context, budget)) {
+        int atLo = measure(page, inbox, shape.withText(lo), extraChars).totalChars();
+        if (!fits(atLo, context, budget)) {
             return lo;
         }
-        int good = lo;
-        int bad = hi + 1;
-        while (bad - good > 1) {
-            int mid = good + (bad - good) / 2;
-            if (fits(measure(page, inbox, shape.withText(mid), extraChars), context, budget)) {
-                good = mid;
-            } else {
-                bad = mid;
+        int textLength = page.getText().length();
+        int longest;
+        if (hi >= textLength && fits(atLo + (textLength - lo) - CUT_MARK.length(), context, budget)) {
+            longest = hi; // the whole page
+        } else {
+            int good = lo;
+            int bad = Math.min(hi, textLength - 1) + 1;
+            while (bad - good > 1) {
+                int mid = good + (bad - good) / 2;
+                if (fits(atLo + (mid - lo), context, budget)) {
+                    good = mid;
+                } else {
+                    bad = mid;
+                }
             }
+            longest = good;
         }
-        return good;
+        // the derived length is exact; the measure only guards it
+        return longest == lo || fits(measure(page, inbox, shape.withText(longest), extraChars), context, budget)
+                ? longest : lo;
     }
 
     /** The blocks of one call in characters: the system prompt, the user text in {@code shape}, the rest. */
@@ -527,6 +544,11 @@ public final class PageWorker implements PageJudge {
     /** Prompt + answer budget + margin within the context (the fit rule of the team agent). */
     private static boolean fits(PromptBlockMeter meter, int context, int budget) {
         return meter.estimatedTokens() + budget + ResearchTeamAgent.CONTEXT_MARGIN_TOKENS <= context;
+    }
+
+    /** The same rule for a call of {@code chars} characters. */
+    private static boolean fits(int chars, int context, int budget) {
+        return fits(new PromptBlockMeter().add("call", chars), context, budget);
     }
 
     /**

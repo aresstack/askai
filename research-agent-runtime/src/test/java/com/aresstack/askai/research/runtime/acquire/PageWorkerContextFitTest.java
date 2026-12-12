@@ -7,6 +7,7 @@ import com.aresstack.askai.research.runtime.team.ResearchTeamAgent;
 import com.aresstack.askai.research.runtime.team.mailbox.AgentMailbox;
 import com.aresstack.askai.research.runtime.team.mailbox.AgentMessage;
 import com.aresstack.askai.research.runtime.team.mailbox.InMemoryMailboxStore;
+import com.aresstack.askai.research.runtime.team.mailbox.WorkerAnswerParser;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -212,6 +213,57 @@ public class PageWorkerContextFitTest {
     }
 
     @Test
+    public void theWholePageIsGivenBackWhenItFitsWithoutTheCutMark() throws IOException {
+        for (int context : CONTEXTS) {
+            int room = (context - BUDGET - MARGIN) * 3; // characters the call may have
+            // the target: the whole 2,600-character page (no cut mark), two links, the newest of two messages; the
+            // area is sized so that the target just fits and the text cut by one character (cut mark) would not
+            int fence = room - 4000;
+            int target = targetChars(context, fence);
+            fence += room - target;
+            while ((target = targetChars(context, fence)) > room) {
+                fence--;
+            }
+            assertTrue("target " + target + " of " + room, target > room - 4);
+            Run run = new Run(context, 12000, area(fence), 2);
+            PageJudge.Verdict verdict = run.worker.judge(page(2600));
+            assertNotNull(verdict);
+            List<ChatMessage> sent = run.chat.sent.get(0);
+            assertFits(sent, context);
+            assertEquals(target, chars(sent));
+            String user = run.user(0);
+            assertTrue(user, user.contains("PAGE " + URL + " (Ratgeber, 2600 characters):"));
+            assertEquals(2600, shownText(user).length());
+            assertEquals(2, linksShown(user));
+            assertEquals(1, messagesShown(user));
+            assertTrue(user.contains(message(2)));
+            String line = run.logged("shortened");
+            assertNotNull(line);
+            assertTrue(line, line.contains("to fit the context of " + context + " tokens: links cut from 5 to 2, "
+                    + "the oldest of 2 messages left out (kept for a later page) ("));
+            assertFalse(line, line.contains("page text cut"));
+        }
+    }
+
+    @Test
+    public void anUnboundedPageTextSettingIsCutToTheLongestTextThatFits() throws IOException {
+        for (int context : CONTEXTS) {
+            // the page-text setting 0 (no limit) reaches the worker as Integer.MAX_VALUE
+            Run run = new Run(context, Integer.MAX_VALUE, area(3000), 5);
+            PageJudge.Verdict verdict = run.worker.judge(page(2000000));
+            assertNotNull(verdict);
+            List<ChatMessage> sent = run.chat.sent.get(0);
+            assertFits(sent, context);
+            assertTrue(tokens(chars(sent) + 1) + BUDGET + MARGIN > context); // no further than needed
+            String user = run.user(0);
+            assertTrue(user.contains("2000000 characters, cut):"));
+            assertEquals(5, linksShown(user));
+            assertEquals(5, messagesShown(user));
+            assertNotNull(run.logged("page text cut from 2000000 to " + shownText(user).length() + " characters ("));
+        }
+    }
+
+    @Test
     public void theContextIsReadBeforeEveryCall() throws IOException {
         Run run = new Run(16384, 40000, area(3000), 0);
         assertNotNull(run.worker.judge(page(30000)));
@@ -306,21 +358,71 @@ public class PageWorkerContextFitTest {
     }
 
     @Test
+    public void aRepairCutToFewerLinksReadsItsFollowPicksWithThoseLinks() throws IOException {
+        for (int context : CONTEXTS) {
+            int room = (context - BUDGET - MARGIN) * 3;
+            // the repair at the floor with two links, without the earlier answer
+            Run floor = new Run(0, PageWorker.FLOOR_CHARS, area(1500), 0);
+            int repairBase = PageWorker.SYSTEM.length()
+                    + floor.worker.prompt(page(15000, 2), new ArrayList<AgentMessage>()).length()
+                    + WorkerAnswerParser.REPAIR_INSTRUCTION.length();
+            // an earlier answer without SUMMARY so long that the repair keeps only two links (a third would not fit)
+            String first = words(room - repairBase - 10);
+            Run run = new Run(context, 12000, area(1500), 0);
+            run.chat.script.add(MainModelChatResult.ok(first));
+            run.chat.script.add(MainModelChatResult.ok("SUMMARY: Die Seite erklärt die Anmeldung beim Netzbetreiber.\n"
+                    + "USEFUL: yes - konkret\nFOLLOW: 5, 4, 1, 2\nSEARCH: none"));
+            PageJudge.Verdict verdict = run.worker.judge(page(15000));
+            assertNotNull(verdict);
+            assertEquals(2, run.chat.sent.size());
+            assertEquals(5, linksShown(run.user(0))); // the first call fits as it is
+            List<ChatMessage> repair = run.chat.sent.get(1);
+            assertEquals(first, repair.get(2).getContent());
+            assertFits(repair, context);
+            assertEquals(2, linksShown(run.user(1)));
+            // 5 and 4 were not shown in the repair: they take no FOLLOW place, the shown picks 1 and 2 are kept
+            assertEquals(Arrays.asList(1, 2), verdict.getFollow());
+            assertNotNull(run.logged(URL + " USEFUL yes - konkret FOLLOW [1, 2]"));
+            String line = run.logged("repair request for " + URL + " shortened");
+            assertNotNull(run.log.toString(), line);
+            assertTrue(line, line.contains("links cut from 5 to 2"));
+        }
+    }
+
+    @Test
     public void aFailedRepairCallIsLoggedWithItsCause() throws IOException {
-        Run run = new Run(8192, 12000, area(1500), 0);
-        run.chat.script.add(MainModelChatResult.ok("I think the page is fine."));
-        run.chat.script.add(MainModelChatResult.failure(MainModelChatResult.Status.TIMEOUT, "no answer within 120 s"));
-        assertNull(run.worker.judge(page(15000)));
-        assertEquals(2, run.chat.sent.size());
-        assertEquals("[page-worker q1] no usable answer for " + URL + " (MISSING_SUMMARY; the repair call failed: "
-                + "TIMEOUT: no answer within 120 s)", run.logged("no usable answer"));
+        for (int context : CONTEXTS) {
+            Run run = new Run(context, 12000, area(1500), 0);
+            run.chat.script.add(MainModelChatResult.ok("I think the page is fine."));
+            run.chat.script.add(MainModelChatResult.failure(MainModelChatResult.Status.TIMEOUT,
+                    "no answer within 120 s"));
+            assertNull(run.worker.judge(page(15000)));
+            assertEquals(2, run.chat.sent.size());
+            assertFits(run.chat.sent.get(1), context);
+            assertEquals("[page-worker q1] no usable answer for " + URL + " (MISSING_SUMMARY; the repair call failed: "
+                    + "TIMEOUT: no answer within 120 s)", run.logged("no usable answer"));
+        }
     }
 
     // ---------------------------------------------------------------------------------------------------------------
 
+    /**
+     * The characters of a call with the area {@code fence}: the whole 2,600-character page (not cut), its first two
+     * links and the newest of worker 2's two messages.
+     */
+    private static int targetChars(int context, int fence) throws IOException {
+        Run probe = new Run(context, 12000, area(fence), 2);
+        return PageWorker.SYSTEM.length()
+                + probe.worker.prompt(page(2600, 2), handedOut(probe, 2).subList(1, 2)).length();
+    }
+
     private static PageJudge.Page page(int textChars) {
+        return page(textChars, 5);
+    }
+
+    private static PageJudge.Page page(int textChars, int linkCount) {
         List<String> links = new ArrayList<String>();
-        for (int i = 1; i <= 5; i++) {
+        for (int i = 1; i <= linkCount; i++) {
             links.add("https://quelle" + i + ".example/balkonkraftwerk/mietshaus/anmeldung/ratgeber-teil-" + i);
         }
         return new PageJudge.Page("Balkonkraftwerk Mietshaus Genehmigung", URL, "Ratgeber", words(textChars), links);
