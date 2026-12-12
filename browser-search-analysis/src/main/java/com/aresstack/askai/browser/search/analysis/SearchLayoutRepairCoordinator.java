@@ -66,6 +66,8 @@ public final class SearchLayoutRepairCoordinator {
                 artifact, settings.aiLayoutResolver, settings.diagnostics, cancellationSignal));
         diagnostics.add("AI layout resolver: " + ai.outcome + " after " + ai.attempts.size()
                 + " attempt(s)");
+        // A16: what the fit to the model's context cut from a request, or why a request was not sent.
+        diagnostics.addAll(ai.contextNotes);
         // D2 diagnostics: every non-accepted attempt names its CONCRETE violations (kind + message,
         // already human-readable) — the raw response only ever appears when the attempt carries one,
         // which the resolver gates behind storeRawModelResponses. Pure diagnostics, no behaviour.

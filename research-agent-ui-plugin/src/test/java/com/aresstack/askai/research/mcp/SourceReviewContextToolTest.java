@@ -202,6 +202,59 @@ public class SourceReviewContextToolTest {
         assertFalse("a source outside the ids is not material", context.contains("Not wanted"));
     }
 
+    private String invokeWithLimits(String maxSources, String maxCharacters) {
+        Map<String, Object> args = new HashMap<String, Object>();
+        if (maxSources != null) {
+            args.put("max_sources", maxSources);
+        }
+        if (maxCharacters != null) {
+            args.put("max_characters_per_source", maxCharacters);
+        }
+        for (McpToolContribution tool : ResearchToolPolicy.toolsFor(ResearchStateIds.RESEARCH,
+                ResearchStateIds.RUNNING, ctx)) {
+            if ("source_review_context".equals(tool.getName())) {
+                return String.valueOf(tool.getHandler().invoke(new McpToolCall("source_review_context", args))
+                        .getText());
+            }
+        }
+        throw new IllegalStateException("source_review_context is not offered");
+    }
+
+    private static String letters(char c, int n) {
+        char[] chars = new char[n];
+        java.util.Arrays.fill(chars, c);
+        return new String(chars);
+    }
+
+    /**
+     * A16: a review that does not fit its model's context asks for the same material shorter. The limits it passes
+     * can only LOWER the configured ones (here 12 sources of at most 1,200 characters): every text longer than the
+     * new limit is cut to it with the cut mark, shorter texts stay whole, and left-out sources are counted, the
+     * lowest ranked first.
+     */
+    @Test
+    public void aCallerMayOnlyLowerTheConfiguredLimits() {
+        for (int i = 1; i <= 14; i++) {
+            add("s" + i, "Source " + i, (i % 2 == 0 ? letters('a', 300) : letters('b', 2_000)), i * 1_000L,
+                    SourceStatus.ACCEPTED);
+        }
+        String configured = invokeWithLimits(null, null);
+        assertEquals(configured, invokeWithLimits("0", "0"));
+        assertEquals("a higher limit changes nothing", configured, invokeWithLimits("40", "5000"));
+        assertTrue(configured.contains("(2 further sources not shown in this review context)"));
+        assertTrue(configured.contains("text: " + letters('b', 1_200) + " […]"));
+
+        String shorter = invokeWithLimits(null, "500");
+        assertTrue("a long text is cut to the new limit", shorter.contains("text: " + letters('b', 500) + " […]"));
+        assertFalse(shorter.contains(letters('b', 501)));
+        assertTrue("a short text stays whole", shorter.contains("text: " + letters('a', 300) + "\n"));
+        assertTrue(shorter.contains("(2 further sources not shown in this review context)"));
+
+        String fewer = invokeWithLimits("3", "500");
+        assertEquals(3, fewer.split("\n--- |^--- ", -1).length - 1);
+        assertTrue(fewer.contains("(11 further sources not shown in this review context)"));
+    }
+
     /** A source without readable text says so, rather than looking like a page that said nothing. */
     @Test
     public void aSourceWithoutTextSaysSo() {

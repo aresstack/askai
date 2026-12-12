@@ -18,6 +18,8 @@ final class ScriptedStructuredInferencePort implements StructuredInferencePort {
     private final List<StructuredInferenceResult> scripted = new ArrayList<StructuredInferenceResult>();
     final List<StructuredInferenceRequest> requests = new ArrayList<StructuredInferenceRequest>();
     private int index;
+    /** The bound model's context this port reports; 0 = unknown (the default of the contract). */
+    private int contextTokens;
 
     static ScriptedStructuredInferencePort of(StructuredInferenceResult... results) {
         ScriptedStructuredInferencePort port = new ScriptedStructuredInferencePort();
@@ -37,8 +39,18 @@ final class ScriptedStructuredInferencePort implements StructuredInferencePort {
         return this;
     }
 
+    /** Report a bound model context of {@code tokens}, as a port over a bound slot does. */
+    ScriptedStructuredInferencePort withContext(int tokens) {
+        this.contextTokens = tokens;
+        return this;
+    }
+
     int callCount() {
         return requests.size();
+    }
+
+    public int contextTokens() {
+        return contextTokens;
     }
 
     public StructuredInferenceResult execute(StructuredInferenceRequest request) {

@@ -29,7 +29,8 @@ import java.util.Set;
  *     ({@link #SYSTEM}, {@link #prompt}, {@link #schema}, {@link #read});</li>
  *     <li>the book pipeline (plan PR 13): {@link #planConcept} writes, per frozen concept node, a few variants of the
  *     node's deterministic base query on {@code phase.research.planner} with thinking off and
- *     {@value #CONCEPT_ANSWER_TOKENS} answer tokens. One repair, then the base query alone. It never throws.</li>
+ *     {@value #CONCEPT_ANSWER_TOKENS} answer tokens. One repair, then the base query alone. It never throws.
+ *     Every call is fitted into the bound model's context first ({@link ConceptPromptFit}, job A16).</li>
  * </ul>
  */
 public final class QueryPlanner {
@@ -196,8 +197,9 @@ public final class QueryPlanner {
 
     /**
      * Plans every node of the request: its base query plus at most {@code maxVariantsPerNode} valid variants. An
-     * invalid answer is sent back once; a second invalid answer, a failed model call or any error keeps the base
-     * query alone and says why in the node's note. Never throws.
+     * invalid answer is sent back once; a second invalid answer, a failed model call, a request that does not fit the
+     * model's context even shortened ({@link ConceptPromptFit}) or any error keeps the base query alone and says why
+     * in the node's note. Never throws.
      */
     public static ConceptQueryPlan.Result planConcept(MainModelChat chat, ConceptQueryPlan.Request request) {
         return planConcept(chat, request, null);
@@ -230,6 +232,8 @@ public final class QueryPlanner {
             } else if (request.getMaxVariantsPerNode() > 0 && chat != null) {
                 try {
                     variants = planNode(chat, request, node, base, known, cancelled);
+                } catch (NoAnswer noAnswer) {
+                    note = noAnswer.getMessage();
                 } catch (WorkerAnswerException invalid) {
                     note = "invalid planner answer, base query only: " + invalid.getMessage();
                 } catch (RuntimeException failure) {
@@ -242,19 +246,43 @@ public final class QueryPlanner {
         return new ConceptQueryPlan.Result(plans);
     }
 
+    /**
+     * The calls of one node: the first and at most {@value #CONCEPT_REPAIR_ATTEMPTS} repair, each fitted into the
+     * bound model's context before it is sent ({@link ConceptPromptFit}); a call that fits goes out unchanged. The
+     * answer check always reads every known query, also those a cut left out of the prompt.
+     *
+     * @throws NoAnswer             the first call does not fit even shortened (nothing is sent), or a call failed
+     * @throws WorkerAnswerException the answer stays invalid, also when its repair does not fit and is not sent
+     */
     private static List<String> planNode(MainModelChat chat, ConceptQueryPlan.Request request,
                                          ConceptQueryPlan.Node node, String base, Set<String> known,
                                          java.util.function.BooleanSupplier cancelled)
-            throws WorkerAnswerException {
+            throws WorkerAnswerException, NoAnswer {
         int max = request.getMaxVariantsPerNode();
-        List<ChatMessage> messages = new ArrayList<ChatMessage>();
-        messages.add(ChatMessage.system(CONCEPT_SYSTEM));
-        messages.add(ChatMessage.user(conceptPrompt(request, node, base, known)));
+        List<ChatMessage> repair = new ArrayList<ChatMessage>();
+        WorkerAnswerException rejected = null;
         String schema = schema(max);
         for (int attempt = 0; ; attempt++) {
-            MainModelChatResult result = chat.completeJson(messages, TEMPERATURE, CONCEPT_ANSWER_TOKENS, schema);
+            ConceptPromptFit.Fitted fitted = ConceptPromptFit.fit(CONCEPT_SYSTEM, request, node, base, known, repair,
+                    CONCEPT_ANSWER_TOKENS, chat.contextTokens());
+            String call = (attempt == 0 ? "concept planner prompt" : "concept planner repair") + " of node "
+                    + node.getId();
+            if (!fitted.fits()) {
+                System.err.println("[query-plan] " + call + " not sent: " + fitted.detail());
+                if (attempt == 0) {
+                    throw new NoAnswer("request too large for the model's context, nothing sent, base query only: "
+                            + fitted.detail());
+                }
+                throw new WorkerAnswerException(rejected.getMessage()
+                        + "; the repair was not sent, it does not fit the model's context: " + fitted.detail());
+            }
+            if (fitted.isCut()) {
+                System.err.println("[query-plan] " + fitted.describe(call));
+            }
+            MainModelChatResult result = chat.completeJson(fitted.messages, TEMPERATURE, CONCEPT_ANSWER_TOKENS,
+                    schema);
             if (!result.isOk()) {
-                throw new WorkerAnswerException("model call failed (" + result.getStatus() + "): "
+                throw new NoAnswer("model call failed (" + result.getStatus() + "), base query only: "
                         + result.getDetail());
             }
             try {
@@ -263,10 +291,21 @@ public final class QueryPlanner {
                 if (attempt >= CONCEPT_REPAIR_ATTEMPTS || isCancelled(cancelled)) {
                     throw invalid;
                 }
-                messages.add(ChatMessage.assistant(result.getText() == null ? "" : result.getText()));
-                messages.add(ChatMessage.user("Your answer was rejected: " + invalid.getMessage()
+                rejected = invalid;
+                repair.add(ChatMessage.assistant(result.getText() == null ? "" : result.getText()));
+                repair.add(ChatMessage.user("Your answer was rejected: " + invalid.getMessage()
                         + "\nAnswer again with the corrected JSON object only."));
             }
+        }
+    }
+
+    /**
+     * A node keeps its base query for another reason than an invalid answer: its request does not fit the model's
+     * context, or the model call failed. The message is the node's note.
+     */
+    private static final class NoAnswer extends Exception {
+        NoAnswer(String note) {
+            super(note);
         }
     }
 
@@ -287,13 +326,19 @@ public final class QueryPlanner {
 
     static String conceptPrompt(ConceptQueryPlan.Request request, ConceptQueryPlan.Node node, String base,
                                 Collection<String> searched) {
+        return conceptPrompt(request, node, base, ConceptPromptFit.Shown.whole(request, node, searched));
+    }
+
+    /** The prompt with what {@code shown} keeps of the request and the node (all of it unless a fit cut it). */
+    static String conceptPrompt(ConceptQueryPlan.Request request, ConceptQueryPlan.Node node, String base,
+                                ConceptPromptFit.Shown shown) {
         StringBuilder sb = new StringBuilder("LANGUAGE\n").append(languageName(request.getLanguage()))
                 .append("\n\n");
         if (!request.getBookTitle().isEmpty()) {
             sb.append("BOOK\n").append(request.getBookTitle()).append("\n\n");
         }
-        if (!request.getArea().isEmpty()) {
-            sb.append("AREA OF THE BOOK\n").append(request.getArea()).append("\n\n");
+        if (!shown.area.isEmpty()) {
+            sb.append("AREA OF THE BOOK\n").append(shown.area).append("\n\n");
         }
         sb.append("NODE\n").append(node.getLabel()).append('\n');
         if (!node.getPath().isEmpty()) {
@@ -303,15 +348,15 @@ public final class QueryPlanner {
         if (request.getCycle() > 1) {
             sb.append("RESEARCH CYCLE\n").append(request.getCycle())
                     .append(" (the queries under ALREADY SEARCHED left this node without enough sources)\n\n");
-            appendList(sb, "DOMAINS FOUND SO FAR", node.getFoundDomains(), "(none)");
+            appendList(sb, "DOMAINS FOUND SO FAR", shown.domains, "(none)");
             sb.append('\n');
-            if (!node.getWorkerNotes().isEmpty()) {
-                appendList(sb, "WHAT THE PAGE WORKERS REPORTED", node.getWorkerNotes(), "(nothing)");
+            if (!shown.workerNotes.isEmpty()) {
+                appendList(sb, "WHAT THE PAGE WORKERS REPORTED", shown.workerNotes, "(nothing)");
                 sb.append('\n');
             }
         }
-        if (!node.getEvidence().isEmpty()) {
-            appendList(sb, "WHAT THE MATERIAL SHOWS", node.getEvidence(), "(nothing)");
+        if (!shown.evidence.isEmpty()) {
+            appendList(sb, "WHAT THE MATERIAL SHOWS", shown.evidence, "(nothing)");
             sb.append('\n');
         }
         if (!request.getNewTopics().isEmpty()) {
@@ -322,7 +367,17 @@ public final class QueryPlanner {
             appendList(sb, "PREFERRED SOURCES", request.getPreferredSources(), "(none)");
             sb.append('\n');
         }
-        appendList(sb, "ALREADY SEARCHED", searched, "(nothing yet)");
+        if (shown.searchedLeftOut > 0) {
+            // a cut left out the oldest searches of the other nodes; the answer check still knows them all
+            sb.append("ALREADY SEARCHED\n(").append(shown.searchedLeftOut)
+                    .append(shown.searchedLeftOut == 1 ? " earlier search" : " earlier searches")
+                    .append(" of the plan not shown)\n");
+            for (String value : shown.searched) {
+                sb.append("- ").append(value).append('\n');
+            }
+        } else {
+            appendList(sb, "ALREADY SEARCHED", shown.searched, "(nothing yet)");
+        }
         sb.append('\n');
         appendList(sb, "BLACKLIST", request.getBlacklist(), "(none)");
         sb.append("\nTASK: write at most ").append(request.getMaxVariantsPerNode())
