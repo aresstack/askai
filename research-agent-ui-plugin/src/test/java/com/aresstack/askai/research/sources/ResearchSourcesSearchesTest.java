@@ -199,4 +199,52 @@ public class ResearchSourcesSearchesTest {
         assertEquals("1 of 1 searches done · uncovered: Licensing", ResearchSourcesView.searchSummary(
                 Collections.singletonList(done), Collections.singletonList("Licensing")));
     }
+
+    @Test
+    public void aNodeWithoutAReadPrimarySourceIsMarkedInTheSearchSummary() {
+        SearchPlanEntry done = SearchPlanEntries.done("e1", "A", "alpha", "s-1");
+        assertEquals("1 of 1 searches done · uncovered: Licensing, Implementierung (weak evidence), Costs (no primary"
+                        + " source)", ResearchSourcesView.searchSummary(Collections.singletonList(done),
+                Arrays.asList("Licensing", "Implementierung", "Costs"), Collections.singletonList("Implementierung"),
+                Collections.singletonList("Costs")));
+        assertEquals("a plan without the rule names none", new SourceSearchPlanStub().noPrimary(),
+                Collections.<String>emptyList());
+    }
+
+    /** A plan of an older build: it knows no theme without a primary source. */
+    private static final class SourceSearchPlanStub implements SourceSearchPlan {
+        public java.util.List<SearchPlanEntry> entries() {
+            return Collections.emptyList();
+        }
+
+        public boolean running() {
+            return false;
+        }
+
+        public boolean runnable() {
+            return false;
+        }
+
+        public java.util.List<String> uncovered() {
+            return Collections.emptyList();
+        }
+
+        public void run() {
+        }
+
+        public void stop() {
+        }
+
+        public void drop(String entryId) {
+        }
+
+        public void edit(String entryId, String query) {
+        }
+
+        public void rerun(String entryId) {
+        }
+
+        public void searchAgain() {
+        }
+    }
 }
