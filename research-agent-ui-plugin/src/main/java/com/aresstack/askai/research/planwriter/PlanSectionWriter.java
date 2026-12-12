@@ -14,6 +14,7 @@ import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
 import com.aresstack.askai.research.runtime.writer.CitationValidator;
 import com.aresstack.askai.research.runtime.writer.ContextCut;
+import com.aresstack.askai.research.runtime.writer.PassageFit;
 import com.aresstack.askai.research.runtime.writer.EvidencePassage;
 import com.aresstack.askai.research.runtime.writer.PartContextCriteria;
 import com.aresstack.askai.research.runtime.writer.SectionAssignment;
@@ -1707,29 +1708,20 @@ public final class PlanSectionWriter {
     /**
      * What the writer's fit check took out of the calls that did not fit its context
      * ({@link SectionWriter#withContext}): the calls shortened, the passages of the pack given to a call with a
-     * shorter text and those left out of a call (each passage once), the memory lines left out (the most of one call)
-     * and the calls that did not fit even then. Nothing when every call fitted, so a report names only sections where
-     * the writer saw less than its pack.
+     * shorter text and those left out of a call (each passage once), the memory lines left out (the most of one call),
+     * these three only of calls that were sent ({@link ContextCut#totals}), and the calls that did not fit even then.
+     * Nothing when every call fitted, so a report names only sections where the writer saw less than its pack.
      */
     static void putContextCuts(Map<String, Integer> counts, List<ContextCut> cuts) {
         if (cuts.isEmpty()) {
             return;
         }
-        Set<Integer> shortened = new java.util.TreeSet<Integer>();
-        Set<Integer> leftOut = new java.util.TreeSet<Integer>();
-        int memory = 0;
-        int tooLarge = 0;
-        for (ContextCut cut : cuts) {
-            shortened.addAll(cut.getShortened());
-            leftOut.addAll(cut.getLeftOut());
-            memory = Math.max(memory, cut.getMemoryLeftOut());
-            tooLarge += cut.isFits() ? 0 : 1;
-        }
-        counts.put("kontextGekuerzt", cuts.size());
-        counts.put("kontextPassagenGekuerzt", shortened.size());
-        counts.put("kontextPassagenWeggelassen", leftOut.size());
-        counts.put("kontextGedaechtnisWeggelassen", memory);
-        counts.put("kontextZuGross", tooLarge);
+        ContextCut.Totals totals = ContextCut.totals(cuts);
+        counts.put("kontextGekuerzt", totals.calls);
+        counts.put("kontextPassagenGekuerzt", totals.shortened);
+        counts.put("kontextPassagenWeggelassen", totals.leftOut);
+        counts.put("kontextGedaechtnisWeggelassen", totals.memory);
+        counts.put("kontextZuGross", totals.tooLarge);
     }
 
     private WrittenSection failed(SectionPlan.Section section, String chapterTitle, String failure,
@@ -1787,6 +1779,8 @@ public final class PlanSectionWriter {
         int shapeCalls = 0;
         int shapeAsked = 0;
         long shapeMillis = 0;
+        // rewrite calls whose passages were cut to fit the writer's context, and those not sent even then
+        int[] rewriteFit = {0, 0};
         for (int i = 0; i < sentences.size(); i++) {
             CitationValidator.Sentence sentence = sentences.get(i);
             if (sentence.getCited().isEmpty()) {
@@ -1816,9 +1810,11 @@ public final class PlanSectionWriter {
             long shapeStart = onlyShape ? System.nanoTime() : 0;
             int askedBefore = pairs[1];
             shapeCalls += onlyShape ? 1 : 0;
+            int notSent = rewriteFit[1];
             String answer = rewrite(prepared, sentence, cited, letter, shape, neighbour(current, i - 1),
-                    neighbour(current, i + 1));
-            String reason = answer == null ? "Neufassung fehlgeschlagen" : null;
+                    neighbour(current, i + 1), rewriteFit);
+            String reason = answer == null ? "Neufassung fehlgeschlagen" + (rewriteFit[1] > notSent
+                    ? ": passt nicht in den Schreibkontext" : "") : null;
             String fresh = answer == null ? null : parseSentence(answer);
             fresh = fresh != null && options.german() ? withoutSoBeforeLaut(fresh, names) : fresh;
             if (reason == null) {
@@ -1998,6 +1994,10 @@ public final class PlanSectionWriter {
         counts.put("formNurMillis", (int) Math.min(Integer.MAX_VALUE, shapeMillis));
         counts.put("markiert", marks.size());
         counts.put("neuAufrufe", calls);
+        if (rewriteFit[0] > 0) {
+            counts.put("neuKontextGekuerzt", rewriteFit[0]);
+            counts.put("neuKontextZuGross", rewriteFit[1]);
+        }
         counts.put("pruefPaare", pairs[0]);
         counts.put("pruefGefragt", pairs[1]);
         counts.put("zitiertePassagen", used.size());
@@ -2509,9 +2509,15 @@ public final class PlanSectionWriter {
 
     // --------------------------------------------------------------------------------------------- the rewrite
 
-    /** The writer's answer for one sentence, {@code null} when the call failed. */
+    /**
+     * The writer's answer for one sentence, {@code null} when the call failed or was not sent. Like the section
+     * writer's calls, the call is fitted into the writer's context ({@link PassageFit}): when it is larger, the cited
+     * passages are cut to one length; when it does not fit even then, it is not sent and the sentence stays.
+     *
+     * @param fitted counts the calls that were cut ([0]) and those not sent ([1])
+     */
     private String rewrite(Prepared prepared, CitationValidator.Sentence sentence, Map<Integer, EvidencePassage> cited,
-                           boolean letter, List<String> shape, String before, String after) {
+                           boolean letter, List<String> shape, String before, String after, int[] fitted) {
         List<String> findings = new ArrayList<String>();
         List<EvidencePassage> shown = new ArrayList<EvidencePassage>();
         String example = "";
@@ -2542,11 +2548,25 @@ public final class PlanSectionWriter {
         findings.addAll(shape);
         // guarded like the other calls of the writer: a rewrite that throws or returns nothing is a failed rewrite,
         // the sentence stays as it was and the section keeps its text
+        String speaker = example;
+        PassageFit fit = PassageFit.fit(shown, given -> rewritePrompt(options.bookLanguage(),
+                prepared.section.getTitle(), sentence.getText(), before, after, findings, given, speaker),
+                options.rewriteTokens, CONTEXT_TOKENS);
+        if (fit.isOver()) {
+            fitted[0]++;
+            log.accept("section " + prepared.section.getId() + ": " + fit.describe("rewrite"));
+        }
+        if (!fit.fits()) {
+            fitted[1]++;
+            log.accept("section " + prepared.section.getId() + ": a rewrite was not sent, its call does not fit the "
+                    + "writer's context; the sentence stays");
+            return null;
+        }
         MainModelChatResult result;
         try {
             result = writerChat.completeJson(rewritePrompt(options.bookLanguage(),
-                    prepared.section.getTitle(), sentence.getText(), before, after, findings, shown, example),
-                    REWRITE_TEMPERATURE, options.rewriteTokens, REWRITE_SCHEMA);
+                    prepared.section.getTitle(), sentence.getText(), before, after, findings, fit.getPassages(),
+                    speaker), REWRITE_TEMPERATURE, options.rewriteTokens, REWRITE_SCHEMA);
         } catch (RuntimeException failed) {
             result = MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,
                     failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage());

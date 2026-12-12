@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
-import java.util.regex.Pattern;
 
 /**
  * The fit check of one writer call (the Architekt's decision of 12.12.2026 after job B4). Before a call is sent, its
@@ -21,28 +20,34 @@ import java.util.regex.Pattern;
  * <ol>
  * <li>the lines of the writing memory: the synopsis line by line from its end (its outlook stands last), the glossary
  * entry by entry from its end, the end of the previous section sentence by sentence from its start;</li>
- * <li>the longest passage texts, each cut to one length from its end after a sentence where one lies in the second
- * half, so that the longest lose most and a short one nothing, never below {@link #FLOOR_CHARS};</li>
- * <li>the text of the section's earlier parts a later part reads, from its start, never below
- * {@link #FLOOR_CHARS};</li>
+ * <li>the longest passage texts, each cut to one length from its end after a sentence that keeps at least
+ * {@link #FLOOR_CHARS} characters, so that the longest lose most and a short one nothing; no passage keeps less than
+ * the floor (a cut inside a sentence ends at a word, at most one word short of it);</li>
+ * <li>the text of the section's earlier parts a later part reads, from its start (at a paragraph, a sentence or a
+ * word), never below {@link #FLOOR_CHARS} less a word;</li>
+ * <li>the key points of the section's other parts in the section plan a part call shows ("already written", "a later
+ * part"), all to one length, never below {@link #PLAN_FLOOR_CHARS}; the call's own key points stay whole;</li>
  * <li>passages left out, the last one first, never the first passage of a key point ({@code keep}); then the
  * passages that stay get back as much text as fits.</li>
  * </ol>
- * Key points, the brief, the rules, the error list of a repair and the text a continuation goes on from are never
- * cut. What was cut is returned as a {@link ContextCut}, so the writer logs it and the report counts it.
+ * The call's own key points, the brief, the rules, the error list of a repair and the text a continuation goes on
+ * from are never cut. What was cut is returned as a {@link ContextCut}, so the writer logs it and the report counts
+ * it. The checks of the answer read the whole pack: a citation of a passage the call showed shortened, or of one it
+ * left out, is checked against the passage's whole text like any other.
  *
  * <p>Measured on the stock of the book run (job B4 and the review of the merge of PR 296): the repair of a later part
  * with twelve findings came to 8,892 tokens of 8,192, a part with eleven key points (one passage each) to 9,062, a
- * part with long seller names and Austrian notes to 8,224 (8,379 with two contradictions), and the writing memory
- * adds up to about 630 tokens. A local model refuses or cuts such a request at its start, where the rules stand.</p>
+ * part with long seller names and Austrian notes to 8,224 (8,379 with two contradictions; since the notes take their
+ * room from the passage text, it is that part's repair that is over: 8,307 and 8,356), and the writing memory adds up
+ * to about 630 tokens. A local model refuses or cuts such a request at its start, where the rules stand.</p>
  */
 final class PromptFit {
 
     /** A passage keeps at least this many characters of its text: about four sentences, one statement with context. */
     static final int FLOOR_CHARS = 500;
 
-    /** The space after a sentence end, a closing quotation mark or bracket staying with its sentence. */
-    private static final Pattern SENTENCE_GAP = Pattern.compile("(?<=[.!?…][\"“”»’)]{0,2})\\s+");
+    /** A key point of another part keeps at least this many characters in the section plan: its subject. */
+    static final int PLAN_FLOOR_CHARS = 40;
 
     /** A call as it goes out: the assignment its prompt shows, its messages and what was cut (null: nothing). */
     static final class Fitted {
@@ -108,7 +113,16 @@ final class PromptFit {
             }, FLOOR_CHARS);
             measure.dirty();
         }
-        // 4. passages left out, the last first, never a key point's first; the rest get back what fits
+        // 4. the key points of the other parts in the section plan, all to one length, down to their floor
+        int planPoint = shape.longestOtherPoint();
+        if (measure.tokens() > context && planPoint > PLAN_FLOOR_CHARS) {
+            shape.planCap = largest(PLAN_FLOOR_CHARS, planPoint - 1, length -> {
+                shape.planCap = length;
+                return measure.fresh() <= context;
+            }, PLAN_FLOOR_CHARS);
+            measure.dirty();
+        }
+        // 5. passages left out, the last first, never a key point's first; the rest get back what fits
         if (measure.tokens() > context) {
             for (Integer number : shape.droppable()) {
                 shape.dropped.add(number);
@@ -133,7 +147,7 @@ final class PromptFit {
         List<Integer> shortened = shape.shortened();
         ContextCut cut = new ContextCut(call, part, context, before, after, shape.memoryLeftOut,
                 shortened.isEmpty() ? 0 : shape.cap, shortened, new ArrayList<Integer>(shape.dropped),
-                shape.soFarChars < soFar, after <= context, true);
+                shape.soFarChars < soFar, shape.planLinesClipped() ? shape.planCap : 0, after <= context, true);
         return new Fitted(fitted, sent, cut);
     }
 
@@ -160,17 +174,21 @@ final class PromptFit {
 
     /**
      * A passage's text cut to at most {@code chars} characters (two more for the mark of a cut inside a sentence): its
-     * start, up to a sentence end in the second half, else up to a word with " …". With sentence tags only whole
-     * sentences, as {@link SentenceTags} splits them, so every tag the call shows is the tag the check maps back.
+     * start, up to a sentence end in the second half, else up to a word with " …". A cut to {@link #FLOOR_CHARS} or
+     * more keeps the floor: its sentence end lies at the floor or later, a word cut ends at most one word short of
+     * {@code chars}. With sentence tags only whole sentences, as {@link SentenceTags} splits them, so every tag the
+     * call shows is the tag the check maps back; there the sentence that crosses the floor stays, even beyond
+     * {@code chars}.
      */
     static String cut(String text, int chars, boolean wholeSentences) {
         if (text.length() <= chars) {
             return text;
         }
+        int floor = chars >= FLOOR_CHARS ? FLOOR_CHARS : 0;
         if (wholeSentences) {
             StringBuilder out = new StringBuilder();
             for (String sentence : SentenceTags.sentences(text)) {
-                if (out.length() > 0 && out.length() + 1 + sentence.length() > chars) {
+                if (out.length() >= Math.max(1, floor) && out.length() + 1 + sentence.length() > chars) {
                     break;
                 }
                 out.append(out.length() == 0 ? "" : " ").append(sentence);
@@ -181,7 +199,7 @@ final class PromptFit {
         if (t.length() <= chars) {
             return t;
         }
-        for (int i = chars - 1; i >= chars / 2; i--) {
+        for (int i = chars - 1; i >= Math.max(chars / 2, floor - 1); i--) {
             char c = t.charAt(i);
             if ((c == '.' || c == '!' || c == '?' || c == '…') && Character.isWhitespace(t.charAt(i + 1))) {
                 return t.substring(0, i + 1);
@@ -189,6 +207,13 @@ final class PromptFit {
         }
         int space = t.lastIndexOf(' ', chars);
         return (space > chars / 2 ? t.substring(0, space) : t.substring(0, chars)) + " …";
+    }
+
+    /** Whether {@link #cut} gives less of the text than the call would show of it whole. */
+    static boolean shortens(String text, int chars, boolean wholeSentences) {
+        String whole = wholeSentences ? String.join(" ", SentenceTags.sentences(text))
+                : text.replaceAll("\\s+", " ").trim();
+        return cut(text, chars, wholeSentences).length() < whole.length();
     }
 
     /** The measure of the shape's call (prompt and answer budget), kept until the shape changes. */
@@ -245,6 +270,7 @@ final class PromptFit {
         int memoryLeftOut;
         int cap = Integer.MAX_VALUE;
         int soFarChars = Integer.MAX_VALUE;
+        int planCap = Integer.MAX_VALUE;
         final Set<Integer> dropped = new LinkedHashSet<Integer>();
 
         Shape(SectionAssignment a, Set<Integer> keep) {
@@ -265,7 +291,7 @@ final class PromptFit {
             if (text.isEmpty()) {
                 return new ArrayList<String>();
             }
-            return new ArrayList<String>(Arrays.asList(byLine ? text.split("\\n+") : SENTENCE_GAP.split(text)));
+            return new ArrayList<String>(byLine ? Arrays.asList(text.split("\\n+")) : SentenceTags.sentences(text));
         }
 
         /** Leaves out the next unit of the memory; false when none is left. */
@@ -295,6 +321,40 @@ final class PromptFit {
             return part == null ? 0 : part.soFar.length();
         }
 
+        /** The longest key point of another part in the section plan, 0 without a plan. */
+        int longestOtherPoint() {
+            int longest = 0;
+            SectionAssignment.PartContext part = a.getPartContext();
+            for (String line : part == null ? Collections.<String>emptyList() : part.planLines) {
+                int state = otherState(line);
+                longest = Math.max(longest, state < 0 ? 0 : state);
+            }
+            return longest;
+        }
+
+        /** Where the state of another part's plan line starts (" - already written"), -1 for the call's own line. */
+        private static int otherState(String line) {
+            if (line.endsWith(SectionWriter.THIS_PART)) {
+                return -1;
+            }
+            return line.lastIndexOf(" - ");
+        }
+
+        private List<String> planLines(List<String> lines) {
+            List<String> out = new ArrayList<String>();
+            for (String line : lines) {
+                int state = otherState(line);
+                out.add(state < 0 || planCap == Integer.MAX_VALUE ? line
+                        : cut(line.substring(0, state), planCap, false) + line.substring(state));
+            }
+            return out;
+        }
+
+        boolean planLinesClipped() {
+            SectionAssignment.PartContext part = a.getPartContext();
+            return part != null && !planLines(part.planLines).equals(part.planLines);
+        }
+
         /** The call numbers a cut may leave out, the last first; with nothing to keep, the first passage stays. */
         List<Integer> droppable() {
             List<Integer> out = new ArrayList<Integer>();
@@ -313,7 +373,7 @@ final class PromptFit {
             List<Integer> out = new ArrayList<Integer>();
             for (EvidencePassage passage : a.getPassages()) {
                 if (!dropped.contains(passage.getNumber()) && cap < Integer.MAX_VALUE
-                        && passage.getText().length() > cap) {
+                        && shortens(passage.getText(), cap, wholeSentences)) {
                     out.add(passage.getNumber());
                 }
             }
@@ -348,9 +408,10 @@ final class PromptFit {
             }
             SectionAssignment out = b.build();
             SectionAssignment.PartContext part = a.getPartContext();
-            if (part != null && soFarChars < part.soFar.length()) {
-                out = out.inSection(new SectionAssignment.PartContext(part.index, part.count, part.planLines,
-                        SectionWriter.soFar(part.soFar, soFarChars)));
+            if (part != null && (soFarChars < part.soFar.length() || planCap < Integer.MAX_VALUE)) {
+                out = out.inSection(new SectionAssignment.PartContext(part.index, part.count,
+                        planLines(part.planLines), soFarChars < part.soFar.length()
+                        ? SectionWriter.soFar(part.soFar, soFarChars, FLOOR_CHARS) : part.soFar));
             }
             return out;
         }

@@ -396,6 +396,11 @@ public class BookRunJobTest {
                 + "Beleg 3 / 3; Schreibkontext: 3 Aufrufe gekürzt, 5 Passagen mit kürzerem Text, 1 Passage "
                 + "weggelassen, 3 Gedächtniszeilen weggelassen, 1 Aufruf passt trotzdem nicht\n",
                 BookRunJob.packReport(sections));
+        assertEquals("the rewrites of single sentences, also where no call of the writer was cut",
+                "; Schreibkontext: 2 Satzneufassungen gekürzt, 1 Satzneufassung nicht gesendet",
+                BookRunJob.contextLine(new int[]{0, 0, 0, 0, 0, 2, 1}));
+        assertEquals("; Schreibkontext: 1 Aufruf gekürzt, 1 Satzneufassung gekürzt",
+                BookRunJob.contextLine(new int[]{1, 0, 0, 0, 0, 1, 0}));
     }
 
     /**

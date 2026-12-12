@@ -178,7 +178,7 @@ public final class SectionWriter {
                 hash = draft.getPromptHash();
             }
             if (!draft.isOk()) {
-                return SectionDraft.failed(draft.getFailure(), hash, calls);
+                return SectionDraft.failed(draft.getFailure(), hash, calls, cuts);
             }
             if (text.length() > 0) {
                 text.append("\n\n");
@@ -287,6 +287,9 @@ public final class SectionWriter {
 
     private static final String FIRST = "first";
 
+    /** The end of the plan line of a key point of the call's own part ({@link #planLines}). */
+    static final String THIS_PART = " - this part";
+
     /**
      * The plan line of every key point of the section as part {@code index} sees it: written by an earlier part,
      * this part's, or a later part's. The state follows the part a point belongs to, not its text, so a key point
@@ -295,9 +298,9 @@ public final class SectionWriter {
     static List<String> planLines(List<SectionAssignment> parts, int index) {
         List<String> lines = new ArrayList<String>();
         for (int n = 0; n < parts.size(); n++) {
-            String state = n < index ? "already written" : n > index ? "a later part" : "this part";
+            String state = n < index ? " - already written" : n > index ? " - a later part" : THIS_PART;
             for (String point : parts.get(n).getKeyPoints()) {
-                lines.add(point + " - " + state);
+                lines.add(point + state);
             }
         }
         return lines;
@@ -305,21 +308,37 @@ public final class SectionWriter {
 
     /**
      * The text of the earlier parts as a part call carries it: without markers (each part numbers its own passages),
-     * and when it is longer than {@code maxChars}, its end from a paragraph or sentence start on.
+     * and when it is longer than {@code maxChars}, its end from a paragraph or sentence start in its first half on.
      */
     static String soFar(String text, int maxChars) {
+        return soFar(text, maxChars, maxChars / 2);
+    }
+
+    /**
+     * {@link #soFar(String, int)} keeping at least {@code least} of the {@code maxChars} characters: the end starts at
+     * a paragraph or a sentence that leaves that many, else at a word, at most one word short of it.
+     */
+    static String soFar(String text, int maxChars, int least) {
         String plain = SectionWriterPrompt.withoutMarkers(text == null ? "" : text);
         if (maxChars <= 0 || plain.length() <= maxChars) {
             return plain;
         }
         String tail = plain.substring(plain.length() - maxChars);
+        int reach = Math.min(maxChars / 2, maxChars - least);
         int paragraph = tail.indexOf("\n\n");
-        if (paragraph >= 0 && paragraph < maxChars / 2) {
+        if (paragraph >= 0 && paragraph < reach) {
             return "[...]\n\n" + tail.substring(paragraph + 2).trim();
         }
         java.util.regex.Matcher sentence = java.util.regex.Pattern.compile("[.!?]\\s+").matcher(tail);
-        return "[...] " + (sentence.find() ? tail.substring(sentence.end()) : tail).trim();
+        if (sentence.find() && sentence.end() <= reach) {
+            return "[...] " + tail.substring(sentence.end()).trim();
+        }
+        int space = tail.indexOf(' ');
+        return "[...] " + (space >= 0 && space < Math.max(reach, WORD_CHARS) ? tail.substring(space + 1) : tail).trim();
     }
+
+    /** The longest word a cut at a word start passes over. */
+    private static final int WORD_CHARS = 40;
 
     /** One call's worth: first answer, at most one continuation, at most one repair (with its own continuation). */
     SectionDraft writePart(SectionAssignment a) {
@@ -343,7 +362,7 @@ public final class SectionWriter {
         String[] model = {""};
         String answer = answer(a, first.messages, calls, model, scope, "continuation");
         if (answer == null) {
-            return SectionDraft.failed(lastFailure, hash, calls[0]);
+            return SectionDraft.failed(lastFailure, hash, calls[0], scope.cuts);
         }
         Checked checked = check(answer, a, written, book);
         final List<ClaimFlag> errors = checked.repairable();
@@ -440,6 +459,12 @@ public final class SectionWriter {
                     : SectionWriterPrompt.topUp(x, text, shown(uncited, x), missing), "top-up", scope);
             if (!call.fits()) {
                 log.accept("section " + a.getSectionId() + ": no top-up, its call does not fit the writer's context");
+                break;
+            }
+            if (shown(uncited, call.assignment).isEmpty()) {
+                // the fit left out every uncited passage: the call would only rephrase what is written
+                log.accept("section " + a.getSectionId() + ": no top-up, the fit to the writer's context left out "
+                        + "every uncited passage");
                 break;
             }
             MainModelChatResult more = chat.complete(call.messages, TEMPERATURE, a.getAnswerTokens());

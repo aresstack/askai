@@ -787,7 +787,9 @@ public class PlanSectionWriterTest {
 
     /**
      * Third: a later part of three questions with sellers of names of 20 to 28 letters, some of them Austrian, came
-     * to 8,224 tokens and with two contradictions to 8,379; seller names of 46 to 49 letters to 8,277.
+     * to 8,224 tokens and with two contradictions to 8,379 (job B4); seller names of 46 to 49 letters to 8,277. Since
+     * the notes take their room from the passage text, the first call of the later part fits (8,117 and 8,166), and
+     * it is its repair that is over (8,307 and 8,356): the check cuts that one.
      */
     @Test
     public void laterPartsWithLongSellerNamesAustrianNotesAndContradictionsFitTheWritersContext() throws Exception {
@@ -820,9 +822,12 @@ public class PlanSectionWriterTest {
                         new SectionPlan.Contradiction("W2", "FRAGE", "f6", "quelle-31", "quelle-32", "WIDERSPRUCH")));
         for (SectionPlan.Section section : Arrays.asList(plain, contradicted)) {
             Scripted writer = laterPartWriter();
+            List<String> log = new ArrayList<String>();
             new PlanSectionWriter(writer, null, PassageLookup.of(passages), new SentenceVerdicts(), null, options,
-                    CLOCK, null).write(plan(section), section);
+                    CLOCK, log::add).write(plan(section), section);
             assertEveryCallFitsAndKeepsTheFirstPassages(writer, section, passages, options);
+            assertTrue(log.toString(), log.toString().contains("the repair call of part 2 of 2 did not fit the "
+                    + "writer's context of 8192 tokens"));
         }
 
         int perCall = options.getPassagesPerCall();
@@ -842,9 +847,9 @@ public class PlanSectionWriterTest {
 
     /**
      * Fourth: the writing memory adds up to about 630 tokens (900 characters of lines, 600 of the previous section's
-     * end, 400 of glossary) to a later part that already holds a full pack of Austrian seller passages with their
-     * notes (8,088 tokens). The memory lines go first: the later part's first call loses only memory lines (its repair,
-     * with the list of findings on top, may cut passage texts too).
+     * end, 400 of glossary; here at least 1,700 characters) to a later part that already holds a full pack of
+     * Austrian seller passages with their notes (8,088 tokens). The memory lines go first: the later part's first
+     * call loses only memory lines (its repair, with the list of findings on top, may cut passage texts too).
      */
     @Test
     public void aFullWritingMemoryOnAFullPackIsCutBeforeAnyPassage() throws Exception {
@@ -860,10 +865,17 @@ public class PlanSectionWriterTest {
         passages.add(new PassageLookup.Passage("v1", "vorher", "https://www.fachblatt.de/vorher",
                 "Ein Text eines früheren Abschnitts.", "FACHPRESSE", ""));
         SectionPlan.Section target = sellerSection(passages.subList(0, 30), options);
+        String[] bodies = {"Die Bundesnetzagentur (BNetzA) und der Verband der Elektrotechnik (VDE)",
+                "Das Bundesamt für Sicherheit in der Informationstechnik (BSI) und die Physikalisch-Technische "
+                        + "Bundesanstalt (PTB)",
+                "Das Deutsche Institut für Normung (DIN) und die Deutsche Gesetzliche Unfallversicherung (DGUV)",
+                "Der Technische Überwachungsverein (TÜV) und die Bundesanstalt für Arbeitsschutz und Arbeitsmedizin "
+                        + "(BAuA)",
+                "Die Internationale Elektrotechnische Kommission (IEC) und der Bundesverband Solarwirtschaft (BSW)"};
         StringBuilder earlier = new StringBuilder();
         for (int i = 1; i <= 12; i++) {
-            earlier.append(i == 1 ? "" : " ").append("Die Bundesnetzagentur (BNetzA) und der Verband der "
-                    + "Elektrotechnik (VDE) prüfen am Standort ").append(i).append(" die Anlagen der Betreiber [1].");
+            earlier.append(i == 1 ? "" : " ").append(bodies[(i - 1) % bodies.length]).append(" prüfen am Standort ")
+                    .append(i).append(" die Anlagen der Betreiber [1].");
         }
         List<WrittenSection.Citation> cited = new ArrayList<WrittenSection.Citation>();
         for (int i = 1; i <= 10; i++) {
@@ -898,6 +910,17 @@ public class PlanSectionWriterTest {
         String lines = String.join("\n", log);
         assertTrue("the memory is full: " + lines, written.getCounts().get("gedaechtnisZeilen") >= 3
                 && lines.contains("writing memory left out"));
+        Map<String, Integer> numbers = new LinkedHashMap<String, Integer>();
+        for (PlanSectionWriter.Entry entry : PlanSectionWriter.prepare(target, "Kapitel", PassageLookup.of(passages),
+                options).entries) {
+            numbers.put(entry.passage.getPassageId(), entry.number);
+        }
+        WritingMemory.MemoryBlock memory = new WritingMemory(WritingMemory.Budget.defaults(), true).forSection(plan,
+                target, Collections.singletonList(before), numbers);
+        int glossary = String.join("; ", memory.getGlossary()).length();
+        int size = memory.getText().length() + memory.getPreviousEnd().length() + glossary;
+        assertTrue("about 630 tokens: " + memory.getText().length() + " + " + memory.getPreviousEnd().length() + " + "
+                + glossary, size >= 1700 && glossary >= 300);
         assertTrue("the first part reads it", prompts(writer).get(0).contains("Folgt später, hier nicht "
                 + "vorwegnehmen"));
         assertEveryCallFitsAndKeepsTheFirstPassages(writer, target, passages, options);
@@ -908,6 +931,107 @@ public class PlanSectionWriterTest {
                 later.group().contains("memory lines; now ") && !later.group().contains("passages"));
         assertTrue(written.getCounts().toString(), written.getCounts().get("kontextGedaechtnisWeggelassen") > 0);
         assertEquals("no passage left out", Integer.valueOf(0), written.getCounts().get("kontextPassagenWeggelassen"));
+    }
+
+    /**
+     * The review of the check (12.12.2026): the rewrite of one sentence shows every passage the sentence cites with
+     * what the check found on it, and one that cites eleven Austrian seller passages, each found partly carried,
+     * stated as a fact and of another legal space, came to 8,789 tokens (twelve to 9,529). It is fitted like the
+     * writer's calls: the passages are cut to one length, none is left out, and the call goes out within the context.
+     */
+    @Test
+    public void theRewriteOfASentenceCitingElevenPassagesFitsTheWritersContext() throws Exception {
+        PlanSectionWriter.Options options = options();
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        List<SectionPlan.Question> questions = new ArrayList<SectionPlan.Question>();
+        for (int i = 1; i <= 11; i++) {
+            passages.add(new PassageLookup.Passage("d" + i, "quelle-" + i, "https://www.solarhaendler-" + i
+                    + ".at/ratgeber-" + i, "Passage " + i + ". " + filler(options), "HERSTELLER_HANDEL", "AT"));
+            evidence.add(ev("d" + i, "quelle-" + i, "f" + i));
+            questions.add(q("f" + i, "Welche Sensortypen der Gruppe " + i
+                    + " erfassen Umgebungsgefahren am Arbeitsplatz?", QuestionEvidence.LABEL_DIRECT));
+        }
+        SectionPlan.Section section = section("abschnitt-1-1", "Sensorische Grundlagen", 450, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(), questions,
+                Collections.<SectionPlan.Contradiction>emptyList());
+        String all = "Sensoren am Körper messen Lärm, Staub und Erschütterungen im laufenden Betrieb "
+                + "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].";
+        Scripted writer = new Scripted(messages -> {
+            if (PlanSectionWriter.REWRITE_SYSTEM.equals(messages.get(0).getContent())) {
+                return MainModelChatResult.ok("{\"sentence\":\"Sensoren am Körper messen Lärm im Betrieb [1].\"}");
+            }
+            return MainModelChatResult.ok(messages.get(messages.size() - 1).getContent()
+                    .contains("SECTION TEXT SO FAR") ? PART_TWO : all);
+        });
+        StringBuilder reason = new StringBuilder("Die Passage nennt Sensoren am Körper, ");
+        while (reason.length() < 320) {
+            reason.append("aber nicht alle Gefahren, die der Satz aufzählt, und nicht den laufenden Betrieb; ");
+        }
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        said.put("Sensoren am Körper", new String[]{"TEILWEISE", "Sensoren am Körper messen Lärm",
+                reason.toString(), "ALS_TATSACHE", "NICHT_GEKENNZEICHNET"});
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        WrittenSection written = new PlanSectionWriter(writer, checker(said), PassageLookup.of(passages),
+                new SentenceVerdicts(), null, options, CLOCK, log::add).write(plan(section), section);
+
+        List<ChatMessage> eleven = null;
+        for (List<ChatMessage> rewrite : writer.rewrites()) {
+            if (rewrite.get(1).getContent().contains("[11] \"\"\"")) {
+                eleven = rewrite;
+            }
+        }
+        assertTrue("the sentence went back: " + log, eleven != null);
+        // the answer budget of a rewrite, 300 tokens by default (Options.defaults)
+        int tokens = SectionWriterPrompt.estimatedTokens(eleven) + 300;
+        assertTrue(tokens + " of " + PlanSectionWriter.CONTEXT_TOKENS, tokens <= PlanSectionWriter.CONTEXT_TOKENS);
+        for (int n = 1; n <= 11; n++) {
+            assertTrue("no passage is left out: [" + n + "]", eleven.get(1).getContent().contains("[" + n
+                    + "] \"\"\"Passage " + n + ". Sensoren"));
+        }
+        String lines = String.join("\n", log);
+        assertTrue(lines, lines.contains("the rewrite call did not fit the writer's context of 8192 tokens"));
+        assertTrue(written.getCounts().toString(), written.count("neuKontextGekuerzt") >= 1);
+        assertEquals(0, written.count("neuKontextZuGross"));
+    }
+
+    /**
+     * The review of the check (12.12.2026): a part keeps each of its key points' first passage, so a part of twenty
+     * or more key points stayed over the context even at the floor, and the plan lines of the other parts were never
+     * cut. Now no part has more than eleven key points, and a part's call clips the other parts' plan lines before it
+     * leaves out a passage: forty long questions of one passage each are written in four parts that fit.
+     */
+    @Test
+    public void aSectionWithFortyLongQuestionsIsWrittenInPartsThatFitTheWritersContext() throws Exception {
+        PlanSectionWriter.Options options = options();
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        List<SectionPlan.Question> questions = new ArrayList<SectionPlan.Question>();
+        for (int i = 1; i <= 40; i++) {
+            passages.add(new PassageLookup.Passage("d" + i, "quelle-" + i, "https://www.fachblatt-" + i
+                    + ".de/bericht-" + i, "Passage " + i + ". " + filler(options), "FACHPRESSE", ""));
+            evidence.add(ev("d" + i, "quelle-" + i, "f" + i));
+            questions.add(q("f" + i, "Welche Sensortypen der Gruppe " + i + " erfassen auf Baustellen, in Werkhallen "
+                    + "und in Lagern Umgebungsgefahren wie Lärm, Staub, Hitze, Kälte, Erschütterungen und giftige "
+                    + "Gase, und wie zuverlässig melden sie diese Gefahren den Beschäftigten und der Aufsicht "
+                    + "vor Ort?",
+                    QuestionEvidence.LABEL_DIRECT));
+        }
+        SectionPlan.Section section = section("abschnitt-1-1", "Sensorische Grundlagen", 900, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(), questions,
+                Collections.<SectionPlan.Contradiction>emptyList());
+        Scripted writer = laterPartWriter();
+        List<String> log = new ArrayList<String>();
+        WrittenSection written = new PlanSectionWriter(writer, null, PassageLookup.of(passages),
+                new SentenceVerdicts(), null, options, CLOCK, log::add).write(plan(section), section);
+
+        assertTrue("four parts of ten key points", prompts(writer).get(0).contains("the section is written in 4 "
+                + "parts"));
+        assertEveryCallFitsAndKeepsTheFirstPassages(writer, section, passages, options);
+        assertTrue(log.toString(), log.toString().contains("clipped the plan lines of the other parts"));
+        assertEquals(Integer.valueOf(0), written.getCounts().get("kontextZuGross"));
+        assertEquals("every passage is a key point's first", Integer.valueOf(0),
+                written.getCounts().get("kontextPassagenWeggelassen"));
     }
 
     /** A writer that answers a later part (it reads the text so far) with {@link #PART_TWO}, a first part at length. */

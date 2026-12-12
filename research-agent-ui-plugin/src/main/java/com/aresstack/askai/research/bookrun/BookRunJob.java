@@ -1029,21 +1029,28 @@ public final class BookRunJob {
                 + "- Zusammen: " + packLine(sums) + contextLine(cut) + "\n";
     }
 
-    /** The counts of the writer's fit check ({@code PlanSectionWriter.putContextCuts}), in the order of the line. */
+    /**
+     * The counts of the writer's fit check ({@code PlanSectionWriter.putContextCuts}, the sentence rewrite's
+     * {@code neuKontext…}), in the order of the line.
+     */
     private static final String[] CONTEXT_COUNTS = {"kontextGekuerzt", "kontextPassagenGekuerzt",
-            "kontextPassagenWeggelassen", "kontextGedaechtnisWeggelassen", "kontextZuGross"};
+            "kontextPassagenWeggelassen", "kontextGedaechtnisWeggelassen", "kontextZuGross", "neuKontextGekuerzt",
+            "neuKontextZuGross"};
 
     /**
      * What the writer's calls lost to its context, where they lost anything: calls shortened, passages given with a
-     * shorter text, passages left out of a call, memory lines left out, and calls that did not fit even then. A
-     * passage left out stands here, so the writer's pack above never says more than the writer saw unnoticed.
+     * shorter text, passages left out of a call, memory lines left out, calls that did not fit even then, and the
+     * rewrites of single sentences shortened and not sent. A passage left out stands here, so the writer's pack above
+     * never says more than the writer saw unnoticed.
      */
     static String contextLine(int[] counts) {
-        if (counts[0] == 0) {
+        if (counts[0] == 0 && counts[5] == 0) {
             return "";
         }
         List<String> parts = new ArrayList<String>();
-        parts.add(count(counts[0], "Aufruf", "Aufrufe") + " gekürzt");
+        if (counts[0] > 0) {
+            parts.add(count(counts[0], "Aufruf", "Aufrufe") + " gekürzt");
+        }
         if (counts[1] > 0) {
             parts.add(count(counts[1], "Passage", "Passagen") + " mit kürzerem Text");
         }
@@ -1055,6 +1062,12 @@ public final class BookRunJob {
         }
         if (counts[4] > 0) {
             parts.add(count(counts[4], "Aufruf passt", "Aufrufe passen") + " trotzdem nicht");
+        }
+        if (counts[5] > 0) {
+            parts.add(count(counts[5], "Satzneufassung", "Satzneufassungen") + " gekürzt");
+        }
+        if (counts[6] > 0) {
+            parts.add(count(counts[6], "Satzneufassung", "Satzneufassungen") + " nicht gesendet");
         }
         return "; Schreibkontext: " + String.join(", ", parts);
     }

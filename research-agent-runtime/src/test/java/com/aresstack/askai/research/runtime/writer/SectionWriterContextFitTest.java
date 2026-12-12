@@ -380,6 +380,161 @@ public class SectionWriterContextFitTest {
                 0, 2, a.getPassages()));
     }
 
+    // ------------------------------------------------------------------- the review of the fit check (12.12.2026)
+
+    /** Words without a sentence end, up to at least {@code chars} characters. */
+    static String words(int chars) {
+        StringBuilder sb = new StringBuilder();
+        while (sb.length() < chars) {
+            sb.append(sb.length() == 0 ? "" : " ").append("Wort");
+        }
+        return sb.toString();
+    }
+
+    @Test
+    public void aCutKeepsTheFloorWhenTheOnlySentenceEndLiesBelowIt() {
+        String early = "Erster Satz " + words(330) + ".";
+        String text = early + " " + words(900) + " und ein Ende.";
+        String cut = PromptFit.cut(text, 600, false);
+        assertTrue(cut.length() + ": " + cut, cut.length() >= PromptFit.FLOOR_CHARS && cut.length() <= 602);
+        assertTrue("at a word", cut.endsWith(" …"));
+        String later = early + " " + words(200) + " Ende.";
+        assertTrue(later.length() >= PromptFit.FLOOR_CHARS && later.length() < 600);
+        assertEquals("a sentence end at the floor or later still ends the cut", later,
+                PromptFit.cut(later + " " + words(900) + ".", 600, false));
+
+        String heading = "Überschrift.";
+        String tagged = heading + " Ein langer Satz " + words(800) + ". Ein dritter Satz.";
+        String whole = PromptFit.cut(tagged, 600, true);
+        assertTrue("the sentence that crosses the floor stays: " + whole.length(),
+                whole.startsWith(heading + " Ein langer Satz") && whole.length() >= PromptFit.FLOOR_CHARS
+                        && !whole.contains("dritter"));
+        assertEquals("below the floor the old rule", "Eins zwei drei vier fünf sechs.",
+                PromptFit.cut("Eins zwei drei vier fünf sechs. Sieben.", 10, true));
+    }
+
+    @Test
+    public void onlyAPassageTheCutChangedCountsAsShortened() {
+        String spaced = sentences(540, "Lärm").replace(" ", "  ");
+        assertTrue(spaced.length() + " " + sentences(540, "Lärm").length(), spaced.length() > 600
+                && sentences(540, "Lärm").length() <= 600);
+        assertFalse("only its spaces", PromptFit.shortens(spaced, 600, false));
+        String two = "Ein Satz " + words(290) + ". Noch ein Satz " + words(290) + ".";
+        assertTrue(two.length() > 550);
+        assertFalse("both sentences stay to keep the floor", PromptFit.shortens(two, 550, true));
+        assertTrue(PromptFit.shortens(sentences(2000, "Lärm"), 600, false));
+        assertTrue(PromptFit.shortens(sentences(2000, "Lärm"), 600, true));
+    }
+
+    @Test
+    public void thePreviousEndLosesWholeSentencesAnAbbreviationStaysInItsSentence() {
+        SectionAssignment a = section(passage(1, 200))
+                .previousDigest("Das gilt z. B. für Balkone mit vielen Geräten. Zweiter Satz des Endes. "
+                        + "Dritter Satz.")
+                .build();
+        java.util.function.Function<SectionAssignment, List<ChatMessage>> build = x -> Arrays.asList(
+                ChatMessage.system("Regeln."), ChatMessage.user(x.getPreviousDigest()));
+        int full = tokens(build.apply(a), a);
+        PromptFit.Fitted fitted = PromptFit.fit(a, build, "first", "", full - 3, Collections.<Integer>emptySet());
+        assertEquals("Zweiter Satz des Endes. Dritter Satz.", fitted.assignment.getPreviousDigest());
+        assertEquals(1, fitted.cut.getMemoryLeftOut());
+    }
+
+    @Test
+    public void theOtherPartsPlanLinesAreClippedAndThisPartsStayWhole() {
+        String written = "Wie laut es in der Nacht an den großen Straßen der Stadt ist, wenn die Lastwagen fahren "
+                + "und die Anwohner nicht schlafen können, gemessen an vielen Punkten";
+        String own = "Was die Stadt gegen den Lärm der Lastwagen in der Nacht tun kann, mit allen Mitteln";
+        String later = "Was die Umstellung auf leisere Lastwagen kostet und wer sie bezahlt, die Stadt, die "
+                + "Spediteure oder die Bürger, und in welchen Jahren sie kommt, mit allen Zahlen";
+        SectionAssignment a = section(passage(1, 300)).build().inSection(new SectionAssignment.PartContext(1, 3,
+                Arrays.asList(written + " - already written", own + SectionWriter.THIS_PART,
+                        later + " - a later part"), ""));
+        int context = firstCall(a) - 30;
+        PromptFit.Fitted fitted = PromptFit.fit(a, SectionWriterPrompt::first, "first", "part 2 of 3", context,
+                Collections.<Integer>emptySet());
+
+        assertTrue(fitted.cut.describe(), fitted.fits());
+        String prompt = prompt(fitted.messages);
+        assertTrue("this part's key point stays whole", prompt.contains("- " + own + " - this part\n"));
+        assertFalse(prompt.contains(written) || prompt.contains(later));
+        int clipped = fitted.cut.getPlanLineChars();
+        assertTrue(clipped + "", clipped >= PromptFit.PLAN_FLOOR_CHARS && clipped < later.length());
+        assertTrue(prompt, prompt.contains("- Wie laut es in der Nacht") && prompt.contains("- already written\n")
+                && prompt.contains("- a later part\n"));
+        assertTrue(fitted.cut.describe(), fitted.cut.describe().contains("clipped the plan lines of the other "
+                + "parts to " + clipped + " characters"));
+        assertEquals("the passage stays whole", a.getPassages().get(0).getText(), shown(prompt, 1));
+    }
+
+    @Test
+    public void aFailedSectionKeepsTheCutsItsCallsTook() {
+        SectionAssignment one = section(passage(1, 3000), passage(2, 3000)).build();
+        SectionDraft failed = new SectionWriter(new Chat(), null).withContext(firstCall(one) - 300).write(one);
+        assertFalse(failed.isOk());
+        assertEquals(1, failed.getContextCuts().size());
+        assertTrue(failed.getContextCuts().get(0).isSent());
+
+        List<EvidencePassage> pack = new ArrayList<EvidencePassage>();
+        for (int i = 1; i <= 6; i++) {
+            pack.add(passage(i, 2000));
+        }
+        SectionAssignment two = SectionAssignment.builder("s1").title("Lärm").keyPoints(Arrays.asList("Tag", "Nacht"))
+                .passages(pack).keyPointPassages(Arrays.asList(Arrays.asList(1, 2, 3), Arrays.asList(4, 5, 6)))
+                .bookLanguage("German").sectionWords(900).wordsPerCall(450).answerTokens(1200).build();
+        List<SectionAssignment> parts = SectionWriter.parts(two);
+        int context = Math.min(firstCall(cutTo(parts.get(0), PromptFit.FLOOR_CHARS)),
+                firstCall(cutTo(parts.get(1), PromptFit.FLOOR_CHARS))) - 150;
+        Chat chat = new Chat().answer("Satz 1 nennt Lärm mit einigen weiteren Wörtern für die Länge [1].");
+        SectionDraft second = new SectionWriter(chat, null).withContext(context).write(two);
+        assertFalse("the second part has no answer", second.isOk());
+        assertEquals(2, second.getContextCuts().size());
+        assertEquals("part 2 of 2", second.getContextCuts().get(1).getPart());
+    }
+
+    @Test
+    public void aTopUpThatWouldShowNoUncitedPassageIsNotSent() {
+        List<EvidencePassage> pack = new ArrayList<EvidencePassage>();
+        for (int i = 1; i <= 4; i++) {
+            pack.add(passage(i, 2000));
+        }
+        SectionAssignment a = SectionAssignment.builder("s1").title("Lärm").keyPoints(Arrays.asList("Tag", "Nacht"))
+                .passages(pack).keyPointPassages(Arrays.asList(Arrays.asList(1, 3), Arrays.asList(2, 4)))
+                .bookLanguage("German").wordsPerCall(450).answerTokens(1200).topUp(new TopUpCriteria(0.85, 2))
+                .build();
+        String answer = "Satz 1 nennt Lärm mit einigen weiteren Wörtern für die Länge [1]. Satz 2 nennt Lärm mit "
+                + "einigen weiteren Wörtern für die Länge [2].";
+        // the top-up with the key points' first passages at the floor fits; with a third passage it would not
+        List<EvidencePassage> kept = cutTo(a, PromptFit.FLOOR_CHARS).getPassages().subList(0, 2);
+        SectionAssignment two = a.toBuilder().passages(kept)
+                .keyPointPassages(Arrays.asList(Arrays.asList(1), Arrays.asList(2))).build();
+        int context = tokens(SectionWriterPrompt.topUp(two, answer, Collections.<Integer>emptyList(), 400), a) + 10;
+        assertTrue("the first call is over with every passage at the floor",
+                firstCall(cutTo(a, PromptFit.FLOOR_CHARS)) > context);
+        Chat chat = new Chat().answer(answer);
+        List<String> log = new ArrayList<String>();
+        SectionDraft draft = new SectionWriter(chat, log::add).withContext(context).write(a);
+
+        assertEquals("no top-up call: " + log, 1, chat.requests.size());
+        assertTrue(log.toString(), log.toString().contains("no top-up, the fit to the writer's context left out "
+                + "every uncited passage"));
+        assertEquals(answer, draft.getText());
+    }
+
+    @Test
+    public void theReportCountsWhatACallLostOnlyWhenItWasSent() {
+        ContextCut first = new ContextCut("first", "", 8192, 8500, 8100, 2, 900, Arrays.asList(1, 2),
+                Collections.singletonList(5), false, 0, true, true);
+        ContextCut repair = new ContextCut("repair", "", 8192, 9900, 8600, 4, 500, Arrays.asList(1, 2, 3),
+                Arrays.asList(4, 5, 6), true, 0, false, true).notSent();
+        ContextCut.Totals totals = ContextCut.totals(Arrays.asList(first, repair));
+        assertEquals(2, totals.calls);
+        assertEquals("passages [1], [2]; the repair's [3] went nowhere", 2, totals.shortened);
+        assertEquals(1, totals.leftOut);
+        assertEquals(2, totals.memory);
+        assertEquals(1, totals.tooLarge);
+    }
+
     private static List<List<String>> contents(List<List<ChatMessage>> requests) {
         List<List<String>> out = new ArrayList<List<String>>();
         for (List<ChatMessage> request : requests) {

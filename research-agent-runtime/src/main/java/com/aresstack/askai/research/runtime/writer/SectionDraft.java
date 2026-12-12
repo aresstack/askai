@@ -53,9 +53,14 @@ public final class SectionDraft {
     }
 
     static SectionDraft failed(String reason, String promptHash, int calls) {
+        return failed(reason, promptHash, calls, Collections.<ContextCut>emptyList());
+    }
+
+    /** A failed draft that keeps the cuts its calls took to fit the writer's context, so the report counts them. */
+    static SectionDraft failed(String reason, String promptHash, int calls, List<ContextCut> contextCuts) {
         return new SectionDraft(false, reason, "", Collections.<Integer, EvidencePassage>emptyMap(),
                 Collections.<ClaimFlag>emptyList(), Collections.<String>emptyList(),
-                Collections.<String>emptyList(), "", promptHash, calls, 0);
+                Collections.<String>emptyList(), "", promptHash, calls, 0, contextCuts);
     }
 
     public boolean isOk() {
