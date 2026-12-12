@@ -273,7 +273,7 @@ public final class ResearchAgentEventMapper {
     }
 
     /** The German chat line of a failed web search for the runtime's reason token. */
-    public static String manualSearchFailureText(String reason) {
+    private static String manualSearchFailureText(String reason) {
         if ("SEARCH_UNAVAILABLE".equals(reason)) {
             return "Websuche nicht verfügbar.";
         }

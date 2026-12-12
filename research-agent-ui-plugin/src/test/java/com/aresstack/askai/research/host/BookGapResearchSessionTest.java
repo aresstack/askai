@@ -1021,6 +1021,56 @@ public class BookGapResearchSessionTest {
     }
 
     /**
+     * Review of A24: a search a page worker suggested and the runtime dropped because its page was not useful is named
+     * in the plan's bubble of a German session in German, from the wire line the runtime writes for it; the English
+     * reason never shows.
+     */
+    @Test
+    public void aDroppedWorkerSearchIsNamedInGermanInThePlansBubble() throws Exception {
+        MemoryStore store = new MemoryStore();
+        Fx fx = sessionWithApprovedSources(new Fx(ProductiveBookJourneyTest.newTempDir(), store));
+        SearchPlanQueue queue = heldBack(fx, store);
+        store.putInt(ResearchRuntimeSettings.KEY_PLAN_PHASE_SOURCES, 5);
+        int bubbles = fx.host.thinking.size();
+        assertTrue(fx.session.runSearchPlan());
+        String running = null;
+        long deadline = System.currentTimeMillis() + 30000L;
+        while (running == null && System.currentTimeMillis() < deadline) {
+            for (SearchPlanEntry entry : queue.entriesInOrder()) {
+                if (entry.getStatus() == SearchPlanEntry.Status.RUNNING) {
+                    running = entry.getRequestId();
+                }
+            }
+            Thread.sleep(20L);
+        }
+        assertNotNull("a planned search runs", running);
+        String rejected = com.aresstack.askai.research.runtime.acquire.WebSearchApplicationService.PAGE_NOT_USEFUL;
+        runtimeLine(fx, com.aresstack.askai.research.runtime.loop.ResearchRunWire.manualSearchTeamQuery(running,
+                "vorgeschlagene Suche", "https://example.org/seite", rejected));
+        String line = "\n- Verworfene Suche „vorgeschlagene Suche“: die Seite war nicht brauchbar";
+        String shown = null;
+        deadline = System.currentTimeMillis() + 30000L;
+        while (shown == null && System.currentTimeMillis() < deadline) {
+            synchronized (fx.host.thinking) {
+                for (String text : fx.host.thinking.subList(bubbles, fx.host.thinking.size())) {
+                    if (text.contains(line)) {
+                        shown = text;
+                    }
+                }
+            }
+            Thread.sleep(20L);
+        }
+        assertNotNull("the bubble names the dropped search in German: " + fx.host.thinking, shown);
+        synchronized (fx.host.thinking) {
+            for (String text : fx.host.thinking.subList(bubbles, fx.host.thinking.size())) {
+                assertFalse(text, text.contains(rejected));
+                assertFalse(text, text.contains("Dropped search"));
+            }
+        }
+        fx.session.stopSearchPlan();
+    }
+
+    /**
      * Review of A24: the queries the search hygiene turns away are named in a German session in German, each reason
      * and the queries in German quotes, the earlier search as written; the line was German but its reasons English. A
      * writer's gap search repeats a search the plan already ran and is turned away when it would start.

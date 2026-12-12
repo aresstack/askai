@@ -10778,12 +10778,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             if ("CANCELLED".equals(text)) {
                 return german ? "Suche angehalten" : "Search stopped";
             }
-            String said = event.getText() == null ? "" : event.getText().trim();
-            // German: the mapper's own sentence for the reason ("Websuche technisch fehlgeschlagen. …")
-            // without one (an event the mapper did not write) a bare token gets the mapper's sentence for it too
-            return german ? (!said.isEmpty() ? said : com.aresstack.askai.research.agentwire.ResearchAgentEventMapper
-                    .isReasonToken(text) ? com.aresstack.askai.research.agentwire.ResearchAgentEventMapper
-                    .manualSearchFailureText(text) : "Suche fehlgeschlagen: " + text) : "Search failed: " + text;
+            // German: the mapper's own sentence for the reason ("Websuche technisch fehlgeschlagen. …"), which it
+            // writes for every failed search
+            return german ? (event.getText() == null ? "" : event.getText().trim()) : "Search failed: " + text;
         }
         if (com.aresstack.askai.research.plan.SearchPlanQueue.TEAM_NOTE_KIND.equals(kind)) {
             return (german ? "Seitenleser: " : "Worker: ") + text;

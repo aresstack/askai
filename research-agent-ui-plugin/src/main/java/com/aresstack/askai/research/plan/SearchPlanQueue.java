@@ -596,17 +596,20 @@ public final class SearchPlanQueue {
                     : " searches the page workers suggested were kept for another research cycle and not run.");
         }
 
-        /** {@link #unsearchedSentence()} in the session's language. */
+        /**
+         * {@link #unsearchedSentence()} in the session's language; in German worded like the gate's line of the same
+         * searches ("…, die beim Lesen der Seiten vorgeschlagen wurde, …").
+         */
         private String unsearchedSentence(boolean german) {
             if (!german) {
                 return unsearchedSentence();
             }
             int count = unsearched.size();
             return count == 0 ? "" : " " + count + (count == 1
-                    ? " von den Seiten-Workern vorgeschlagene Suche wurde für einen weiteren Zyklus zurückgestellt"
-                    + " und nicht ausgeführt."
-                    : " von den Seiten-Workern vorgeschlagene Suchen wurden für einen weiteren Zyklus zurückgestellt"
-                    + " und nicht ausgeführt.");
+                    ? " Suche, die beim Lesen der Seiten vorgeschlagen wurde, blieb für einen weiteren Zyklus liegen"
+                    + " und lief nicht."
+                    : " Suchen, die beim Lesen der Seiten vorgeschlagen wurden, blieben für einen weiteren Zyklus"
+                    + " liegen und liefen nicht.");
         }
 
         /** The thin nodes with what the last cycle check found, e.g. "X (15 distinct passages, threshold 16)". */
@@ -2808,15 +2811,23 @@ public final class SearchPlanQueue {
          * send the repair, it did not fit.
          */
         final int repairContext;
-        /** Failures of another kind (call, error, stopped) whose note names the model's context. */
-        final int otherContext;
+        /**
+         * Stopped nodes whose note names the model's context: the stop came when a request (the first or the repair)
+         * did not fit.
+         */
+        final int stoppedContext;
+        /** Failed calls whose note names the model's context: the model port refused a call too large for it. */
+        final int callContext;
+        /** Other errors whose note names the model's context. */
+        final int errorContext;
         /** The note of the first failed node, "" when none failed. */
         final String first;
         /** The model statuses of the failed calls in their order, in German ("Zeitüberschreitung"), "" for none. */
         final String callStatus;
 
         private PlannerFailures(int asked, int failed, int context, int stopped, int call, int invalid, int error,
-                                int repairContext, int otherContext, String first, String callStatus) {
+                                int repairContext, int stoppedContext, int callContext, int errorContext,
+                                String first, String callStatus) {
             this.asked = asked;
             this.failed = failed;
             this.context = context;
@@ -2825,7 +2836,9 @@ public final class SearchPlanQueue {
             this.invalid = invalid;
             this.error = error;
             this.repairContext = repairContext;
-            this.otherContext = otherContext;
+            this.stoppedContext = stoppedContext;
+            this.callContext = callContext;
+            this.errorContext = errorContext;
             this.first = first;
             this.callStatus = callStatus;
         }
@@ -2839,7 +2852,9 @@ public final class SearchPlanQueue {
             int invalid = 0;
             int error = 0;
             int repairContext = 0;
-            int otherContext = 0;
+            int stoppedContext = 0;
+            int callContext = 0;
+            int errorContext = 0;
             String first = "";
             java.util.Set<String> statuses = new java.util.LinkedHashSet<String>();
             if (result != null) {
@@ -2855,20 +2870,20 @@ public final class SearchPlanQueue {
                         } else if (ConceptQueryPlan.FAILURE_INVALID.equals(failure)) {
                             invalid++;
                             repairContext += namesContext ? 1 : 0;
-                        } else {
-                            if (ConceptQueryPlan.FAILURE_STOPPED.equals(failure)) {
-                                stopped++;
-                            } else if (ConceptQueryPlan.FAILURE_CALL.equals(failure)) {
-                                call++;
-                                java.util.regex.Matcher status = CALL_STATUS.matcher(plan.getNote());
-                                String german = status.find() ? callStatusGerman(status.group(1)) : null;
-                                if (german != null) {
-                                    statuses.add(german);
-                                }
-                            } else {
-                                error++;
+                        } else if (ConceptQueryPlan.FAILURE_STOPPED.equals(failure)) {
+                            stopped++;
+                            stoppedContext += namesContext ? 1 : 0;
+                        } else if (ConceptQueryPlan.FAILURE_CALL.equals(failure)) {
+                            call++;
+                            callContext += namesContext ? 1 : 0;
+                            java.util.regex.Matcher status = CALL_STATUS.matcher(plan.getNote());
+                            String german = status.find() ? callStatusGerman(status.group(1)) : null;
+                            if (german != null) {
+                                statuses.add(german);
                             }
-                            otherContext += namesContext ? 1 : 0;
+                        } else {
+                            error++;
+                            errorContext += namesContext ? 1 : 0;
                         }
                         if (first.isEmpty()) {
                             first = plan.getNote().isEmpty() ? plan.getFailure() : plan.getNote();
@@ -2877,7 +2892,7 @@ public final class SearchPlanQueue {
                 }
             }
             return new PlannerFailures(asked, failed, context, stopped, call, invalid, error, repairContext,
-                    otherContext, first, String.join(", ", statuses));
+                    stoppedContext, callContext, errorContext, first, String.join(", ", statuses));
         }
 
         /** The planner gave no answer for any node (failed, did not fit, or was stopped). */
@@ -2939,30 +2954,34 @@ public final class SearchPlanQueue {
 
         /**
          * @param contextNamed whether the English detail names the model's context, so its remedy does: only then the
-         *                     notes that name it (a repair that did not fit) get their German clause
+         *                     notes that name it (a repair or another request that did not fit) get their German
+         *                     clause, each with the kind of failure it belongs to
          */
         private String germanDetail(boolean contextNamed) {
             String of = failed + " von " + asked + (asked == 1 ? " Thema" : " Themen");
-            String repair = contextNamed ? repairClause() : "";
-            String other = contextNamed ? otherContextClause() : "";
+            String repair = contextNamed ? contextClause(repairContext, invalid, REPAIR_ONE, REPAIR_MANY) : "";
+            String stop = contextNamed ? contextClause(stoppedContext, stopped, REQUEST_ONE, REQUEST_MANY) : "";
+            String calls = contextNamed ? contextClause(callContext, call, REQUEST_ONE, REQUEST_MANY) : "";
+            String errors = contextNamed ? contextClause(errorContext, error, REQUEST_ONE, REQUEST_MANY) : "";
             if (context == failed) {
                 return "die Anfrage des Suchplaners passte bei " + of + " nicht in den Kontext des Modells";
             }
             if (stopped == failed) {
-                return "die Planung wurde bei " + of + " angehalten" + other;
+                return "die Planung wurde bei " + of + " angehalten" + stop;
             }
             if (call == failed) {
                 return (failed == 1 ? "der Modellaufruf des Suchplaners scheiterte bei "
                         : "die Modellaufrufe des Suchplaners scheiterten bei ") + of
-                        + (callStatus.isEmpty() ? "" : " (" + callStatus + ")") + other;
+                        + (callStatus.isEmpty() ? "" : " (" + callStatus + ")") + calls;
             }
             if (invalid == failed) {
                 return "der Suchplaner gab bei " + of + " keine brauchbare Antwort" + repair;
             }
             if (error == failed) {
-                return "der Suchplaner scheiterte bei " + of + " an einem unerwarteten Fehler" + other;
+                return "der Suchplaner scheiterte bei " + of + " an einem unerwarteten Fehler" + errors;
             }
-            // several kinds: each with its count (two kinds at least, so at least two failed nodes)
+            // several kinds: each with its count and its own context clause (two kinds at least, so at least two
+            // failed nodes), so a further request that did not fit is never read as the ones counted before it
             List<String> parts = new ArrayList<String>();
             if (context > 0) {
                 parts.add(context + " davon " + (context == 1 ? "passte" : "passten")
@@ -2970,7 +2989,7 @@ public final class SearchPlanQueue {
             }
             if (call > 0) {
                 parts.add(call + " davon " + (call == 1 ? "scheiterte" : "scheiterten") + " am Modellaufruf"
-                        + (callStatus.isEmpty() ? "" : ": " + callStatus));
+                        + (callStatus.isEmpty() ? "" : ": " + callStatus) + calls);
             }
             if (invalid > 0) {
                 parts.add(invalid + " davon " + (invalid == 1 ? "ergab" : "ergaben") + " keine brauchbare Antwort"
@@ -2978,36 +2997,36 @@ public final class SearchPlanQueue {
             }
             if (error > 0) {
                 parts.add(error + " davon " + (error == 1 ? "scheiterte" : "scheiterten")
-                        + " an einem unerwarteten Fehler");
+                        + " an einem unerwarteten Fehler" + errors);
             }
             if (stopped > 0) {
-                parts.add(stopped + " davon " + (stopped == 1 ? "wurde" : "wurden") + " angehalten");
+                parts.add(stopped + " davon " + (stopped == 1 ? "wurde" : "wurden") + " angehalten" + stop);
             }
-            return "die Aufrufe des Suchplaners scheiterten bei " + of + " (" + String.join("; ", parts) + ")"
-                    + other;
+            return "die Aufrufe des Suchplaners scheiterten bei " + of + " (" + String.join("; ", parts) + ")";
         }
+
+        /** What did not fit for an unusable answer: its repair, in the singular and the plural. */
+        private static final String REPAIR_ONE = "die Nachbesserung";
+        private static final String REPAIR_MANY = "die Nachbesserungen";
+        /** What did not fit for a node of another kind: a request (the first or the repair). */
+        private static final String REQUEST_ONE = "die Anfrage";
+        private static final String REQUEST_MANY = "die Anfragen";
 
         /**
-         * The unusable answers whose repair did not fit the model's context: ", und die Nachbesserung passte nicht in
-         * den Kontext des Modells" when it was so for all of them, ", bei 1 von ihnen passte die Nachbesserung nicht
-         * ..." for some; "" for none.
+         * The failures of one kind whose note names the model's context, said of that kind: ", und die Nachbesserung
+         * passte nicht in den Kontext des Modells" when it was so for all of them (", und die Nachbesserungen passten
+         * ..." for several), ", bei 1 von ihnen passte die Nachbesserung ..." for some; "" for none.
          */
-        private String repairClause() {
-            if (repairContext == 0) {
+        private static String contextClause(int named, int ofKind, String one, String many) {
+            if (named == 0) {
                 return "";
             }
-            if (repairContext == invalid) {
-                return invalid == 1 ? ", und die Nachbesserung passte nicht in den Kontext des Modells"
-                        : ", und die Nachbesserungen passten nicht in den Kontext des Modells";
+            if (named == ofKind) {
+                return ", und " + (named == 1 ? one + " passte" : many + " passten")
+                        + " nicht in den Kontext des Modells";
             }
-            return ", bei " + repairContext + " von ihnen " + (repairContext == 1 ? "passte die Nachbesserung"
-                    : "passten die Nachbesserungen") + " nicht in den Kontext des Modells";
-        }
-
-        /** The failures of another kind whose note names the model's context: "; dabei passte eine Anfrage ...". */
-        private String otherContextClause() {
-            return otherContext == 0 ? "" : "; dabei " + (otherContext == 1 ? "passte eine Anfrage"
-                    : "passten " + otherContext + " Anfragen") + " nicht in den Kontext des Modells";
+            return ", bei " + named + " von ihnen " + (named == 1 ? "passte " + one : "passten " + many)
+                    + " nicht in den Kontext des Modells";
         }
     }
 
