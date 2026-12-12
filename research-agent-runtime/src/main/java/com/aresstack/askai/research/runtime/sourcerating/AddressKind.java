@@ -63,6 +63,16 @@ public final class AddressKind {
             return detail;
         }
 
+        /**
+         * Whether the address names a primary publisher: a listed host of the first tier (a law or standards text, an
+         * authority, a scientific publisher), a public domain or a host named as a public body. A consumer advice
+         * centre is of the first tier too, but it retells what the law and the authorities say: no primary address.
+         */
+        public boolean isPrimary() {
+            return tier == 1
+                    && (reason == Reason.LISTED || reason == Reason.PUBLIC_DOMAIN || reason == Reason.PUBLIC_BODY_NAME);
+        }
+
         @Override
         public String toString() {
             return "tier " + tier + " " + reason + (detail.isEmpty() ? "" : " (" + detail + ")");
@@ -196,6 +206,16 @@ public final class AddressKind {
                 || "or".equals(second));
         String name = countryWithSecondLevel ? labels[labels.length - 3] : second;
         return name.replace("-", "");
+    }
+
+    /**
+     * Whether a word names a public body by the same cues a host name does: it starts with {@code bundes} (but not
+     * {@code bundesverband}), holds {@code ministerium}, {@code bundesamt} or {@code landesamt}, or ends in a long
+     * {@code register}. Case, hyphens and umlauts do not matter. A search plan reads a suggested query with it.
+     */
+    public static boolean namesPublicBody(String word) {
+        String name = transliterated((word == null ? "" : word.trim()).toLowerCase(Locale.ROOT)).replace("-", "");
+        return !name.isEmpty() && publicBodyPart(name) != null;
     }
 
     private static String publicBodyPart(String name) {
