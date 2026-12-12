@@ -213,10 +213,12 @@ public final class EvidenceGaps {
         /**
          * This verdict of the source counts carrying the nodes an earlier check covered (and that have no finding
          * here): a boundary without a settled analysis forgets no node a check found enough, and makes no finding of
-         * that check its own (it did not see this cycle's sources). {@code this} when nothing is carried.
+         * that check its own (it did not see this cycle's sources). It also carries every primary count of that check
+         * this verdict has none of ({@link #getPrimarySources}), whether the node is carried or not: sources only
+         * grow, so a primary source the check assigned a node stays read. {@code this} when nothing is carried.
          */
         public Gaps carryingCovered(Gaps earlier) {
-            if (earlier == null || earlier.coveredNodes.isEmpty()) {
+            if (earlier == null || earlier.coveredNodes.isEmpty() && earlier.primaryByNode.isEmpty()) {
                 return this;
             }
             List<String> covered = new ArrayList<String>(coveredNodes);
@@ -232,9 +234,11 @@ public final class EvidenceGaps {
                     if (earlier.getDomains(id) >= 0) {
                         domains.put(id, earlier.getDomains(id));
                     }
-                    if (earlier.getPrimarySources(id) >= 0) {
-                        primary.put(id, earlier.getPrimarySources(id));
-                    }
+                }
+            }
+            for (Map.Entry<String, Integer> count : earlier.primaryByNode.entrySet()) {
+                if (count.getValue() >= 0 && !primary.containsKey(count.getKey())) {
+                    primary.put(count.getKey(), count.getValue());
                 }
             }
             return new Gaps(SOURCE_COUNTS, evidenceByNode, Collections.<String>emptyList(),
