@@ -628,6 +628,11 @@ public class BookRunJobTest {
         assertTrue(tiers.toString(), tiers.get("direkteBelege").getAsInt() > 0);
         assertEquals(tiers.get("direkteBelege").getAsInt(), tiers.get("rang1").getAsInt()
                 + tiers.get("rang2").getAsInt() + tiers.get("rang3").getAsInt());
+        JsonObject runTiers = json.getAsJsonObject("buch").getAsJsonObject("belegeNachRangImLauf");
+        assertTrue("the app tiers by host", runTiers.get("rangJeHost").getAsBoolean());
+        for (String key : Arrays.asList("direkteBelege", "rang1", "rang2", "rang3")) {
+            assertEquals(key, tiers.get(key).getAsInt(), runTiers.get(key).getAsInt());
+        }
         assertEquals(7, json.getAsJsonObject("korb").get("quellen").getAsInt());
         assertEquals(14, json.getAsJsonObject("korb").get("passagen").getAsInt());
         assertEquals(6, json.getAsJsonObject("buch").get("abschnitte").getAsInt());
@@ -648,6 +653,8 @@ public class BookRunJobTest {
             assertTrue(source.toString(), source.get("adresse").getAsString().startsWith("http"));
             int tier = source.get("rang").getAsInt();
             assertTrue(source.toString(), tier >= 1 && tier <= SourceTiers.TIERS);
+            // the script rates no source with self-interest and gives every host one kind: the run keeps each kind
+            assertEquals(source.toString(), tier, source.get("rangImLauf").getAsInt());
             String kind = source.get("quellenart").getAsString();
             assertEquals(source.toString(), kind.equals("HERSTELLER_HANDEL") || kind.equals("VERBAND"),
                     source.get("zuschreibungVerlangt").getAsBoolean());

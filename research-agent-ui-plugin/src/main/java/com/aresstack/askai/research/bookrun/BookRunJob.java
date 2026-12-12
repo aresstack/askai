@@ -1363,6 +1363,41 @@ public final class BookRunJob {
     }
 
     /**
+     * The line of the closing report on the tiers of the run (A17), {@code ""} when the run tiered each source by its
+     * kind alone: the direct evidence by rank, and how many sources their self-interest or their host moved.
+     */
+    static String runTiersReport(BookRun.Result result) {
+        SourceTiers.RunTiers tiers = result.getRunTiers();
+        if (tiers == null || !tiers.isByHost()) {
+            return "";
+        }
+        int[] moves = tiers.moves();
+        return "- Nach den Rängen dieses Laufs (ein Rang je Host, der Rang der meisten seiner Seiten; eine Seite, deren "
+                + "Herausgeber an ihrem Gegenstand verdient, zählt im dritten Rang): "
+                + result.getEvidenceRunTiers().describeRanks() + ". " + count(moves[1], "Quelle", "Quellen")
+                + " wegen Eigeninteresse und " + moves[2] + " wegen ihres Hosts zurückgestuft, " + moves[0]
+                + " wegen ihres Hosts angehoben.\n";
+    }
+
+    /** The figures of {@code ergebnis.json} on the tiers of the run: {@code belegeNachRangImLauf}. */
+    static JsonObject runTierFigures(BookRun.Result result) {
+        JsonObject figures = new JsonObject();
+        SourceTiers.Shares shares = result.getEvidenceRunTiers();
+        figures.addProperty("rangJeHost", result.getRunTiers().isByHost());
+        figures.addProperty("direkteBelege", shares.total());
+        for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {
+            figures.addProperty("rang" + tier, shares.count(tier));
+            figures.addProperty("rang" + tier + "Prozent", shares.percent(tier));
+        }
+        int[] moves = result.getRunTiers().moves();
+        figures.addProperty("wegenEigeninteresseZurueck", moves[1]);
+        figures.addProperty("wegenHostZurueck", moves[2]);
+        figures.addProperty("wegenHostAngehoben", moves[0]);
+        figures.addProperty("hostsMitMehrerenRaengen", result.getRunTiers().getMixedHosts());
+        return figures;
+    }
+
+    /**
      * What stands in {@code bericht.txt} behind the mission report and the question lines: the settings of the run
      * and what it did to the evidence and to the written text beyond what the mission report counts. The test
      * harness of the book run writes the same blocks, so its report reads like the app's.
@@ -1373,14 +1408,7 @@ public final class BookRunJob {
                                 BookRunExport.Book book) {
         StringBuilder report = new StringBuilder(settingsReport(settings));
         report.append("\nBelege nach Art der Quelle\n- ").append(result.getEvidenceTiers().describe()).append(".\n");
-        if (result.getRunTiers() != null && result.getRunTiers().isByHost()) {
-            int[] moves = result.getRunTiers().moves();
-            report.append("- Nach den Rängen dieses Laufs (ein Rang je Host; eine Seite, deren Herausgeber an ihrem "
-                    + "Gegenstand verdient, zählt im dritten Rang): ").append(result.getEvidenceRunTiers().describe())
-                    .append(". ").append(moves[1]).append(" Quellen wegen Eigeninteresse und ").append(moves[2])
-                    .append(" wegen ihres Hosts zurückgestuft, ").append(moves[0]).append(" wegen ihres Hosts "
-                    + "angehoben.\n");
-        }
+        report.append(runTiersReport(result));
         if (settings.isMissionLed()) {
             report.append(settings.isSourceTiers()
                     ? "- Die nächste Hälfte dessen, was die ersten Aufrufe einer Frage lesen, blieb in der Folge der "
@@ -1987,18 +2015,7 @@ public final class BookRunJob {
             tiers.addProperty("rang" + tier + "Prozent", result.getEvidenceTiers().percent(tier));
         }
         figures.add("belegeNachQuellenrang", tiers);
-        JsonObject runTiers = new JsonObject();
-        runTiers.addProperty("direkteBelege", result.getEvidenceRunTiers().total());
-        for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {
-            runTiers.addProperty("rang" + tier, result.getEvidenceRunTiers().count(tier));
-            runTiers.addProperty("rang" + tier + "Prozent", result.getEvidenceRunTiers().percent(tier));
-        }
-        int[] moves = result.getRunTiers().moves();
-        runTiers.addProperty("wegenEigeninteresseZurueck", moves[1]);
-        runTiers.addProperty("wegenHostZurueck", moves[2]);
-        runTiers.addProperty("wegenHostAngehoben", moves[0]);
-        runTiers.addProperty("hostsMitMehrerenRaengen", result.getRunTiers().getMixedHosts());
-        figures.add("belegeNachRangImLauf", runTiers);
+        figures.add("belegeNachRangImLauf", runTierFigures(result));
         // every cited source as the run rated it: the run keeps its ratings only in memory, and without them the
         // sentences of the book cannot be told apart by the kind of source they cite
         JsonArray sources = new JsonArray();

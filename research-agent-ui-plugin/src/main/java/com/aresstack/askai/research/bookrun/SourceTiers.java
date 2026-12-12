@@ -257,6 +257,21 @@ public final class SourceTiers {
             return total == 0 ? 0 : (int) Math.round(100.0 * count(tier) / total);
         }
 
+        /**
+         * One line for the reader of the report, in German, by rank alone: for the tiers of a run
+         * ({@link RunTiers}), where a rank holds more than the kinds {@link #describe} names (a self-interested law
+         * firm stands in the third, a page of an authority's host in the first).
+         */
+        public String describeRanks() {
+            int total = total();
+            if (total == 0) {
+                return "keine direkten Belege";
+            }
+            return String.format(Locale.ROOT, "%d direkte Belege: %d im ersten Rang (%d %%), %d im zweiten Rang "
+                    + "(%d %%), %d im dritten Rang (%d %%)", total, count(1), percent(1), count(2), percent(2),
+                    count(3), percent(3));
+        }
+
         /** One line for the reader of the report, in German. */
         public String describe() {
             int total = total();

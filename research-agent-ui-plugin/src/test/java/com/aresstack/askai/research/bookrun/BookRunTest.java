@@ -1165,6 +1165,39 @@ public class BookRunTest {
         assertEquals("by the run's tiers no direct evidence of a portal stands in the second tier", 0,
                 byHost.getEvidenceRunTiers().count(2));
         assertEquals(byKind.getEvidenceTiers().describe(), byKind.getEvidenceRunTiers().describe());
+
+        // the writer's package seats its hosts by the same tiers: a portal's passage stands in the third tier, the
+        // utility's in the first; by kind the lookup carries no tier and the writer reads the kind
+        int portal = 0;
+        for (com.aresstack.askai.research.planwriter.PassageLookup.Passage passage
+                : BookRun.writerPassages(byHost.getOpening(), byHost.getRunTiers())) {
+            boolean utility = passage.getSourceUrl().contains("stadtwerke-musterstadt");
+            assertEquals(passage.getSourceUrl(), utility ? 1 : 3, passage.getTier());
+            portal += utility ? 0 : 1;
+        }
+        assertTrue(portal > 0);
+        for (com.aresstack.askai.research.planwriter.PassageLookup.Passage passage
+                : BookRun.writerPassages(byKind.getOpening(), byKind.getRunTiers())) {
+            assertEquals(0, passage.getTier());
+        }
+        // the report and ergebnis.json say how the run's tiers moved the sources, by rank and not by kind
+        String report = BookRunJob.runTiersReport(byHost);
+        assertTrue(report, report.startsWith("- Nach den Rängen dieses Laufs"));
+        assertTrue(report, report.contains(byHost.getEvidenceRunTiers().describeRanks()));
+        assertTrue(report, report.contains(portals + " Quellen wegen Eigeninteresse und 0 wegen ihres Hosts "
+                + "zurückgestuft, 0 wegen ihres Hosts angehoben"));
+        assertFalse(report, report.contains("Herstellern"));
+        assertEquals("", BookRunJob.runTiersReport(byKind));
+        JsonObject figures = BookRunJob.runTierFigures(byHost);
+        assertTrue(figures.get("rangJeHost").getAsBoolean());
+        assertEquals(portals, figures.get("wegenEigeninteresseZurueck").getAsInt());
+        assertEquals(0, figures.get("wegenHostZurueck").getAsInt());
+        assertEquals(0, figures.get("wegenHostAngehoben").getAsInt());
+        assertEquals(byHost.getEvidenceRunTiers().total(), figures.get("direkteBelege").getAsInt());
+        assertEquals(0, figures.get("rang2").getAsInt());
+        JsonObject kindFigures = BookRunJob.runTierFigures(byKind);
+        assertFalse(kindFigures.get("rangJeHost").getAsBoolean());
+        assertEquals(0, kindFigures.get("wegenEigeninteresseZurueck").getAsInt());
     }
 
     private static String idOf(BookRun.Result result, String question) {

@@ -167,6 +167,9 @@ public class SourceTiersTest {
                 + "Fachpresse, Kanzlei, Verband und sonstigen Quellen (13 %), 5 von Herstellern, Händlern und aus "
                 + "Nachschlagewerken (63 %)", shares.describe());
         assertEquals("keine direkten Belege", SourceTiers.shares(new ArrayList<Integer>()).describe());
+        assertEquals("8 direkte Belege: 2 im ersten Rang (25 %), 1 im zweiten Rang (13 %), 5 im dritten Rang (63 %)",
+                shares.describeRanks());
+        assertEquals("keine direkten Belege", SourceTiers.shares(null).describeRanks());
         assertEquals(0, SourceTiers.shares(null).percent(3));
     }
 

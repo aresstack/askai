@@ -1553,15 +1553,7 @@ public final class BookRun {
                         + "out of date: they announce a date before " + today + " as coming");
             }
         }
-        // one tier per source of the run: by host, a self-interested page in the third tier (A17), or by kind alone
-        Map<String, String> seatOfSource = new LinkedHashMap<String, String>();
-        for (BasketPassage passage : opening.passages) {
-            if (!seatOfSource.containsKey(passage.getSourceId())) {
-                seatOfSource.put(passage.getSourceId(), seatOf(passage.source.getUrl(), passage.domain,
-                        passage.getSourceId()));
-            }
-        }
-        SourceTiers.RunTiers runTiers = SourceTiers.ofRun(opening.profiles, seatOfSource, settings.hostTiers);
+        SourceTiers.RunTiers runTiers = runTiers(opening, settings.hostTiers);
         log.accept("book run: " + runTiers.describe());
         EvidenceBundleJudge judge = new EvidenceBundleJudge(new Metered(researchChat, judgeStep, switches),
                 opening.fence, settings.language, settings.judge, log);
@@ -1641,7 +1633,7 @@ public final class BookRun {
         SourceTiers.Shares evidenceRunTiers = SourceTiers.shares(runTiersOfDirect);
         log.accept("book run: " + evidenceTiers.describe());
         if (runTiers.isByHost()) {
-            log.accept("book run: by the tiers of the run " + evidenceRunTiers.describe());
+            log.accept("book run: by the tiers of the run " + evidenceRunTiers.describeRanks());
         }
         if (withoutVerdict > 0) {
             log.accept("book run: the evidence check failed for " + judgeStep.getFailedTasks() + " of " + ordered.size()
@@ -1698,17 +1690,7 @@ public final class BookRun {
         // 6 writing in order with the writing memory, bundled sentence check
         Step writeStep = begin(steps, "schreiben");
         began = clock.millis();
-        List<PassageLookup.Passage> lookup = new ArrayList<PassageLookup.Passage>();
-        for (BasketPassage passage : opening.passages) {
-            SourceRating profile = opening.profiles.get(passage.getSourceId());
-            // the host for a site whose own name is a word of the language; else the writer's own naming
-            String name = opening.getSourceNames().getOrDefault(passage.getSourceId(), "");
-            PassageLookup.Passage looked = new PassageLookup.Passage(passage.passageId, passage.getSourceId(),
-                    passage.source.getUrl(), passage.text, profile == null || !profile.isOk() ? ""
-                    : profile.getKind().name(), "", SourceNames.replaces(name, passage.source.getUrl()) ? name : "");
-            // the writer's package seats its hosts by the tiers of the run, as the evidence check read them
-            lookup.add(runTiers.isByHost() ? looked.withTier(runTiers.tierOf(passage.getSourceId())) : looked);
-        }
+        List<PassageLookup.Passage> lookup = writerPassages(opening, runTiers);
         PlanSectionWriter writer = new PlanSectionWriter(new Metered(writerChat, writeStep, switches),
                 checkChat == null ? null : new Metered(checkChat, writeStep, switches), PassageLookup.of(lookup),
                 new SentenceVerdicts(), new WrittenSections(),
@@ -1834,6 +1816,48 @@ public final class BookRun {
         String host = domain == null ? "" : domain.trim();
         boolean web = url.startsWith("http://") || url.startsWith("https://");
         return web && !host.isEmpty() ? host : "quelle:" + sourceId;
+    }
+
+    /**
+     * The tier of every source of the run (A17): with {@code byHost} one per host, the tier most of the host's rated
+     * pages have, a self-interested page counted in the third ({@link SourceTiers#ofRun}); else each source's kind.
+     * The run is the passages inside the fence: a source rated but with no passage in the run neither votes for its
+     * host nor counts among the sources moved.
+     */
+    static SourceTiers.RunTiers runTiers(Opening opening, boolean byHost) {
+        Map<String, String> seatOfSource = new LinkedHashMap<String, String>();
+        for (BasketPassage passage : opening.passages) {
+            if (!seatOfSource.containsKey(passage.getSourceId())) {
+                seatOfSource.put(passage.getSourceId(), seatOf(passage.source.getUrl(), passage.domain,
+                        passage.getSourceId()));
+            }
+        }
+        Map<String, SourceRating> inRun = new LinkedHashMap<String, SourceRating>();
+        for (Map.Entry<String, SourceRating> profile : opening.profiles.entrySet()) {
+            if (seatOfSource.containsKey(profile.getKey())) {
+                inRun.put(profile.getKey(), profile.getValue());
+            }
+        }
+        return SourceTiers.ofRun(inRun, seatOfSource, byHost);
+    }
+
+    /**
+     * The passages the writer's lookup holds: every passage of the run with the kind of its source and, where the run
+     * tiers by host, the tier the run gave its source, so the writer's package seats its hosts as the evidence check
+     * read them ({@link PlanSectionWriter#tierOf}).
+     */
+    static List<PassageLookup.Passage> writerPassages(Opening opening, SourceTiers.RunTiers runTiers) {
+        List<PassageLookup.Passage> lookup = new ArrayList<PassageLookup.Passage>();
+        for (BasketPassage passage : opening.passages) {
+            SourceRating profile = opening.profiles.get(passage.getSourceId());
+            // the host for a site whose own name is a word of the language; else the writer's own naming
+            String name = opening.getSourceNames().getOrDefault(passage.getSourceId(), "");
+            PassageLookup.Passage looked = new PassageLookup.Passage(passage.passageId, passage.getSourceId(),
+                    passage.source.getUrl(), passage.text, profile == null || !profile.isOk() ? ""
+                    : profile.getKind().name(), "", SourceNames.replaces(name, passage.source.getUrl()) ? name : "");
+            lookup.add(runTiers.isByHost() ? looked.withTier(runTiers.tierOf(passage.getSourceId())) : looked);
+        }
+        return lookup;
     }
 
     /** The readings of the evidence check in one line for the log. */

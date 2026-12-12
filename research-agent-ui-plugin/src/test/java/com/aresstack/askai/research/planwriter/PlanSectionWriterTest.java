@@ -3364,6 +3364,40 @@ public class PlanSectionWriterTest {
     }
 
     /**
+     * A17: the pack seats its hosts by the tier the run gave a source (here a shop's page the run put in the first
+     * tier takes its seat before the trade press), while the counts the report names "aus Gesetz, Behörde und
+     * Wissenschaft" stay by the kind of the source.
+     */
+    @Test
+    public void thePackSeatsByTheRunsTierAndCountsTheFirstTierByKind() {
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        for (int i = 1; i <= 12; i++) {
+            passages.add(hosted("x" + i, "shop" + (i % 3) + ".example", "HERSTELLER_HANDEL").withTier(3));
+        }
+        passages.add(hosted("x13", "www.amt.example", "BEHOERDE_UNFALLVERSICHERUNG").withTier(1));
+        passages.add(hosted("x14", "presse.example", "FACHPRESSE").withTier(2));
+        passages.add(hosted("x15", "shop9.example", "HERSTELLER_HANDEL").withTier(1));
+        for (PassageLookup.Passage passage : passages) {
+            evidence.add(ev(passage.getPassageId(), passage.getSourceId(), "q1"));
+        }
+        SectionPlan.Section section = section("s1", "Lärm", 400, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+
+        PlanSectionWriter.Prepared prepared = PlanSectionWriter.prepare(section, "", PassageLookup.of(passages),
+                options());
+
+        assertEquals("the first 5 stay; the two hosts of the run's first tier take seats, then the trade press",
+                Collections.singletonList(Arrays.asList(1, 2, 3, 4, 5, 13, 15, 14, 6, 7, 8, 9, 10, 11, 12)),
+                prepared.assignment.getKeyPointPassages());
+        Map<String, Integer> counts = prepared.handed();
+        assertEquals("by kind only the authority is of the first tier", 1, counts.get("ersteStufe").intValue());
+        assertEquals(1, counts.get("ersteStufeAnSchreiber").intValue());
+    }
+
+    /**
      * The writer's package seats its hosts by the tier the book run gave a source (A17: one per host, a self-interested
      * page in the third tier) where it gave one, else by the source's kind; the passage keeps everything else.
      */
