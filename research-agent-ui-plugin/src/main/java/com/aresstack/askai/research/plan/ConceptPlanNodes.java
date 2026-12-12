@@ -9,13 +9,17 @@ import com.google.gson.JsonParser;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The concept nodes of the search plan (plan PR 14, D5): every card of the effective frozen concept (the approved
  * revision minus the recorded blacklist), in concept order, with its stable id and its deterministic base query.
+ * A first-level card that holds what the mission leaves out ({@link ExclusionCards}: "Ausschlüsse", "Out of scope")
+ * is no theme and gives no node, with its sub-cards: no base query, no coverage demand, no primary-source cycle.
  * <ul>
  * <li>The id of a card comes from the concept's ID sidecar of the working revision the Phase-1 record names, so a
  * renamed card keeps its id. A plain string item has no sidecar id; it gets one from its parent id and its label.
@@ -63,20 +67,24 @@ public final class ConceptPlanNodes {
         }
         JsonElement concept = effectiveRoot.getAsJsonObject().get("concept");
         if (concept != null && concept.isJsonArray()) {
+            Set<String> exclusions = new HashSet<String>();
+            for (String card : ExclusionCards.of(effectiveDocument, mission).getCards()) {
+                exclusions.add(card.trim().toLowerCase(Locale.ROOT));
+            }
             walk(concept.getAsJsonArray(), new ArrayList<String>(), "", approvedRoot, identity, keywords,
-                    blacklist == null ? new ArrayList<String>() : blacklist, nodes);
+                    blacklist == null ? new ArrayList<String>() : blacklist, exclusions, nodes);
         }
         return nodes;
     }
 
     private static void walk(JsonArray level, List<String> path, String parentId, JsonElement approvedRoot,
                              ConceptIdentity identity, List<String> keywords, List<String> blacklist,
-                             List<ConceptQueryPlan.Node> out) {
+                             Set<String> exclusions, List<ConceptQueryPlan.Node> out) {
         String parentLabel = path.isEmpty() ? "" : path.get(path.size() - 1);
         for (JsonElement element : level) {
             if (element.isJsonPrimitive()) {
                 String label = element.getAsString().trim();
-                if (label.isEmpty() || blacklisted(label, blacklist)) {
+                if (label.isEmpty() || blacklisted(label, blacklist) || excluded(label, path, exclusions)) {
                     continue;
                 }
                 List<String> nodePath = append(path, label);
@@ -87,8 +95,9 @@ public final class ConceptPlanNodes {
             } else if (element.isJsonObject()) {
                 for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
                     String label = entry.getKey().trim();
-                    if (label.isEmpty() || !entry.getValue().isJsonArray() || blacklisted(label, blacklist)) {
-                        continue;
+                    if (label.isEmpty() || !entry.getValue().isJsonArray() || blacklisted(label, blacklist)
+                            || excluded(label, path, exclusions)) {
+                        continue; // left out with its subtree; the ids of the other cards do not change
                     }
                     List<String> nodePath = append(path, entry.getKey());
                     String id = identity == null ? null : identity.idAtPath(approvedRoot, nodePath);
@@ -98,7 +107,7 @@ public final class ConceptPlanNodes {
                     out.add(new ConceptQueryPlan.Node(id, label, trimmed(nodePath), parentId,
                             baseQuery(label, parentLabel, keywordsFor(path, keywords), blacklist)));
                     walk(entry.getValue().getAsJsonArray(), nodePath, id, approvedRoot, identity, keywords,
-                            blacklist, out);
+                            blacklist, exclusions, out);
                 }
             }
         }
@@ -110,6 +119,11 @@ public final class ConceptPlanNodes {
      */
     private static List<String> keywordsFor(List<String> parentPath, List<String> keywords) {
         return parentPath.isEmpty() ? keywords : Collections.<String>emptyList();
+    }
+
+    /** A first-level card that holds the mission's exclusions ({@link ExclusionCards}). */
+    private static boolean excluded(String label, List<String> path, Set<String> exclusions) {
+        return path.isEmpty() && exclusions.contains(label.trim().toLowerCase(Locale.ROOT));
     }
 
     /** A card named exactly like a blacklist term is left out with its subtree (the current blacklist, D5). */

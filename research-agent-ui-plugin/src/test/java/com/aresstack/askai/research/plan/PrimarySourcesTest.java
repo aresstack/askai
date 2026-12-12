@@ -21,7 +21,7 @@ public class PrimarySourcesTest {
             assertTrue(primary, PrimarySources.isPrimaryAddress(primary));
         }
         for (String other : Arrays.asList("verbraucherzentrale.de", "www.vde.com", "de.wikipedia.org", "heise.de",
-                "a1.example", "www.bundesverband-solar.de", "", "  ")) {
+                "a1.example", "www.bundesverband-solar.de", "www.bundesstelle-verbraucherschutz.com", "", "  ")) {
             assertFalse(other, PrimarySources.isPrimaryAddress(other));
         }
         assertFalse(PrimarySources.isPrimaryAddress(null));
