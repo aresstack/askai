@@ -300,8 +300,9 @@ public final class BookRun {
          * The evidence check's verdicts of the run whose outline this run takes ({@link #withKeptOutline}): a
          * question's verdict on a text still among its candidates stands, and the model is asked only for texts without
          * one ({@link EvidenceRounds}). They count only in a run that takes an outline; the caller hands over only
-         * verdicts of that outline's questions, judged by the same model under the same rules. A passage with a text
-         * of their direct evidence stays inside the fence even where this run's source profile places it outside
+         * verdicts of that outline's questions, judged by the same model under the same rules. A passage of a source
+         * with a text of their direct evidence in that source stays inside the fence even where this run's source
+         * profile places it outside, as long as this run pursues a question of that verdict
          * ({@link BookRun#heldByDirectEvidence}). Empty or {@code null} for none.
          */
         public Settings withKeptVerdicts(Collection<EvidenceVerdict> value) {
@@ -661,8 +662,8 @@ public final class BookRun {
 
         /**
          * Passages this run's source profile places outside the fence that stay inside all the same, because the last
-         * run's evidence check found direct evidence in their text ({@link BookRun#heldByDirectEvidence}): the reason
-         * the profile gives by passage id, in basket order. They are among {@link #getPassages()} and not among
+         * run's evidence check found direct evidence in their text in their source for a question this run pursues
+         * ({@link BookRun#heldByDirectEvidence}): the reason the profile gives by passage id, in basket order. They are among {@link #getPassages()} and not among
          * {@link #getSetAside()}; empty in a run that takes no verdicts of the last run.
          */
         public Map<String, String> getHeldInside() {
@@ -1186,38 +1187,44 @@ public final class BookRun {
 
         // 2 passages outside the fence set aside by the profile and the heading path; the rest is clustered. In a
         // run that takes the last run's outline and verdicts (same mission, same fence), a passage with a text the
-        // last run's check found direct evidence in stays inside, whatever this run's profile says of its source
-        Set<String> direct = keptDirectTexts(settings);
+        // last run's check found direct evidence in, in the same source, stays inside, whatever this run's profile
+        // says of its source, as long as a question this run pursues has that verdict
+        Map<String, Set<String>> direct = keptDirectTexts(settings);
         LocalDate today = dayOfRun(clock, ZoneId.systemDefault());
         Map<String, String> setAside = new LinkedHashMap<String, String>();
         Map<String, String> heldInside = new LinkedHashMap<String, String>();
+        Map<String, Set<String>> heldFor = new LinkedHashMap<String, Set<String>>();
         List<BasketPassage> inside = new ArrayList<BasketPassage>();
         for (BasketPassage passage : passages) {
             String reason = outside(passage, profiles.get(passage.getSourceId()));
+            Set<String> questions = reason.isEmpty() ? Collections.<String>emptySet()
+                    : heldByDirectEvidence(direct, passage.getSourceId(), passage.text, settings, today);
             if (reason.isEmpty()) {
                 inside.add(passage);
-            } else if (heldByDirectEvidence(direct, passage.text, settings, today)) {
+            } else if (!questions.isEmpty()) {
                 inside.add(passage);
                 heldInside.put(passage.passageId, reason);
+                heldFor.put(passage.passageId, questions);
             } else {
                 setAside.put(passage.passageId, reason);
             }
         }
-        if (!heldInside.isEmpty()) {
-            Set<String> held = new LinkedHashSet<String>();
-            for (BasketPassage passage : inside) {
-                if (heldInside.containsKey(passage.passageId)) {
-                    held.add(passage.getSourceId());
-                }
-            }
-            log.accept("book run: " + heldInside.size() + " passages of " + held.size() + " sources kept inside the "
-                    + "fence although this run's source profile places them outside: the last run's evidence check "
-                    + "found direct evidence in their text (" + String.join(", ", held) + ")");
-        }
         if (settings.missionLed) {
-            Opening byMission = openByMission(idea, passages, inside, setAside, profiles, steps, switches);
+            Opening byMission = openByMission(idea, passages, inside, setAside, profiles, steps, switches, heldInside,
+                    heldFor);
             byMission.statementless = statementless;
             byMission.heldInside = heldInside;
+            if (!heldInside.isEmpty()) {
+                Set<String> held = new LinkedHashSet<String>();
+                for (BasketPassage passage : inside) {
+                    if (heldInside.containsKey(passage.passageId)) {
+                        held.add(passage.getSourceId());
+                    }
+                }
+                log.accept("book run: " + heldInside.size() + " passages of " + held.size() + " sources kept inside "
+                        + "the fence although this run's source profile places them outside: the last run's evidence "
+                        + "check found direct evidence in their text (" + String.join(", ", held) + ")");
+            }
             return byMission;
         }
         Step groupStep = begin(steps, "gruppierung");
@@ -1321,7 +1328,8 @@ public final class BookRun {
      */
     private Opening openByMission(ResearchFence idea, List<BasketPassage> passages, List<BasketPassage> inside,
                                   Map<String, String> setAside, Map<String, SourceRating> profiles,
-                                  List<Step> steps, Switches switches) {
+                                  List<Step> steps, Switches switches, Map<String, String> heldInside,
+                                  Map<String, Set<String>> heldFor) {
         Step embedStep = begin(steps, "einbettung");
         long began = clock.millis();
         Map<String, EmbeddingPort.EmbeddingVector> vectors = embed(embedStep, inside);
@@ -1432,6 +1440,11 @@ public final class BookRun {
         log.accept("book run: " + list.size() + " questions in " + groups.size() + " sections of " + chapters
                 + " chapters" + (kept != null ? " kept from the last run" : "") + ", " + pursued + " pursued"
                 + failedNote(checkStep));
+        List<String> released = release(list, heldFor, heldInside, passages, inside, setAside, vectors);
+        if (!released.isEmpty()) {
+            log.accept("book run: " + released.size() + " passages held by a verdict of direct evidence set aside "
+                    + "again: no question this run pursues has that verdict");
+        }
         Opening opening = new Opening(idea, inside, setAside, vectors, profiles, groups, list, steps, switches);
         opening.title = title;
         opening.kept = kept != null;
@@ -1755,40 +1768,112 @@ public final class BookRun {
     }
 
     /**
-     * The text keys of the last run's verdicts of direct evidence a run takes over ({@link Settings#withKeptVerdicts}):
-     * only in a run led by the mission that takes the last run's outline, as {@link #write} takes those verdicts only
-     * there; empty otherwise.
+     * The texts of the last run's verdicts of direct evidence a run takes over ({@link Settings#withKeptVerdicts}),
+     * each in the source it was judged in ({@link #heldKey}), with the questions it is direct evidence of: only in a
+     * run led by the mission that takes the last run's outline, as {@link #write} takes those verdicts only there, and
+     * only for a question of that outline its check did not place outside the fence; empty otherwise.
      */
-    static Set<String> keptDirectTexts(Settings settings) {
-        Set<String> out = new LinkedHashSet<String>();
+    static Map<String, Set<String>> keptDirectTexts(Settings settings) {
+        Map<String, Set<String>> out = new LinkedHashMap<String, Set<String>>();
         if (!settings.missionLed || settings.kept == null) {
             return out;
         }
+        Set<String> asked = new HashSet<String>();
+        for (KeptOutline.KeptSection section : settings.kept.getOutline()) {
+            for (KeptOutline.KeptQuestion question : section.getQuestions()) {
+                if (question.getRelation() != StockQuestions.Relation.AUSSEN) {
+                    asked.add(question.getId());
+                }
+            }
+        }
         for (EvidenceVerdict verdict : settings.keptVerdicts) {
             String key = verdict.getTextKey();
-            if (verdict.getKind() == EvidenceVerdict.Kind.BELEGT && !key.isEmpty() && !key.startsWith("passage:")) {
-                out.add(key);
+            if (verdict.getKind() == EvidenceVerdict.Kind.BELEGT && !key.isEmpty() && !key.startsWith("passage:")
+                    && asked.contains(verdict.getQuestionId())) {
+                String held = heldKey(verdict.getSourceId(), key);
+                Set<String> questions = out.get(held);
+                if (questions == null) {
+                    questions = new java.util.TreeSet<String>();
+                    out.put(held, questions);
+                }
+                questions.add(verdict.getQuestionId());
             }
         }
         return out;
     }
 
+    /** A text in one source: the same text in another source is another passage, with no verdict of its own. */
+    static String heldKey(String sourceId, String textKey) {
+        return (sourceId == null ? "" : sourceId) + '\u0000' + textKey;
+    }
+
     /**
-     * Whether a passage this run's source profile places outside the fence stays inside: its text is one the last
-     * run's check found direct evidence in ({@link #keptDirectTexts}), read as the check reads it. A kept verdict of
-     * direct evidence stays evidence of its question as long as its passage is in the basket: the follow-up research
-     * must never make an answer thinner. The closing run of 12.12.2026 lost a source for three questions after a
-     * follow-up research because the second book's profile placed the whole source outside the fence that the first
-     * book's profile had placed inside, with the same mission and the same fence; its 25 verdicts, 4 of them direct
-     * evidence, were in the verdicts of the last run but no longer among the candidates. A passage that announces a
-     * past date as coming stays out ({@link StalePassages}): that is what its text says, not a judgement that varies.
+     * The questions for which a passage this run's source profile places outside the fence stays inside: those whose
+     * verdict of direct evidence the last run's check gave to its text in its source ({@link #keptDirectTexts}), read
+     * as the check reads it; empty when it stays out. A kept verdict of direct evidence stays evidence of its question
+     * as long as its passage is in the basket: the follow-up research must never make an answer thinner. The closing
+     * run of 12.12.2026 lost a source for three questions after a follow-up research because the second book's
+     * profile placed the whole source outside the fence that the first book's profile had placed inside, with the
+     * same mission and the same fence; its 25 verdicts, 4 of them direct evidence, were in the verdicts of the last
+     * run but no longer among the candidates. The same text in another source holds nothing: the verdict was given in
+     * its own source. A passage that announces a past date as coming stays out ({@link StalePassages}): that is what
+     * its text says, not a judgement that varies.
      */
-    static boolean heldByDirectEvidence(Set<String> direct, String text, Settings settings, LocalDate today) {
-        if (direct.isEmpty() || !direct.contains(EvidenceBundleJudge.textKeyOf(text,
-                settings.judge.getPassageChars()))) {
-            return false;
+    static Set<String> heldByDirectEvidence(Map<String, Set<String>> direct, String sourceId, String text,
+                                            Settings settings, LocalDate today) {
+        Set<String> questions = direct.isEmpty() ? null : direct.get(heldKey(sourceId,
+                EvidenceBundleJudge.textKeyOf(text, settings.judge.getPassageChars())));
+        if (questions == null || questions.isEmpty()
+                || settings.staleDropped && StalePassages.announced(text, today) != null) {
+            return Collections.emptySet();
         }
-        return !settings.staleDropped || StalePassages.announced(text, today) == null;
+        return Collections.unmodifiableSet(questions);
+    }
+
+    /**
+     * Sets aside again the held passages ({@code heldInside}) none of whose questions ({@code heldFor}) this run
+     * pursues: a question the kept outline left unchecked and this run's check placed outside the fence holds
+     * nothing. They leave {@code inside} and {@code vectors}, and {@code setAside} takes them back with the profile's
+     * reason, in basket order. Returns their passage ids.
+     */
+    static List<String> release(List<Question> questions, Map<String, Set<String>> heldFor,
+                                Map<String, String> heldInside, List<BasketPassage> passages,
+                                List<BasketPassage> inside, Map<String, String> setAside,
+                                Map<String, EmbeddingPort.EmbeddingVector> vectors) {
+        List<String> released = new ArrayList<String>();
+        if (heldInside.isEmpty()) {
+            return released;
+        }
+        Set<String> pursued = new HashSet<String>();
+        for (Question question : questions) {
+            if (question.isPursued()) {
+                pursued.add(question.getId());
+            }
+        }
+        for (java.util.Iterator<BasketPassage> it = inside.iterator(); it.hasNext(); ) {
+            BasketPassage passage = it.next();
+            Set<String> held = heldFor.get(passage.passageId);
+            if (held != null && heldInside.containsKey(passage.passageId) && Collections.disjoint(held, pursued)) {
+                it.remove();
+                vectors.remove(passage.passageId);
+                released.add(passage.passageId);
+            }
+        }
+        if (released.isEmpty()) {
+            return released;
+        }
+        Map<String, String> reasons = new LinkedHashMap<String, String>(setAside);
+        for (String id : released) {
+            reasons.put(id, heldInside.remove(id));
+        }
+        setAside.clear();
+        for (BasketPassage passage : passages) {
+            if (reasons.containsKey(passage.passageId)) {
+                setAside.put(passage.passageId, reasons.remove(passage.passageId));
+            }
+        }
+        setAside.putAll(reasons);
+        return released;
     }
 
     /**

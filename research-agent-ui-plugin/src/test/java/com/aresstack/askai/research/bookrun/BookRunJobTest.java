@@ -1250,7 +1250,16 @@ public class BookRunJobTest {
         JsonObject after = result(project);
         assertEquals("every text has its verdict: no evidence call", 0, counted.count(EVIDENCE_ROLE));
         int held = after.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt();
-        assertTrue("held: " + held, held >= directTexts.get(source).size());
+        int heldTexts = 0;
+        for (Map.Entry<String, Set<String>> texts : directTexts.entrySet()) {
+            heldTexts += host.equals(java.net.URI.create(urlOf.get(texts.getKey())).getHost())
+                    ? texts.getValue().size() : 0;
+        }
+        assertEquals("every text of direct evidence of the turned host, each in its own passage", heldTexts, held);
+        assertEquals(3, held);
+        assertEquals("the host's one passage without direct evidence is set aside",
+                before.getAsJsonObject("korb").get("passagenAusserhalbWeidezaun").getAsInt() + 1,
+                after.getAsJsonObject("korb").get("passagenAusserhalbWeidezaun").getAsInt());
         assertEquals(0, before.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt());
         assertEquals("no question has fewer sources or another state", sources(before), sources(after));
         assertEquals(states(before), states(after));
@@ -1263,16 +1272,18 @@ public class BookRunJobTest {
         assertEquals("Im Weidezaun gehalten: 1 Passage mit direktem Beleg aus dem letzten Lauf, die die "
                 + "Quellenbewertung dieses Laufs außerhalb sieht.", BookRunJob.heldInsideSummary(1));
         String report = read(new File(folder, "bericht.txt"));
-        assertTrue(report, report.contains("- Im Weidezaun gehalten (die Belegprüfung des letzten Laufs fand in ihrem "
-                + "Text einen direkten Beleg; ein direkter Beleg bleibt Beleg seiner Frage, solange seine Passage im "
-                + "Korb liegt): " + held + (held == 1 ? " Passage" : " Passagen") + ", nach der Quellenbewertung "
-                + "dieses Laufs außerhalb: Quelle außerhalb des Weidezauns: Wasser.\n"));
+        assertTrue(report, report.contains("\nIm Weidezaun gehalten\n- 3 Passagen liegen nach der Quellenbewertung "
+                + "dieses Laufs außerhalb des Weidezauns und blieben doch darin: Die Belegprüfung des letzten Laufs "
+                + "fand in ihren Texten einen direkten Beleg zu einer Frage dieses Laufs, und ein direkter Beleg bleibt "
+                + "Beleg seiner Frage, solange seine Passage im Korb liegt:\n- Regenwasser im Haus nutzen: 3 Passagen "
+                + "(Quelle außerhalb des Weidezauns: Wasser)\n\n"));
 
         // a run that drafts anew takes no verdicts: the profile sets the source aside and its questions lose it
         Heard anew = finishedRun(project, new BookRunJob.Models(new Rerated(new Counting("slot research.evidence"),
                 host), new Rerated(new Counting(), host), new Rerated(new Counting(), host),
                 ScriptedBookRun.vectors(), 1, 0, "m-0a1b2c"), true);
         assertFalse(anew.await().getText().contains("Im Weidezaun gehalten"));
+        assertFalse(read(new File(folder, "bericht.txt")).contains("Im Weidezaun gehalten"));
         JsonObject drafted = result(project);
         assertEquals(0, drafted.getAsJsonObject("korb").get("passagenImWeidezaunGehalten").getAsInt());
         int thinner = 0;
