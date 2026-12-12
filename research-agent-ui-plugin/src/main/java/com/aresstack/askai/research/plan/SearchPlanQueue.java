@@ -52,6 +52,8 @@ public final class SearchPlanQueue {
 
     static final String NODE_COVERED = "The node is covered";
     static final String NODE_BUDGET = "The query budget of the node is spent";
+    /** Why a search of a theme's further cycle for a primary source does not run: the theme has read one. */
+    static final String PRIMARY_FOUND = "The theme has a read primary source now";
     /** The prefix of the skip reason of a query the search hygiene rejected. */
     public static final String GATE_REJECTED = "Rejected: ";
     /** The note of an entry the user dropped from the checklist. */
@@ -124,6 +126,62 @@ public final class SearchPlanQueue {
     /** The accepted sources of a search request. */
     public interface Sources extends SearchPlanCoverage.Domains {
         List<String> acceptedBy(String requestId);
+
+        /**
+         * The search hits of the workspace that were parked and never read (their page text is not stored), each with
+         * the search that parked it; empty when unknown. A theme without a read primary source reads its parked hits
+         * with a primary address first ({@link SearchPlanCycles.PrimaryPlan}).
+         */
+        default List<ParkedHit> parked() {
+            return Collections.emptyList();
+        }
+    }
+
+    /** A search hit that was parked and never read, with the search that parked it. Immutable. */
+    public static final class ParkedHit {
+        private final String sourceId;
+        private final String url;
+        private final String title;
+        private final String planEntryId;
+        private final String searchRequestId;
+        private final double rerankScore;
+
+        public ParkedHit(String sourceId, String url, String title, String planEntryId, String searchRequestId,
+                         double rerankScore) {
+            this.sourceId = sourceId == null ? "" : sourceId;
+            this.url = url == null ? "" : url;
+            this.title = title == null ? "" : title;
+            this.planEntryId = planEntryId == null ? "" : planEntryId;
+            this.searchRequestId = searchRequestId == null ? "" : searchRequestId;
+            this.rerankScore = rerankScore;
+        }
+
+        public String getSourceId() {
+            return sourceId;
+        }
+
+        public String getUrl() {
+            return url;
+        }
+
+        public String getTitle() {
+            return title;
+        }
+
+        /** The plan entry whose search parked it ({@code ""} = a search outside the plan). */
+        public String getPlanEntryId() {
+            return planEntryId;
+        }
+
+        /** The search request that parked it ({@code ""} = unknown). */
+        public String getSearchRequestId() {
+            return searchRequestId;
+        }
+
+        /** The reranker's score of the hit; {@code NaN} when unknown. */
+        public double getRerankScore() {
+            return rerankScore;
+        }
     }
 
     /**
@@ -1072,6 +1130,8 @@ public final class SearchPlanQueue {
     private volatile Executor reviewer;
     /** The gaps the running re-plan was asked for (the decision of this cycle boundary). */
     private EvidenceGaps.Gaps replanGaps = EvidenceGaps.Gaps.NONE;
+    /** The further cycle for a primary source the running re-plan adds (the decision of this cycle boundary). */
+    private SearchPlanCycles.PrimaryPlan replanPrimary = SearchPlanCycles.PrimaryPlan.NONE;
     /**
      * The last cycle check: a gap node is not covered, whatever its source count says, and a node the check finds
      * enough is covered, whatever search found its sources. A boundary without a settled analysis keeps the last real
@@ -2086,7 +2146,7 @@ public final class SearchPlanQueue {
         // planned queries share one creation time, which marks where the cycle starts (searchesThisCycle)
         SearchPlanRecord record = store.loadRecord();
         SearchPlanEntry again = SearchPlanEntry.submit(againId(entry.getId()), entry.getPhase(), entry.getNodeId(),
-                entry.getNodeLabel(), entry.getQuery(), entry.getOrigin(), entry.getCreatedAtMillis());
+                entry.getNodeLabel(), entry.getQuery(), entry.getOrigin(), entry.getCreatedAtMillis(), entry.getAim());
         store.save(again);
         store.save(entry.skipped(why, now));
         if (record != null) {
@@ -2157,6 +2217,12 @@ public final class SearchPlanQueue {
                                 || entry.getOrigin() == SearchPlanEntry.Origin.PRIORITY;
                         if (node == null && !nodeFree) {
                             skip(entries, entry, SearchPlanMerger.NODE_REMOVED);
+                            continue;
+                        }
+                        // a search of a theme's further cycle for a primary source: done once the theme read one
+                        if (node != null && entry.aimsAtPrimary() && c.needsPrimarySource()
+                                && SearchPlanCoverage.coveredWithPrimary(node, check.gapsFor(record), c)) {
+                            skip(entries, entry, PRIMARY_FOUND);
                             continue;
                         }
                         if (!usersOwn(entry)) {
@@ -2493,20 +2559,83 @@ public final class SearchPlanQueue {
 
     /**
      * Whether every active node is covered ({@link SearchPlanCoverage#covered}: its sources and no finding in the
-     * cycle check) at this cycle boundary, none with a search still pending
+     * cycle check; with the primary source rule also a read primary source,
+     * {@link SearchPlanCoverage#coveredWithPrimary}) at this cycle boundary, none with a search still pending
      * ({@link SearchPlanCoverage#coveredAtBoundary}).
      */
     private static boolean allCovered(SearchPlanRecord record, Map<String, SearchPlanCoverage.NodeCoverage> coverage,
-                                      EvidenceGaps.Gaps gaps) {
+                                      EvidenceGaps.Gaps gaps, SearchPlanCoverage.Caps c) {
         for (SearchPlanRecord.Node node : record.getNodes()) {
             if (!node.isActive()) {
                 continue;
             }
-            if (!SearchPlanCoverage.coveredAtBoundary(coverage.get(node.getId()), gaps)) {
+            if (!SearchPlanCoverage.coveredAtBoundaryWithPrimary(coverage.get(node.getId()), gaps, c)) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * The themes whose evidence is enough but of which no primary source was read
+     * ({@link SearchPlanCoverage#lacksOnlyPrimary}), by node id in concept order: {@code due} for their one further
+     * research cycle (not granted yet, or granted at a boundary whose cycle never started), {@code missed} once that
+     * cycle ran ({@link #primaryCycleRan}). Nothing under caps without the rule.
+     */
+    private static void primaryStates(SearchPlanRecord record, Map<String, SearchPlanCoverage.NodeCoverage> coverage,
+                                      SearchPlanCoverage.Caps c, EvidenceGaps.Gaps gaps, List<String> due,
+                                      List<String> missed) {
+        if (!c.needsPrimarySource()) {
+            return;
+        }
+        for (SearchPlanRecord.Node node : record.getNodes()) {
+            SearchPlanCoverage.NodeCoverage nc = coverage.get(node.getId());
+            if (!node.isActive() || nc == null || !SearchPlanCoverage.lacksOnlyPrimary(nc, gaps, c)) {
+                continue;
+            }
+            (primaryCycleRan(record, node.getId()) ? missed : due).add(node.getId());
+        }
+    }
+
+    /**
+     * Whether every active node not covered at this boundary ({@link SearchPlanCoverage#coveredAtBoundaryWithPrimary})
+     * is one whose further cycle for a primary source ran and read none: the plan ends on them.
+     */
+    private static boolean onlyMissedOpen(SearchPlanRecord record,
+                                          Map<String, SearchPlanCoverage.NodeCoverage> coverage, EvidenceGaps.Gaps gaps,
+                                          SearchPlanCoverage.Caps c, List<String> missed) {
+        if (missed.isEmpty()) {
+            return false;
+        }
+        for (SearchPlanRecord.Node node : record.getNodes()) {
+            if (node.isActive() && !missed.contains(node.getId())
+                    && !SearchPlanCoverage.coveredAtBoundaryWithPrimary(coverage.get(node.getId()), gaps, c)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The record with the further cycle for a primary source granted to each due theme not granted yet, at the
+     * boundary of the cycle the plan is in; stored when it changed.
+     */
+    private SearchPlanRecord grantPrimaryCycles(SearchPlanRecord record, List<String> due) {
+        SearchPlanRecord granted = record;
+        for (String nodeId : due) {
+            if (granted.primaryCycleOf(nodeId) == 0) {
+                granted = granted.withPrimaryCycle(nodeId, record.getCycle());
+            }
+        }
+        if (granted != record) {
+            try {
+                store.saveRecord(granted);
+            } catch (IOException failed) {
+                System.err.println("[search-plan] the further cycle for a primary source not stored: "
+                        + failed.getMessage());
+            }
+        }
+        return granted;
     }
 
     /**
@@ -2656,6 +2785,19 @@ public final class SearchPlanQueue {
     /** The check of this cycle boundary for the line that says why the plan goes on. */
     static CycleCheck cycleCheck(SearchPlanRecord record, Map<String, SearchPlanCoverage.NodeCoverage> coverage,
                                  EvidenceGaps.Gaps verdict, SearchPlanCoverage.Caps c) {
+        return cycleCheck(record, coverage, verdict, c, false);
+    }
+
+    /**
+     * The check of this cycle boundary: a theme due for its further cycle for a primary source is open for that
+     * ({@link CycleCheck.Kind#NO_PRIMARY_SOURCE}); one whose further cycle ran and read none is neither covered nor
+     * open.
+     *
+     * @param onlyDue the next cycle researches the due themes alone (a stall or the bound on deepening ends it for the
+     *                others): only they are open
+     */
+    static CycleCheck cycleCheck(SearchPlanRecord record, Map<String, SearchPlanCoverage.NodeCoverage> coverage,
+                                 EvidenceGaps.Gaps verdict, SearchPlanCoverage.Caps c, boolean onlyDue) {
         Map<String, CycleCheck.Kind> open = new LinkedHashMap<String, CycleCheck.Kind>();
         int covered = 0;
         for (SearchPlanRecord.Node node : record.getNodes()) {
@@ -2663,9 +2805,13 @@ public final class SearchPlanQueue {
             if (nc == null) {
                 continue;
             }
-            if (SearchPlanCoverage.covered(nc, verdict)) {
+            if (SearchPlanCoverage.coveredWithPrimary(nc, verdict, c)) {
                 covered++;
-            } else {
+            } else if (SearchPlanCoverage.lacksOnlyPrimary(nc, verdict, c)) {
+                if (!primaryCycleRan(record, node.getId())) {
+                    open.put(node.getLabel(), CycleCheck.Kind.NO_PRIMARY_SOURCE);
+                }
+            } else if (!onlyDue) {
                 // thin: its sources, from its own searches or as the check assigns passages to it
                 open.put(node.getLabel(), SearchPlanCoverage.hasItsSources(nc, verdict)
                         ? CycleCheck.Kind.THIN_EVIDENCE : CycleCheck.Kind.FEW_SOURCES);
@@ -2675,8 +2821,12 @@ public final class SearchPlanQueue {
                 c.getDeepeningCycles());
     }
 
-    /** Tells the listener why the plan goes on at this cycle boundary ({@link Listener#cycleGoesOn}). */
-    private void cycleGoesOn(EvidenceGaps.Gaps verdict) {
+    /**
+     * Tells the listener why the plan goes on at this cycle boundary ({@link Listener#cycleGoesOn}).
+     *
+     * @param onlyDue the next cycle researches the themes due for a primary source alone
+     */
+    private void cycleGoesOn(EvidenceGaps.Gaps verdict, boolean onlyDue) {
         CycleCheck check;
         try {
             SearchPlanRecord record = store.loadRecord();
@@ -2685,7 +2835,7 @@ public final class SearchPlanQueue {
             }
             SearchPlanCoverage.Caps c = caps;
             check = cycleCheck(record, SearchPlanCoverage.of(record, store.loadEntries().values(), c, sources),
-                    verdict, c);
+                    verdict, c, onlyDue);
         } catch (CorruptProjectFileException | RuntimeException failed) {
             System.err.println("[search-plan] the cycle check could not be told: " + failed.getMessage());
             return;
@@ -2707,6 +2857,7 @@ public final class SearchPlanQueue {
         ConceptQueryPlan.Request nextCycle = null;
         Outcome outcome = null;
         boolean dispatchAgain = false;
+        boolean onlyDue = false;
         synchronized (this) {
             if (generation != replanGeneration || !replanning || !running) {
                 return; // stopped while the review waited
@@ -2728,9 +2879,27 @@ public final class SearchPlanQueue {
                 record = trackSourced(record, coverage, gaps);
                 boolean stayedThin = stayedThin(record, coverage, c, gaps);
                 boolean cycleCap = !c.allowsCycle(record.getCycle() + 1);
-                nextCycle = capReached || replanner == null || cycleCap || stall != null || stayedThin ? null
-                        : SearchPlanCycles.nextCycleRequest(record, all.values(), coverage, c, gaps);
+                // the primary source rule: a theme whose evidence is enough but of which no primary source was read
+                // gets one further cycle for one (due), once; a stall or the bound on deepening does not take it,
+                // the phase cap, the cycle cap and a missing planner do
+                List<String> due = new ArrayList<String>();
+                List<String> missed = new ArrayList<String>();
+                primaryStates(record, coverage, c, gaps, due, missed);
+                boolean hard = capReached || replanner == null || cycleCap;
+                boolean soft = stall != null || stayedThin;
+                SearchPlanCycles.PrimaryPlan primary = hard || due.isEmpty() ? SearchPlanCycles.PrimaryPlan.NONE
+                        : SearchPlanCycles.primaryPlan(record, all.values(), coverage, c, due, parkedHits(),
+                                blacklistNow());
+                nextCycle = hard || (soft && due.isEmpty()) ? null
+                        : SearchPlanCycles.nextCycleRequest(record, all.values(), coverage, c, gaps,
+                                SearchPlanCycles.missingLines(primary, coverage, gaps), soft);
                 replanGaps = gaps;
+                replanPrimary = SearchPlanCycles.PrimaryPlan.NONE;
+                if (nextCycle != null && !primary.isEmpty()) {
+                    record = grantPrimaryCycles(record, due);
+                    replanPrimary = primary.forRequest(nextCycle);
+                    onlyDue = soft;
+                }
                 if (nextCycle == null && priorityAtBoundary) {
                     // a priority entry came while the boundary waited: it runs first, then the boundary comes again
                     priorityAtBoundary = false;
@@ -2740,9 +2909,11 @@ public final class SearchPlanQueue {
                     replanning = false;
                     running = false;
                     Reason forced = capReached ? Reason.PHASE_CAP : stayedThin ? Reason.STAYED_THIN : null;
-                    if (forced == null && stall != null && !allCovered(record, coverage, gaps)) {
+                    if (forced == null && onlyMissedOpen(record, coverage, gaps, c, missed)) {
+                        forced = Reason.NO_PRIMARY_SOURCE; // their one further cycle read no primary source
+                    } else if (forced == null && stall != null && !allCovered(record, coverage, gaps, c)) {
                         forced = Reason.STALLED;
-                    } else if (forced == null && replanner == null && !allCovered(record, coverage, gaps)) {
+                    } else if (forced == null && replanner == null && !allCovered(record, coverage, gaps, c)) {
                         forced = Reason.NO_NEW_QUERIES; // no planner: nothing can add a query
                     }
                     outcome = forced == Reason.STALLED
@@ -2758,7 +2929,7 @@ public final class SearchPlanQueue {
         endedThin = outcome != null && outcome.getReason() == Reason.STAYED_THIN;
         listener.changed();
         if (nextCycle != null) {
-            cycleGoesOn(gaps);
+            cycleGoesOn(gaps, onlyDue);
             startReplan(nextCycle);
         }
         if (outcome != null) {
@@ -2799,6 +2970,28 @@ public final class SearchPlanQueue {
             }
         }
         return reserved;
+    }
+
+    /** The parked hits of the workspace ({@link Sources#parked()}); empty when they cannot be read. */
+    private List<ParkedHit> parkedHits() {
+        try {
+            List<ParkedHit> hits = sources.parked();
+            return hits == null ? Collections.<ParkedHit>emptyList() : hits;
+        } catch (RuntimeException unreadable) {
+            System.err.println("[search-plan] parked hits unreadable: " + unreadable.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    /** The typed blacklist now ({@link QueryGate#blacklist()}); empty when it cannot be read. */
+    private TypedBlacklist blacklistNow() {
+        try {
+            TypedBlacklist blacklist = gate.blacklist();
+            return blacklist == null ? TypedBlacklist.empty() : blacklist;
+        } catch (RuntimeException failed) {
+            System.err.println("[search-plan] blacklist unavailable: " + failed.getMessage());
+            return TypedBlacklist.empty();
+        }
     }
 
     private void finish(Outcome ended) {
@@ -3171,8 +3364,9 @@ public final class SearchPlanQueue {
                     running = false;
                     return;
                 }
+                SearchPlanCycles.PrimaryPlan primary = replanPrimary;
                 SearchPlanCycles.Result cycle = SearchPlanCycles.apply(record, all.values(), request, result,
-                        request.getBlacklist(), ids(), clock.now(), preference);
+                        request.getBlacklist(), ids(), clock.now(), preference, primary);
                 // the search hygiene decides which of the planner's new queries may run; the rejected ones stay on
                 // record as skipped entries with their reason, also the repeats the cycle itself turned away
                 List<SearchPlanEntry> admitted = new ArrayList<SearchPlanEntry>();
@@ -3224,7 +3418,13 @@ public final class SearchPlanQueue {
                 } else {
                     priorityAtBoundary = false; // the priority entries run before the new cycle's anyway
                     store.saveAll(noteGaps(kept));
-                    store.saveRecord(cycle.getRecord());
+                    SearchPlanRecord next = cycle.getRecord();
+                    if (primary.isPrimaryOnly() && next.getCycle() > record.getCycle()
+                            && next.getSourcedSinceCycle() > 0) {
+                        // a cycle only for primary sources is no further deepening of a thin theme
+                        next = next.withSourcedSinceCycle(next.getSourcedSinceCycle() + 1);
+                    }
+                    store.saveRecord(next);
                 }
             } catch (IOException | CorruptProjectFileException | RuntimeException failed) {
                 running = false;

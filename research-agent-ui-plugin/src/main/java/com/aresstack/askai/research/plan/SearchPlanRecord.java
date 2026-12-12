@@ -161,7 +161,8 @@ public final class SearchPlanRecord {
      * boundary, or since a boundary at which a node lacked them (one added or activated). The plan's further
      * research cycles since then ({@link #getCycle()} minus this) are bounded by the deepening setting
      * ({@link SearchPlanCoverage.Caps#getDeepeningCycles()}); the user's own searches add no cycle, so they never
-     * count.
+     * count, and a cycle that only searches for the primary sources of themes without one moves this on by one
+     * ({@link #getPrimaryCycles()}), so it counts as no deepening either.
      */
     public int getSourcedSinceCycle() {
         return sourcedSinceCycle;

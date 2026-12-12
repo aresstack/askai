@@ -27,6 +27,8 @@ final class PlanQueueHarness {
     /** The domain of a source; unlisted ones get "{id}.example". */
     final Map<String, String> domains = new HashMap<String, String>();
     final List<String> searched = new ArrayList<String>();
+    /** The parked hits the sources report ({@link SearchPlanQueue.Sources#parked()}). */
+    final List<SearchPlanQueue.ParkedHit> parked = new ArrayList<SearchPlanQueue.ParkedHit>();
     final List<String> requests = new ArrayList<String>();
     final Map<String, String> queryByRequest = new HashMap<String, String>();
     final List<SearchPlanQueue.Outcome> outcomes = new ArrayList<SearchPlanQueue.Outcome>();
@@ -42,11 +44,16 @@ final class PlanQueueHarness {
     boolean autoAnswer = true;
     /** The planner's answer to every request when set; {@code null} = {@link #plannerQueries} numbered queries. */
     ConceptQueryPlan.Result plannerAnswer;
+    /** Whether the planner answers {@code null} (no model, no usable answer). */
+    boolean plannerAnswersNothing;
+    /** Whether the queue has no planner at all (one research cycle). */
+    boolean withoutPlanner;
     private SearchPlanQueue.Replanned pendingAnswer;
     private ConceptQueryPlan.Request pendingRequest;
     SearchPlanQueue queue;
     private long now = 1_000L;
     private int ids;
+    private int heldIds;
 
     private final Executor direct = new Executor() {
         public void execute(Runnable command) {
@@ -101,11 +108,11 @@ final class PlanQueueHarness {
             public long now() {
                 return ++now;
             }
-        }, caps, new SearchPlanQueue.Replanner() {
+        }, caps, withoutPlanner ? null : new SearchPlanQueue.Replanner() {
             public void replan(ConceptQueryPlan.Request request, SearchPlanQueue.Replanned callback) {
                 plannerRequests.add(request);
                 if (autoAnswer) {
-                    callback.done(answer(request));
+                    callback.done(plannerAnswersNothing ? null : answer(request));
                 } else {
                     pendingRequest = request;
                     pendingAnswer = callback;
@@ -243,6 +250,23 @@ final class PlanQueueHarness {
         return queries;
     }
 
+    /**
+     * Stores one page worker's suggestion {@code query} held for the next research cycle of {@code nodeId}, after the
+     * ones held before, as the queue holds them ({@link SearchPlanQueue#heldNote}).
+     */
+    void holdSuggestion(String nodeId, String nodeLabel, String query) throws Exception {
+        SearchPlanRecord record = store.loadRecord();
+        List<String> order = new ArrayList<String>(record.getOrder());
+        long at = ++now;
+        SearchPlanEntry held = SearchPlanEntry.submit(String.format("held-%s-q%04d", nodeId, ++heldIds), "research",
+                nodeId, nodeLabel, query, SearchPlanEntry.Origin.WORKER, at)
+                .skipped(SearchPlanQueue.heldNote(record.getCycle() + 1, "the node's 4 searches of research cycle "
+                        + record.getCycle() + " ran or are planned"), at);
+        store.save(held);
+        order.add(held.getId());
+        store.saveRecord(record.withOrder(order, record.getPriority()));
+    }
+
     /** One node of a scripted analysis: status OK with {@code distinct} distinct passages. */
     static EvidenceGaps.NodeEvidence ok(String nodeId, int distinct) {
         return new EvidenceGaps.NodeEvidence(nodeId, EvidenceGaps.Status.OK, distinct + 4, distinct, 8, 8,
@@ -278,6 +302,11 @@ final class PlanQueueHarness {
         public String of(String sourceId) {
             String domain = domains.get(sourceId);
             return domain == null ? sourceId + ".example" : domain;
+        }
+
+        @Override
+        public List<SearchPlanQueue.ParkedHit> parked() {
+            return new ArrayList<SearchPlanQueue.ParkedHit>(parked);
         }
     };
 }

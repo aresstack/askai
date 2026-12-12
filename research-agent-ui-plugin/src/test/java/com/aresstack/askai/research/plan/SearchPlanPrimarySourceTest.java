@@ -35,9 +35,39 @@ public class SearchPlanPrimarySourceTest {
         h = new PlanQueueHarness(temp.newFolder("project"));
     }
 
+    /** The plan's passage bar: a node is researched until 16 distinct passages. */
+    private static final CoverageQuality BAR = new CoverageQuality(16, 0.0, Collections.<String>emptyList());
+
     /** Two sources from two domains per node, four queries per node and cycle, a safety cap of 20 cycles. */
     private static SearchPlanCoverage.Caps caps() {
         return new SearchPlanCoverage.Caps(2, 4, 0, 20);
+    }
+
+    /** The same caps under the primary source rule, with the app's bound on deepening. */
+    private static SearchPlanCoverage.Caps rule() {
+        return caps().withPrimarySource(true).withDeepeningCycles(3);
+    }
+
+    /**
+     * Alpha and Beta, each with its two sources from two domains from its base query; Beta's first source is a law
+     * text, Alpha read none from a primary publisher. The check finds both with enough evidence in every cycle up to
+     * {@code cycles}.
+     */
+    private void alphaWithoutPrimary(int cycles) throws Exception {
+        h.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                PlanQueueHarness.node("b", "Beta", "Beta Grundlagen")), new HashMap<String, List<String>>());
+        h.found("Alpha Grundlagen", Arrays.asList("a1", "a2"));
+        h.found("Beta Grundlagen", Arrays.asList("b1", "b2"));
+        h.domains.put("b1", "www.gesetze-im-internet.de");
+        for (int cycle = 1; cycle <= cycles; cycle++) {
+            h.analyses.put(cycle, PlanQueueHarness.analysis("snap-" + cycle, PlanQueueHarness.ok("a", 20),
+                    PlanQueueHarness.ok("b", 20)));
+        }
+    }
+
+    /** The entries of the plan in run order. */
+    private List<SearchPlanEntry> entries() throws Exception {
+        return h.queue.entriesInOrder();
     }
 
     private static SearchPlanCoverage.NodeCoverage sourced(String id, String... primary) {
@@ -289,5 +319,333 @@ public class SearchPlanPrimarySourceTest {
                 + " source was read, or ends. To finish now: /stop-search-plan, then /finish-sources.",
                 SearchPlanQueue.allCoveredLine(false, 1, 1, true));
         assertEquals(SearchPlanQueue.allCoveredLine(true, 5, 48), SearchPlanQueue.allCoveredLine(true, 5, 48, false));
+    }
+
+    // ---- the plan ------------------------------------------------------------------------------------
+
+    @Test
+    public void withoutTheRuleAThemeWithEnoughEvidenceIsCoveredAsBefore() throws Exception {
+        alphaWithoutPrimary(1);
+        h.queue(caps(), BAR).run();
+        h.completeAll(10);
+        assertTrue(h.plannerRequests.isEmpty());
+        assertEquals(SearchPlanQueue.Reason.COVERED, h.outcomes.get(0).getReason());
+    }
+
+    @Test
+    public void aThemeWithItsSourcesButNoReadPrimarySourceGetsOneFurtherCycle() throws Exception {
+        alphaWithoutPrimary(2);
+        h.queue(rule(), BAR).run();
+        h.completeAll(2);
+        assertEquals(1, h.plannerRequests.size());
+        assertEquals(1, h.plannerRequests.get(0).getNodes().size());
+        assertEquals("a", h.plannerRequests.get(0).getNodes().get(0).getId());
+        assertEquals(1, h.store.loadRecord().primaryCycleOf("a"));
+        assertEquals(0, h.store.loadRecord().primaryCycleOf("b"));
+        assertEquals(2, h.store.loadRecord().getCycle());
+        int aimed = 0;
+        for (SearchPlanEntry entry : entries()) {
+            if (entry.getOrigin() == SearchPlanEntry.Origin.CYCLE) {
+                assertTrue(entry.getQuery(), entry.aimsAtPrimary());
+                aimed++;
+            } else {
+                assertFalse(entry.getQuery(), entry.aimsAtPrimary());
+            }
+        }
+        assertEquals(3, aimed);
+    }
+
+    @Test
+    public void theBoundaryLineNamesTheThemeWithoutAPrimarySourceInGermanAndEnglish() throws Exception {
+        alphaWithoutPrimary(2);
+        h.queue(rule(), BAR).run();
+        h.completeAll(2);
+        assertEquals(1, h.cycleChecks.size());
+        SearchPlanQueue.CycleCheck check = h.cycleChecks.get(0);
+        assertEquals(1, check.getCovered());
+        assertEquals(Collections.singletonMap("Alpha", SearchPlanQueue.CycleCheck.Kind.NO_PRIMARY_SOURCE),
+                check.getOpen());
+        assertEquals("Zyklus 1 geprüft: 1 von 2 Themen abgedeckt. Der Suchplan forscht in Zyklus 2 weiter zu: Alpha"
+                + " (keine Primärquelle gelesen). Diesem Thema fehlt eine gelesene Primärquelle (Gesetzestext, Behörde,"
+                + " Normungsgremium oder Studie); Zyklus 2 sucht einmal gezielt danach.",
+                SearchPlanQueue.cycleGoesOnLine(true, check));
+        assertEquals("Research cycle 1 checked: 1 of 2 themes covered. The search plan goes on in cycle 2 for: Alpha"
+                + " (no primary source read). This theme lacks a read primary source (law text, authority, standards"
+                + " body or study); cycle 2 searches for one once.", SearchPlanQueue.cycleGoesOnLine(false, check));
+    }
+
+    @Test
+    public void thePlannerSeesTheNoPrimaryLineAndTheNamedSuggestionsAsEvidence() throws Exception {
+        alphaWithoutPrimary(2);
+        h.holdSuggestion("a", "Alpha", "§ 554 BGB Steckersolargeräte");
+        h.holdSuggestion("a", "Alpha", "DIN EN 1991-1-4 Windlasten Berechnung");
+        h.holdSuggestion("a", "Alpha", "EnWG § 111e 111f");
+        h.queue(rule(), BAR).run();
+        h.completeAll(2);
+        assertEquals(Collections.singletonList("NO PRIMARY SOURCE: none of the 8 sources read for this node comes"
+                + " from a law or standards text, an authority or a scientific publisher (domains read: a1.example,"
+                + " a2.example). Aim the queries at the node's primary sources: the law or regulation and its"
+                + " paragraph, the competent authority, the standard and its number, a study. The page workers named:"
+                + " \"EnWG § 111e 111f\"."), h.plannerRequests.get(0).getNodes().get(0).getEvidence());
+        assertTrue("the planner keeps a slot", h.plannerRequests.get(0).getMaxVariantsPerNode() >= 1);
+    }
+
+    @Test
+    public void aPrimarySourceReadInTheFurtherCycleCoversTheTheme() throws Exception {
+        alphaWithoutPrimary(2);
+        h.found(PlanQueueHarness.cycleQuery("Alpha Grundlagen", 2, 2), Collections.singletonList("a9"));
+        h.domains.put("a9", "www.bundesnetzagentur.de");
+        h.queue(rule(), BAR).run();
+        h.completeAll(10);
+        assertEquals(1, h.outcomes.size());
+        assertEquals(SearchPlanQueue.Reason.COVERED, h.outcomes.get(0).getReason());
+        assertTrue(h.outcomes.get(0).getUncovered().isEmpty());
+        assertEquals(1, h.plannerRequests.size());
+    }
+
+    @Test
+    public void onceTheThemeHasAPrimarySourceItsRemainingPrimaryEntriesAreSkipped() throws Exception {
+        alphaWithoutPrimary(2);
+        h.found(PlanQueueHarness.cycleQuery("Alpha Grundlagen", 2, 1), Collections.singletonList("a9"));
+        h.domains.put("a9", "www.bundesnetzagentur.de");
+        h.queue(rule(), BAR).run();
+        h.completeAll(10);
+        assertEquals(Arrays.asList("Alpha Grundlagen", "Beta Grundlagen",
+                PlanQueueHarness.cycleQuery("Alpha Grundlagen", 2, 1)), h.searched);
+        int skipped = 0;
+        for (SearchPlanEntry entry : entries()) {
+            if (SearchPlanQueue.PRIMARY_FOUND.equals(entry.getNote())) {
+                skipped++;
+            }
+        }
+        assertEquals(2, skipped);
+        assertEquals(SearchPlanQueue.Reason.COVERED, h.outcomes.get(0).getReason());
+    }
+
+    @Test
+    public void whenTheFurtherCycleReadsNoneThePlanEndsAndSaysSo() throws Exception {
+        alphaWithoutPrimary(2);
+        h.queue(rule(), BAR).run();
+        h.completeAll(10);
+        assertEquals(1, h.outcomes.size());
+        SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, outcome.getReason());
+        assertEquals(Collections.singletonList("Alpha"), outcome.getNoPrimary());
+        assertEquals(Collections.singletonList("Alpha"), outcome.getUncovered());
+        assertTrue(outcome.getThin().isEmpty());
+        assertTrue(outcome.getUnchecked().isEmpty());
+        assertEquals("Search plan finished: every node has its sources, but for 1 node no primary source (law text,"
+                + " authority, standards body or study) was read, also not in the one further research cycle that"
+                + " searched for one: Alpha (4 sources from 4 domains, 5 queries run in 2 research cycles). Add queries"
+                + " for these nodes yourself, or finish Sources with these gaps on record.", outcome.text());
+        assertEquals("Suchplan beendet: Jedes Thema hat seine Quellen, aber zu 1 Thema wurde keine Primärquelle"
+                + " (Gesetzestext, Behörde, Normungsgremium oder Studie) gelesen, auch nicht im zusätzlichen Zyklus,"
+                + " der gezielt danach suchte: Alpha (4 Quellen aus 4 Domains, 5 Suchen in 2 Zyklen). Füge selbst"
+                + " Suchen zu diesen Themen hinzu oder schließe die Quellenphase mit diesen vermerkten Lücken ab.",
+                outcome.text(true));
+        assertTrue(outcome.report(), outcome.report().contains("- Alpha: uncovered, no primary source (2 sources"));
+        assertTrue(outcome.report(), outcome.report().contains("- Beta: covered"));
+        assertEquals("one further cycle, not three", 1, h.plannerRequests.size());
+        assertEquals(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, h.queue.outcome().getReason());
+        // a reopened session reads the same end from the record
+        assertEquals(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, h.queue(rule(), BAR).outcome().getReason());
+        assertEquals(Collections.singletonList("Alpha"), h.queue.outcome().getNoPrimary());
+    }
+
+    @Test
+    public void theFurtherCycleIsGrantedOnceAlsoAfterARestartDuringThePlannerCall() throws Exception {
+        alphaWithoutPrimary(2);
+        h.autoAnswer = false;
+        SearchPlanQueue first = h.queue(rule(), BAR);
+        first.run();
+        h.completeAll(2);
+        assertTrue(first.isReplanning());
+        assertEquals(1, h.store.loadRecord().primaryCycleOf("a"));
+        first.stop(); // the app ends while the planner writes cycle 2
+        assertEquals(1, h.store.loadRecord().getCycle());
+
+        h.autoAnswer = true;
+        h.queue(rule(), BAR).run(); // the reopened session asks again, without a second grant
+        assertEquals(2, h.plannerRequests.size());
+        assertEquals("a", h.plannerRequests.get(1).getNodes().get(0).getId());
+        assertEquals(1, h.store.loadRecord().primaryCycleOf("a"));
+        h.completeAll(10);
+        assertEquals(2, h.plannerRequests.size());
+        assertEquals(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, h.outcomes.get(0).getReason());
+    }
+
+    @Test
+    public void theThemesParkedPrimaryHitsRunFirstThenItsHeldSuggestionsNamingAPrimaryThenThePlanner()
+            throws Exception {
+        alphaWithoutPrimary(2);
+        // plan-0001 is Alpha's base query, plan-0002 Beta's
+        h.parked.add(new SearchPlanQueue.ParkedHit("p1", "https://www.gesetze-im-internet.de/bgb/__554.html",
+                "§ 554 BGB - Einzelnorm", "plan-0001", "", 0.7));
+        h.parked.add(new SearchPlanQueue.ParkedHit("p2", "https://www.solar-shop.example/set", "Set 800 | Shop",
+                "plan-0001", "", 0.95));
+        h.parked.add(new SearchPlanQueue.ParkedHit("p3", "https://www.bundesnetzagentur.de/b.html",
+                "Steckersolar anmelden | Bundesnetzagentur", "plan-0002", "", 0.9));
+        h.holdSuggestion("a", "Alpha", "PVGIS Ertrag");
+        h.holdSuggestion("a", "Alpha", "DIN EN 1991-1-4 Windlasten Berechnung");
+        h.queue(rule(), BAR).run();
+        h.completeAll(10);
+        assertEquals(Arrays.asList("Alpha Grundlagen", "Beta Grundlagen", "§ 554 BGB site:gesetze-im-internet.de",
+                "DIN EN 1991-1-4 Windlasten Berechnung", PlanQueueHarness.cycleQuery("Alpha Grundlagen", 2, 1),
+                PlanQueueHarness.cycleQuery("Alpha Grundlagen", 2, 2)), h.searched);
+        // the read of a parked hit found by the search that parked it on its theme
+        List<String> named = h.plannerRequests.get(0).getNodes().get(0).getEvidence();
+        assertFalse(named.toString(), named.get(0).contains("The page workers named"));
+    }
+
+    @Test
+    public void aHitParkedByAThemesSearchRequestIsReadForThatTheme() throws Exception {
+        alphaWithoutPrimary(2);
+        h.parked.add(new SearchPlanQueue.ParkedHit("p1", "https://www.gesetze-im-internet.de/bgb/__554.html",
+                "§ 554 BGB - Einzelnorm", "", "req-1", 0.7)); // req-1: the search of Alpha's base query
+        h.queue(rule(), BAR).run();
+        h.completeAll(10);
+        assertEquals("§ 554 BGB site:gesetze-im-internet.de", h.searched.get(2));
+    }
+
+    @Test
+    public void aHeldSuggestionThatRanIsNoLongerNamedAsUnsearched() throws Exception {
+        alphaWithoutPrimary(2);
+        h.holdSuggestion("a", "Alpha", "PVGIS Ertrag");
+        h.holdSuggestion("a", "Alpha", "DIN EN 1991-1-4 Windlasten Berechnung");
+        h.queue(rule(), BAR).run();
+        h.completeAll(10);
+        List<String> unsearched = h.outcomes.get(0).getUnsearchedQueries();
+        assertFalse(unsearched.toString(), unsearched.contains("DIN EN 1991-1-4 Windlasten Berechnung"));
+        assertTrue(unsearched.toString(), unsearched.contains("PVGIS Ertrag"));
+    }
+
+    @Test
+    public void theFurtherCycleComesBeforeTheBoundOfDeepening() throws Exception {
+        h.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                PlanQueueHarness.node("b", "Beta", "Beta Grundlagen")), new HashMap<String, List<String>>());
+        h.found("Alpha Grundlagen", Arrays.asList("a1", "a2"));
+        h.found("Beta Grundlagen", Arrays.asList("b1", "b2"));
+        h.domains.put("b1", "www.gesetze-im-internet.de");
+        for (int cycle = 1; cycle <= 2; cycle++) { // Beta stays thin, Alpha has its evidence but no primary source
+            h.analyses.put(cycle, PlanQueueHarness.analysis("snap-" + cycle, PlanQueueHarness.ok("a", 20),
+                    PlanQueueHarness.ok("b", 15)));
+        }
+        h.queue(caps().withPrimarySource(true).withDeepeningCycles(0), BAR).run();
+        h.completeAll(10);
+        assertEquals("the bound would end the plan, but Alpha gets its one cycle", 1, h.plannerRequests.size());
+        assertEquals(1, h.plannerRequests.get(0).getNodes().size());
+        assertEquals("a", h.plannerRequests.get(0).getNodes().get(0).getId());
+        assertEquals("only the due theme is open", Collections.singletonMap("Alpha",
+                SearchPlanQueue.CycleCheck.Kind.NO_PRIMARY_SOURCE), h.cycleChecks.get(0).getOpen());
+        SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.STAYED_THIN, outcome.getReason());
+        assertEquals(Collections.singletonList("Alpha"), outcome.getNoPrimary());
+        assertTrue(outcome.text(), outcome.text().contains("1 node also lacks a read primary source: Alpha."));
+        assertTrue(outcome.text(true), outcome.text(true).contains(
+                "Bei 1 Thema fehlt zudem eine gelesene Primärquelle: Alpha."));
+        assertEquals("the cycle for the primary source is no deepening", 0, outcome.getDeepeningCycles());
+    }
+
+    @Test
+    public void theFurtherCycleComesBeforeTheStall() throws Exception {
+        h.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                PlanQueueHarness.node("b", "Beta", "Beta Grundlagen")), new HashMap<String, List<String>>());
+        h.found("Alpha Grundlagen", Arrays.asList("a1", "a2"));
+        h.found("Beta Grundlagen", Arrays.asList("b1", "b2"));
+        // Alpha stays thin; Beta is thin in cycle 1 and has its evidence from cycle 2 on, no primary source
+        h.analyses.put(1, PlanQueueHarness.analysis("snap-1", PlanQueueHarness.ok("a", 15),
+                PlanQueueHarness.ok("b", 15)));
+        for (int cycle = 2; cycle <= 3; cycle++) {
+            h.analyses.put(cycle, PlanQueueHarness.analysis("snap-" + cycle, PlanQueueHarness.ok("a", 15),
+                    PlanQueueHarness.ok("b", 20)));
+        }
+        h.queue(caps().withPrimarySource(true).withIdleCycles(1), BAR).run();
+        h.completeAll(30);
+        assertEquals(2, h.plannerRequests.size());
+        assertEquals("the stall ends the plan for Alpha, Beta still gets its one cycle", 1,
+                h.plannerRequests.get(1).getNodes().size());
+        assertEquals("b", h.plannerRequests.get(1).getNodes().get(0).getId());
+        assertEquals(Collections.singletonMap("Beta", SearchPlanQueue.CycleCheck.Kind.NO_PRIMARY_SOURCE),
+                h.cycleChecks.get(1).getOpen());
+        SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.STALLED, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().contains("Beta (no primary source)"));
+    }
+
+    @Test
+    public void theCycleCapGrantsNoFurtherCycle() throws Exception {
+        alphaWithoutPrimary(1);
+        h.queue(new SearchPlanCoverage.Caps(2, 4, 0, 1).withPrimarySource(true), BAR).run();
+        h.completeAll(10);
+        assertTrue(h.plannerRequests.isEmpty());
+        assertEquals(0, h.store.loadRecord().primaryCycleOf("a"));
+        SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.BUDGET, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().contains("Still uncovered: Alpha (no primary source)."));
+        assertTrue(outcome.text(true), outcome.text(true).contains("Noch nicht abgedeckt: Alpha (keine Primärquelle)."));
+    }
+
+    @Test
+    public void thePhaseCapGrantsNoFurtherCycle() throws Exception {
+        Map<String, List<String>> queries = new HashMap<String, List<String>>();
+        queries.put("a", Arrays.asList("Alpha Grundlagen", "Alpha Normen"));
+        h.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                PlanQueueHarness.node("b", "Beta", "Beta Grundlagen")), queries);
+        h.found("Alpha Grundlagen", Arrays.asList("a1", "a2"));
+        h.analyses.put(1, PlanQueueHarness.analysis("snap-1", PlanQueueHarness.ok("a", 20)));
+        h.queue(new SearchPlanCoverage.Caps(2, 4, 2, 20).withPrimarySource(true), BAR).run();
+        h.completeAll(10);
+        assertTrue(h.plannerRequests.isEmpty());
+        SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.PHASE_CAP, outcome.getReason());
+        assertEquals(Collections.singletonList("Alpha"), outcome.getNoPrimary());
+        assertTrue(outcome.text(), outcome.text().contains("Alpha (no primary source)"));
+    }
+
+    @Test
+    public void aPlanWithoutAPlannerGrantsNoFurtherCycle() throws Exception {
+        alphaWithoutPrimary(1);
+        h.withoutPlanner = true;
+        h.queue(rule(), BAR).run();
+        h.completeAll(10);
+        assertEquals(0, h.store.loadRecord().primaryCycleOf("a"));
+        SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.NO_NEW_QUERIES, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().contains("Still uncovered: Alpha (no primary source)."));
+    }
+
+    @Test
+    public void aPrimaryOnlyCycleIsNoDeepeningCycle() throws Exception {
+        alphaWithoutPrimary(1);
+        // from cycle 2 on Beta is thin: it deepens, Alpha's cycle for a primary source did not count as one
+        h.analyses.put(2, PlanQueueHarness.analysis("snap-2", PlanQueueHarness.ok("a", 20),
+                PlanQueueHarness.ok("b", 15)));
+        h.queue(rule(), BAR).run();
+        h.completeAll(5);
+        assertEquals(2, h.cycleChecks.size());
+        SearchPlanQueue.CycleCheck second = h.cycleChecks.get(1);
+        assertEquals(0, second.getDeepeningDone());
+        assertEquals(Collections.singletonMap("Beta", SearchPlanQueue.CycleCheck.Kind.THIN_EVIDENCE),
+                second.getOpen());
+        assertTrue(SearchPlanQueue.cycleGoesOnLine(true, second),
+                SearchPlanQueue.cycleGoesOnLine(true, second).endsWith(" Vertiefung 1 von 3."));
+        assertEquals(2, h.store.loadRecord().getSourcedSinceCycle());
+        assertEquals("b", h.plannerRequests.get(1).getNodes().get(0).getId());
+        assertEquals(1, h.plannerRequests.get(1).getNodes().size());
+    }
+
+    @Test
+    public void aPlannerWithoutAnswerStillStartsTheCycleWithTheParkedReads() throws Exception {
+        alphaWithoutPrimary(2);
+        h.parked.add(new SearchPlanQueue.ParkedHit("p1", "https://www.gesetze-im-internet.de/bgb/__554.html",
+                "§ 554 BGB - Einzelnorm", "plan-0001", "", 0.7));
+        h.found("§ 554 BGB site:gesetze-im-internet.de", Collections.singletonList("p1"));
+        h.domains.put("p1", "www.gesetze-im-internet.de");
+        h.plannerAnswersNothing = true;
+        h.queue(rule(), BAR).run();
+        h.completeAll(10);
+        assertEquals(Arrays.asList("Alpha Grundlagen", "Beta Grundlagen", "§ 554 BGB site:gesetze-im-internet.de"),
+                h.searched);
+        assertEquals(SearchPlanQueue.Reason.COVERED, h.outcomes.get(0).getReason());
     }
 }
