@@ -1319,16 +1319,20 @@ public final class BookRun {
             }
         }
         Map<String, SourceRating> profiles = new LinkedHashMap<String, SourceRating>();
+        int answered = 0;
         for (SourceSample sample : samples) {
             SourceRating rating = taken.containsKey(sample.getSourceId()) ? taken.get(sample.getSourceId())
                     : drawn.get(sample.getSourceId());
             profiles.put(sample.getSourceId(), rating);
             profileStep.failedTasks.addAndGet(rating != null && rating.isOk() ? 0 : 1);
+            answered += !taken.containsKey(sample.getSourceId()) && rating != null && rating.isOk() ? 1 : 0;
         }
         profileStep.tasks.set(samples.size());
         finish(profileStep, began);
+        boolean offered = settings.missionLed && settings.kept != null && !settings.keptProfiles.isEmpty();
         log.accept("book run: " + profiles.size() + " source profiles"
-                + (taken.isEmpty() ? "" : " (" + taken.size() + " kept from the last run, " + ask.size() + " drawn)")
+                + (offered ? " (" + taken.size() + " kept from the last run, " + answered + " drawn"
+                + (ask.size() > answered ? ", " + (ask.size() - answered) + " without a profile" : "") + ")" : "")
                 + failedNote(profileStep)
                 + (statementless.isEmpty() ? "" : ", " + statementless.size() + " passages without a statement set aside"));
 
@@ -1363,7 +1367,7 @@ public final class BookRun {
             byMission.heldInside = heldInside;
             byMission.profileRequests = requests;
             byMission.profilesKept = taken.keySet();
-            byMission.profilesOffered = settings.kept != null && !settings.keptProfiles.isEmpty();
+            byMission.profilesOffered = offered;
             if (!heldInside.isEmpty()) {
                 Set<String> held = new LinkedHashSet<String>();
                 for (BasketPassage passage : inside) {

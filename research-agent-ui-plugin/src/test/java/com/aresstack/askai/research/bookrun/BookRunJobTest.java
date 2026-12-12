@@ -1502,6 +1502,9 @@ public class BookRunJobTest {
         assertTrue(heard.lines.toString(), heard.lines.contains(BookRunJob.keptProfilesLine(sources)));
         assertTrue(BookRunJob.keptProfilesLine(1).startsWith("Zum letzten Lauf liegt 1 Quellensteckbrief vor"));
         assertTrue(BookRunJob.keptProfilesLine(2).startsWith("Zum letzten Lauf liegen 2 Quellensteckbriefe vor"));
+        assertTrue(BookRunJob.keptProfilesLine(2).endsWith("(dasselbe Modell, dieselben Vorgaben): Eine Quelle, die "
+                + "dort einen Steckbrief hat und deren Adresse, Titel, Textanfang und Überschriften unverändert sind, "
+                + "behält ihn und damit ihren Platz am Weidezaun; alle anderen Quellen bewertet das Modell neu."));
         String summary = heard.await().getText();
         assertTrue(summary, summary.contains("\n" + BookRunJob.keptProfilesSummary(sources, 0, 0) + "\n"));
         assertEquals("Quellensteckbriefe: 7 aus dem letzten Lauf übernommen, 1 neu erstellt.",
@@ -1509,8 +1512,8 @@ public class BookRunJobTest {
         assertEquals("Quellensteckbriefe: 7 aus dem letzten Lauf übernommen, 1 neu erstellt, 2 ohne Ergebnis.",
                 BookRunJob.keptProfilesSummary(7, 1, 2));
         assertTrue(read(new File(folder, "bericht.txt")).contains("\n" + BookRunJob.keptProfilesSummary(sources, 0, 0)
-                + " Übernommen wird der Steckbrief einer Quelle, die im letzten Lauf einen Steckbrief bekam und deren "
-                + "Adresse, Titel, Textanfang und Überschriften seither unverändert sind.\n"));
+                + " Übernommen wird ein mit dem letzten Ergebnis gespeicherter Steckbrief, wenn Adresse, Titel, "
+                + "Textanfang und Überschriften seiner Quelle seither unverändert sind.\n"));
         assertEquals("the record goes on", stored.toJsonText(), KeptProfiles.read(folder,
                 KeptProfiles.checksumOf(folder)).toJsonText());
 
@@ -1583,6 +1586,28 @@ public class BookRunJobTest {
                 + BookRunJob.PROFILES_ANEW));
         assertEquals(sources + 1, none.count(PROFILE_ROLE));
         assertFalse(noneHeard.await().getText().contains("Quellensteckbriefe:"));
+
+        // a record the result names that is no valid one is not taken: it says so, every source anew
+        JsonObject broken = JsonParser.parseString(read(file)).getAsJsonObject();
+        broken.getAsJsonArray("quellen").get(0).getAsJsonObject().remove("quelleId");
+        rewriteProfiles(folder, broken.toString());
+        Counting unreadable = new Counting("slot research.evidence");
+        Heard unread = finishedRun(project, bound(unreadable, "m-0a1b2c"), false);
+        assertTrue(unread.lines.toString(), unread.lines.contains(BookRunJob.PROFILES_UNREADABLE
+                + BookRunJob.PROFILES_ANEW));
+        assertEquals("Die Quellensteckbriefe des letzten Laufs sind nicht lesbar. Die Quellensteckbriefe werden für "
+                + "jede Quelle neu erstellt.", BookRunJob.PROFILES_UNREADABLE + BookRunJob.PROFILES_ANEW);
+        assertEquals(sources + 1, unreadable.count(PROFILE_ROLE));
+        assertFalse(unread.await().getText().contains("Quellensteckbriefe:"));
+
+        // a model the platform cannot name keeps the outline, but not the profiles: every source anew
+        Counting unnamed = new Counting("slot research.evidence");
+        Heard nameless = finishedRun(project, bound(unnamed, ""), false);
+        assertTrue(result(project).getAsJsonObject("lauf").get("gliederungAusLetztemLauf").getAsBoolean());
+        assertTrue(nameless.lines.toString(), nameless.lines.contains("Das Modell der Quellensteckbriefe ist nicht "
+                + "sicher dasselbe wie im letzten Lauf." + BookRunJob.PROFILES_ANEW));
+        assertEquals(sources + 1, unnamed.count(PROFILE_ROLE));
+        assertFalse(nameless.await().getText().contains("Quellensteckbriefe:"));
 
         // a record the result does not name is never taken: every source is profiled anew
         Files.write(file.toPath(), read(file).replace("\"INNEN\"", "\"AUSSEN\"").getBytes(StandardCharsets.UTF_8));

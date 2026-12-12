@@ -951,14 +951,14 @@ public final class BookRunJob {
     /** The line that says the run takes the source profiles of the last run. */
     static String keptProfilesLine(int profiles) {
         return "Zum letzten Lauf " + (profiles == 1 ? "liegt " : "liegen ") + count(profiles, "Quellensteckbrief",
-                "Quellensteckbriefe") + " vor (dasselbe Modell, dieselben Vorgaben): Eine Quelle, deren Adresse, "
-                + "Titel, Textanfang und Überschriften unverändert sind, behält ihren Steckbrief und damit ihren Platz "
-                + "am Weidezaun; nur neue oder geänderte Quellen bewertet das Modell neu.";
+                "Quellensteckbriefe") + " vor (dasselbe Modell, dieselben Vorgaben): Eine Quelle, die dort einen "
+                + "Steckbrief hat und deren Adresse, Titel, Textanfang und Überschriften unverändert sind, behält ihn "
+                + "und damit ihren Platz am Weidezaun; alle anderen Quellen bewertet das Modell neu.";
     }
 
     /** What the report says of the profiles a run takes from the last one. */
-    static final String KEPT_PROFILES_RULE = " Übernommen wird der Steckbrief einer Quelle, die im letzten Lauf einen "
-            + "Steckbrief bekam und deren Adresse, Titel, Textanfang und Überschriften seither unverändert sind.";
+    static final String KEPT_PROFILES_RULE = " Übernommen wird ein mit dem letzten Ergebnis gespeicherter Steckbrief, "
+            + "wenn Adresse, Titel, Textanfang und Überschriften seiner Quelle seither unverändert sind.";
     /** The end of a line that says why the run takes no profiles of the last run. */
     static final String PROFILES_ANEW = " Die Quellensteckbriefe werden für jede Quelle neu erstellt.";
     /** No profiles belong to the last result: an older version of the program, or a folder only partly written. */
