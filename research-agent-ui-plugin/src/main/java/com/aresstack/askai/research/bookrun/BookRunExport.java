@@ -3,6 +3,7 @@ package com.aresstack.askai.research.bookrun;
 import com.aresstack.askai.research.domain.basket.SourceBasket;
 import com.aresstack.askai.research.missionreport.MissionReport;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
+import com.aresstack.askai.research.planwriter.PrintedText;
 import com.aresstack.askai.research.planwriter.TextShape;
 import com.aresstack.askai.research.planwriter.VisibleAttribution;
 import com.aresstack.askai.research.planwriter.WrittenSection;
@@ -272,7 +273,11 @@ public final class BookRunExport {
         int speakersNamed;
         int quotesCredited;
         int speakersLeft;
+        int speakersOnce;
+        int speakersRepeated;
         int restated;
+        int sameStatementRuns;
+        int sameStatementSentences;
         int pointsBackAtStart;
         int folded;
         int blended;
@@ -297,9 +302,35 @@ public final class BookRunExport {
             return speakersLeft;
         }
 
+        /**
+         * Speakers a paragraph named again for the source that already spoke in it, taken out: the source is named
+         * once per paragraph (A20 of the closing run).
+         */
+        public int getSpeakersOnce() {
+            return speakersOnce;
+        }
+
+        /** Speakers a paragraph named again for the source that already spoke in it that stayed (they open it). */
+        public int getSpeakersRepeated() {
+            return speakersRepeated;
+        }
+
         /** Printed sentences that say one statement once per source ({@link TextShape#restates}). */
         public int getRestated() {
             return restated;
+        }
+
+        /**
+         * Printed runs of neighbouring sentences that say one statement once per source
+         * ({@link com.aresstack.askai.research.planwriter.PlanSectionWriter#sameStatementRuns}, A19).
+         */
+        public int getSameStatementRuns() {
+            return sameStatementRuns;
+        }
+
+        /** The sentences of those runs. */
+        public int getSameStatementSentences() {
+            return sameStatementSentences;
         }
 
         /** Printed sections whose first sentence points back at a sentence before it ({@link TextShape#pointsBack}). */
@@ -481,6 +512,10 @@ public final class BookRunExport {
                         weaknesses.restated += TextShape.restates(sentence.getText()) ? 1 : 0;
                         weaknesses.blended += german && TextShape.blended(sentence.getText()) ? 1 : 0;
                     }
+                    for (List<CitationValidator.Sentence> run : PlanSectionWriter.sameStatementRuns(paragraph)) {
+                        weaknesses.sameStatementRuns++;
+                        weaknesses.sameStatementSentences += run.size();
+                    }
                     styled.append(styled.length() == 0 ? "" : "\n\n").append(done);
                 }
                 for (AttributionStyle.Change change : style.changes()) {
@@ -498,6 +533,8 @@ public final class BookRunExport {
                 weaknesses.speakersNamed += style.speakersNamed();
                 weaknesses.quotesCredited += style.quotesCredited();
                 weaknesses.speakersLeft += style.speakersLeft();
+                weaknesses.speakersOnce += style.speakersOnce();
+                weaknesses.speakersRepeated += style.speakersRepeated();
                 body.append(styled).append("\n\n");
             }
         }
@@ -539,10 +576,17 @@ public final class BookRunExport {
         }
 
         if (appendix) {
-            out.append(german ? "## Offene Fragen\n\n" : "## Open questions\n\n");
-            out.append(openQuestions(open, opening.getGroups(), chapterTitles, german));
-            out.append(singleSource(single, labelsById, labelsByTitle, headings, german));
-            out.append(missing(notWritten, german));
+            // answered questions are no open ones (A21 of the closing run: book A listed F002, answered from one
+            // direct source, under "Offene Fragen"): the questions with one witness stand under a heading of their own
+            if (unanswered) {
+                out.append(german ? "## " + OPEN_HEADING_DE + "\n\n" : "## " + OPEN_HEADING_EN + "\n\n");
+                out.append(openQuestions(open, opening.getGroups(), chapterTitles, german));
+                out.append(missing(notWritten, german));
+            }
+            if (!single.isEmpty()) {
+                out.append(german ? "## " + SINGLE_HEADING_DE + "\n\n" : "## " + SINGLE_HEADING_EN + "\n\n");
+                out.append(singleSource(single, labelsById, labelsByTitle, headings, german));
+            }
         }
         Map<String, String> printedById = new LinkedHashMap<String, String>();
         for (Map.Entry<String, String> entry : labelsById.entrySet()) {
@@ -617,6 +661,13 @@ public final class BookRunExport {
 
     // ------------------------------------------------------------------------------------------------ the frame
 
+    /** The heading of the appendix of the questions the book does not answer and the sections it lacks. */
+    static final String OPEN_HEADING_DE = "Offene Fragen";
+    static final String OPEN_HEADING_EN = "Open questions";
+    /** The heading of the appendix of the answered questions that only one source states directly (A21). */
+    static final String SINGLE_HEADING_DE = "Fragen mit nur einer belegenden Quelle";
+    static final String SINGLE_HEADING_EN = "Questions with only one source that states the answer";
+
     /**
      * What the book is, in one paragraph under its title: how many sources the run evaluated and how many the book
      * cites, the day of the evaluation, which cited sources speak for another legal space, what the numbers in
@@ -634,16 +685,21 @@ public final class BookRunExport {
         for (BookRun.BasketPassage passage : opening.getPassages()) {
             read.add(passage.getSourceId());
         }
-        int evaluated = !read.isEmpty() ? read.size() : basket == null ? 0 : basket.getSources().size();
+        int collected = basket == null ? 0 : basket.getSources().size();
+        int evaluated = !read.isEmpty() ? read.size() : collected;
         StringBuilder text = new StringBuilder();
-        if (evaluated >= cited && cited > 0) {
-            text.append(german ? "Dieses Buch ist aus " + evaluated + (evaluated == 1 ? " ausgewerteten Quelle"
-                    : " ausgewerteten Quellen") + " entstanden; " + cited + " davon zitiert es."
-                    : "This book was written from " + evaluated + (evaluated == 1 ? " source" : " sources")
-                    + " that were evaluated; it cites " + cited + " of them.");
-        } else if (cited > 0) {
+        // first the figure a reader can count in the list of sources, then what the run read, said as what it is
+        // (A21 of the closing run: "aus 119 ausgewerteten Quellen" stood nowhere else in the book)
+        if (cited > 0) {
             text.append(german ? "Dieses Buch zitiert " + cited + (cited == 1 ? " Quelle." : " Quellen.")
                     : "This book cites " + cited + (cited == 1 ? " source." : " sources."));
+        }
+        if (evaluated >= cited && evaluated > 0 && cited > 0) {
+            boolean ofBasket = collected > evaluated && !read.isEmpty();
+            text.append(' ').append(german ? "Gelesen wurden dafür Passagen aus " + evaluated + (ofBasket ? " von "
+                    + collected + " gesammelten Quellen." : evaluated == 1 ? " Quelle." : " Quellen.")
+                    : "Passages of " + evaluated + (ofBasket ? " of " + collected + " collected sources"
+                    : evaluated == 1 ? " source" : " sources") + " were read for it.");
         }
         if (!day.isEmpty()) {
             text.append(text.length() == 0 ? "" : " ").append(german ? "Stand der Auswertung: " + day + "."
@@ -660,14 +716,16 @@ public final class BookRunExport {
         }
         if (unanswered || single) {
             String what = german
-                    ? (unanswered && single ? "Was das Buch nicht oder aus nur einer Quelle beantwortet, steht"
-                    : unanswered ? "Was das Buch nicht beantwortet, steht"
-                    : "Welche Fragen das Buch aus nur einer Quelle beantwortet, steht")
-                    + " am Ende unter „Offene Fragen“."
-                    : (unanswered && single ? "What the book does not answer, or answers from one source only, stands"
-                    : unanswered ? "What the book does not answer stands"
-                    : "Which questions the book answers from one source only stands")
-                    + " at the end under \"Open questions\".";
+                    ? (unanswered && single ? "Was das Buch nicht beantwortet, steht am Ende unter „" + OPEN_HEADING_DE
+                    + "“, welche Fragen nur eine Quelle direkt belegt, unter „" + SINGLE_HEADING_DE + "“."
+                    : unanswered ? "Was das Buch nicht beantwortet, steht am Ende unter „" + OPEN_HEADING_DE + "“."
+                    : "Welche Fragen nur eine Quelle direkt belegt, steht am Ende unter „" + SINGLE_HEADING_DE + "“.")
+                    : (unanswered && single ? "What the book does not answer stands at the end under \""
+                    + OPEN_HEADING_EN + "\", which questions only one source states directly under \""
+                    + SINGLE_HEADING_EN + "\"."
+                    : unanswered ? "What the book does not answer stands at the end under \"" + OPEN_HEADING_EN + "\"."
+                    : "Which questions only one source states directly stands at the end under \"" + SINGLE_HEADING_EN
+                    + "\".");
             text.append(text.length() == 0 ? "" : " ").append(what);
         }
         return text.toString();
@@ -868,76 +926,55 @@ public final class BookRunExport {
     /**
      * The section's text without the sentences the sentence check left marked as not covered
      * ({@link WrittenSection.Mark.Kind#NICHT_GEDECKT}): no passage the sentence cites carries it, and the writer's one
-     * attempt to write it again did not help. The mark stays in the section and in the mission report. A sentence
-     * without a marker of its own stays: it is the text that joins the others. A sentence that follows in the same
-     * paragraph, or opens the next one where it ends the paragraph, and points back ({@link BookDuplicates#pointsBack}:
-     * it opens with "Dies", "Diese", "Dabei", or
-     * "dies", "dabei", "hierbei" or "dadurch" stands before its first comma, as behind a speaker: "Nach Angaben des
-     * Herstellers ermöglicht dies …") goes with the one it points at: alone it would say "this" of the sentence
-     * before, which is another one now. The repeats are taken out by the same reading ({@link BookDuplicates#drop}).
+     * attempt to write it again did not help; and without the sentences that cite no passage at all
+     * ({@link WrittenSection.Mark.Kind#OHNE_BELEG}): only evidence is content (A18 of the closing run, 12.12.2026), so
+     * an opening sentence the writer added without a source goes too, and so does a section whose writer named its
+     * sources in words and never by number. The marks stay in the section and in the mission report. A sentence that
+     * follows in the same paragraph, or opens the next one where it ends the paragraph, and points back
+     * ({@link BookDuplicates#pointsBack}: it opens with "Dies", "Diese", "Dabei", or "dies", "dabei", "hierbei" or
+     * "dadurch" stands before its first comma, as behind a speaker: "Nach Angaben des Herstellers ermöglicht dies …")
+     * goes with the one it points at: alone it would say "this" of the sentence before, which is another one now. The
+     * repeats are taken out by the same reading ({@link BookDuplicates#drop}).
      */
     static String withoutUncovered(WrittenSection section) {
-        String text = section.getText().trim();
-        for (WrittenSection.Mark mark : section.getMarks()) {
-            if (mark.getKind() != WrittenSection.Mark.Kind.NICHT_GEDECKT || mark.getSentence().isEmpty()) {
-                continue;
-            }
-            int at = text.indexOf(mark.getSentence());
-            if (at < 0) {
-                continue;
-            }
-            int end = blanks(text, at + mark.getSentence().length());
-            int paragraphEnd = text.indexOf("\n\n", end);
-            end = pointingBack(text, end, paragraphEnd < 0 ? text.length() : paragraphEnd, false);
-            if (paragraphEnd >= 0 && text.substring(end, paragraphEnd).trim().isEmpty()) {
-                // the paragraph ends with it: the sentences that open the next one and point back go with it too
-                int next = paragraphEnd;
-                while (next < text.length() && Character.isWhitespace(text.charAt(next))) {
-                    next++;
-                }
-                int nextEnd = text.indexOf("\n\n", next);
-                int cut = pointingBack(text, next, nextEnd < 0 ? text.length() : nextEnd, true);
-                text = text.substring(0, at) + text.substring(end, next) + text.substring(cut);
-                continue;
-            }
-            text = text.substring(0, at) + text.substring(end);
-        }
-        StringBuilder out = new StringBuilder();
-        for (String paragraph : PARAGRAPHS.split(text)) {
-            if (!paragraph.trim().isEmpty()) {
-                out.append(out.length() == 0 ? "" : "\n\n").append(paragraph.trim());
+        return PrintedText.of(section);
+    }
+
+    /** {@link PrintedText#sentenceAt}. */
+    static int sentenceAt(String text, String sentence) {
+        return PrintedText.sentenceAt(text, sentence);
+    }
+
+    /** Whether a written section cites no passage in any sentence (its sentences are all marked so). */
+    static boolean uncitedOnly(WrittenSection section) {
+        for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(section.getText())) {
+            if (!sentence.getCited().isEmpty()) {
+                return false;
             }
         }
-        return out.toString();
+        return true;
     }
 
     /**
-     * The place behind the sentences from {@code from} up to {@code limit} that point back plainly
-     * ({@link BookDuplicates#pointsBack}), one after the other; {@code from} when the first does not.
+     * Whether a written section prints nothing for want of citations (A18): it has text, nothing of it is printed,
+     * and no sentence of it is marked not covered; its sentences cite nothing, or point back at one that cites
+     * nothing (the review of 12.12.2026).
      */
-    private static int pointingBack(String text, int from, int limit, boolean acrossParagraph) {
-        int end = from;
-        boolean first = true;
-        for (CitationValidator.Sentence next : CitationValidator.sentencesOf(text.substring(from, limit))) {
-            // the first sentence of the next paragraph only with a bare pointing word ("Dies", not "Diese Systeme")
-            boolean points = acrossParagraph && first ? TextShape.pointsBackBare(next.getText())
-                    : BookDuplicates.pointsBack(next.getText());
-            first = false;
-            if (!points || !text.startsWith(next.getText(), end)) {
-                break;
-            }
-            end = blanks(text, end + next.getText().length());
+    static boolean emptiedByUncited(WrittenSection section) {
+        if (section.getText().trim().isEmpty() || !withoutUncovered(section).isEmpty()) {
+            return false;
         }
-        return end;
+        for (WrittenSection.Mark mark : section.getMarks()) {
+            if (mark.getKind() == WrittenSection.Mark.Kind.NICHT_GEDECKT) {
+                return false;
+            }
+        }
+        return true;
     }
 
-    /** The place behind the blanks that follow {@code from} in a line. */
-    private static int blanks(String text, int from) {
-        int end = from;
-        while (end < text.length() && (text.charAt(end) == ' ' || text.charAt(end) == '\t')) {
-            end++;
-        }
-        return end;
+    /** Whether a mark keeps its sentence out of the book: not covered, or no citation at all. */
+    static boolean unprinted(WrittenSection.Mark mark) {
+        return PrintedText.unprinted(mark);
     }
 
     /** The section's text with every marker replaced by the book-wide numbers of the sources it cites. */
@@ -1495,8 +1532,10 @@ public final class BookRunExport {
         }
         ordered.addAll(elsewhere);
         StringBuilder out = new StringBuilder();
-        out.append(german ? "Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n"
-                : "The book answers these questions from one source only:\n\n");
+        out.append(german ? "Diese Fragen beantwortet das Buch, aber nur eine unabhängige Quelle belegt sie direkt; "
+                + "was es sonst dazu zitiert, gibt denselben Text wieder oder höchstens Hinweise:\n\n"
+                : "The book answers these questions, but only one independent source states the answer directly; "
+                + "what else it cites on them repeats the same text or gives leads at most:\n\n");
         for (BookRun.QuestionLine line : ordered) {
             String question = line.getQuestion().getText().replaceAll("\\s+", " ").trim();
             String label = labels.get(line);
@@ -1517,8 +1556,10 @@ public final class BookRunExport {
     }
 
     /**
-     * How an open question stands, for the reader; one of four fixed sentences. A failed evidence check is said as
-     * what it is: whether the sources answer the question is not known.
+     * How an open question stands, for the reader; one of five fixed sentences. A failed evidence check is said as
+     * what it is: whether the sources answer the question is not known. A question whose section was written and of
+     * which the book prints nothing (A18 of the closing run: its writer named no source by number) is told as a gap,
+     * as a question with leads only is: the sources hold statements, the book has no text it can back with them.
      */
     static String standing(BookRun.QuestionLine line, boolean german) {
         if (line.getState() == BookRun.QuestionLine.State.PRUEFUNG_FEHLGESCHLAGEN) {
@@ -1526,6 +1567,12 @@ public final class BookRunExport {
                     + "enthalten, ist nicht geklärt."
                     : "The check of the sources for this question stayed incomplete; whether they hold an answer is "
                     + "not settled.";
+        }
+        if (line.getDirect() > 0 && line.isSectionUnprinted()) {
+            return german ? "Die Quellen enthalten dazu Angaben; der Abschnitt dazu ließ sich aber nicht mit "
+                    + "Quellenangaben schreiben und fehlt deshalb im Buch."
+                    : "The sources hold statements on it, but its section could not be written with citations and is "
+                    + "therefore missing from the book.";
         }
         if (line.getDirect() > 0) {
             return german ? "Die Quellen enthalten dazu Angaben, der Text des Buchs greift sie aber nicht auf."
@@ -1560,6 +1607,14 @@ public final class BookRunExport {
                         : "It could not be written because of a technical error.");
             } else if (section.getText().trim().isEmpty()) {
                 out.append(german ? "Aus den Quellen entstand kein Text." : "No text came of the sources.");
+            } else if (uncitedOnly(section)) {
+                out.append(german ? "Sein Text nannte zu keinem Satz eine Quelle, und ohne Quellenangabe druckt das "
+                        + "Buch keinen Satz." : "Its text named no source for any sentence, and the book prints no "
+                        + "sentence without one.");
+            } else if (emptiedByUncited(section)) {
+                out.append(german ? "Seine Sätze ohne Quellenangabe druckt das Buch nicht, und die übrigen verwiesen "
+                        + "auf sie zurück." : "The book prints none of its sentences without a source, and the others "
+                        + "pointed back at them.");
             } else {
                 out.append(german ? "Keiner seiner Sätze ließ sich an den zitierten Quellen belegen."
                         : "None of its sentences could be backed by the sources it cited.");

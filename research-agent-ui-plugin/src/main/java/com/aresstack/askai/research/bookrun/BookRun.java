@@ -154,6 +154,7 @@ public final class BookRun {
         private int evidenceCalls = 1;
         private EvidenceRounds rounds = EvidenceRounds.none();
         private boolean sourceTiers = true;
+        private boolean hostTiers = true;
         private boolean duplicatesDropped = true;
         private boolean staleDropped = true;
         private boolean statementlessDropped = true;
@@ -235,6 +236,19 @@ public final class BookRun {
         public Settings withSourceTiers(boolean value) {
             Settings copy = copy();
             copy.sourceTiers = value;
+            return copy;
+        }
+
+        /**
+         * Whether a source's tier is one per host inside the run, with a page whose publisher sells or earns by what
+         * it is about counted as the third tier ({@link SourceTiers#ofRun}, A17); on unless switched off. The tier
+         * counts where tiers count: the stop rule's tier clause of the evidence check ({@link EvidenceRounds}), the
+         * seats of the hosts in the order the check reads ({@link #withSourceTiers}) and in the writer's package.
+         * Off, each source keeps the tier of its kind alone, as before.
+         */
+        public Settings withHostTiers(boolean value) {
+            Settings copy = copy();
+            copy.hostTiers = value;
             return copy;
         }
 
@@ -337,6 +351,7 @@ public final class BookRun {
             copy.evidenceCalls = evidenceCalls;
             copy.rounds = rounds;
             copy.sourceTiers = sourceTiers;
+            copy.hostTiers = hostTiers;
             copy.duplicatesDropped = duplicatesDropped;
             copy.staleDropped = staleDropped;
             copy.statementlessDropped = statementlessDropped;
@@ -371,6 +386,10 @@ public final class BookRun {
 
         public boolean isSourceTiers() {
             return sourceTiers;
+        }
+
+        public boolean isHostTiers() {
+            return hostTiers;
         }
 
         public boolean isDuplicatesDropped() {
@@ -781,6 +800,7 @@ public final class BookRun {
         private final int failed;
         private final int directSources;
         private final String sectionId;
+        private final boolean sectionUnprinted;
 
         QuestionLine(Question question, State state, String section, String reason, int direct, int leads,
                      int failed) {
@@ -799,6 +819,15 @@ public final class BookRun {
          */
         QuestionLine(Question question, State state, String section, String reason, int direct, int leads,
                      int failed, int directSources, String sectionId) {
+            this(question, state, section, reason, direct, leads, failed, directSources, sectionId, false);
+        }
+
+        /**
+         * @param sectionUnprinted whether the question's section was written and the book prints none of its
+         *                         sentences because none cites a passage
+         */
+        QuestionLine(Question question, State state, String section, String reason, int direct, int leads,
+                     int failed, int directSources, String sectionId, boolean sectionUnprinted) {
             this.question = question;
             this.state = state;
             this.section = section;
@@ -808,6 +837,17 @@ public final class BookRun {
             this.failed = failed;
             this.directSources = Math.max(0, directSources);
             this.sectionId = sectionId == null ? "" : sectionId;
+            this.sectionUnprinted = sectionUnprinted;
+        }
+
+        /**
+         * Whether the question's section was written and the book prints none of its sentences for want of
+         * citations: none of them cites a passage, its writer named its sources in words only (A18 of the closing
+         * run), or the ones that cite point back at one that does not. Such a section
+         * stands in the book as a gap, like one with leads only, not as text; its open questions say so.
+         */
+        public boolean isSectionUnprinted() {
+            return sectionUnprinted;
         }
 
         public Question getQuestion() {
@@ -871,13 +911,18 @@ public final class BookRun {
         private final int citedOutsideFence;
         private final List<BookDuplicates.Dropped> duplicates;
         private final SourceTiers.Shares evidenceTiers;
+        private final SourceTiers.Shares evidenceRunTiers;
+        private final SourceTiers.RunTiers runTiers;
         private final List<StalePassages.Dropped> stale;
         private final Map<String, EvidenceRounds.Reading> readings;
 
         Result(Opening opening, List<EvidenceVerdict> verdicts, SectionPlan plan, List<WrittenSection> sections,
                MissionReport report, List<QuestionLine> lines, List<Step> steps, int citedOutsideFence,
                List<BookDuplicates.Dropped> duplicates, SourceTiers.Shares evidenceTiers,
+               SourceTiers.Shares evidenceRunTiers, SourceTiers.RunTiers runTiers,
                List<StalePassages.Dropped> stale, Map<String, EvidenceRounds.Reading> readings) {
+            this.evidenceRunTiers = evidenceRunTiers;
+            this.runTiers = runTiers;
             this.readings = Collections.unmodifiableMap(new LinkedHashMap<String, EvidenceRounds.Reading>(readings));
             this.duplicates = Collections.unmodifiableList(new ArrayList<BookDuplicates.Dropped>(duplicates));
             this.evidenceTiers = evidenceTiers;
@@ -952,6 +997,20 @@ public final class BookRun {
          */
         public SourceTiers.Shares getEvidenceTiers() {
             return evidenceTiers;
+        }
+
+        /**
+         * The direct evidence of the run by the tier the run gave its source ({@link #getRunTiers}): by host, with a
+         * self-interested page in the third tier; the same as {@link #getEvidenceTiers} when the run's tiers follow
+         * the kind alone.
+         */
+        public SourceTiers.Shares getEvidenceRunTiers() {
+            return evidenceRunTiers;
+        }
+
+        /** The tier of every source in this run ({@link SourceTiers#ofRun}). */
+        public SourceTiers.RunTiers getRunTiers() {
+            return runTiers;
         }
 
         /**
@@ -1589,6 +1648,8 @@ public final class BookRun {
                         + "out of date: they announce a date before " + today + " as coming");
             }
         }
+        SourceTiers.RunTiers runTiers = runTiers(opening, settings.hostTiers);
+        log.accept("book run: " + runTiers.describe());
         EvidenceBundleJudge judge = new EvidenceBundleJudge(new Metered(researchChat, judgeStep, switches),
                 opening.fence, settings.language, settings.judge, log);
         // per question its candidates in the order they are read; a question of a group reads its group whole
@@ -1621,8 +1682,8 @@ public final class BookRun {
                 // half of what the first calls read stays the nearest whatever its source, so a question only a
                 // maker answers still gets its answer read; behind it every further host gets one seat
                 int kept = SourceTiers.keptOf(judge.fitting(asked, candidates, settings.evidenceCalls).size());
-                candidates = SourceTiers.rank(candidates, candidate -> SourceTiers.tierOf(opening.profiles.get(
-                        candidate.getPassage().getSourceId())), BookRun::seatOf, kept);
+                candidates = SourceTiers.rank(candidates, candidate -> runTiers.tierOf(
+                        candidate.getPassage().getSourceId()), BookRun::seatOf, kept);
             }
             ordered.put(asked, candidates);
             if (question.vector == null) {
@@ -1634,7 +1695,7 @@ public final class BookRun {
         List<EvidenceVerdict> keptVerdicts = opening.isKept() ? settings.keptVerdicts
                 : Collections.<EvidenceVerdict>emptyList();
         EvidenceRounds.Outcome read = settings.rounds.read(judge, ordered, whole, settings.evidenceCalls,
-                keptVerdicts, sourceId -> SourceTiers.tierOf(opening.profiles.get(sourceId)), this::stopped, log);
+                keptVerdicts, runTiers::tierOf, this::stopped, log);
         if (stopped()) {
             throw new Cancelled(judgeStep.getName());
         }
@@ -1654,15 +1715,21 @@ public final class BookRun {
                     + " texts judged anew");
         }
         List<Integer> tiersOfDirect = new ArrayList<Integer>();
+        List<Integer> runTiersOfDirect = new ArrayList<Integer>();
         for (EvidenceVerdict verdict : verdicts) {
             if (verdict.getKind() == EvidenceVerdict.Kind.BELEGT) {
                 BasketPassage passage = byId.get(verdict.getPassageId());
                 tiersOfDirect.add(SourceTiers.tierOf(passage == null ? null
                         : opening.profiles.get(passage.getSourceId())));
+                runTiersOfDirect.add(runTiers.tierOf(passage == null ? null : passage.getSourceId()));
             }
         }
         SourceTiers.Shares evidenceTiers = SourceTiers.shares(tiersOfDirect);
+        SourceTiers.Shares evidenceRunTiers = SourceTiers.shares(runTiersOfDirect);
         log.accept("book run: " + evidenceTiers.describe());
+        if (runTiers.isByHost()) {
+            log.accept("book run: by the tiers of the run " + evidenceRunTiers.describeRanks());
+        }
         if (withoutVerdict > 0) {
             log.accept("book run: the evidence check failed for " + judgeStep.getFailedTasks() + " of " + ordered.size()
                     + " questions, " + withoutVerdict + " passages are left without a verdict");
@@ -1718,15 +1785,7 @@ public final class BookRun {
         // 6 writing in order with the writing memory, bundled sentence check
         Step writeStep = begin(steps, "schreiben");
         began = clock.millis();
-        List<PassageLookup.Passage> lookup = new ArrayList<PassageLookup.Passage>();
-        for (BasketPassage passage : opening.passages) {
-            SourceRating profile = opening.profiles.get(passage.getSourceId());
-            // the host for a site whose own name is a word of the language; else the writer's own naming
-            String name = opening.getSourceNames().getOrDefault(passage.getSourceId(), "");
-            lookup.add(new PassageLookup.Passage(passage.passageId, passage.getSourceId(), passage.source.getUrl(),
-                    passage.text, profile == null || !profile.isOk() ? "" : profile.getKind().name(), "",
-                    SourceNames.replaces(name, passage.source.getUrl()) ? name : ""));
-        }
+        List<PassageLookup.Passage> lookup = writerPassages(opening, runTiers);
         PlanSectionWriter writer = new PlanSectionWriter(new Metered(writerChat, writeStep, switches),
                 checkChat == null ? null : new Metered(checkChat, writeStep, switches), PassageLookup.of(lookup),
                 new SentenceVerdicts(), new WrittenSections(),
@@ -1799,7 +1858,7 @@ public final class BookRun {
                 + " model switches");
         return new Result(opening, verdicts, plan, sections, report, lines, steps,
                 citedOutside(sections, opening.profiles, opening.heldInside.keySet()), duplicates.getDropped(),
-                evidenceTiers,
+                evidenceTiers, evidenceRunTiers, runTiers,
                 new ArrayList<StalePassages.Dropped>(stale.values()), read.getReadings());
     }
 
@@ -1843,10 +1902,57 @@ public final class BookRun {
      */
     static String seatOf(EvidenceBundleJudge.Candidate candidate) {
         EvidenceJudge.Passage passage = candidate.getPassage();
-        String url = passage.getSourceUrl() == null ? "" : passage.getSourceUrl().trim().toLowerCase(Locale.ROOT);
-        String host = passage.getDomain() == null ? "" : passage.getDomain().trim();
+        return seatOf(passage.getSourceUrl(), passage.getDomain(), passage.getSourceId());
+    }
+
+    /** The seat of a source by its address, its host and its id ({@link #seatOf(EvidenceBundleJudge.Candidate)}). */
+    static String seatOf(String sourceUrl, String domain, String sourceId) {
+        String url = sourceUrl == null ? "" : sourceUrl.trim().toLowerCase(Locale.ROOT);
+        String host = domain == null ? "" : domain.trim();
         boolean web = url.startsWith("http://") || url.startsWith("https://");
-        return web && !host.isEmpty() ? host : "quelle:" + passage.getSourceId();
+        return web && !host.isEmpty() ? host : "quelle:" + sourceId;
+    }
+
+    /**
+     * The tier of every source of the run (A17): with {@code byHost} one per host, the tier most of the host's rated
+     * pages have, a self-interested page counted in the third ({@link SourceTiers#ofRun}); else each source's kind.
+     * The run is the passages inside the fence: a source rated but with no passage in the run neither votes for its
+     * host nor counts among the sources moved.
+     */
+    static SourceTiers.RunTiers runTiers(Opening opening, boolean byHost) {
+        Map<String, String> seatOfSource = new LinkedHashMap<String, String>();
+        for (BasketPassage passage : opening.passages) {
+            if (!seatOfSource.containsKey(passage.getSourceId())) {
+                seatOfSource.put(passage.getSourceId(), seatOf(passage.source.getUrl(), passage.domain,
+                        passage.getSourceId()));
+            }
+        }
+        Map<String, SourceRating> inRun = new LinkedHashMap<String, SourceRating>();
+        for (Map.Entry<String, SourceRating> profile : opening.profiles.entrySet()) {
+            if (seatOfSource.containsKey(profile.getKey())) {
+                inRun.put(profile.getKey(), profile.getValue());
+            }
+        }
+        return SourceTiers.ofRun(inRun, seatOfSource, byHost);
+    }
+
+    /**
+     * The passages the writer's lookup holds: every passage of the run with the kind of its source and, where the run
+     * tiers by host, the tier the run gave its source, so the writer's package seats its hosts as the evidence check
+     * read them ({@link PlanSectionWriter#tierOf}).
+     */
+    static List<PassageLookup.Passage> writerPassages(Opening opening, SourceTiers.RunTiers runTiers) {
+        List<PassageLookup.Passage> lookup = new ArrayList<PassageLookup.Passage>();
+        for (BasketPassage passage : opening.passages) {
+            SourceRating profile = opening.profiles.get(passage.getSourceId());
+            // the host for a site whose own name is a word of the language; else the writer's own naming
+            String name = opening.getSourceNames().getOrDefault(passage.getSourceId(), "");
+            PassageLookup.Passage looked = new PassageLookup.Passage(passage.passageId, passage.getSourceId(),
+                    passage.source.getUrl(), passage.text, profile == null || !profile.isOk() ? ""
+                    : profile.getKind().name(), "", SourceNames.replaces(name, passage.source.getUrl()) ? name : "");
+            lookup.add(runTiers.isByHost() ? looked.withTier(runTiers.tierOf(passage.getSourceId())) : looked);
+        }
+        return lookup;
     }
 
     /** The readings of the evidence check in one line for the log. */
@@ -2204,8 +2310,10 @@ public final class BookRun {
     /**
      * Every question with where it is answered or why it stays open or outside. A question is answered where a
      * sentence the book prints cites one of its direct passages: a sentence the sentence check left marked as not
-     * covered is not printed ({@link BookRunExport#withoutUncovered}) and answers nothing, nor does a covered sentence
-     * taken out with it because it points back at it, so a question whose only such sentences they were stays open.
+     * covered is not printed ({@link BookRunExport#withoutUncovered}) and answers nothing, nor does one without any
+     * citation, nor a covered sentence taken out with one of them because it points back at it, so a question whose
+     * only such sentences they were stays open. A question whose section was written and prints no sentence at all
+     * says so ({@link QuestionLine#isSectionUnprinted}): the text treated it, without a source the book can name.
      * A question whose section lost its only sentence on a direct passage because an earlier section says the same
      * from that passage is answered there: the line names the section that keeps the sentence, and its reason says
      * that the question's own section does not hold it. That holds only where the kept sentence cites that passage
@@ -2262,10 +2370,15 @@ public final class BookRun {
             String answeredIn = planned == null ? "" : planned.getTitle();
             String answeredInId = planned == null ? "" : planned.getId();
             String elsewhere = "";
+            boolean unprinted = false;
             if (done != null && done.isOk()) {
                 Set<Integer> printed = new LinkedHashSet<Integer>();
-                for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(
-                        BookRunExport.withoutUncovered(done))) {
+                String left = BookRunExport.withoutUncovered(done);
+                // the case of A18: written, and nothing printed for want of citations: no sentence cites a passage,
+                // or the cited ones point back at one that does not (a section with an uncovered sentence keeps the
+                // reason below)
+                unprinted = left.isEmpty() && BookRunExport.emptiedByUncited(done);
+                for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(left)) {
                     printed.addAll(sentence.getCited());
                 }
                 for (WrittenSection.Citation citation : done.getCitations().values()) {
@@ -2318,14 +2431,18 @@ public final class BookRun {
                         : "kein Beleg im Korb")
                         : planned == null ? "nicht im Abschnittsplan"
                         : done == null || !done.isOk() ? "Abschnitt nicht geschrieben"
+                        : unprinted && BookRunExport.uncitedOnly(done) ? "Abschnitt geschrieben, aber ohne eine "
+                        + "Quellenangabe, also kein Satz davon im Buch"
+                        : unprinted ? "Abschnitt geschrieben, aber seine Sätze mit Quellenangabe verwiesen auf "
+                        + "solche ohne, also kein Satz davon im Buch"
                         // not all of them need be uncovered: a covered one that points back goes with one that is
                         : uncovered ? "Abschnitt zitiert den direkten Beleg der Frage nur in Sätzen, die nicht im "
-                        + "Buch stehen (nicht gedeckt oder mit einem nicht gedeckten Satz entfernt)"
+                        + "Buch stehen (nicht gedeckt, ohne Quellenangabe oder mit einem solchen Satz entfernt)"
                         : "Abschnitt zitiert keinen direkten Beleg der Frage";
             }
             out.add(new QuestionLine(question, state, cited ? answeredIn : "", reason, direct, leads, failed,
                     evidence == null || direct == 0 ? 0 : evidence.getIndependentSources(),
-                    cited ? answeredInId : ""));
+                    cited ? answeredInId : "", !cited && unprinted));
         }
         return out;
     }

@@ -267,4 +267,21 @@ public class CitationValidatorTest {
         assertEquals(CitationValidator.sentenceKeys("Ein Satz [1].\n\nNoch einer."),
                 CitationValidator.sentenceKeys("Ein Satz.\n\nNoch einer [2]."));
     }
+
+    /**
+     * A sentence without a citation is not printed (A18): the sentence that says the same with one stays, and one
+     * without a citation that repeats a cited one goes as before (the second review of B5, 12.12.2026).
+     */
+    @Test
+    public void aCitedSentenceIsNoRepeatOfAnUncitedOne() {
+        CitationValidator.Result first = validator.validate("Kabel müssen für den Strom ausgelegt sein. Kabel müssen "
+                + "für den Strom ausgelegt sein [1].", 2, new java.util.HashSet<String>());
+        assertEquals("Kabel müssen für den Strom ausgelegt sein. Kabel müssen für den Strom ausgelegt sein [1].",
+                first.text());
+        assertTrue(first.getRepeatedSentences().isEmpty());
+        CitationValidator.Result second = validator.validate("Kabel müssen für den Strom ausgelegt sein [1]. Kabel "
+                + "müssen für den Strom ausgelegt sein.", 2, new java.util.HashSet<String>());
+        assertEquals("Kabel müssen für den Strom ausgelegt sein [1].", second.text());
+        assertEquals(1, second.getRepeatedSentences().size());
+    }
 }

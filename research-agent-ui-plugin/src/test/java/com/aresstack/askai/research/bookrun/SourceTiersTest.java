@@ -1,19 +1,33 @@
 package com.aresstack.askai.research.bookrun;
 
 import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
+import com.aresstack.askai.research.runtime.sourcerating.SourceRatingLog;
+import com.aresstack.askai.research.runtime.sourcerating.SourceTier;
+import com.google.gson.JsonObject;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /** The order of a question's candidates by the kind of their source. */
 public class SourceTiersTest {
+
+    @Rule
+    public TemporaryFolder scratch = new TemporaryFolder();
 
     /** The host of a test candidate: the letters before its number ({@code "amt2"} is on host {@code "amt"}). */
     private static String hostOf(String id) {
@@ -153,6 +167,125 @@ public class SourceTiersTest {
                 + "Fachpresse, Kanzlei, Verband und sonstigen Quellen (13 %), 5 von Herstellern, Händlern und aus "
                 + "Nachschlagewerken (63 %)", shares.describe());
         assertEquals("keine direkten Belege", SourceTiers.shares(new ArrayList<Integer>()).describe());
+        assertEquals("8 direkte Belege: 2 im ersten Rang (25 %), 1 im zweiten Rang (13 %), 5 im dritten Rang (63 %)",
+                shares.describeRanks());
+        assertEquals("keine direkten Belege", SourceTiers.shares(null).describeRanks());
         assertEquals(0, SourceTiers.shares(null).percent(3));
+    }
+
+    /**
+     * A17: a source of the second tier whose rating says its publisher sells or earns by what the text is about counts
+     * as the third; a source of the first tier keeps it (a norm publisher sells the norm it describes); no or an
+     * unclear self-interest and a missing kind leave the kind's tier.
+     */
+    @Test
+    public void aSecondTierSourceWithSelfInterestCountsAsTheThird() {
+        SourceRating.SelfInterest ja = SourceRating.SelfInterest.JA;
+        assertEquals(3, SourceTier.of(SourceRating.Kind.KANZLEI_BERATUNG, ja));
+        assertEquals(3, SourceTier.of(SourceRating.Kind.FACHPRESSE, ja));
+        assertEquals(3, SourceTier.of(SourceRating.Kind.VERBAND, ja));
+        assertEquals(3, SourceTier.of(SourceRating.Kind.SONSTIGE, ja));
+        assertEquals(3, SourceTier.of(SourceRating.Kind.HERSTELLER_HANDEL, SourceRating.SelfInterest.NEIN));
+        assertEquals(1, SourceTier.of(SourceRating.Kind.GESETZ_NORM, ja));
+        assertEquals(1, SourceTier.of(SourceRating.Kind.BEHOERDE_UNFALLVERSICHERUNG, ja));
+        assertEquals(2, SourceTier.of(SourceRating.Kind.KANZLEI_BERATUNG, SourceRating.SelfInterest.NEIN));
+        assertEquals(2, SourceTier.of(SourceRating.Kind.KANZLEI_BERATUNG, SourceRating.SelfInterest.UNKLAR));
+        assertEquals(2, SourceTier.of(SourceRating.Kind.KANZLEI_BERATUNG, null));
+        assertEquals(2, SourceTier.of(null, ja));
+    }
+
+    /**
+     * One tier per host inside a run: the tier most of its rated pages have (by kind, a self-interested page in the
+     * third), the lower tier on a tie; an unrated page of a rated host takes the host's tier, an unrated page of an
+     * unknown host keeps 2; a source without a host is a host of its own. Off, every source keeps its kind's tier.
+     */
+    @Test
+    public void everyPageOfAHostGetsTheTierMostOfItsRatedPagesHaveTheLowerOnATie() throws Exception {
+        Map<String, SourceRating> profiles = profiles(
+                rating("s1", "https://portal.example/a", "KANZLEI_BERATUNG", "JA"),
+                rating("s2", "https://portal.example/b", "HERSTELLER_HANDEL", "JA"),
+                rating("s3", "https://portal.example/c", "FACHPRESSE", "NEIN"),
+                rating("a1", "https://amt.example/a", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("a2", "https://amt.example/b", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("a3", "https://amt.example/c", "SONSTIGE", "UNKLAR"),
+                rating("t1", "https://tie.example/a", "FACHPRESSE", "NEIN"),
+                rating("t2", "https://tie.example/b", "KANZLEI_BERATUNG", "JA"),
+                rating("n1", "https://norm.example/a", "GESETZ_NORM", "JA"),
+                rating("f1", "datei:bericht.pdf", "WISSENSCHAFT", "NEIN"));
+        Map<String, String> hosts = new LinkedHashMap<String, String>();
+        for (String id : Arrays.asList("s1", "s2")) {
+            hosts.put(id, "portal.example");
+        }
+        hosts.put("s3", "Portal.Example "); // the same host, whatever its case and spaces
+        for (String id : Arrays.asList("a1", "a2", "a3", "u1")) {
+            hosts.put(id, "amt.example");
+        }
+        hosts.put("t1", "tie.example");
+        hosts.put("t2", "tie.example");
+        hosts.put("n1", "norm.example");
+        hosts.put("u2", "nowhere.example");
+        hosts.put("f1", "");
+
+        SourceTiers.RunTiers run = SourceTiers.ofRun(profiles, hosts, true);
+
+        assertTrue(run.isByHost());
+        assertEquals(Arrays.asList(3, 3, 3, 1, 1, 1, 3, 3, 1, 1, 1, 2, 2),
+                tiers(run, "s1", "s2", "s3", "a1", "a2", "a3", "t1", "t2", "n1", "f1", "u1", "u2", "unknown"));
+        assertEquals("portal, amt and tie have pages in several tiers", 3, run.getMixedHosts());
+        assertArrayEquals("a3 lifted; s1 and t2 set back for self-interest, s3 and t1 by their host",
+                new int[]{1, 2, 2}, run.moves());
+        assertEquals("source tiers by host (3 hosts with pages in several tiers): 2 sources set back for "
+                + "self-interest, 2 set back and 1 lifted by the tier of their host", run.describe());
+
+        SourceTiers.RunTiers byKind = SourceTiers.ofRun(profiles, hosts, false);
+        assertFalse(byKind.isByHost());
+        assertEquals(Arrays.asList(2, 3, 2, 1, 1, 2, 2, 2, 1, 1, 2, 2, 2),
+                tiers(byKind, "s1", "s2", "s3", "a1", "a2", "a3", "t1", "t2", "n1", "f1", "u1", "u2", "unknown"));
+        assertArrayEquals(new int[]{0, 0, 0}, byKind.moves());
+        assertEquals("source tiers by the kind of each source", byKind.describe());
+        assertEquals(tiers(byKind, "s1", "s2", "a3", "n1"),
+                tiers(SourceTiers.RunTiers.ofKinds(profiles), "s1", "s2", "a3", "n1"));
+        assertEquals("nothing rated: every source in the second tier", 2,
+                SourceTiers.ofRun(null, hosts, true).tierOf("s1"));
+    }
+
+    private static List<Integer> tiers(SourceTiers.RunTiers run, String... ids) {
+        List<Integer> tiers = new ArrayList<Integer>();
+        for (String id : ids) {
+            tiers.add(run.tierOf(id));
+        }
+        return tiers;
+    }
+
+    private static JsonObject rating(String id, String url, String kind, String interest) {
+        JsonObject json = new JsonObject();
+        json.addProperty("v", SourceRatingLog.VERSION);
+        json.addProperty("art", "quelle");
+        json.addProperty("status", "OK");
+        json.addProperty("quelleId", id);
+        json.addProperty("adresse", url);
+        json.addProperty("domain", url.replaceFirst("^https://", "").replaceFirst("/.*$", ""));
+        json.addProperty("titel", "");
+        json.addProperty("quellenart", kind);
+        json.addProperty("rechtsraum", "DE");
+        json.addProperty("eigeninteresse", interest);
+        json.addProperty("datum", "");
+        json.addProperty("anbieter", "");
+        json.addProperty("grund", "");
+        json.addProperty("modell", "modell");
+        json.addProperty("zeit", "2026-12-12T05:00:00Z");
+        return json;
+    }
+
+    private Map<String, SourceRating> profiles(JsonObject... ratings) throws Exception {
+        File research = scratch.newFolder();
+        SourceRatingLog log = new SourceRatingLog(research.toPath());
+        Files.createDirectories(log.getFile().getParent());
+        StringBuilder lines = new StringBuilder();
+        for (JsonObject rating : ratings) {
+            lines.append(rating).append('\n');
+        }
+        Files.write(log.getFile(), lines.toString().getBytes(StandardCharsets.UTF_8));
+        return log.latestBySource();
     }
 }

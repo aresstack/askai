@@ -91,9 +91,12 @@ final class AttributionStyle {
             String given = publisher == null ? "" : publisher.trim();
             this.publisher = given;
             this.url = url == null ? "" : url.trim();
-            // only a spelling, never another name: the letters must be the same
-            this.spelling = !given.isEmpty() && !name.isEmpty() && !given.equals(name)
-                    && letters(given).equals(letters(name)) ? given : "";
+            // only a spelling, never another name: the letters must be the same; a legal form behind the publisher is
+            // no part of the name ("Netze BW GmbH" spells netze-bw.de "Netze BW", not "Netze-Bw", round 5)
+            String bare = LEGAL_FORM_BEHIND.matcher(given).replaceFirst("").trim();
+            String spelled = letters(given).equals(letters(name)) ? given
+                    : !bare.isEmpty() && letters(bare).equals(letters(name)) ? bare : "";
+            this.spelling = !spelled.isEmpty() && !name.isEmpty() && !spelled.equals(name) ? spelled : "";
             Set<String> all = new LinkedHashSet<String>();
             for (String known : VisibleAttribution.namesOf(url)) {
                 all.add(known);
@@ -350,6 +353,10 @@ final class AttributionStyle {
     private int speakersLeft;
     /** The marker groups in a speaker's place ("laut [23] nicht grundlos") that got the source's name. */
     private int markersNamed;
+    /** The speakers named again in a paragraph that the style took out ({@link #withoutRepeatedSpeaker}). */
+    private int speakersOnce;
+    /** The speakers named again in a paragraph that stayed: they open the sentence or are its subject. */
+    private int speakersRepeated;
 
     /**
      * The style of a German book.
@@ -421,6 +428,22 @@ final class AttributionStyle {
         return markersNamed;
     }
 
+    /**
+     * The speakers a paragraph named again for the source that already speaks in it and that the style took out
+     * (A20 of the closing run, 12.12.2026): ", so X" at the end, "laut X" after the sentence's first words.
+     */
+    int speakersOnce() {
+        return speakersOnce;
+    }
+
+    /**
+     * The speakers a paragraph named again for the source that already speaks in it and that stayed: "Laut X" that
+     * opens the sentence, X as its subject; without them the verb would come first.
+     */
+    int speakersRepeated() {
+        return speakersRepeated;
+    }
+
     /** A sentence the style changed: as the writer wrote it, as the book prints it, and which rules changed it. */
     static final class Change {
         final String before;
@@ -444,6 +467,7 @@ final class AttributionStyle {
     static final String FIGURE_NOTE = "Angabe von";
     static final String OTHER = "Benennung";
     static final String MARKER_TO_NAME = "Name statt Nummer";
+    static final String SPEAKER_ONCE = "Sprecher im Absatz schon genannt";
 
     private final List<Change> changes = new ArrayList<Change>();
 
@@ -458,7 +482,13 @@ final class AttributionStyle {
         return source == null ? "" : source.describe();
     }
 
-    /** One paragraph of the book, its markers already the book's numbers; the same paragraph where no rule is sure. */
+    /**
+     * One paragraph of the book, its markers already the book's numbers; the same paragraph where no rule is sure. A
+     * source is named once in a paragraph (A20 of the closing run, 12.12.2026): a sentence that cites only the one
+     * source that speaks from the sentence before it loses a speaker that names it again, where the sentence stays
+     * whole without it ({@link #withoutRepeatedSpeaker}); the writer's brief and the count of claims stated as a fact
+     * read the paragraph by the same rule ({@code PlanSectionWriter.rememberSpeakers}).
+     */
     String paragraph(String paragraph) {
         List<BookRunExport.Span> spans = BookRunExport.spans(paragraph);
         if (spans == null || spans.isEmpty()) {
@@ -466,6 +496,8 @@ final class AttributionStyle {
         }
         StringBuilder out = new StringBuilder();
         int at = 0;
+        // the numbers of the sources that speak into the next sentence: named, or carried without another source
+        Set<Integer> speaking = new HashSet<Integer>();
         for (BookRunExport.Span span : spans) {
             out.append(paragraph, at, span.start);
             String sentence = paragraph.substring(span.start, span.end);
@@ -494,6 +526,31 @@ final class AttributionStyle {
                     kinds.add(SPELLING);
                 }
                 sentence = spelled;
+                Set<Integer> named = new HashSet<Integer>();
+                for (Integer number : span.cited) {
+                    Source source = sources.get(number);
+                    if (source != null && namesAsSpeaker(sentence, source)) {
+                        named.add(number);
+                    }
+                }
+                boolean carried = !span.cited.isEmpty() && speaking.containsAll(span.cited);
+                if (carried && span.cited.size() == 1 && named.containsAll(span.cited)
+                        && !sentence.contains("zitiert nach")) {
+                    Source source = sources.get(span.cited.iterator().next());
+                    String once = withoutRepeatedSpeaker(sentence, source);
+                    if (!once.equals(sentence)) {
+                        speakersOnce++;
+                        kinds.add(SPEAKER_ONCE);
+                        sentence = once;
+                    } else {
+                        speakersRepeated++;
+                    }
+                }
+                Set<Integer> next = new HashSet<Integer>(named);
+                if (carried) {
+                    next.addAll(span.cited);
+                }
+                speaking = next;
             }
             sentence = capitalised(withFigureNote(sentence), written);
             if (sitesNamed > sites) {
@@ -518,6 +575,67 @@ final class AttributionStyle {
             at = span.end;
         }
         return out.append(paragraph, at, paragraph.length()).toString();
+    }
+
+    /** Words that may stand before a speaker the style takes out: the sentence's own words before its verb. */
+    private static final Pattern TWO_WORDS = Pattern.compile("\\p{L}[\\p{L}\\d-]*\\s+[^\\s]*\\p{L}");
+    /**
+     * A conjunction that opens the sentence ("Aber auch laut X ist …"): it holds no place of the verb, so the words
+     * before a speaker are counted without it (review of B5, 12.12.2026).
+     */
+    private static final Pattern LEADING_CONJUNCTION = Pattern.compile("^\\s*(?:Aber|Und|Denn|Oder|Sondern"
+            + "|But|And|Or)\\s+");
+
+    /**
+     * The sentence without the speaker that names the source again (A20 of the closing run, 12.12.2026), where it
+     * stays whole without it: ", so X" at its end ("… klein, so Blueparc [2]." becomes "… klein [2]."), "laut X",
+     * "gemäß X" or "nach Angaben von X" after the sentence's first two words, between blanks or commas ("… ist laut
+     * Blueparc klein [2]."). A speaker that opens the sentence ("Laut Blueparc ist …", "Auch laut Blueparc ist …")
+     * or is its subject ("Blueparc gibt an, dass …") stays: without it the verb would come first. A role ("laut dem
+     * Hersteller") stays too. The same sentence where nothing can go.
+     */
+    static String withoutRepeatedSpeaker(String sentence, Source source) {
+        List<Speaker> found = speakers(sentence);
+        List<Source> its = Collections.singletonList(source);
+        for (int k = found.size() - 1; k >= 0; k--) {
+            Speaker speaker = found.get(k);
+            // words of an article and a noun behind the name ({@link #FRAMED}, group 3) may be the sentence's subject
+            // ("Zudem liegt laut Blueparc der Ertrag bei 600 kWh") as well as the speaker's attribute: the speaker
+            // stays (the second review of B5, 12.12.2026)
+            if (speaker.role || speaker.attribute || !namesAny(speaker.said, its)) {
+                continue;
+            }
+            String before = sentence.substring(0, speaker.start);
+            String after = sentence.substring(speaker.end);
+            if (speaker.endTag()) {
+                int comma = before.lastIndexOf(',');
+                if (comma < 0 || !before.substring(comma + 1).trim().isEmpty()) {
+                    continue;
+                }
+                return before.substring(0, comma) + after;
+            }
+            if (speaker.frame.isEmpty()
+                    || !TWO_WORDS.matcher(LEADING_CONJUNCTION.matcher(before).replaceFirst("")).find()) {
+                continue;
+            }
+            if (before.endsWith(", ") && after.startsWith(", ")) {
+                return before.substring(0, before.length() - 2) + " " + after.substring(2);
+            }
+            if (before.endsWith(", ") && (after.startsWith(" [") || after.startsWith("[")
+                    || after.matches("^[.!?…].*"))) {
+                return before.substring(0, before.length() - 2) + after;
+            }
+            if (!before.endsWith(" ")) {
+                continue;
+            }
+            if (after.startsWith(" ") && !after.startsWith(" [") && !after.startsWith(" ,")) {
+                return before + after.substring(1);
+            }
+            if (after.startsWith(" [") || after.startsWith("[") || after.matches("^[.!?…].*")) {
+                return before.substring(0, before.length() - 1) + after;
+            }
+        }
+        return sentence;
     }
 
     /**
@@ -623,6 +741,12 @@ final class AttributionStyle {
     }
 
     /** A word in capitals, with hyphens inside, that is no part of an address: a name a writer may misspell. */
+    /**
+     * The legal form behind a publisher's name: "Netze BW GmbH", "Die Hanse e.V.", "Muster AG", "Muster GmbH & Co.
+     * KG". It is no part of the name the book calls the source by.
+     */
+    private static final Pattern LEGAL_FORM_BEHIND = Pattern.compile("(?:,\\s*|\\s+)(?:g?GmbH(?:\\s*&\\s*Co\\.?\\s*KG)?|mbH|AG"
+            + "|SE|KGaA|KG|OHG|GbR|UG(?:\\s*\\(haftungsbeschränkt\\))?|e\\.\\s?V\\.?|eG|Ltd\\.?|Inc\\.?|LLC|B\\.V\\.)$");
     private static final Pattern CAPITAL_WORD = Pattern.compile(NO_WORD_BEFORE
             + "(\\p{Lu}[\\p{L}\\d]*(?:-[\\p{L}\\d]+)*)" + NO_HOST_AFTER);
 
@@ -843,7 +967,10 @@ final class AttributionStyle {
      * word in capitals of at least eight letters in a speaker's place ({@link #SPEAKER_BEFORE}, or the subject of a
      * verb of saying), that is no name of any source of the book and that no cited passage holds, also with a hyphen
      * or a space inside ("Baustellen-Sicherheit"), whose letters are the letters of a name of exactly one source of
-     * the sentence with some left out, at least seven in ten of them, and with the same first three and last three.
+     * the sentence with some left out, at least seven in ten of them, and with the same first three and last three
+     * or at most two left out and the same first one. Behind ", so" at the end of the sentence is a speaker's place
+     * too ("so die Kanzlei-Herftner" of kanzlei-herfurtner.de), and a word with a hyphen that keeps one part of the
+     * name is the name in any place ({@link #halfOfName}: "Das Balkonwerk-Kompendium führt … auf", round 5).
      * A word of the language in any other place stays: "Die Arbeitssicherheit verbesserte sich" of
      * arbeitsplatzsicherheit.de, "Ein Balkonkraftwerk darf" of a Balkon-Solarkraftwerk site (the review of
      * 11.12.2026).
@@ -867,7 +994,8 @@ final class AttributionStyle {
         StringBuffer out = new StringBuffer();
         while (m.find()) {
             String word = m.group(1);
-            boolean place = speakersPlace(sentence, m.start(1), m.end(1)) && held.indexOf(letters(word)) < 0
+            boolean place = (speakersPlace(sentence, m.start(1), m.end(1)) || halfOfName(word, its))
+                    && held.indexOf(letters(word)) < 0
                     && !NAME_GOES_ON.matcher(sentence).region(m.end(1), sentence.length()).lookingAt();
             Source to = place ? misspelt(word, its) : null;
             String right = to == null ? word : to.shown();
@@ -883,12 +1011,63 @@ final class AttributionStyle {
         return m.appendTail(out).toString();
     }
 
+    /**
+     * Whether a word with a hyphen keeps one part of a name with a hyphen of a cited source letter for letter, with as
+     * many parts: "Balkonwerk-Kompendium" of balkonkraftwerk-kompendium.de in the second book of round 5 ("Das
+     * Balkonwerk-Kompendium führt … auf"). Such a word is the misspelt name in any place ({@link #respelled}); a word
+     * of the language seldom has a hyphen, and the misspelling must still hold ({@link #misspelt}).
+     */
+    private static boolean halfOfName(String word, List<Source> its) {
+        if (word.indexOf('-') <= 0) {
+            return false;
+        }
+        String[] parts = word.toLowerCase(Locale.ROOT).split("-");
+        for (Source source : its) {
+            for (String name : source.mentions) {
+                String[] known = name.toLowerCase(Locale.ROOT).replaceAll("\\.[\\p{L}]{2,}$", "").split("-");
+                if (known.length != parts.length || name.equalsIgnoreCase(word) || inflected(parts, known)) {
+                    continue;
+                }
+                for (int i = 0; i < parts.length; i++) {
+                    if (parts[i].length() >= 4 && parts[i].equals(known[i])) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether a part of the word differs from the name's only by an ending of up to two letters: "Solarmodul-Vergleich"
+     * beside solarmodule-vergleich.de is a word of the language in its own form, not the name misspelt (the second
+     * review of B5, 12.12.2026).
+     */
+    private static boolean inflected(String[] parts, String[] known) {
+        for (int i = 0; i < parts.length; i++) {
+            String a = parts[i];
+            String b = known[i];
+            if (!a.equals(b) && Math.abs(a.length() - b.length()) <= 2 && (a.startsWith(b) || b.startsWith(a))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Whether a word stands where a speaker's name stands ({@link #respelled}). */
     private static boolean speakersPlace(String sentence, int start, int end) {
         String before = sentence.substring(Math.max(0, start - 60), start);
         return SPEAKER_BEFORE.matcher(before).find() || OPENING.matcher(sentence.substring(0, start)).matches()
-                && SAYS_BEHIND.matcher(sentence).region(end, sentence.length()).lookingAt();
+                && SAYS_BEHIND.matcher(sentence).region(end, sentence.length()).lookingAt()
+                || SO_BEFORE_NAME.matcher(before).find() && ENDS_SENTENCE.matcher(sentence).region(end,
+                sentence.length()).lookingAt();
     }
+
+    /**
+     * ", so" with an article or none right before the last word of a sentence: the speaker's place at its end ("…, so
+     * die Kanzlei-Herftner [50]." of kanzlei-herfurtner.de in the second book of round 5).
+     */
+    private static final Pattern SO_BEFORE_NAME = Pattern.compile(",\\s*so\\s+(?:(?:der|die|das|dem)\\s+)?$");
 
     /** The one source of the sentence whose name the word misspells ({@link #respelled}); {@code null} for none. */
     private Source misspelt(String word, List<Source> its) {
@@ -901,7 +1080,10 @@ final class AttributionStyle {
             for (String name : source.mentions) {
                 String n = letters(name);
                 if (n.length() > w.length() && w.length() * 10 >= n.length() * 7 && n.startsWith(w.substring(0, 3))
-                        && n.endsWith(w.substring(w.length() - 3)) && within(w, n)) {
+                        && n.endsWith(w.substring(w.length() - 3)) && within(w, n)
+                        || n.length() > w.length() && n.length() - w.length() <= 2 && w.length() * 10 >= n.length() * 7
+                        && n.charAt(0) == w.charAt(0) && n.charAt(n.length() - 1) == w.charAt(w.length() - 1)
+                        && !n.startsWith(w) && within(w, n)) {
                     if (found != null && found != source) {
                         return null;
                     }
@@ -1382,6 +1564,9 @@ final class AttributionStyle {
      * word;</li>
      * <li>a name the passage holds, or a role of a source without an interest of its own whose passage holds a
      * quotation, is quoted by the source: the fixed bracket "(zitiert nach …)" before the group says so;</li>
+     * <li>another source of the book after "laut" or "nach Angaben" for a claim of two or three sources none of whose
+     * passages holds it is those sources, by their names ("laut Solarkasten [7, 61]" becomes "laut Rechner-Portal und
+     * Cosci [7, 61]");</li>
      * <li>anything else stays and is counted ({@link #speakersLeft}).</li>
      * </ul>
      * A speaker that names a cited source (its site, its publisher, the name the book gives it, also as a part:
@@ -1453,6 +1638,21 @@ final class AttributionStyle {
             if (GENERIC.matcher(speaker.said).matches() && its.size() > 1) {
                 // "laut mehreren Quellen [4, 23]", as {@link #withNameBeforeGroup} writes it: the cited sources
                 continue;
+            }
+            if (!unknown && its.size() > 1 && its.size() <= 3 && !speaker.frame.isEmpty() && !speaker.endTag()
+                    && !speaker.role && !speaker.attribute && !colonAfter(text, speaker.end)
+                    && otherSource(speaker.said, null) != null && !heldByAny(its, speaker.said)
+                    && !heldByAny(its, speaker.said.split("\\s+")[0])) {
+                // another source of the book after "laut" for a claim of several sources none of whose passages
+                // names it ("Eine gute Ausrichtung trägt laut Solarkasten zu einem attraktiven Ertrag bei [7, 61]" of
+                // rechner-portal.de and cosci.de, round 5): the sources that say it, each by its name and frame
+                String outside = text.substring(0, speaker.start) + " " + text.substring(speaker.end);
+                String names = namesOf(its, outside, speaker);
+                if (!names.isEmpty()) {
+                    text = text.substring(0, speaker.start) + names + text.substring(speaker.end);
+                    speakersNamed++;
+                    continue;
+                }
             }
             if (unknown || its.size() != 1) {
                 speakersLeft += speaker.role ? 0 : 1;
@@ -1551,6 +1751,28 @@ final class AttributionStyle {
             }
         }
         return text;
+    }
+
+    /**
+     * The names of the sources as one speaker ("Rechner-Portal und Cosci"), {@code ""} where one of them has none or
+     * the sentence already names one of them elsewhere.
+     */
+    private static String namesOf(List<Source> its, String outside, Speaker speaker) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < its.size(); i++) {
+            Source source = its.get(i);
+            if (source.shown().isEmpty() || mentions(outside, source) || usesName(outside, source)) {
+                return "";
+            }
+            // each name with its own frame ("laut A und laut B"): one "laut" before two names would read as one
+            // speaker of two names and is what the rule of one name per speaker counts as two speakers in one
+            String named = speaker.replacement(source.shown());
+            if (i > 0 && !speaker.frame.isEmpty()) {
+                named = Character.toLowerCase(named.charAt(0)) + named.substring(1);
+            }
+            out.append(i == 0 ? "" : i == its.size() - 1 ? " und " : ", ").append(named);
+        }
+        return out.toString();
     }
 
     /** What ends a name with a full stop of its own: "Tesla Inc.", "Hansen & Co."; not "SolarCo". */

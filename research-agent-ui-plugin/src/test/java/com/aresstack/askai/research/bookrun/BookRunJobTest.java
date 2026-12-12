@@ -153,7 +153,7 @@ public class BookRunJobTest {
     public void theReportCountsWhatTheBookSaysFromOneSourceOnly() {
         assertEquals("\nAngaben aus nur einer Quelle\n- Prozentangaben, die das Buch in einer Klammer der einen "
                 + "Quelle zuschreibt, aus der sie stammen: 2\n- Beantwortete Fragen, deren direkte Belege aus nur "
-                + "einer Quelle stammen: 14 (im Buch unter „Offene Fragen“ genannt)\n",
+                + "einer Quelle stammen: 14 (im Buch unter „Fragen mit nur einer belegenden Quelle“ genannt)\n",
                 BookRunJob.singleSourceReport(2, 14));
         assertEquals("\nAngaben aus nur einer Quelle\n- Prozentangaben, die das Buch in einer Klammer der einen "
                 + "Quelle zuschreibt, aus der sie stammen: 0\n- Beantwortete Fragen, deren direkte Belege aus nur "
@@ -211,13 +211,59 @@ public class BookRunJobTest {
                 WrittenSection.Status.FEHLER, "Zeitüberschreitung", "", 0, null, null, null, null, null, "modell",
                 "hash", 4, 0L, 0L);
 
-        assertEquals("\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 3 Sätze, davon 2 nicht "
-                + "gedeckt und 1 gedeckt, aber mit dem nicht gedeckten Satz davor entfernt, auf den er "
+        assertEquals("\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 3 Sätze, davon 0 ohne "
+                + "Quellenangabe, 2 nicht gedeckt und 1 gedeckt, aber mit dem Satz davor entfernt, auf den er "
                 + "zurückverweist. Die Zahlen des Auftragsberichts oben (Länge, Themen, Fragen) zählen diese Sätze "
-                + "mit.\n", BookRunJob.unprintedReport(Arrays.asList(section, failed)));
+                + "mit.\n- Teile, deren Antwort keine Passage zitierte und die der Schreiber ein zweites Mal schrieb: "
+                + "0.\n- Abschnitte, von denen nichts gedruckt wird: 0.\n",
+                BookRunJob.unprintedReport(Arrays.asList(section, failed)));
         assertEquals("printed also with 0: a missing line would read as not looked for",
-                "\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 0 Sätze.\n",
+                "\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 0 Sätze.\n- Teile, deren "
+                        + "Antwort keine Passage zitierte und die der Schreiber ein zweites Mal schrieb: 0.\n"
+                        + "- Abschnitte, von denen nichts gedruckt wird: 0.\n",
                 BookRunJob.unprintedReport(Collections.singletonList(failed)));
+    }
+
+    /**
+     * A18 of the closing run (12.12.2026): the local book printed three sections without a single citation, 57 of 264
+     * sentences without one. Only evidence is content: a sentence without a citation is not printed, a section of
+     * which nothing is left is told as a gap, and the report counts what was dropped and what the writer wrote twice.
+     */
+    @Test
+    public void theReportCountsSentencesWithoutACitationTheSecondAttemptsAndTheSectionsLeftWithNothing() {
+        String opens = "Das Solarmodul bildet die zentrale Komponente der Anlage.";
+        String weighs = "Ein Modul wiegt rund 20 Kilogramm [1].";
+        String named = "Kabel müssen für den Strom ausgelegt sein, so Solaranbieter-Vergleich.";
+        String alsoNamed = "Laut balkonkraftwerk.blog reicht ein Querschnitt von 1,5 Quadratmillimetern.";
+        List<WrittenSection.Citation> cited = Collections.singletonList(new WrittenSection.Citation(1, "p-1",
+                "hersteller", "Passage"));
+        Map<String, Integer> once = new LinkedHashMap<String, Integer>();
+        once.put("zweiterVersuch", 1);
+        WrittenSection modules = new WrittenSection("abschnitt-1-1", "Solarmodule", "Technik", 400,
+                WrittenSection.Status.OK, "", opens + " " + weighs, 15, cited, null,
+                Collections.singletonList(new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG, opens, "",
+                        "zitiert keine Passage", false)), null, once, "modell", "hash", 8, 0L, 0L);
+        Map<String, Integer> twice = new LinkedHashMap<String, Integer>();
+        twice.put("zweiterVersuch", 1);
+        twice.put("teileOhneBeleg", 1);
+        WrittenSection cables = new WrittenSection("abschnitt-1-5", "Kabel und Steckverbindungen", "Technik", 400,
+                WrittenSection.Status.OK, "", named + " " + alsoNamed, 20, null, null, Arrays.asList(
+                new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG, named, "", "zitiert keine Passage",
+                        false),
+                new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG, alsoNamed, "", "zitiert keine Passage",
+                        false)), null, twice, "modell", "hash", 8, 0L, 0L);
+
+        assertEquals(weighs, BookRunExport.withoutUncovered(modules));
+        assertEquals("", BookRunExport.withoutUncovered(cables));
+        assertEquals("\nSätze, die nicht im Buch stehen\n- Geschrieben, aber nicht gedruckt: 3 Sätze, davon 3 ohne "
+                + "Quellenangabe, 0 nicht gedeckt und 0 gedeckt, aber mit dem Satz davor entfernt, auf den sie "
+                + "zurückverweisen. Die Zahlen des Auftragsberichts oben (Länge, Themen, Fragen) zählen diese Sätze "
+                + "mit.\n- Teile, deren Antwort keine Passage zitierte und die der Schreiber ein zweites Mal schrieb: "
+                + "2; Teile, die am Ende keine Passage zitierten (auch ohne zweiten Versuch): 1.\n- Abschnitte, von denen nichts "
+                + "gedruckt wird: 1 („Kabel und Steckverbindungen“).\n",
+                BookRunJob.unprintedReport(Arrays.asList(modules, cables)));
+        assertEquals("the words the book prints, not those the writer wrote", 6,
+                BookRunJob.printedWords(BookRunExport.withoutUncovered(modules)));
     }
 
     /**
@@ -490,7 +536,7 @@ public class BookRunJobTest {
         }
 
         String book = read(new File(out, "buch.md"));
-        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\nDieses Buch ist aus "));
+        assertTrue(book, book.startsWith("# " + ScriptedBookRun.TITLE + "\n\nDieses Buch zitiert "));
         assertTrue(book, book.contains("\n\n## Inhalt\n\n- 1 Anlage und Nutzung\n"));
         assertTrue("the sources carry the titles and addresses of the workspace", book.contains(
                 "[1] Regenwasser im Haus nutzen. ") && book.contains("<https://wasserratgeber.example/"));
@@ -576,9 +622,10 @@ public class BookRunJobTest {
         // what the export counted while it made the book reaches the report and the figures
         int single = json.getAsJsonObject("buch").get("fragenAusEinerQuelle").getAsInt();
         int listed = 0;
-        int block = book.indexOf("Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n");
+        int block = book.indexOf("## Fragen mit nur einer belegenden Quelle\n\nDiese Fragen beantwortet das Buch, "
+                + "aber nur eine unabhängige Quelle belegt sie direkt; was es sonst dazu zitiert, gibt denselben Text wieder oder höchstens Hinweise:\n\n");
         assertTrue(book, block >= 0);
-        for (String line : book.substring(block).split("\n\n")[1].split("\n")) {
+        for (String line : book.substring(block).split("\n\n")[2].split("\n")) {
             listed += line.startsWith("- ") ? 1 : 0;
         }
         assertTrue("the question on the parts of the plant at least", single >= 1);
@@ -606,6 +653,11 @@ public class BookRunJobTest {
         assertTrue(tiers.toString(), tiers.get("direkteBelege").getAsInt() > 0);
         assertEquals(tiers.get("direkteBelege").getAsInt(), tiers.get("rang1").getAsInt()
                 + tiers.get("rang2").getAsInt() + tiers.get("rang3").getAsInt());
+        JsonObject runTiers = json.getAsJsonObject("buch").getAsJsonObject("belegeNachRangImLauf");
+        assertTrue("the app tiers by host", runTiers.get("rangJeHost").getAsBoolean());
+        for (String key : Arrays.asList("direkteBelege", "rang1", "rang2", "rang3")) {
+            assertEquals(key, tiers.get(key).getAsInt(), runTiers.get(key).getAsInt());
+        }
         assertEquals(7, json.getAsJsonObject("korb").get("quellen").getAsInt());
         assertEquals(14, json.getAsJsonObject("korb").get("passagen").getAsInt());
         assertEquals(6, json.getAsJsonObject("buch").get("abschnitte").getAsInt());
@@ -626,6 +678,8 @@ public class BookRunJobTest {
             assertTrue(source.toString(), source.get("adresse").getAsString().startsWith("http"));
             int tier = source.get("rang").getAsInt();
             assertTrue(source.toString(), tier >= 1 && tier <= SourceTiers.TIERS);
+            // the script rates no source with self-interest and gives every host one kind: the run keeps each kind
+            assertEquals(source.toString(), tier, source.get("rangImLauf").getAsInt());
             String kind = source.get("quellenart").getAsString();
             assertEquals(source.toString(), kind.equals("HERSTELLER_HANDEL") || kind.equals("VERBAND"),
                     source.get("zuschreibungVerlangt").getAsBoolean());

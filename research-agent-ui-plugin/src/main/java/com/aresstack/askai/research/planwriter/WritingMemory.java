@@ -151,7 +151,11 @@ public final class WritingMemory {
                 continue;
             }
             previous = done;
-            texts.add(done.getText());
+            // what the book prints of it: a sentence it leaves out makes no later one a repeat (A18)
+            String printed = PrintedText.of(done);
+            if (!printed.isEmpty()) {
+                texts.add(printed);
+            }
             SectionPlan.Section planned = plan.section(done.getSectionId());
             if (planned == null) {
                 continue;
