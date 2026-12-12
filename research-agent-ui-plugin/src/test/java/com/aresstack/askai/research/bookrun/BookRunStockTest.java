@@ -186,6 +186,7 @@ public class BookRunStockTest {
                 .withEvidenceCalls(evidenceCalls())
                 .withEvidenceRounds(evidenceRounds())
                 .withSourceTiers(Boolean.parseBoolean(System.getProperty(P + "quellenrang", "true")))
+                .withHostTiers(Boolean.parseBoolean(System.getProperty(P + "rangJeHost", "true")))
                 .withDuplicatesDropped(Boolean.parseBoolean(System.getProperty(P + "doppelte", "true")))
                 .withStaleDropped(Boolean.parseBoolean(System.getProperty(P + "veraltet", "true")));
         settings = requested(settings, Integer.getInteger(P + "verlangtMin", 0),
@@ -210,6 +211,7 @@ public class BookRunStockTest {
         run.addProperty("belegAufrufe", settings.getEvidenceCalls());
         run.add("belegRegel", BookRunJob.evidenceRule(settings));
         run.addProperty("quellenrang", settings.isSourceTiers());
+        run.addProperty("rangJeHost", settings.isHostTiers());
         run.addProperty("doppelteEntfernen", settings.isDuplicatesDropped());
         run.addProperty("veralteteAuslassen", settings.isStaleDropped());
         // the opening is written before the writing starts: a long run that breaks later keeps its questions

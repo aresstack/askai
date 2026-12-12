@@ -51,6 +51,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -521,6 +522,7 @@ public final class BookRunJob {
     private final Clock clock;
     private final Consumer<String> log;
     private final BookRun.Pause pause;
+    private volatile UnaryOperator<BookRun.Settings> tuning = UnaryOperator.identity();
     private Run current;
     private volatile String lastOutcome = "";
 
@@ -541,6 +543,15 @@ public final class BookRunJob {
         this.log = log == null ? line -> {
         } : log;
         this.pause = pause;
+    }
+
+    /**
+     * A change to the app's settings of every later run, for a stock test that compares two settings on one
+     * workspace (A17: the tiers of the run by host before and after); the app never sets one.
+     */
+    BookRunJob tuning(UnaryOperator<BookRun.Settings> value) {
+        this.tuning = value == null ? UnaryOperator.<BookRun.Settings>identity() : value;
+        return this;
     }
 
     /**
@@ -669,7 +680,7 @@ public final class BookRunJob {
                     + (basket.getRequestedMinWords() == basket.getRequestedMaxWords() ? "" : " (verlangt: "
                     + basket.getRequestedMinWords() + " bis " + basket.getRequestedMaxWords() + ")")
                     : ", kein Umfang vorgegeben") + ".");
-            BookRun.Settings settings = settings(basket, models);
+            BookRun.Settings settings = tuning.apply(settings(basket, models));
             say(run, listener, startLine(settings, models));
             KeptOutline kept = fresh ? null : kept(folder, basket, settings, models, run, listener);
             if (fresh) {
@@ -1320,6 +1331,41 @@ public final class BookRunJob {
     }
 
     /**
+     * The line of the closing report on the tiers of the run (A17), {@code ""} when the run tiered each source by its
+     * kind alone: the direct evidence by rank, and how many sources their self-interest or their host moved.
+     */
+    static String runTiersReport(BookRun.Result result) {
+        SourceTiers.RunTiers tiers = result.getRunTiers();
+        if (tiers == null || !tiers.isByHost()) {
+            return "";
+        }
+        int[] moves = tiers.moves();
+        return "- Nach den Rängen dieses Laufs (ein Rang je Host, der Rang der meisten seiner Seiten; eine Seite, deren "
+                + "Herausgeber an ihrem Gegenstand verdient, zählt im dritten Rang): "
+                + result.getEvidenceRunTiers().describeRanks() + ". " + count(moves[1], "Quelle", "Quellen")
+                + " wegen Eigeninteresse und " + moves[2] + " wegen ihres Hosts zurückgestuft, " + moves[0]
+                + " wegen ihres Hosts angehoben.\n";
+    }
+
+    /** The figures of {@code ergebnis.json} on the tiers of the run: {@code belegeNachRangImLauf}. */
+    static JsonObject runTierFigures(BookRun.Result result) {
+        JsonObject figures = new JsonObject();
+        SourceTiers.Shares shares = result.getEvidenceRunTiers();
+        figures.addProperty("rangJeHost", result.getRunTiers().isByHost());
+        figures.addProperty("direkteBelege", shares.total());
+        for (int tier = 1; tier <= SourceTiers.TIERS; tier++) {
+            figures.addProperty("rang" + tier, shares.count(tier));
+            figures.addProperty("rang" + tier + "Prozent", shares.percent(tier));
+        }
+        int[] moves = result.getRunTiers().moves();
+        figures.addProperty("wegenEigeninteresseZurueck", moves[1]);
+        figures.addProperty("wegenHostZurueck", moves[2]);
+        figures.addProperty("wegenHostAngehoben", moves[0]);
+        figures.addProperty("hostsMitMehrerenRaengen", result.getRunTiers().getMixedHosts());
+        return figures;
+    }
+
+    /**
      * What stands in {@code bericht.txt} behind the mission report and the question lines: the settings of the run
      * and what it did to the evidence and to the written text beyond what the mission report counts. The test
      * harness of the book run writes the same blocks, so its report reads like the app's.
@@ -1330,6 +1376,7 @@ public final class BookRunJob {
                                 BookRunExport.Book book) {
         StringBuilder report = new StringBuilder(settingsReport(settings));
         report.append("\nBelege nach Art der Quelle\n- ").append(result.getEvidenceTiers().describe()).append(".\n");
+        report.append(runTiersReport(result));
         if (settings.isMissionLed()) {
             report.append(settings.isSourceTiers()
                     ? "- Die nächste Hälfte dessen, was die ersten Aufrufe einer Frage lesen, blieb in der Folge der "
@@ -1811,6 +1858,7 @@ public final class BookRunJob {
         run.addProperty("belegAufrufe", settings.getEvidenceCalls());
         run.add("belegRegel", evidenceRule(settings));
         run.addProperty("quellenrang", settings.isSourceTiers());
+        run.addProperty("rangJeHost", settings.isHostTiers());
         run.addProperty("doppelteEntfernen", settings.isDuplicatesDropped());
         run.addProperty("veralteteAuslassen", settings.isStaleDropped());
         run.addProperty("ohneAussageAuslassen", settings.isStatementlessDropped());
@@ -1878,6 +1926,7 @@ public final class BookRunJob {
             tiers.addProperty("rang" + tier + "Prozent", result.getEvidenceTiers().percent(tier));
         }
         figures.add("belegeNachQuellenrang", tiers);
+        figures.add("belegeNachRangImLauf", runTierFigures(result));
         // every cited source as the run rated it: the run keeps its ratings only in memory, and without them the
         // sentences of the book cannot be told apart by the kind of source they cite
         JsonArray sources = new JsonArray();
@@ -1895,6 +1944,7 @@ public final class BookRunJob {
                     ? profile.getSelfInterest().name() : "");
             source.addProperty("zuschreibungVerlangt", rated && profile.needsAttribution());
             source.addProperty("rang", SourceTiers.tierOf(profile));
+            source.addProperty("rangImLauf", result.getRunTiers().tierOf(id));
             sources.add(source);
         }
         figures.add("quellen", sources);
