@@ -6,6 +6,7 @@ import com.aresstack.askai.research.missionreport.SentenceLookup;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
 import com.aresstack.askai.research.runtime.team.MainModelChatResult;
+import com.aresstack.askai.research.runtime.writer.CitationValidator;
 import com.aresstack.askai.research.runtime.writer.EvidencePassage;
 import com.aresstack.askai.research.runtime.writer.SectionWriter;
 import com.aresstack.askai.research.runtime.writer.PartContextCriteria;
@@ -1783,6 +1784,135 @@ public class PlanSectionWriterTest {
         assertEquals(5, writer.rewrites().size());
     }
 
+    /**
+     * A18 of the closing run (12.12.2026): the local writer named its sources in words ("…, so X.") and cited none by
+     * number, also after its repair, and the section was printed without a single citation. Such a part is written
+     * once more with the rule that every sentence needs its citation; what still cites nothing is marked sentence by
+     * sentence (the book leaves those out), and the counts say both.
+     */
+    @Test
+    public void aWriterThatNamesItsSourcesOnlyInWordsWritesThePartOnceMoreAndTheCountsSaySo() throws Exception {
+        final String named = "Tempo 30 senkt den Lärm in Wohnstraßen, so die Stadtverwaltung. Laut Unfallstatistik "
+                + "gibt es in Tempo-30-Zonen weniger schwere Unfälle.";
+        final String cited = "In Tempo-30-Zonen gibt es weniger schwere Unfälle [2].";
+        SectionPlan.Section section = section("abschnitt-t1", "Tempo 30", 400,
+                Arrays.asList(ev("p1", "stadt-a", "q1"), ev("p2", "stadt-b", "q2")),
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Arrays.asList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT), q("q2", Q2, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        said.put("In Tempo-30-Zonen", says("GEDECKT", "In Tempo-30-Zonen gibt es weniger schwere Unfälle",
+                "Die Passage sagt das."));
+        // names on the first answer and on the repair; the second attempt cites
+        Scripted learns = new Scripted(messages -> MainModelChatResult.ok(messages.get(messages.size() - 1)
+                .getContent().contains("cited no passage") ? cited : named));
+        List<String> log = new ArrayList<String>();
+        WrittenSection written = new PlanSectionWriter(learns, checker(said), lookup(), new SentenceVerdicts(),
+                null, options().withAttributionTail(false), CLOCK, log::add).write(plan(section), section);
+
+        assertEquals(written.getFailure(), WrittenSection.Status.OK, written.getStatus());
+        assertEquals(cited, written.getText());
+        assertEquals("first answer, repair, second attempt", 3, written.count("schreibAufrufe"));
+        assertEquals(1, written.count("zweiterVersuch"));
+        assertEquals(0, written.count("teileOhneBeleg"));
+        assertEquals(0, written.count("ohneBeleg"));
+        assertTrue(log.toString(), log.toString().contains("a second attempt that cites every sentence"));
+
+        // a writer that names its sources whatever it is told: the part keeps its text, every sentence marked
+        Scripted stays = new Scripted(messages -> MainModelChatResult.ok(named));
+        WrittenSection uncited = new PlanSectionWriter(stays, checker(said), lookup(), new SentenceVerdicts(), null,
+                options().withAttributionTail(false), CLOCK, null).write(plan(section), section);
+        assertEquals(uncited.getFailure(), WrittenSection.Status.OK, uncited.getStatus());
+        assertEquals(named, uncited.getText());
+        assertEquals(1, uncited.count("zweiterVersuch"));
+        assertEquals(1, uncited.count("teileOhneBeleg"));
+        assertEquals(2, uncited.count("ohneBeleg"));
+        assertEquals(2, uncited.getMarks().size());
+        for (WrittenSection.Mark mark : uncited.getMarks()) {
+            assertEquals(WrittenSection.Mark.Kind.OHNE_BELEG, mark.getKind());
+        }
+        assertTrue(uncited.getCitations().isEmpty());
+    }
+
+    /**
+     * A19 of the closing run: neighbouring sentences that say one statement once per source go back to the writer
+     * once, to say it once with all their markers; the new wording stays only where the check finds it carried.
+     */
+    @Test
+    public void neighbouringSentencesThatSayOneThingOncePerSourceAreSaidOnceWhereTheCheckCarriesIt()
+            throws Exception {
+        PassageLookup three = PassageLookup.of(Arrays.asList(
+                new PassageLookup.Passage("pa", "stadt-a", "https://stadt-a.example/laerm",
+                        "Tempo 30 senkt den Lärm in Wohnstraßen deutlich.", "BEHOERDE", "DE"),
+                new PassageLookup.Passage("pb", "stadt-b", "https://stadt-b.example/laerm",
+                        "Auch bei uns senkt Tempo 30 den Lärm in Wohnstraßen spürbar.", "BEHOERDE", "DE"),
+                new PassageLookup.Passage("pc", "stadt-c", "https://stadt-c.example/laerm",
+                        "In Wohnstraßen sinkt der Lärm mit Tempo 30 merklich.", "BEHOERDE", "DE")));
+        SectionPlan.Section section = section("abschnitt-l", "Lärm", 60,
+                Arrays.asList(ev("pa", "stadt-a", "q1"), ev("pb", "stadt-b", "q1"), ev("pc", "stadt-c", "q1")),
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        final String draft = "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1]. Laut Stadt B senkt Tempo 30 den "
+                + "Lärm in Wohnstraßen spürbar [2]. In Wohnstraßen sinkt der Lärm mit Tempo 30 merklich [3].";
+        final String once = "Tempo 30 senkt den Lärm in Wohnstraßen spürbar [1, 2, 3].";
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        for (String start : new String[]{"Tempo 30 senkt", "Laut Stadt B", "In Wohnstraßen"}) {
+            said.put(start, says("GEDECKT", "senkt den Lärm", "Die Passage sagt das."));
+        }
+        List<String> merges = Collections.synchronizedList(new ArrayList<String>());
+        Scripted writer = new Scripted(messages -> {
+            if (PlanSectionWriter.MERGE_SYSTEM.equals(messages.get(0).getContent())) {
+                merges.add(messages.get(1).getContent());
+                return MainModelChatResult.ok("{\"text\":\"" + once + "\"}");
+            }
+            return MainModelChatResult.ok(draft);
+        });
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+
+        WrittenSection written = new PlanSectionWriter(writer, checker(said), three, new SentenceVerdicts(), null,
+                options(), CLOCK, log::add).write(plan(section), section);
+
+        assertEquals(written.getFailure(), WrittenSection.Status.OK, written.getStatus());
+        assertEquals(once, written.getText());
+        assertEquals(1, merges.size());
+        assertTrue(merges.get(0), merges.get(0).contains("Laut Stadt B senkt Tempo 30 den Lärm in Wohnstraßen "
+                + "spürbar [2]."));
+        assertTrue(merges.get(0), merges.get(0).contains("[3] \"\"\"In Wohnstraßen sinkt"));
+        assertEquals(1, written.count("gleicheAussageFolgen"));
+        assertEquals(3, written.count("gleicheAussageSaetze"));
+        assertEquals(1, written.count("gleicheAussageZusammengefasst"));
+        assertEquals(2, written.count("gleicheAussageSaetzeWeniger"));
+        assertEquals(1, written.count("gleicheAussageAufrufe"));
+        assertEquals(1, written.count("saetze"));
+        assertTrue(log.toString(), log.toString().contains("3 neighbouring sentences say one statement once per "
+                + "source; now said in 1 citing 3 passages"));
+
+        // a merged sentence the check does not find carried, and one that leaves out a marker: the run stays
+        said.put("Tempo 30 senkt den Lärm in Wohnstraßen spürbar", says("NICHT_GEDECKT", "",
+                "Die Passage sagt nichts dazu."));
+        Scripted refused = new Scripted(messages -> PlanSectionWriter.MERGE_SYSTEM.equals(messages.get(0)
+                .getContent()) ? MainModelChatResult.ok("{\"text\":\"" + once + "\"}") : MainModelChatResult.ok(draft));
+        WrittenSection kept = new PlanSectionWriter(refused, checker(said), three, new SentenceVerdicts(), null,
+                options(), CLOCK, null).write(plan(section), section);
+        assertEquals(draft, kept.getText());
+        assertEquals(1, kept.count("gleicheAussageFolgen"));
+        assertEquals(0, kept.count("gleicheAussageZusammengefasst"));
+        assertEquals(1, kept.count("gleicheAussageAufrufe"));
+
+        Scripted dropping = new Scripted(messages -> PlanSectionWriter.MERGE_SYSTEM.equals(messages.get(0)
+                .getContent()) ? MainModelChatResult.ok("{\"text\":\"Tempo 30 senkt den Lärm in Wohnstraßen [1, "
+                + "2].\"}") : MainModelChatResult.ok(draft));
+        WrittenSection whole = new PlanSectionWriter(dropping, checker(said), three, new SentenceVerdicts(), null,
+                options(), CLOCK, null).write(plan(section), section);
+        assertEquals(draft, whole.getText());
+        assertEquals(0, whole.count("gleicheAussageZusammengefasst"));
+        assertEquals("lässt eine zitierte Passage weg", PlanSectionWriter.mergeInvalid("Tempo 30 senkt den Lärm [1, "
+                + "2].", CitationValidator.sentencesOf(draft), new TreeSet<Integer>(Arrays.asList(1, 2, 3))));
+        assertEquals("3 Sätze statt weniger als 3", PlanSectionWriter.mergeInvalid(draft,
+                CitationValidator.sentencesOf(draft), new TreeSet<Integer>(Arrays.asList(1, 2, 3))));
+    }
+
     @Test
     public void aClaimWhoseSentenceNamesItsSpeakerIsNoFactAndDoesNotGoBack() throws Exception {
         String named = "Nach Angaben des Herstellers erkennen die Blitzer jedes Fahrzeug zuverlässig [2].";
@@ -1818,6 +1948,81 @@ public class PlanSectionWriterTest {
                 citedPassageIds(SentenceLookup.of(verdicts).of(named, cited).getStatedAsFactBy()));
         assertTrue("a claim whose speaker the sentence names makes it count for no passage", planWriter
                 .sentenceLookup().of(named, cited).getStatedAsFactBy().isEmpty());
+    }
+
+    /**
+     * A20 of the closing run (12.12.2026): book B said „laut Blueparc“ five times in one paragraph for one source.
+     * Within a paragraph a source is named in the first sentence that takes from it; the next sentences from it carry
+     * only the number until another source has spoken. Such a sentence is no claim stated as a fact, goes back for no
+     * speaker and gets none put in; after another source, or in the next paragraph, the source is named again.
+     */
+    @Test
+    public void aSourceNamedInTheSentenceBeforeSpeaksIntoTheNextUntilAnotherSourceSpeaks() throws Exception {
+        String named = "Nach Angaben des Herstellers erkennen die Blitzer jedes Fahrzeug zuverlässig [2].";
+        String carried = "Sie arbeiten auch bei Nacht und auf mehrspurigen Straßen [2].";
+        String city = "Tempo 30 senkt den Lärm in Wohnstraßen deutlich [1].";
+        String again = "Die Blitzer erkennen jedes Fahrzeug auf mehrspurigen Straßen [2].";
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        said.put("Tempo 30 senkt", says("GEDECKT", "Tempo 30 senkt den Lärm in Wohnstraßen deutlich",
+                "Die Passage sagt das."));
+        for (String start : new String[]{"Nach Angaben", "Sie arbeiten", "Die Blitzer erkennen"}) {
+            said.put(start, new String[]{"GEDECKT", "Blitzer erkennen jedes Fahrzeug zuverlässig",
+                    "Die Passage sagt das.", "ALS_TATSACHE", null});
+        }
+        Map<String, String> drafts = new LinkedHashMap<String, String>();
+        drafts.put("Überwachung", String.join(" ", named, carried, city, again));
+        Scripted writer = writer(drafts, new LinkedHashMap<String, String>());
+        PlanSectionWriter planWriter = new PlanSectionWriter(writer, checker(said), lookup(), new SentenceVerdicts(),
+                null, options().withAttributionTail(false), CLOCK, null);
+
+        WrittenSection written = planWriter.write(plan(watch()), watch());
+
+        assertEquals(written.getFailure(), WrittenSection.Status.OK, written.getStatus());
+        assertEquals(String.join(" ", named, carried, city, again), written.getText());
+        assertEquals(written.getMarks().toString(), 1, written.getMarks().size());
+        assertEquals(WrittenSection.Mark.Kind.ALS_TATSACHE, written.getMarks().get(0).getKind());
+        assertEquals("after the city spoke, the maker is named again", again, written.getMarks().get(0)
+                .getSentence());
+        assertEquals(1, written.count("alsTatsache"));
+        assertEquals("the sentence names its speaker", 1, written.count("zuschreibungImSatz"));
+        assertEquals("the sentence before names it", 1, written.count("sprecherImAbsatz"));
+        assertEquals("only the sentence after the city goes back", 1, written.count("zurueck"));
+        List<BookSection.Citation> cited = Collections.singletonList(
+                new BookSection.Citation(2, "p3", "blitzer", P3));
+        assertFalse("the mission report reads it so too", planWriter.sentenceLookup().of(carried, cited)
+                .isStatedAsFact());
+        assertTrue(planWriter.sentenceLookup().of(again, cited).isStatedAsFact());
+
+        // with the speaker put in where a claim still stands as a fact: only the sentence after the city gets one, the
+        // carried sentence stays as written
+        WrittenSection tail = new PlanSectionWriter(writer(drafts, new LinkedHashMap<String, String>()),
+                checker(said), lookup(), new SentenceVerdicts(), null, options(), CLOCK, null).write(plan(watch()),
+                watch());
+        assertEquals(tail.getFailure(), WrittenSection.Status.OK, tail.getStatus());
+        assertEquals(String.join(" ", named, carried, city, "Die Blitzer erkennen jedes Fahrzeug auf mehrspurigen "
+                + "Straßen, wie ein Anbieter angibt [2]."), tail.getText());
+        assertEquals(1, tail.count("sprecherEingefuegt"));
+        assertEquals(1, tail.count("sprecherImAbsatz"));
+        assertTrue(tail.getMarks().toString(), tail.getMarks().isEmpty());
+
+        // a new paragraph names its sources anew
+        Map<String, String> apart = new LinkedHashMap<String, String>();
+        apart.put("Überwachung", named + "\n\n" + carried);
+        PlanSectionWriter second = new PlanSectionWriter(writer(apart, new LinkedHashMap<String, String>()),
+                checker(said), lookup(), new SentenceVerdicts(), null, options().withAttributionTail(false), CLOCK,
+                null);
+        WrittenSection paragraphs = second.write(plan(watch()), watch());
+        assertEquals(0, paragraphs.count("sprecherImAbsatz"));
+        assertEquals(1, paragraphs.count("alsTatsache"));
+        assertEquals(carried, paragraphs.getMarks().get(0).getSentence());
+    }
+
+    @Test
+    public void theBriefSaysToNameASpeakerOncePerParagraph() {
+        assertTrue(PlanSectionWriter.SPEAKER_LINE_DE.contains("Name a speaker once per paragraph, in the first "
+                + "sentence from its source; the next sentences from that source carry only the number, until another "
+                + "source speaks."));
+        assertTrue(PlanSectionWriter.SPEAKER_LINE_EN.contains("Name a speaker once per paragraph"));
     }
 
     /**
@@ -2377,7 +2582,7 @@ public class PlanSectionWriterTest {
         assertNull(PlanSectionWriter.parseSentence("kein JSON"));
         assertNull(PlanSectionWriter.parseSentence("{\"satz\":\"x\"}"));
         assertNull(PlanSectionWriter.parseSentence("{\"sentence\":[1]}"));
-        java.util.Set<Integer> allowed = new java.util.TreeSet<Integer>(Arrays.asList(1, 2));
+        java.util.Set<Integer> allowed = new TreeSet<Integer>(Arrays.asList(1, 2));
         assertNull(PlanSectionWriter.invalid("Tempo 30 wirkt [1, 2].", "Tempo 30 hilft [1].", allowed));
         assertEquals("keine lesbare Antwort", PlanSectionWriter.invalid(null, "x [1].", allowed));
         assertEquals("leerer Satz", PlanSectionWriter.invalid("", "x [1].", allowed));

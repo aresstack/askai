@@ -87,7 +87,10 @@ public class SectionWriterTest {
         String failed = "Die Rate stieg deutlich an. Das war wichtig.";
         ScriptedChat chat = new ScriptedChat().answer(failed).answer("Die Rate stieg weiter an. Ohne Beleg.");
         SectionDraft draft = new SectionWriter(chat, null).write(assignment(6));
-        assertEquals(2, chat.requests.size());
+        // the repaired answer cites nothing either: a second attempt follows (SectionWriterSecondAttemptTest), and
+        // with none scripted it fails, so the repaired answer stays
+        assertEquals(3, chat.requests.size());
+        assertEquals(1, draft.getUncitedParts());
         List<ChatMessage> repair = chat.requests.get(1);
         for (ChatMessage m : repair) {
             assertFalse("the failed answer is never sent back", m.getRole() == ChatMessage.Role.ASSISTANT);

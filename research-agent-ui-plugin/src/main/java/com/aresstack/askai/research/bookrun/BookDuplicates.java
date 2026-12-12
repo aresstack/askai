@@ -279,7 +279,7 @@ public final class BookDuplicates {
             Set<String> uncovered = new HashSet<String>();
             for (WrittenSection.Mark mark : section.getMarks()) {
                 marked.add(mark.getSentence());
-                if (mark.getKind() == WrittenSection.Mark.Kind.NICHT_GEDECKT) {
+                if (BookRunExport.unprinted(mark)) {
                     uncovered.add(mark.getSentence());
                 }
             }
@@ -296,8 +296,8 @@ public final class BookDuplicates {
                 // the sentence the book prints after the last one of the paragraph: the first of the next
                 List<CitationValidator.Sentence> following = p + 1 < raws.length
                         ? CitationValidator.sentencesOf(raws[p + 1]) : Collections.<CitationValidator.Sentence>emptyList();
-                // what the book will not print: a sentence marked as not covered, and the sentences behind it that
-                // point back, which the export takes out with it
+                // what the book will not print: a sentence marked as not covered or without a citation, and the
+                // sentences behind it that point back, which the export takes out with it
                 boolean[] unprinted = new boolean[sentences.size()];
                 for (int i = 0; i < unprinted.length; i++) {
                     String text = sentences.get(i).getText();

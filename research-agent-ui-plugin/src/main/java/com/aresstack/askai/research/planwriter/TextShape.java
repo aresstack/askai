@@ -409,6 +409,80 @@ public final class TextShape {
         return false;
     }
 
+    /**
+     * Whether a later sentence says the statement of an earlier one again (A19 of the closing run, 12.12.2026: section
+     * 2.1 of book A said "die Anmeldung beim Netzbetreiber entfällt" six times in a row, once per source): of their
+     * {@link #CONTENT_LETTERS}-letter content words, who speaks, a negation and "seit" aside, they share at least two,
+     * and at least half of those of the shorter one ({@link #RESTATE_PERCENT}); a word counts as shared in another
+     * form ({@link #sameWord}) or as the end of a compound ("Meldung" in "Anmeldung"). Figures do not differ where
+     * both give some: they share one. A later sentence that sets itself against the earlier ("Im Gegensatz …",
+     * "dagegen", "aber") says something else.
+     */
+    public static boolean sameStatement(String earlier, String later) {
+        if (earlier == null || later == null) {
+            return false;
+        }
+        String a = MARKER.matcher(earlier).replaceAll(" ");
+        String b = MARKER.matcher(later).replaceAll(" ");
+        if (OPENS_CONTRAST.matcher(b.trim()).find() || CONTRAST.matcher(SPEAKER.matcher(b).replaceAll(" ")).find()) {
+            return false;
+        }
+        // the words of a negation or an absence are left out of the words compared, so that "entfällt" and "nicht
+        // mehr nötig" say one thing; a sentence that denies what the other states is another statement (the review
+        // of 12.12.2026)
+        if (negative(a) != negative(b)) {
+            return false;
+        }
+        Set<String> first = core(a);
+        Set<String> second = core(b);
+        if (first.isEmpty() || second.isEmpty()) {
+            return false;
+        }
+        Set<String> figuresA = figures(a);
+        Set<String> figuresB = figures(b);
+        if (!figuresA.isEmpty() && !figuresB.isEmpty()) {
+            Set<String> both = new HashSet<String>(figuresA);
+            both.retainAll(figuresB);
+            if (both.isEmpty()) {
+                return false;
+            }
+        }
+        int shared = 0;
+        for (String word : second) {
+            for (String other : first) {
+                if (word.equals(other) || sameWord(word, other) || compoundEnd(word, other)) {
+                    shared++;
+                    break;
+                }
+            }
+        }
+        return shared >= 2 && shared * 100 >= RESTATE_PERCENT * Math.min(first.size(), second.size());
+    }
+
+    /** Words that say something is not there or no longer holds: "entfällt", "abgeschafft", "befreit". */
+    private static final Pattern ABSENT = Pattern.compile("(?<![\\p{L}])(?iu:entfällt|entfallen|entfiel|entfielen"
+            + "|wegfällt|wegfallen|wegfiel|abgeschafft|aufgehoben|befreit|exempt|abolished|waived)(?![\\p{L}])");
+
+    /** Whether a sentence, without its speaker, denies or says that something is gone ({@link #sameStatement}). */
+    private static boolean negative(String sentence) {
+        String said = SPEAKER.matcher(sentence).replaceAll(" ");
+        return NEGATION.matcher(said).find() || ABSENT.matcher(said).find();
+    }
+
+    /** The content words of a sentence without a negation and "seit" ({@link #sameStatement}). */
+    private static Set<String> core(String sentence) {
+        Set<String> out = content(sentence);
+        out.removeIf(word -> NEGATION.matcher(word).matches() || "seit".equals(word) || "since".equals(word));
+        return out;
+    }
+
+    /** One word is the end of the other, a compound, with at least six letters: "meldung" of "anmeldung". */
+    private static boolean compoundEnd(String a, String b) {
+        String shorter = a.length() <= b.length() ? a : b;
+        String longer = a.length() <= b.length() ? b : a;
+        return shorter.length() >= 6 && longer.length() > shorter.length() && longer.endsWith(shorter);
+    }
+
     /** The nouns of a part, lower case. */
     private static Set<String> nouns(String part) {
         Set<String> out = new LinkedHashSet<String>();

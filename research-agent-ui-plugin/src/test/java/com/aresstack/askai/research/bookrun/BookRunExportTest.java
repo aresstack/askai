@@ -687,6 +687,77 @@ public class BookRunExportTest {
     }
 
     /**
+     * A18 of the closing run (12.12.2026): the local writer named its sources in words and cited none by number, and
+     * three sections without a single citation stood in the book; the cloud books opened sections with sentences
+     * that cite nothing. Only evidence is content: a sentence without a citation is not printed, a section of which
+     * nothing is left is missing from the book with that reason, and its questions say that the sources hold
+     * statements the book could not back, as a gap, not "the text does not take them up".
+     */
+    @Test
+    public void aSentenceWithoutACitationIsNotPrintedAndASectionLeftWithNothingIsAGap() throws Exception {
+        List<WrittenSection> sections = wearablesSections();
+        String opens = "Die Akzeptanz der Beschäftigten entscheidet über den Erfolg der Einführung.";
+        WrittenSection first = sections.get(0);
+        String text = opens + " " + first.getText();
+        List<WrittenSection.Mark> marks = new ArrayList<WrittenSection.Mark>(first.getMarks());
+        marks.add(new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG, opens, "", "zitiert keine Passage",
+                false));
+        WrittenSection opened = section(first.getSectionId(), first.getChapterTitle(), first.getTitle(), text, marks,
+                first.getCitations().values().toArray(new WrittenSection.Citation[0]));
+        assertEquals(first.getText().trim(), BookRunExport.withoutUncovered(opened));
+
+        String named = "Kabel müssen für den Strom ausgelegt sein, so Solaranbieter-Vergleich.";
+        String alsoNamed = "Laut balkonkraftwerk.blog reicht ein Querschnitt von 1,5 Quadratmillimetern.";
+        WrittenSection cables = section("abschnitt-4-1", "Implementierung und Praxis", "Kosten-Nutzen-Analyse",
+                named + "\n\n" + alsoNamed, Arrays.asList(
+                        new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG, named, "", "", false),
+                        new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG, alsoNamed, "", "", false)));
+        BookRun.QuestionLine treated = new BookRun.QuestionLine(new BookRun.Question("F032", "Wie lässt sich der "
+                + "Return on Investment durch vermiedene Unfallkosten berechnen?", BookRun.Question.Origin.PFLICHT,
+                "thema-4-1", null), BookRun.QuestionLine.State.OFFEN, "", "Abschnitt geschrieben, aber ohne eine "
+                + "Quellenangabe, also kein Satz davon im Buch", 6, 2, 0, 0, "", true);
+        String book = BookRunExport.markdown("", wearablesOpening(MISSION), Arrays.asList(opened, cables),
+                Collections.singletonList(treated), wearablesBasket(), "de", BERLIN, "DE");
+
+        assertFalse(book, book.contains(opens));
+        assertTrue(book, book.contains("### 1.1 " + first.getTitle() + "\n\n"));
+        assertFalse(book, book.contains("Solaranbieter-Vergleich") || book.contains("Quadratmillimetern"));
+        assertTrue(book, book.contains("- Wie lässt sich der Return on Investment durch vermiedene Unfallkosten "
+                + "berechnen? Die Quellen enthalten dazu Angaben; der Abschnitt dazu ließ sich aber nicht mit "
+                + "Quellenangaben schreiben und fehlt deshalb im Buch.\n"));
+        assertFalse(book, book.contains("greift sie aber nicht auf"));
+        assertTrue(book, book.endsWith("Diese geplanten Abschnitte fehlen im Buch:\n\n"
+                + "- „Kosten-Nutzen-Analyse“ im Kapitel „Implementierung und Praxis“: Sein Text nannte zu keinem Satz "
+                + "eine Quelle, und ohne Quellenangabe druckt das Buch keinen Satz.\n\n"));
+
+        // a cited sentence that points back at one without a citation goes with it: the section is emptied for want
+        // of citations, not for an uncovered sentence (the review of 12.12.2026)
+        String pointing = "Dies gilt auch für Steckverbinder [1].";
+        WrittenSection emptied = section("abschnitt-4-1", "Implementierung und Praxis", "Kosten-Nutzen-Analyse",
+                named + " " + pointing, Collections.singletonList(new WrittenSection.Mark(
+                        WrittenSection.Mark.Kind.OHNE_BELEG, named, "", "", false)),
+                first.getCitations().values().iterator().next());
+        assertEquals("", BookRunExport.withoutUncovered(emptied));
+        assertFalse(BookRunExport.uncitedOnly(emptied));
+        assertTrue(BookRunExport.emptiedByUncited(emptied));
+        assertFalse("not with nothing printed", BookRunExport.emptiedByUncited(opened));
+        assertTrue(BookRunExport.missing(Collections.singletonList(emptied), true).contains("Seine Sätze ohne "
+                + "Quellenangabe druckt das Buch nicht, und die übrigen verwiesen auf sie zurück."));
+        WrittenSection uncoveredToo = section("abschnitt-4-1", "Implementierung und Praxis", "Kosten-Nutzen-Analyse",
+                named + " " + pointing, Arrays.asList(new WrittenSection.Mark(WrittenSection.Mark.Kind.OHNE_BELEG,
+                        named, "", "", false), new WrittenSection.Mark(WrittenSection.Mark.Kind.NICHT_GEDECKT,
+                        pointing, "NICHT_GEDECKT", "", false)), first.getCitations().values().iterator().next());
+        assertFalse("an uncovered sentence keeps its own reason", BookRunExport.emptiedByUncited(uncoveredToo));
+
+        // a question whose section prints other sentences, none on its passages, keeps the plain sentence
+        BookRun.QuestionLine notTakenUp = line("F032", "Wie lässt sich der Return on Investment durch vermiedene "
+                + "Unfallkosten berechnen?", "thema-4-1", BookRun.QuestionLine.State.OFFEN, "Abschnitt zitiert "
+                + "keinen direkten Beleg der Frage", 6, 2, 0);
+        assertEquals("Die Quellen enthalten dazu Angaben, der Text des Buchs greift sie aber nicht auf.",
+                BookRunExport.standing(notTakenUp, true));
+    }
+
+    /**
      * The two sentences are those of the book or1, section 1.1; that the sentence check left the first one marked is
      * the test's.
      */
@@ -773,7 +844,7 @@ public class BookRunExportTest {
         String book = wearablesBook();
 
         assertTrue(book, book.startsWith("# Wearables auf Baustellen: Sicherheit, Sensorik und Datenschutz\n\n"
-                + "Dieses Buch ist aus 6 ausgewerteten Quellen entstanden; 5 davon zitiert es. Stand der "
+                + "Dieses Buch zitiert 5 Quellen. Gelesen wurden dafür Passagen aus 6 Quellen. Stand der "
                 + "Auswertung: 09.12.2026. Die Ziffern in eckigen Klammern nennen die Quelle einer Aussage; das "
                 + "Verzeichnis steht unter „Quellen“. Die Quelle [1] bezieht sich auf Österreich; was sie zu "
                 + "Pflichten und Grenzwerten sagt, gilt dort. Was das Buch nicht beantwortet, steht am Ende unter "
@@ -803,8 +874,8 @@ public class BookRunExportTest {
         BookRun.Opening bare = wearablesOpening(null);
         String plain = BookRunExport.markdown("Wearables", bare, Collections.singletonList(wearablesSections().get(1)),
                 Collections.<BookRun.QuestionLine>emptyList(), null, "de", BERLIN, "DE");
-        assertTrue(plain, plain.startsWith("# Wearables\n\nDieses Buch ist aus 6 ausgewerteten Quellen entstanden; 1 "
-                + "davon zitiert es. Stand der Auswertung: 09.12.2026. Die Ziffern in eckigen Klammern nennen die "
+        assertTrue(plain, plain.startsWith("# Wearables\n\nDieses Buch zitiert 1 Quelle. Gelesen wurden dafür "
+                + "Passagen aus 6 Quellen. Stand der Auswertung: 09.12.2026. Die Ziffern in eckigen Klammern nennen die "
                 + "Quelle einer Aussage; das Verzeichnis steht unter „Quellen“.\n\n## Inhalt\n\n"));
         assertFalse("no open questions, no pointer to them", plain.contains("Offene Fragen"));
         assertFalse("the one cited source is German: nothing to say on legal spaces", plain.contains("bezieht sich "
@@ -815,8 +886,8 @@ public class BookRunExportTest {
         // the labels of an English book
         String english = BookRunExport.markdown("Wearables", wearablesOpening("Write a handbook on wearables."),
                 wearablesSections(), wearablesQuestions(), wearablesBasket(), "en", BERLIN, "DE");
-        assertTrue(english, english.startsWith("# Wearables\n\nThis book was written from 6 sources that were "
-                + "evaluated; it cites 5 of them. The sources were evaluated on 2026-12-09. The numbers in square "
+        assertTrue(english, english.startsWith("# Wearables\n\nThis book cites 5 sources. Passages of 6 sources "
+                + "were read for it. The sources were evaluated on 2026-12-09. The numbers in square "
                 + "brackets name the source of a statement; the list stands under \"Sources\". Source [1] relates to "
                 + "Austria; what it says on duties and limit values holds there. What the book does not answer stands "
                 + "at the end under \"Open questions\".\n\n## Contents\n\n"));
@@ -1120,8 +1191,8 @@ public class BookRunExportTest {
         BookRunExport.Book book = secondBook(secondBookQuestions(), "de");
         String text = book.getMarkdown();
 
-        assertTrue(text, text.endsWith("## Offene Fragen\n\n"
-                + "Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n"
+        assertTrue(text, text.endsWith("## Fragen mit nur einer belegenden Quelle\n\n"
+                + "Diese Fragen beantwortet das Buch, aber nur eine unabhängige Quelle belegt sie direkt; was es sonst dazu zitiert, gibt denselben Text wieder oder höchstens Hinweise:\n\n"
                 // "Biometrische Überwachung" is one sentence and stands under 2.1 (BookRunExport#folded): its question
                 // names the heading it stands under, once
                 + "- Inwiefern können Wearables zur Früherkennung von Erschöpfung und Überlastung beitragen? "
@@ -1134,8 +1205,9 @@ public class BookRunExportTest {
         assertFalse("four sources, two sources: not listed", text.contains("Funktechnologien")
                 || text.contains("Sicherheitsverhalten"));
         // the Austrian source [2] says no duty, limit or rule in the book, so the opening does not send it abroad
-        assertTrue(text, text.contains("steht unter „Quellen“. Welche Fragen das Buch aus nur einer Quelle "
-                + "beantwortet, steht am Ende unter „Offene Fragen“.\n\n## Inhalt"));
+        assertTrue(text, text.contains("steht unter „Quellen“. Welche Fragen nur eine Quelle direkt belegt, steht "
+                + "am Ende unter „Fragen mit nur einer belegenden Quelle“.\n\n## Inhalt"));
+        assertFalse("an answered question is no open one", text.contains("Offene Fragen"));
 
         // beside open questions: the second block follows the first, the missing sections come last
         List<BookRun.QuestionLine> lines = new ArrayList<BookRun.QuestionLine>(wearablesQuestions());
@@ -1147,24 +1219,30 @@ public class BookRunExportTest {
         assertTrue(first.getMarkdown(), first.getMarkdown().contains("- Welche Korrelation besteht zwischen "
                 + "biometrischen Daten und der Ermüdung von Bauarbeitern? Die Quellen geben dazu nur Hinweise, keine "
                 + "belastbare Angabe.\n\n"
-                + "Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n"
-                + "- Welche Kostenfaktoren müssen bei der Anschaffung und Wartung von Wearables berücksichtigt "
-                + "werden? (Abschnitt 3.1 „Schulung und Akzeptanz“)\n\n"
                 + "Diese geplanten Abschnitte fehlen im Buch:\n\n"));
-        assertTrue(first.getMarkdown(), first.getMarkdown().contains("Was das Buch nicht oder aus nur einer Quelle "
-                + "beantwortet, steht am Ende unter „Offene Fragen“."));
+        String afterOpen = first.getMarkdown().substring(first.getMarkdown().indexOf("## Offene Fragen"));
+        assertTrue(afterOpen, afterOpen.contains("## Fragen mit nur einer belegenden Quelle\n\n"
+                + "Diese Fragen beantwortet das Buch, aber nur eine unabhängige Quelle belegt sie direkt; was es sonst dazu zitiert, gibt denselben Text wieder oder höchstens Hinweise:\n\n"
+                + "- Welche Kostenfaktoren müssen bei der Anschaffung und Wartung von Wearables berücksichtigt "
+                + "werden? (Abschnitt 3.1 „Schulung und Akzeptanz“)\n\n"));
+        assertTrue("the answered question stands after the open ones and the missing sections", afterOpen.indexOf(
+                "Diese geplanten Abschnitte fehlen") < afterOpen.indexOf("## Fragen mit nur einer belegenden"));
+        assertTrue(first.getMarkdown(), first.getMarkdown().contains("Was das Buch nicht beantwortet, steht am Ende "
+                + "unter „Offene Fragen“, welche Fragen nur eine Quelle direkt belegt, unter „Fragen mit nur einer "
+                + "belegenden Quelle“."));
         assertEquals(1, first.getSingleSourceQuestions());
         assertEquals("F003 of that book is answered, how many sources it has is not known: not listed", 0,
                 BookRunExport.book("", wearablesOpening(MISSION), wearablesSections(), wearablesQuestions(),
                         wearablesBasket(), "de", BERLIN, "DE").getSingleSourceQuestions());
 
         String english = secondBook(secondBookQuestions(), "en").getMarkdown();
-        assertTrue(english, english.contains("## Open questions\n\nThe book answers these questions from one source "
-                + "only:\n\n- Inwiefern können Wearables zur Früherkennung von Erschöpfung und Überlastung beitragen? "
+        assertTrue(english, english.contains("## Questions with only one source that states the answer\n\nThe "
+                + "book answers these questions, but only one independent source states the answer directly; what "
+                + "else it cites on them repeats the same text or gives leads at most:\n\n- Inwiefern können Wearables zur Früherkennung von Erschöpfung und Überlastung beitragen? "
                 + "(section 2.1 \"Physische Gefährdungen\")\n- Wie effektiv detektieren Wearables die Exposition "
                 + "gegenüber Hitze oder chemischen Stoffen? (section 2.1 \"Physische Gefährdungen\")\n"));
-        assertTrue(english, english.contains("Which questions the book answers from one source only stands at the "
-                + "end under \"Open questions\"."));
+        assertTrue(english, english.contains("Which questions only one source states directly stands at the end "
+                + "under \"Questions with only one source that states the answer\"."));
     }
 
     /**
@@ -1308,7 +1386,8 @@ public class BookRunExportTest {
                 Collections.<String, SourceRating>emptyMap(), Collections.<BookRun.Group>emptyList()), sections,
                 lines, null, "de", BERLIN, "DE").getMarkdown();
 
-        assertTrue(text, text.endsWith("Diese Fragen beantwortet das Buch aus nur einer Quelle:\n\n"
+        assertTrue(text, text.endsWith("## Fragen mit nur einer belegenden Quelle\n\n"
+                + "Diese Fragen beantwortet das Buch, aber nur eine unabhängige Quelle belegt sie direkt; was es sonst dazu zitiert, gibt denselben Text wieder oder höchstens Hinweise:\n\n"
                 + "- Welche physikalischen Messprinzipien nutzen Wearables? (Abschnitt 1.1 „Grundlagen“)\n"
                 + "- Inwiefern können Wearables zur Früherkennung von Erschöpfung und Überlastung beitragen? "
                 + "(Abschnitt 2.1 „Grundlagen“)\n\n"));
@@ -1327,7 +1406,7 @@ public class BookRunExportTest {
         String text = book.getMarkdown();
 
         assertTrue(text, text.startsWith("# Wearables auf Baustellen: Sicherheit, Sensorik und Datenschutz\n\n"
-                + "Dieses Buch ist aus 4 ausgewerteten Quellen entstanden; 4 davon zitiert es. Stand der Auswertung: "
+                + "Dieses Buch zitiert 4 Quellen. Gelesen wurden dafür Passagen aus 4 Quellen. Stand der Auswertung: "
                 + "09.12.2026. Die Ziffern in eckigen Klammern nennen die Quelle einer Aussage; das Verzeichnis "
                 + "steht unter „Quellen“.\n\n## Inhalt\n\n"));
         assertTrue(text, text.contains("### 1.1 Sensorische Grundlagen\n\n" + SALES + "\n\n"));
