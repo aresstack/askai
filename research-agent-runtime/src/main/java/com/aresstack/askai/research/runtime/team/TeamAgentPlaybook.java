@@ -1151,6 +1151,32 @@ public final class TeamAgentPlaybook {
     }
 
     /**
+     * The host's answer when a concept turn already changed the concept (or offered searches) and its next round did
+     * not fit the model's context (A16): what happened, and that the model could not answer further this time.
+     */
+    public static String conceptContextFullAnswer(boolean german, java.util.List<String> addedCards,
+                                                  int otherChanges, boolean offered) {
+        StringBuilder sb = new StringBuilder();
+        if (!addedCards.isEmpty()) {
+            sb.append(german ? "Ich habe ins Konzept übernommen: " : "I added to the concept: ")
+                    .append(String.join(", ", addedCards)).append(". ");
+        }
+        if (otherChanges > 0) {
+            sb.append(addedCards.isEmpty()
+                    ? (german ? "Ich habe das Konzept geändert; die Änderung steht im Konzept. "
+                            : "I changed the concept; the change is in the concept. ")
+                    : (german ? "Weitere Änderungen stehen im Konzept. " : "Further changes are in the concept. "));
+        }
+        if (offered) {
+            sb.append(german ? "Suchvorschläge zum Erkunden stehen als Tags bereit. "
+                    : "Search suggestions to explore are ready as tags. ");
+        }
+        sb.append(german ? "Für eine weitere Antwort war der Kontext des Modells diesmal zu voll."
+                : "The model's context was too full for a further answer this time.");
+        return sb.toString();
+    }
+
+    /**
      * The machinery nudge when the session's first substantive turn ends with an EMPTY concept: the
      * Meerschweinchen live gate offered three searches and built no card although the user named the areas.
      */
@@ -1319,13 +1345,46 @@ public final class TeamAgentPlaybook {
         return sb.toString();
     }
 
+    private static final String CURRENT_CONCEPT_HEADER = "CURRENT_CONCEPT (authoritative, persisted)\n";
+    private static final String CONCEPT_RULE_DE = "Das Gespr\u00e4ch ist NICHT das Konzept.";
+    private static final String CONCEPT_RULE_EN = "The conversation is NOT the concept.";
+
+    /**
+     * The persisted concept a {@link #currentConceptContext} block carries, trimmed; "" when {@code block} is no such
+     * block.
+     */
+    public static String conceptSnapshotOf(String block) {
+        if (block == null || !block.startsWith(CURRENT_CONCEPT_HEADER)) {
+            return "";
+        }
+        String rest = block.substring(CURRENT_CONCEPT_HEADER.length());
+        int end = rest.lastIndexOf("\n" + CONCEPT_RULE_DE);
+        if (end < 0) {
+            end = rest.lastIndexOf("\n" + CONCEPT_RULE_EN);
+        }
+        return end < 0 ? "" : rest.substring(0, end).trim();
+    }
+
+    /**
+     * {@code feedback} with every copy of the persisted concept {@code snapshot} replaced by a reference to the
+     * CURRENT_CONCEPT block of the same prompt (A16: only used when the request would not fit otherwise). A
+     * snapshot too short to matter, or not present, leaves the feedback as it is.
+     */
+    public static String withoutConceptCopies(String feedback, String snapshot) {
+        if (feedback == null || snapshot == null || snapshot.length() < 200 || !feedback.contains(snapshot)) {
+            return feedback == null ? "" : feedback;
+        }
+        return feedback.replace(snapshot, "(the persisted concept exactly as in the CURRENT_CONCEPT block above;"
+                + " not repeated here)");
+    }
+
     /**
      * The per-inference CURRENT_CONCEPT block (K2e): the persisted workpiece, shown BEFORE the
      * model answers, with the binding no-unpersisted-claims rule. Follows the language selector
      * like all model-facing machinery sentences.
      */
     public static String currentConceptContext(String snapshotText, boolean german) {
-        String header = "CURRENT_CONCEPT (authoritative, persisted)\n" + snapshotText.trim() + "\n";
+        String header = CURRENT_CONCEPT_HEADER + snapshotText.trim() + "\n";
         return german
                 ? header
                         + "Das Gespr\u00e4ch ist NICHT das Konzept. Nutzerentscheidungen, die das "

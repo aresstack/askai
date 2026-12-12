@@ -344,13 +344,51 @@ public final class ResearchTeamAgent {
     private TeamAgentResult internalTurn(String instruction, TeamAgentStateView state, String requiredActionType,
                                          int budget, int windowTokens) {
         PhaseAssistantProfile profile = profiles.forPhase(state.getPhaseId());
-        Prompt prompt = fit(profile, state, windowTokens, budget, PromptBlockMeter.TOOL_FEEDBACK,
-                ChatMessage.user(instruction == null ? "" : instruction.trim()), turnUserIndex >= 0);
-        if (prompt.failure != null) {
-            return prompt.failure;
+        boolean pin = turnUserIndex >= 0;
+        String text = instruction == null ? "" : instruction.trim();
+        Prompt prompt = fitWindow(profile, state, windowTokens, budget, PromptBlockMeter.TOOL_FEEDBACK,
+                ChatMessage.user(text), pin);
+        if (prompt.over > 0) {
+            // A16: a concept tool round repeats the whole persisted concept in its feedback (CURRENT_CONCEPT after a
+            // change, a whole read) although the CURRENT_CONCEPT block of the same prompt already carries it. Only
+            // when the request does not fit, those copies give way to a reference to that block.
+            String snapshot = conceptSnapshotIn(prompt.messages);
+            String shorter = TeamAgentPlaybook.withoutConceptCopies(text, snapshot);
+            if (!shorter.equals(text)) {
+                Prompt compact = fitWindow(profile, state, 0, budget, PromptBlockMeter.TOOL_FEEDBACK,
+                        ChatMessage.user(shorter), pin);
+                if (compact.over <= 0) {
+                    System.err.println("[team-agent] tool feedback shortened from " + text.length() + " to "
+                            + shorter.length() + " characters to fit the context of "
+                            + chatFor(state.getPhaseId()).contextTokens() + " tokens: copies of the current concept "
+                            + "replaced by a reference to its CURRENT_CONCEPT block | blocks "
+                            + compact.meter.render());
+                    return runTurn(compact.messages, compact.meter, state, profile.getOutputContract(),
+                            requiredActionType, budget);
+                }
+                prompt = compact;
+            }
+            System.err.println("[team-agent] " + prompt.detail + " | blocks " + prompt.meter.render());
+            return TeamAgentResult.contextTooLarge(prompt.detail);
         }
         return runTurn(prompt.messages, prompt.meter, state, profile.getOutputContract(), requiredActionType,
                 budget);
+    }
+
+    /** The persisted concept the CURRENT_CONCEPT block of an assembled prompt carries; "" when it has none. */
+    private static String conceptSnapshotIn(List<ChatMessage> messages) {
+        if (messages == null) {
+            return "";
+        }
+        for (ChatMessage message : messages) {
+            if (message.getKind() == null) {
+                String snapshot = TeamAgentPlaybook.conceptSnapshotOf(message.getContent());
+                if (!snapshot.isEmpty()) {
+                    return snapshot;
+                }
+            }
+        }
+        return "";
     }
 
     /**

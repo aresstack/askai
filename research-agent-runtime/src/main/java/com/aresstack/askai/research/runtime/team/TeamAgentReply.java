@@ -36,11 +36,15 @@ public final class TeamAgentReply {
                                 + "versuchen wir es noch einmal?"
                         : "I could not form a clear answer just now. Could you rephrase, or try again?";
             case CONTEXT_TOO_LARGE:
+                // A16: the user's message is not always what makes the request too large (the concept, the scope
+                // and the source overview travel with every turn), so the line names both remedies.
                 return german
-                        ? "Die Anfrage passt nicht in den Kontext des Modells, es wurde nichts gesendet"
-                                + detailSuffix(result.getDetail()) + ". Bitte kürze die Nachricht."
-                        : "The request does not fit into the model's context and nothing was sent"
-                                + detailSuffix(result.getDetail()) + ". Please shorten your message.";
+                        ? "Die Anfrage passt nicht in den Kontext des Modells und wurde nicht gesendet"
+                                + detailSuffix(result.getDetail()) + ". Eine kürzere Nachricht kann helfen, "
+                                + "sonst ein Modell mit größerem Kontext."
+                        : "The request does not fit into the model's context and was not sent"
+                                + detailSuffix(result.getDetail()) + ". A shorter message can help, otherwise a "
+                                + "model with a larger context.";
             case COMMAND_REJECTED:
                 return german
                         ? "Dieser Schritt ist gerade nicht möglich. Machen wir von hier aus weiter."

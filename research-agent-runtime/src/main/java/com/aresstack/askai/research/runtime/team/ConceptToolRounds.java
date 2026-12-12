@@ -620,6 +620,22 @@ public final class ConceptToolRounds {
                     conceptRevision, applied, noChange, rejected, currentConcept,
                     germanFeedback) + feedback, probeMeaningReminder), requiredType);
         }
+        if (result != null && result.getStatus() == TeamAgentResult.Status.CONTEXT_TOO_LARGE
+                && (!applied.isEmpty() || offeredThisTurn)) {
+            // A16: a follow-up round that does not fit the model's context must not end the turn with "nothing was
+            // sent, shorten your message" when this turn already changed the concept or offered searches: the
+            // host states what happened.
+            trace.line("follow-up round does not fit the model's context (" + result.getDetail()
+                    + ") — host answer states the applied changes");
+            int otherChanges = 0;
+            for (String line : applied) {
+                if (addedCards.isEmpty() || !line.startsWith("add_cards ")) {
+                    otherChanges++;
+                }
+            }
+            return syntheticAnswer(TeamAgentPlaybook.conceptContextFullAnswer(germanFeedback, addedCards,
+                    otherChanges, offeredThisTurn), result);
+        }
         return result;
     }
 
