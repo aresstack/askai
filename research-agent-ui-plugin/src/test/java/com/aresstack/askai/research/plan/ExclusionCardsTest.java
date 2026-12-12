@@ -321,8 +321,8 @@ public class ExclusionCardsTest {
                 + "umfasst keine Chefarztbehandlung und keine Zahnbehandlung."));
         assertFalse(ExclusionCards.isExclusionCard("Ausschlüsse", Collections.singletonList("Vorerkrankungen"),
                 "Ein Ratgeber zur Tierkrankenversicherung. Keine Leistung bei Vorerkrankungen."));
-        assertFalse(ExclusionCards.isExclusionCard("Exclusions", Arrays.asList("Flood", "Earthquake", "Mold"),
-                "A guide to renters insurance for students. It does not cover flood, earthquake or mold, so explain "
+        assertFalse(ExclusionCards.isExclusionCard("Exclusions", Arrays.asList("Flood", "Mold"),
+                "A guide to renters insurance for students. The policy does not cover flood or mold, so explain "
                         + "riders."));
         // a style wish is no leaving out
         assertFalse(ExclusionCards.isExclusionCard("Exclusions", Arrays.asList("Flood", "Earthquake"),
@@ -472,6 +472,191 @@ public class ExclusionCardsTest {
                 + "sind kein Thema.");
         assertTrue(war.getTerms().isEmpty());
         assertEquals(Collections.singletonList("Kriegsschäden"), war.getSkipped());
+    }
+
+    @Test
+    public void whatAPolicyLeavesOutOrWhatTheBookMustExplainKeepsTheCardATheme() {
+        // a policy, an insurer or a fund leaves out, not the book
+        assertFalse(ExclusionCards.isExclusionCard("Exclusions", Arrays.asList("Floods", "Earthquakes"),
+                "A guide to homeowners insurance for first-time buyers. Floods and earthquakes are not covered by "
+                        + "standard policies."));
+        assertFalse(ExclusionCards.isExclusionCard("Was nicht abgedeckt ist", Arrays.asList("Brillen", "Zahnersatz"),
+                "Ein Ratgeber zur gesetzlichen Krankenversicherung für Rentner. Brillen und Zahnersatz werden von der "
+                        + "Kasse nicht abgedeckt."));
+        assertFalse(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Kriegsschäden", "Terror"),
+                "Ein Ratgeber zur Reiseversicherung. Kriegsschäden und Terror sind vom Versicherungsschutz "
+                        + "ausgenommen."));
+        assertFalse(ExclusionCards.isExclusionCard("Exclusions", Arrays.asList("Flood", "Earthquake", "Mold"),
+                "A guide to homeowners insurance for first-time buyers.\nNot covered by standard policies:\n- Flood\n"
+                        + "- Earthquake\n- Mold"));
+        assertFalse(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Vorerkrankungen",
+                "Risikosportarten"), "Ein Ratgeber zur Reisekrankenversicherung für Senioren. Vorerkrankungen und "
+                + "Risikosportarten sind grundsätzlich ausgeschlossen."));
+        assertFalse(ExclusionCards.isExclusionCard("Exclusions", Arrays.asList("Pre-existing conditions",
+                "Extreme sports"), "A guide to travel insurance for backpackers. Nothing ruins a trip faster than a "
+                + "claim denied for pre-existing conditions or extreme sports."));
+        // the book is to explain or keep what is excluded
+        assertFalse(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Vorsatz", "Krieg"),
+                "Ein Ratgeber zur Hausratversicherung. Erkläre, dass Vorsatz und Krieg ausgeschlossen sind."));
+        assertFalse(ExclusionCards.isExclusionCard("Exclusions", Arrays.asList("Flood", "Mold"),
+                "A guide to renters insurance. Explain that flood and mold are excluded."));
+        assertFalse(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Vorsatz", "Krieg"),
+                "Ein Ratgeber zur Hausratversicherung, der Vorsatz und Krieg nicht als Thema ausspart, sondern "
+                        + "erklärt."));
+        assertFalse(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Vorsatz", "Krieg"),
+                "Ein Ratgeber zur Hausratversicherung, der Vorsatz und Krieg als nicht versichert behandelt."));
+        assertFalse(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Vorsatz", "Grobe Fahrlässigkeit",
+                "Krieg"), "Ein Ratgeber zur Hausratversicherung.\nBitte nicht vergessen zu behandeln:\n- Vorsatz\n"
+                + "- Grobe Fahrlässigkeit\n- Krieg"));
+        // what the mission sets apart from what it leaves out is the subject
+        assertFalse(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Vorsatz", "Krieg"),
+                "Ein Ratgeber zur Hausratversicherung. Wir behandeln keine Kfz-Versicherung, Vorsatz und Krieg werden "
+                        + "ausführlich erklärt."));
+        assertFalse(ExclusionCards.isExclusionCard("Exclusions", Arrays.asList("Flood", "Mold"),
+                "A guide to renters insurance. We don't cover premiums, only flood and mold."));
+        assertFalse(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Vorsatz", "Krieg"),
+                "Ein Ratgeber zur Hausratversicherung. Kein Steuerrecht.Vorsatz und Krieg sind wichtig."));
+        assertFalse(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Vorerkrankungen",
+                "Risikosportarten"), "Ein Ratgeber zur Reiseversicherung. Ich möchte keine bösen Überraschungen "
+                + "wegen Vorerkrankungen oder Risikosportarten."));
+        assertFalse(ExclusionCards.isExclusionCard("Exclusions", Arrays.asList("Tobacco", "Weapons"),
+                "A guide to ESG investing. I want no tobacco or weapons in my portfolio, show me how."));
+        assertFalse(ExclusionCards.isExclusionCard("What to exclude", "A guide to ESG investing for retail "
+                + "investors: what to exclude from a portfolio and why. Crypto is out of scope."));
+        String home = "{\"concept\":[{\"Leistungen\":[\"Feuer\"]},{\"Ausschlüsse\":[\"Vorsatz\",\"Krieg\"]}]}";
+        for (String mission : Arrays.asList(
+                "Ein Ratgeber zur Hausratversicherung.\nAusschlüsse (Fokus des Buchs):\n- Vorsatz\n- Krieg",
+                "Ein Ratgeber zur Hausratversicherung.\nWas ist ausgeschlossen?\n- Vorsatz\n- Krieg",
+                "Ein Ratgeber zur Hausratversicherung.\nNicht behandelt:\n- Kfz-Versicherung\n→ dafür ausführlich: "
+                        + "Vorsatz und Krieg")) {
+            assertTrue(mission, ExclusionCards.of(home, mission).getCards().isEmpty());
+        }
+    }
+
+    @Test
+    public void theBookOrItsAuthorsStillLeaveOutInTheseShapes() {
+        assertTrue(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Steuerrecht", "Gewerbemiete"),
+                "Ein Ratgeber für Mieter, der Steuerrecht und Gewerbemiete nicht behandelt."));
+        assertTrue(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Kubernetes", "Helm"),
+                "Ein Buch über Docker. Kubernetes und Helm werden von uns nicht behandelt."));
+        assertTrue(ExclusionCards.isExclusionCard("Out of scope", Arrays.asList("Kubernetes", "Helm"),
+                "A book on Docker. Kubernetes and Helm are not covered by this book."));
+        assertTrue(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Dachanlagen", "Inselanlagen"),
+                "Ein Ratgeber zu Balkonkraftwerken. Dachanlagen und Inselanlagen sind von der Betrachtung "
+                        + "ausgenommen."));
+        assertTrue(ExclusionCards.isExclusionCard("Out of scope", Arrays.asList("Kubernetes", "Helm"),
+                "Docker for beginners.\nNot covered in this book.\n* Kubernetes\n* Helm"));
+        assertTrue(ExclusionCards.isExclusionCard("Nicht behandelt", Arrays.asList("Gewerbemiete", "Steuerrecht"),
+                "Mietrecht für Mieter.\nNicht behandelt werden...\n- Gewerbemiete\n- Steuerrecht"));
+        assertTrue(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Großanlagen", "Inselanlagen"),
+                "Ein Buch über Balkonkraftwerke.\nFolgende Themen sind nicht Teil des Buchs.\n- Großanlagen\n"
+                        + "- Inselanlagen"));
+        assertTrue(ExclusionCards.isExclusionCard("Out of scope", Arrays.asList("Kubernetes", "Helm"),
+                "A book on Docker for beginners. Research should exclude Kubernetes and Helm."));
+        assertTrue(ExclusionCards.isExclusionCard("Ausschlüsse", Arrays.asList("Kubernetes", "Helm"),
+                "Ein Buch über Docker. Bitte kein Kubernetes und kein Helm."));
+        assertTrue(ExclusionCards.isExclusionCard("Out of scope", Arrays.asList("Kubernetes", "Helm"),
+                "Docker for beginners. No chapter on Kubernetes."));
+        assertTrue(ExclusionCards.isExclusionCard("Ausschlüsse", Collections.singletonList("Nicht-EU-Bürger"),
+                "Ein Ratgeber zum Aufenthaltsrecht für EU-Bürger. Nicht-EU-Bürger sind nicht Thema."));
+        assertTrue(ExclusionCards.isExclusionCard("Out of scope", Arrays.asList("Batteries", "Roof systems"),
+                "A how-to guide for installing balcony solar panels without batteries or roof systems."));
+        assertEquals(Arrays.asList("Kubernetes", "Helm"), ExclusionCards.of("{\"concept\":[{\"Basics\":"
+                + "[\"Compose\"]},{\"Out of scope\":[\"Kubernetes\",\"Helm\"]}]}", "A book on Docker for beginners.\n"
+                + "Out of scope:\n- Kubernetes\n  → separate book planned\n- Helm").getTerms());
+        assertEquals(Arrays.asList("Baking", "Desserts"), ExclusionCards.of("{\"concept\":[{\"Basics\":"
+                + "[\"Knife skills\"]},{\"Out of scope\":[\"Baking\",\"Desserts\"]}]}", "A beginner cookbook. I "
+                + "don't want baking or desserts in this cookbook.").getTerms());
+        assertEquals(Arrays.asList("Gewerbemiete", "Steuerrecht"), ExclusionCards.of("{\"concept\":[{\"Mietvertrag\":"
+                + "[\"Kaution\"]},{\"Ausschlüsse\":[\"Gewerbemiete\",\"Steuerrecht\"]}]}", "Ein Ratgeber zum Mietrecht "
+                + "für Mieter.\nWir behandeln nicht Themen wie:\n- Gewerbemiete\n- Steuerrecht").getTerms());
+    }
+
+    @Test
+    public void anOutlineAPlaceOrAClassificationNamesTheSubjectAndTheBooksOwnWordsStillLeaveOut() {
+        // the subject: an outline section, a place or a time outside the book, a classification, a question
+        for (String[] c : new String[][]{
+                {"Exclusions", "Floods;Intentional damage", "A guide to renters insurance.\n- Coverage\n- Exclusions\n"
+                        + "  - Floods\n  - Intentional damage\n- Claims"},
+                {"Ausschlüsse", "Hochwasser;Vorsatz", "Ein Ratgeber zur Hausratversicherung.\n1. Leistungen\n"
+                        + "2. Ausschlüsse: Hochwasser, Vorsatz\n3. Schadensfall"},
+                {"Exclusions", "Floods;Earthquakes", "A guide to home insurance. Floods and earthquakes are not covered "
+                        + "in most policies."},
+                {"Was nicht abgedeckt ist", "Brillen;Zahnersatz", "Ein Ratgeber zur gesetzlichen Krankenversicherung "
+                        + "für Rentner. Brillen und Zahnersatz sind bei der Kasse nicht abgedeckt."},
+                {"Ausgeschlossen", "Frauen;Besitzlose", "Eine Geschichte des Wahlrechts in Preußen. Frauen und "
+                        + "Besitzlose waren lange vom Wahlrecht ausgeschlossen."},
+                {"Ausschlüsse", "Vorsatz;Grobe Fahrlässigkeit", "Ein Ratgeber zur Hausratversicherung. Vorsatz und "
+                        + "grobe Fahrlässigkeit gelten als ausgeschlossen."},
+                {"Not covered", "", "This guide explains what is and is not covered in a standard home insurance "
+                        + "policy."},
+                {"Exclusions", "Mold;Floods", "A guide to home insurance. Nothing about mold and floods should be left "
+                        + "out."},
+                {"Ausschlüsse", "Schimmel;Hochwasser", "Ein Ratgeber zur Wohngebäudeversicherung. Nichts zu Schimmel "
+                        + "und Hochwasser darf fehlen."},
+                {"Ausschlüsse", "Schimmel", "Ein Ratgeber zur Hausratversicherung. Kein Kapitel zu Schimmel, das gehört "
+                        + "zu Leitungswasser."},
+                {"Ausschlüsse", "Vorsatz;Krieg", "Ein Ratgeber für jeden Versicherten, der Vorsatz und Krieg nicht "
+                        + "abgedeckt bekommt."},
+                {"Exclusions", "Flood;Mold", "A guide to renters insurance. I do not want flood and mold to get short "
+                        + "shrift."},
+                {"Ausschlüsse", "Vorsatz;Krieg", "Ein Ratgeber zur Hausratversicherung. Bitte kein eigenes Kapitel zu "
+                        + "Vorsatz und Krieg."},
+                {"Exclusions", "Flood;Mold", "A guide to homeowners insurance.\nWe will not cover the following in "
+                        + "depth:\n- Flood\n- Mold"},
+                {"Exclusions", "Flood;Earthquake", "A guide to home insurance. Flood and earthquake are not covered by "
+                        + "default."},
+                {"Ausschlüsse", "Vorsatz;Krieg", "Ein Ratgeber zur Hausratversicherung. Nichts zu Kompliziertes über "
+                        + "Vorsatz und Krieg, lieber Praxisbeispiele."}}) {
+            assertFalse(c[2], ExclusionCards.isExclusionCard(c[0], subCards(c[1]), c[2]));
+        }
+        assertTrue(ExclusionCards.of("{\"concept\":[{\"Leistungen\":[\"Feuer\"]},{\"Ausschlüsse\":[\"Vorsatz\","
+                + "\"Krieg\"]}]}", "Ein Ratgeber zur Hausratversicherung.\nAusschlüsse (Themenbereich):\n- Vorsatz\n"
+                + "- Krieg").getCards().isEmpty());
+        // the book or its authors leave out
+        for (String[] c : new String[][]{
+                {"Ausschlüsse", "Gewerbemiete;Steuerfragen", "Mietrecht für Mieter.\n- Kaution\n- Nebenkosten\n"
+                        + "- Mietminderung\n- Ausschlüsse: Gewerbemiete, Steuerfragen"},
+                {"Exclusions", "Kubernetes;Helm", "A book on Docker.\n## Topics\n- Images\n## Exclusions\n"
+                        + "- Kubernetes\n- Helm\n## Constraints\n- 200 pages"},
+                {"Out of scope", "Kubernetes;Helm", "Docker for beginners. Kubernetes and Helm are not covered in this "
+                        + "introduction."},
+                {"Out of scope", "Kubernetes;Helm", "The guide explains when to use Docker and does not discuss "
+                        + "Kubernetes or Helm."},
+                {"Ausschlüsse", "Kubernetes;Helm", "Ein Buch über Docker. Kein Kapitel über Kubernetes, das sprengt den "
+                        + "Rahmen."},
+                {"Ausschlüsse", "Kubernetes;Helm", "Ein Buch über Docker. Kubernetes und Helm gelten hier als "
+                        + "ausgeschlossen."},
+                {"Ausschlüsse", "Kubernetes;Helm", "Ein Buch für jeden Einsteiger, das Kubernetes und Helm nicht "
+                        + "behandelt."},
+                {"Out of scope", "Kubernetes;Helm", "A book on Docker. I don't want Kubernetes or Helm to show up."},
+                {"Out of scope", "Kubernetes;Helm", "A book on Docker. We don't want any discussion of Kubernetes or "
+                        + "Helm."},
+                {"Ausschlüsse", "Gewerbemiete;Steuerrecht", "Ein Ratgeber für Mieter. Gewerbemiete und Steuerrecht "
+                        + "gehören grundsätzlich nicht zum Buch."},
+                {"Out of scope", "Kubernetes;Helm", "A book on Docker.\nWe will not cover the following tools:\n"
+                        + "- Kubernetes\n- Helm"},
+                {"Nicht behandelt", "Gewerbemiete;Steuerrecht", "Mietrecht für Mieter.\nFolgendes wird nicht "
+                        + "behandelt:\n- Gewerbemiete\n- Steuerrecht"},
+                {"Ausschlüsse", "Gewerbemiete;Steuerrecht", "Ein Ratgeber für Mieter. Gewerbemiete und Steuerrecht "
+                        + "bitte nicht behandeln und weglassen."},
+                {"Ausschlüsse", "Gewerbemiete;Steuerrecht", "Ein Ratgeber für Mieter. Nichts zu Gewerbemiete oder "
+                        + "Steuerrecht."},
+                {"Ausschlüsse", "Kubernetes;Helm", "Ein Buch über Docker. Kubernetes und Helm werden von vornherein "
+                        + "nicht behandelt."},
+                {"Out of scope", "Kubernetes;Helm", "A book on Docker. Kubernetes and Helm are not covered by this short "
+                        + "guide."},
+                {"Ausschlüsse", "Gewerbemiete;Steuerrecht", "Ein Ratgeber zum Mietrecht.\nWas gehört nicht ins Buch?\n"
+                        + "- Gewerbemiete\n- Steuerrecht"}}) {
+            assertTrue(c[2], ExclusionCards.isExclusionCard(c[0], subCards(c[1]), c[2]));
+        }
+        assertEquals(Arrays.asList("Gewerbemiete", "Steuerrecht"), ExclusionCards.of("{\"concept\":[{\"Mietvertrag\":"
+                + "[\"Kaution\"]},{\"Ausschlüsse\":[\"Gewerbemiete\",\"Steuerrecht\"]}]}", "Ein Ratgeber zum Mietrecht "
+                + "für Mieter.\nAusschlüsse (für dieses Buch):\n- Gewerbemiete\n- Steuerrecht").getTerms());
+    }
+
+    private static java.util.List<String> subCards(String joined) {
+        return joined.isEmpty() ? Collections.<String>emptyList() : Arrays.asList(joined.split(";"));
     }
 
     @Test
