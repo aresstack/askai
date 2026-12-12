@@ -1291,7 +1291,8 @@ public final class FollowUpEffect {
             int named = 0;
             for (Moved question : moved) {
                 if (named == limit) {
-                    text.append("\n- … und ").append(moved.size() - named).append(" weitere in bericht.txt.");
+                    text.append("\n- … und ").append(moved.size() - named).append(" weitere mit neuem Stand in "
+                            + "bericht.txt.");
                     break;
                 }
                 text.append("\n- ").append(question.describe()).append('.');

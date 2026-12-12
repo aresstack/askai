@@ -782,6 +782,45 @@ public class FollowUpEffectTest {
     }
 
     /**
+     * Review of A24: the end line of the questions with a new state says which list it ends, as the list of those
+     * with fewer sources follows it; and a run in which other questions changed only their state names no direction
+     * of sources.
+     */
+    @Test
+    public void theListsOfTheOtherQuestionsEndApartAndAStateChangeAloneNamesNoDirectionOfSources() throws Exception {
+        File folder = folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"));
+        FollowUpEffect.Evidence evidence = new FollowUpEffect.Evidence(Arrays.asList(direct("F001", "p1", "s1",
+                "Die DIN 1989 gilt.")), readings(), null, Collections.<String, java.util.Set<String>>emptyMap());
+        String both = FollowUpEffect.read(folder).after(Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F002", COSTS, BookRun.QuestionLine.State.NACHRECHERCHE, 0, 0),
+                line("F003", PERMIT, BookRun.QuestionLine.State.NUR_HINWEISE, 0, 0),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 1, 1)), true,
+                new HashSet<String>(Arrays.asList("s1")), Collections.<String>emptySet(), evidence).text(1);
+        assertTrue(both, both.contains("\nÜbrige Fragen: 2 von 3 haben ihren Stand geändert, 1 nur die Zahl ihrer "
+                + "Quellen (0 jetzt mit mehr, 1 mit weniger; die Belegprüfung schwankt"));
+        assertTrue(both, both.contains(".\n- F002 „" + COSTS + "“: vorher beantwortet aus 1 Quelle, jetzt ohne "
+                + "direkten Beleg (vom Auftrag verlangt).\n- … und 1 weitere mit neuem Stand in bericht.txt.\n- F004 „"
+                + SIZE + "“: vorher beantwortet aus 2 Quellen, jetzt beantwortet aus 1 Quelle.\nQuellen der "
+                + "Nachrecherche:"));
+        assertFalse(both, both.contains("- F003"));
+
+        FollowUpEffect alone = FollowUpEffect.read(folder).after(Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F002", COSTS, BookRun.QuestionLine.State.NACHRECHERCHE, 0, 0),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 2, 2)), true,
+                new HashSet<String>(Arrays.asList("s1")), Collections.<String>emptySet(), evidence);
+        String text = alone.text(FollowUpEffect.CHAT_LINES);
+        assertTrue(text, text.contains("\nÜbrige Fragen: 1 von 3 hat ihren Stand geändert, keine weitere die Zahl "
+                + "ihrer Quellen (die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb;"));
+        assertFalse(text, text.contains("jetzt mit mehr"));
+        assertFalse(text, text.contains("mit weniger Quellen"));
+        assertEquals(0, alone.toJson().get("uebrigeMitMehrQuellen").getAsInt());
+        assertEquals(0, alone.toJson().get("uebrigeMitWenigerQuellen").getAsInt());
+    }
+
+    /**
      * A12 of round 4: a question answered from 3 sources lost its answer and its section, and the block said only
      * "1 von 34 hat ihren Stand geändert". Every other question whose state changed is named with its direction.
      */
@@ -815,7 +854,7 @@ public class FollowUpEffectTest {
         // the chat names as many as it names searched questions; the report all
         String one = effect.text(1);
         assertTrue(one, one.contains("\n- F002 „" + COSTS + "“: vorher beantwortet aus 1 Quelle, jetzt ohne direkten "
-                + "Beleg (vom Auftrag verlangt).\n- … und 1 weitere in bericht.txt.\n"));
+                + "Beleg (vom Auftrag verlangt).\n- … und 1 weitere mit neuem Stand in bericht.txt.\n"));
 
         // a question that lost its answer but kept direct evidence the book does not use, and one now outside
         assertEquals("1 direkter Beleg aus 1 Quelle, im Buch nicht beantwortet",
