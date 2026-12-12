@@ -357,6 +357,8 @@ final class AttributionStyle {
     private int speakersOnce;
     /** The speakers named again in a paragraph that stayed: they open the sentence or are its subject. */
     private int speakersRepeated;
+    /** The empty lead-ins before a colon that the style took off a cited sentence ({@link #withoutLeadIn}). */
+    private int leadInsCut;
 
     /**
      * The style of a German book.
@@ -444,6 +446,14 @@ final class AttributionStyle {
         return speakersRepeated;
     }
 
+    /**
+     * The empty lead-ins the writer glued before a cited sentence with a colon that the style took off (B6 of
+     * 12.12.2026): "Zusätzliche Daten bestätigen diese Trends: Laut Fotovoltaikshop …".
+     */
+    int leadInsCut() {
+        return leadInsCut;
+    }
+
     /** A sentence the style changed: as the writer wrote it, as the book prints it, and which rules changed it. */
     static final class Change {
         final String before;
@@ -468,6 +478,7 @@ final class AttributionStyle {
     static final String OTHER = "Benennung";
     static final String MARKER_TO_NAME = "Name statt Nummer";
     static final String SPEAKER_ONCE = "Sprecher im Absatz schon genannt";
+    static final String LEAD_IN = "Einleitung ohne Beleg vor Doppelpunkt";
 
     private final List<Change> changes = new ArrayList<Change>();
 
@@ -508,6 +519,13 @@ final class AttributionStyle {
             int notes = figureNotes;
             List<String> kinds = new ArrayList<String>();
             if (german) {
+                // an empty lead-in before a colon goes first: the speaker behind it then opens the sentence
+                String bare = withoutLeadIn(sentence, span.cited);
+                if (!bare.equals(sentence)) {
+                    leadInsCut++;
+                    kinds.add(LEAD_IN);
+                    sentence = bare;
+                }
                 // a misspelt name first: "laut [17] Balkonwerkguide" then moves as the right name
                 String respelled = respelled(sentence, span.cited);
                 if (!respelled.equals(sentence)) {
@@ -534,6 +552,7 @@ final class AttributionStyle {
                     }
                 }
                 boolean carried = !span.cited.isEmpty() && speaking.containsAll(span.cited);
+                boolean repeated = false;
                 if (carried && span.cited.size() == 1 && named.containsAll(span.cited)
                         && !sentence.contains("zitiert nach")) {
                     Source source = sources.get(span.cited.iterator().next());
@@ -544,6 +563,27 @@ final class AttributionStyle {
                         sentence = once;
                     } else {
                         speakersRepeated++;
+                        repeated = true;
+                    }
+                }
+                // the frame at the end in any spelling (B6 of 12.12.2026): ", so n-tv.de [6]." three times in a row
+                if (span.cited.size() == 1 && !sentence.contains("zitiert nach")) {
+                    Integer number = span.cited.iterator().next();
+                    Source source = sources.get(number);
+                    Matcher frame = source == null ? null : endFrame(sentence, source);
+                    if (frame != null) {
+                        named.add(number);
+                        String before = sentence.substring(0, frame.start());
+                        if (carried || speaksIn(before, source)) {
+                            sentence = withoutEndFrame(sentence, frame, number);
+                            speakersOnce++;
+                            if (repeated) {
+                                speakersRepeated--;
+                            }
+                            if (!kinds.contains(SPEAKER_ONCE)) {
+                                kinds.add(SPEAKER_ONCE);
+                            }
+                        }
                     }
                 }
                 Set<Integer> next = new HashSet<Integer>(named);
@@ -575,6 +615,163 @@ final class AttributionStyle {
             at = span.end;
         }
         return out.append(paragraph, at, paragraph.length()).toString();
+    }
+
+    /**
+     * A speaker's frame at the end of a sentence, in any spelling of its name (B6 of 12.12.2026): ", so n-tv.de [6].",
+     * ", laut Solartechnik-Helfer [30].". {@link #END_TAG} reads only "so" and a name in capitals: the local book of
+     * 12.12.2026 ended three sentences in a row ", so n-tv.de [6]" and four ", so balkonkraftwerk.blog [31]", and the
+     * style saw none of them. Group 1 the name of at most three words, 2 the number of the marker group, 3 the end of
+     * the sentence behind it. Whether the name is the cited source's is {@link #endFrame}'s question.
+     */
+    private static final Pattern END_FRAME = Pattern.compile("\\s*,\\s*(?:so|laut)\\s+(?:(?:der|die|das|dem)\\s+)?"
+            + "([\\p{L}\\d][\\p{L}\\d&.'’-]*(?:\\s+[\\p{L}\\d][\\p{L}\\d&.'’-]*){0,2}?)\\s*\\[(\\d{1,3})\\]"
+            + "(\\s*[.!?…][\"“”»’)]*\\s*)$");
+    /** A marker group at the end of the words before a frame: "… klein [2], so Blueparc [2]." */
+    private static final Pattern GROUP_AT_END = Pattern.compile("\\s*\\[(\\d{1,3})\\]\\s*$");
+
+    /**
+     * The frame at the end of the sentence ({@link #END_FRAME}) whose name is one of the source's names as a whole
+     * and whose marker group cites it; {@code null} for none. ", so viel wie möglich [3]" names nobody.
+     */
+    private static Matcher endFrame(String sentence, Source source) {
+        Matcher frame = END_FRAME.matcher(sentence);
+        if (!frame.find() || frame.start() == 0) {
+            return null;
+        }
+        String said = frame.group(1).trim();
+        for (String name : source.spokenNames()) {
+            if (name.length() >= 3 && said.equalsIgnoreCase(name)) {
+                return frame;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The sentence without its frame at the end, its marker group and its full stop kept: "… führen, so
+     * balkonkraftwerk.blog [31]." becomes "… führen [31].". A group of the same number right before the frame stays
+     * the only one.
+     */
+    private static String withoutEndFrame(String sentence, Matcher frame, int number) {
+        String before = sentence.substring(0, frame.start());
+        Matcher group = GROUP_AT_END.matcher(before);
+        if (group.find() && Integer.parseInt(group.group(1)) == number) {
+            return before + frame.group(3).replaceFirst("^\\s+", "");
+        }
+        return before + " [" + number + "]" + frame.group(3).replaceFirst("^\\s+", "");
+    }
+
+    /** Verbs of saying right before their speaker: "Zur Abhilfe empfiehlt balkonkraftwerk.blog eine Schattierung". */
+    private static final String SAYS_BEFORE_SPEAKER = "(?:empfiehlt|empfahl|rät|riet|betont|betonte|erklärt|erklärte"
+            + "|erläutert|erläuterte|schreibt|schrieb|berichtet|berichtete|sagt|sagte|nennt|nannte|beziffert"
+            + "|bezifferte|schätzt|schätzte|warnt|warnte|fordert|forderte|kritisiert|kritisierte|meint|meinte|meldet"
+            + "|meldete|gibt|gab|weist|wies|verweist|verwies|hebt|hob|stellt|stellte|rechnet|rechnete|sieht|sah|hält"
+            + "|hielt|führt|führte|teilt|teilte|unterstreicht|unterstrich)";
+
+    /**
+     * Whether the words name the source as their speaker (B6 of 12.12.2026): as the subject that opens them
+     * ("balkonkraftwerk.blog empfiehlt …"), behind "laut", "gemäß" or "nach Angaben von", before "zufolge", or right
+     * behind a verb of saying ("Zur Abhilfe empfiehlt balkonkraftwerk.blog …"). A name in another place may be a
+     * word of the sentence ("den Betriebsrat einbinden" of a source called Betriebsrat).
+     */
+    private static boolean speaksIn(String words, Source source) {
+        if (opensAsSubject(words, source)) {
+            return true;
+        }
+        for (String name : source.spokenNames()) {
+            if (name.length() < 3) {
+                continue;
+            }
+            String n = "(?iu:" + Pattern.quote(name) + ")";
+            String article = "(?:(?:der|die|das|dem|den|des)\\s+)?";
+            if (Pattern.compile(NO_WORD_BEFORE + "(?:[Ll]aut|[Gg]emäß|[Nn]ach\\s+(?:\\p{Ll}+\\s+)?" + SAID
+                    + "\\s+(?:von|vom|des|der))\\s+" + article + n + NO_WORD_AFTER).matcher(words).find()
+                    || Pattern.compile(NO_WORD_BEFORE + article + n + "\\s+zufolge" + NO_WORD_AFTER).matcher(words).find()
+                    || Pattern.compile(NO_WORD_BEFORE + SAYS_BEFORE_SPEAKER + "\\s+(?:" + ADVERB + "\\s+)?" + article
+                    + n + NO_WORD_AFTER).matcher(words).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the words open with the source as their subject before a lowercase word: "EcoFlow beziffert …". */
+    private static boolean opensAsSubject(String words, Source source) {
+        for (String name : source.spokenNames()) {
+            if (name.length() >= 3 && Pattern.compile("^\\s*(?:(?:Die|Der|Das)\\s+)?(?iu:" + Pattern.quote(name)
+                    + ")(?:e?s)?\\s+(?:" + ADVERB + "\\s+)?\\p{Ll}").matcher(words).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * An empty lead-in before a colon at the start of a sentence (B6 of 12.12.2026): "Unterschiedliche Szenarien
+     * führen zu weiteren Spezifikationen: ", "Zusätzliche Daten bestätigen diese Trends: ". Group 1 the lead-in.
+     * No marker group, figure, quotation mark or bracket stands in it.
+     */
+    private static final Pattern LEAD_IN_COLON = Pattern.compile("^([^:;,\\[\\]\\d„“”\"»«()§%]{8,140}?):\\s+(?=\\p{Lu})");
+    /**
+     * What makes a lead-in a claim of its own: a rule, a negation, a number in words, a speaker. "Seit 2024 gilt: …",
+     * "Für Mieter gibt es keine Pflicht: …", "Die Montage erfolgt in sieben Schritten: …", "Laut X lässt sich …: …".
+     */
+    private static final Pattern CLAIM_WORD = Pattern.compile("(?iu)(?<![\\p{L}])(?:muss|müssen|musste|mussten|darf"
+            + "|dürfen|durfte|durften|soll|sollen|sollte|sollten|\\p{L}*pflicht\\p{L}*|\\p{L}*verbot\\p{L}*|erlaubt"
+            + "|zulässig|unzulässig|erforderlich|vorgeschrieben|nötig|notwendig|verpflichtet\\p{L}*|gilt|gelten|galt"
+            + "|nicht|kein\\p{L}*|nie|niemals|nichts|ohne|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf"
+            + "|zwanzig|dreißig|hundert|tausend|hälfte|drittel|viertel|doppelt\\p{L}*|dreifach\\p{L}*|prozent"
+            + "|million\\p{L}*|milliard\\p{L}*|laut|gemäß|zufolge|angaben|zitiert)(?![\\p{L}])");
+    /**
+     * What makes a lead-in one that announces more of the same: "Unterschiedliche Szenarien", "Zusätzliche Daten",
+     * "verschiedene Ansätze", "Neben der Absturzgefahr". "Die Kosten können jedoch auch deutlich höher ausfallen: …"
+     * or "Im Sommer sieht es anders aus: …" says something of its own and stays.
+     */
+    private static final Pattern ANNOUNCES = Pattern.compile("(?iu)(?<![\\p{L}])(?:verschieden\\p{L}*"
+            + "|unterschiedlich\\p{L}*|mehrere\\p{L}*|einige\\p{L}*|zahlreiche\\p{L}*|weiter\\p{L}*|zusätzlich\\p{L}*"
+            + "|folgend\\p{L}*|ergänzend\\p{L}*|andere\\p{L}*|neben|beispiel\\p{L}*|spezifisch\\p{L}*)(?![\\p{L}])");
+    /** A speaker that opens what follows the lead-in: "Laut Homeandsmart", "Nach Angaben von", "Gemäß". */
+    private static final Pattern SPEAKER_OPENS = Pattern.compile("^(?:Laut|Gemäß|Nach\\s+(?:\\p{Ll}+\\s+)?"
+            + SAID + ")\\s+\\S");
+
+    /**
+     * The sentence without an empty lead-in the writer glued before it with a colon (B6 of 12.12.2026). The local
+     * book of 12.12.2026 left the sentences without a citation out (A18) and printed "Unterschiedliche Szenarien
+     * führen zu weiteren Spezifikationen: Laut Homeandsmart benötigt …" and "Zusätzliche Daten bestätigen diese
+     * Trends: Laut Fotovoltaikshop …": a lead-in of no claim that kept its place only by the citation of the sentence
+     * behind it. It goes where it is two to fourteen words of one clause that announce more of the same
+     * ({@link #ANNOUNCES}) without a figure, a rule, a negation or a speaker ({@link #CLAIM_WORD}) and name none of
+     * the cited sources, and where what follows opens as a sentence of
+     * its own with its speaker: "Laut X", "Nach Angaben von X", "Gemäß X", or a cited source as its subject ("EcoFlow
+     * beziffert …"). A list behind the colon ("Zu den Komponenten gehören: Solarmodule, …") or a lowercase start stays.
+     */
+    String withoutLeadIn(String sentence, Set<Integer> cited) {
+        if (cited.isEmpty()) {
+            return sentence;
+        }
+        Matcher lead = LEAD_IN_COLON.matcher(sentence);
+        if (!lead.find()) {
+            return sentence;
+        }
+        String words = lead.group(1).trim();
+        int count = words.split("\\s+").length;
+        if (count < 2 || count > 14 || CLAIM_WORD.matcher(words).find() || !ANNOUNCES.matcher(words).find()) {
+            return sentence;
+        }
+        String rest = sentence.substring(lead.end());
+        boolean opens = SPEAKER_OPENS.matcher(rest).find();
+        for (Integer number : cited) {
+            Source source = sources.get(number);
+            if (source == null) {
+                continue;
+            }
+            if (mentions(words, source)) {
+                return sentence;
+            }
+            opens = opens || opensAsSubject(rest, source);
+        }
+        return opens && GROUP.matcher(rest).find() ? rest : sentence;
     }
 
     /** Words that may stand before a speaker the style takes out: the sentence's own words before its verb. */

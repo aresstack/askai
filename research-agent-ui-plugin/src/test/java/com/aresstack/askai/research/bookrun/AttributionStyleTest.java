@@ -651,4 +651,129 @@ public class AttributionStyleTest {
             assertEquals(stays, AttributionStyle.withoutRepeatedSpeaker(stays, blueparc));
         }
     }
+
+    /** The sources of the local book of 12.12.2026 that the B6 sentences below cite, by that book's numbers. */
+    private static AttributionStyle localTwo() {
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        sources.put(3, source("https://www.homeandsmart.de/balkonkraftwerk-amortisation", "Homeandsmart", true));
+        sources.put(6, source("https://www.n-tv.de/energieeffizienz/balkonkraftwerk", "n-tv", false));
+        sources.put(12, source("https://www.solaranbieter-vergleich.de/balkonkraftwerk-anschluss/",
+                "Solaranbieter-Vergleich", true));
+        sources.put(21, source("https://www.fotovoltaikshop.de/balkonkraftwerk-amortisation", "Fotovoltaikshop", true));
+        sources.put(24, source("https://www.ecoflow.com/de/blog/balkonkraftwerk-kosten", "EcoFlow", true));
+        sources.put(30, source("https://www.solartechnik-helfer.de/fehlermeldungen-ihrer-mini-solaranlage-verstehen/",
+                "", true));
+        sources.put(31, new AttributionStyle.Source("https://balkonkraftwerk.blog/solar-komponenten/balkonkraftwerk-"
+                + "wechselrichter-typische-fehlercodes-und-loesungen/", "", true, 3, "balkonkraftwerk.blog"));
+        sources.put(32, source("https://www.computerbild.de/artikel/balkonkraftwerk-steckdose", "COMPUTER BILD",
+                false));
+        sources.put(57, source("https://www.mini-solar.de/balkonkraftwerk-montage", "Mini-Solar", true));
+        sources.put(70, source("https://www.wechselrichterbalkonkraftwerk.de/fehler", "WechselrichterBalkonkraftwerk",
+                true));
+        return new AttributionStyle(sources);
+    }
+
+    /**
+     * B6 of 12.12.2026, items 1 and 2: the local book ended three sentences in a row ", so n-tv.de [6]" and four
+     * ", so balkonkraftwerk.blog [31]"; the A20 rule read only a name in capitals. The frame at the end goes, in any
+     * spelling, where the source speaks from the sentence before; and where the sentence names it as its speaker
+     * already ("empfiehlt balkonkraftwerk.blog …, so balkonkraftwerk.blog [31]."). The first naming stays.
+     */
+    @Test
+    public void theFrameAtTheEndGoesInAnySpellingWhereTheSourceAlreadySpeaks() {
+        AttributionStyle style = localTwo();
+        String ntv = "Der Anschluss muss sicher sein, so Solaranbieter-Vergleich [12]. Die Einspeisung darf die "
+                + "Hausinstallation nicht überlasten [12]. Die Schutzmechanismen werden durch die Norm DIN VDE V "
+                + "0126-95 geregelt, so n-tv.de [6]. Ein Anschluss über eine normale Schuko-Steckdose ist in der Regel "
+                + "zulässig, so n-tv.de [6]. Eine spezielle Wieland-Steckdose bleibt optional, so n-tv.de [6]. Der VDE "
+                + "definiert, welche Steckertypen sicher sind, so COMPUTER BILD [32].";
+        assertEquals("Der Anschluss muss sicher sein, so Solaranbieter-Vergleich [12]. Die Einspeisung darf die "
+                + "Hausinstallation nicht überlasten [12]. Die Schutzmechanismen werden durch die Norm DIN VDE V "
+                + "0126-95 geregelt, so n-tv.de [6]. Ein Anschluss über eine normale Schuko-Steckdose ist in der Regel "
+                + "zulässig [6]. Eine spezielle Wieland-Steckdose bleibt optional [6]. Der VDE definiert, welche "
+                + "Steckertypen sicher sind, so COMPUTER BILD [32].", style.paragraph(ntv));
+        assertEquals(2, style.speakersOnce());
+
+        String blog = "Um die Überhitzung zu verhindern, ist ein Temperaturmanagement entscheidend, so "
+                + "balkonkraftwerk.blog [31]. Fehlende Luftspalte können zu einer Übertemperatur führen, so "
+                + "balkonkraftwerk.blog [31]. Der Wechselrichter drosselt in solchen Fällen die Leistung, so "
+                + "balkonkraftwerk.blog [31]. Zur Abhilfe empfiehlt balkonkraftwerk.blog eine Schattierung des Geräts, "
+                + "so balkonkraftwerk.blog [31]. Eine Hinterlüftung der Modulrückseite wird ebenfalls genannt, so "
+                + "Mini-Solar [57].";
+        assertEquals("Um die Überhitzung zu verhindern, ist ein Temperaturmanagement entscheidend, so "
+                + "balkonkraftwerk.blog [31]. Fehlende Luftspalte können zu einer Übertemperatur führen [31]. Der "
+                + "Wechselrichter drosselt in solchen Fällen die Leistung [31]. Zur Abhilfe empfiehlt "
+                + "balkonkraftwerk.blog eine Schattierung des Geräts [31]. Eine Hinterlüftung der Modulrückseite wird "
+                + "ebenfalls genannt, so Mini-Solar [57].", style.paragraph(blog));
+        assertEquals(5, style.speakersOnce());
+        assertTrue(style.changes().get(0).kinds.contains(AttributionStyle.SPEAKER_ONCE));
+
+        // item 2: the sentence names its speaker already, also as the first naming of the paragraph
+        AttributionStyle own = localTwo();
+        assertEquals("Laut WechselrichterBalkonkraftwerk können Montagefehler vorliegen [70]. Um die Leistung "
+                + "einzelner Module zu prüfen, empfiehlt Solartechnik-Helfer den Einsatz eines PV-Messgeräts, wobei "
+                + "die Solarstecker getrennt werden müssen [30].", own.paragraph("Laut WechselrichterBalkonkraftwerk "
+                + "können Montagefehler vorliegen [70]. Um die Leistung einzelner Module zu prüfen, empfiehlt "
+                + "Solartechnik-Helfer den Einsatz eines PV-Messgeräts, wobei die Solarstecker getrennt werden "
+                + "müssen, so Solartechnik-Helfer [30]."));
+        assertEquals("Laut balkonkraftwerk.blog sollten Probleme in Kategorien unterteilt werden [31].",
+                own.paragraph("Laut balkonkraftwerk.blog sollten Probleme in Kategorien unterteilt werden, so "
+                        + "balkonkraftwerk.blog [31]."));
+        assertEquals(2, own.speakersOnce());
+
+        // what stays: the first naming, a frame after another source spoke, two cited sources, words that name none
+        AttributionStyle stays = localTwo();
+        String kept = "Die Norm regelt die Schutzmechanismen, so n-tv.de [6]. Der VDE definiert die Stecker, so "
+                + "COMPUTER BILD [32]. Eine Schuko-Steckdose ist zulässig, so n-tv.de [6]. Beide nennen die Norm, so "
+                + "n-tv.de [6, 32]. Die Anlage soll so viel liefern wie möglich [6]. Der Anschluss ist sicher, so "
+                + "viel ist klar [6].";
+        assertEquals(kept, stays.paragraph(kept));
+        assertEquals(0, stays.speakersOnce());
+        // a name in the sentence that is no speaker keeps the frame: "über n-tv.de bestellt" names no speaker
+        String object = "Die Geräte werden oft über n-tv.de verglichen, so n-tv.de [6].";
+        assertEquals(object, localTwo().paragraph(object));
+    }
+
+    /**
+     * B6 of 12.12.2026, item 3: with the sentences without a citation left out (A18), the writer glued empty
+     * lead-ins before cited sentences with a colon ("Zusätzliche Daten bestätigen diese Trends: Laut Fotovoltaikshop
+     * …"). A lead-in of a few words that announces more of the same, without a figure, a rule, a negation or a
+     * speaker, goes where a sentence with its own speaker follows; a claim, a list or a lowercase start stays.
+     */
+    @Test
+    public void anEmptyLeadInBeforeAColonGoes() {
+        AttributionStyle style = localTwo();
+        assertEquals("Laut Homeandsmart benötigt ein 1.000-W-System ohne Speicher etwa 3 Jahre [3].",
+                style.paragraph("Unterschiedliche Szenarien führen zu weiteren Spezifikationen: Laut Homeandsmart "
+                        + "benötigt ein 1.000-W-System ohne Speicher etwa 3 Jahre [3]."));
+        assertEquals("Laut Fotovoltaikshop amortisiert sich ein 800-W-Set typischerweise in 3 bis 5 Jahren [21]. Laut "
+                + "Homeandsmart sind es 3 Jahre [3].", style.paragraph("Zusätzliche Daten bestätigen diese Trends: "
+                + "Laut Fotovoltaikshop amortisiert sich ein 800-W-Set typischerweise in 3 bis 5 Jahren [21]. Laut "
+                + "Homeandsmart sind es 3 Jahre [3]."));
+        assertEquals("EcoFlow beziffert die Anschaffungskosten meist zwischen 400 und 2.000 Euro [24].",
+                style.paragraph("Andere Anbieter liegen höher: EcoFlow beziffert die Anschaffungskosten meist "
+                        + "zwischen 400 und 2.000 Euro [24]."));
+        assertEquals(3, style.leadInsCut());
+        assertTrue(style.changes().get(0).kinds.contains(AttributionStyle.LEAD_IN));
+
+        AttributionStyle stays = localTwo();
+        for (String kept : new String[]{
+                // a claim of its own: no word that announces more
+                "Die Kosten können jedoch auch deutlich höher ausfallen: EcoFlow beziffert die Anschaffungskosten "
+                        + "meist zwischen 400 und 2.000 Euro [24].",
+                // a rule, a negation, a number in words
+                "Für weitere Anlagen gilt eine Pflicht: Laut n-tv.de ist die Anmeldung nötig [6].",
+                "Weitere Anbieter sehen keinen Vorteil: Laut EcoFlow lohnt sich der Speicher selten [24].",
+                "Technisch lassen sich verschiedene Varianten in zwei Gruppen teilen: Laut n-tv.de gibt es Stecker "
+                        + "und feste Anschlüsse [6].",
+                // a list behind the colon, a lowercase start, a speaker in the lead-in
+                "Zu den typischen Komponenten gehören verschiedene Teile: Solarmodule, ein Wechselrichter und Kabel "
+                        + "[6].",
+                "Technisch lassen sich verschiedene Grundvarianten unterscheiden: nachrüstbare Stecker und feste "
+                        + "Anschlüsse [6].",
+                "Weitere Daten nennt n-tv.de: Laut n-tv.de spart ein Haushalt 150 Euro im Jahr [6]."}) {
+            assertEquals(kept, stays.paragraph(kept));
+        }
+        assertEquals(0, stays.leadInsCut());
+    }
 }
