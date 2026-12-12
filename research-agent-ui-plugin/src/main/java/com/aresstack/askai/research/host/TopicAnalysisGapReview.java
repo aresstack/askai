@@ -144,7 +144,7 @@ public final class TopicAnalysisGapReview implements SearchPlanQueue.GapReview {
         for (EvidenceReport.NodeEvidence node : snapshot.nodes()) {
             nodes.add(new EvidenceGaps.NodeEvidence(node.getAnchorId(), status(node.getStatus()), node.getPassages(),
                     node.getDistinctPassages(), node.getSources(), node.getDomains(), node.getKeyTerms(),
-                    passagesByDomain(snapshot, node, inputs)));
+                    passagesByDomain(snapshot, node, inputs), primarySources(snapshot, node, inputs)));
         }
         final List<EvidenceGaps.NewTopic> topics = new ArrayList<EvidenceGaps.NewTopic>();
         for (EvidenceReport.ResearchArea area : snapshot.novelAreas()) {
@@ -192,6 +192,35 @@ public final class TopicAnalysisGapReview implements SearchPlanQueue.GapReview {
             byDomain.put(domain, count == null ? 1 : count + 1);
         }
         return byDomain;
+    }
+
+    /**
+     * The sources of the node's passages whose address is primary
+     * ({@link com.aresstack.askai.research.plan.PrimarySources#isPrimaryAddress}), whatever search found them;
+     * {@code -1} when unknown: without inputs or coverage, or when no source of the node has a known domain.
+     */
+    static int primarySources(TopicAnalysisSnapshot snapshot, EvidenceReport.NodeEvidence node, Inputs inputs) {
+        if (inputs == null || node.getCoverage() == null || snapshot.analysis() == null) {
+            return -1;
+        }
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        java.util.Set<String> primary = new java.util.HashSet<String>();
+        boolean known = false;
+        for (String passageId : node.getCoverage().getPassageIds()) {
+            String sourceId = snapshot.analysis().sourceOf(passageId);
+            if (sourceId == null || sourceId.isEmpty() || !seen.add(sourceId)) {
+                continue;
+            }
+            String domain = inputs.domainOf(sourceId);
+            if (domain == null || domain.trim().isEmpty()) {
+                continue;
+            }
+            known = true;
+            if (com.aresstack.askai.research.plan.PrimarySources.isPrimaryAddress(domain)) {
+                primary.add(sourceId);
+            }
+        }
+        return known ? primary.size() : -1;
     }
 
     static EvidenceGaps.Status status(EvidenceReport.Status status) {

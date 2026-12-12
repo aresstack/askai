@@ -36,6 +36,7 @@ public final class SearchPlanCoverage {
         private final int preferenceQueries;
         private final int idleCycles;
         private final int deepeningCycles;
+        private final boolean primarySource;
 
         /** One research cycle: the plan ends when its queries ran. */
         public Caps(int sourcesPerNode, int queriesPerNode, int phaseSources) {
@@ -51,11 +52,12 @@ public final class SearchPlanCoverage {
          *                       is left; the cap only stops a plan that would run away. 0 = no cap
          */
         public Caps(int sourcesPerNode, int queriesPerNode, int phaseSources, int cycles) {
-            this(sourcesPerNode, queriesPerNode, phaseSources, cycles, 0, 0, -1);
+            this(sourcesPerNode, queriesPerNode, phaseSources, cycles, 0, 0, -1, false);
         }
 
         private Caps(int sourcesPerNode, int queriesPerNode, int phaseSources, int cycles, int preferenceQueries,
-                     int idleCycles, int deepeningCycles) {
+                     int idleCycles, int deepeningCycles, boolean primarySource) {
+            this.primarySource = primarySource;
             this.deepeningCycles = Math.max(-1, deepeningCycles);
             this.preferenceQueries = Math.max(0, preferenceQueries);
             this.idleCycles = Math.max(0, idleCycles);
@@ -85,7 +87,7 @@ public final class SearchPlanCoverage {
 
         public Caps withIdleCycles(int idle) {
             return new Caps(sourcesPerNode, queriesPerNode, phaseSources, cycles, preferenceQueries, idle,
-                    deepeningCycles);
+                    deepeningCycles, primarySource);
         }
 
         /**
@@ -101,7 +103,23 @@ public final class SearchPlanCoverage {
         /** The same caps with the bound on deepening ({@link #getDeepeningCycles()}); a negative value = no bound. */
         public Caps withDeepeningCycles(int deepening) {
             return new Caps(sourcesPerNode, queriesPerNode, phaseSources, cycles, preferenceQueries, idleCycles,
-                    deepening);
+                    deepening, primarySource);
+        }
+
+        /**
+         * Whether a node counts as covered only once one of its read sources has a primary address
+         * ({@link PrimarySources#isPrimaryAddress}): a node that has its sources but none of them from a primary
+         * publisher gets one further research cycle that searches for one. Caps built directly have it off; the
+         * product turns it on by its setting.
+         */
+        public boolean needsPrimarySource() {
+            return primarySource;
+        }
+
+        /** The same caps with the primary source rule on or off ({@link #needsPrimarySource()}). */
+        public Caps withPrimarySource(boolean on) {
+            return new Caps(sourcesPerNode, queriesPerNode, phaseSources, cycles, preferenceQueries, idleCycles,
+                    deepeningCycles, on);
         }
 
         /** The query budget of a node up to and including the given cycle. */
@@ -124,7 +142,7 @@ public final class SearchPlanCoverage {
          */
         public Caps withPreferenceQueries(int perNodeAndCycle) {
             return new Caps(sourcesPerNode, queriesPerNode, phaseSources, cycles, perNodeAndCycle, idleCycles,
-                    deepeningCycles);
+                    deepeningCycles, primarySource);
         }
 
         /** The mission's publisher queries per node and cycle on top of {@link #getQueriesPerNode()}. */
@@ -191,6 +209,8 @@ public final class SearchPlanCoverage {
         private final boolean waiting;
         /** The sources a node needs ({@link Caps#getSourcesPerNode()}); {@code MAX_VALUE} when unknown. */
         private final int sourcesNeeded;
+        /** Its own read sources whose address is primary ({@link PrimarySources#isPrimaryAddress}). */
+        private final Set<String> primarySources;
 
         NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun) {
             this(nodeId, state, sources, domains, queriesRun, state == State.COVERED);
@@ -210,6 +230,14 @@ public final class SearchPlanCoverage {
 
         NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun,
                      boolean hasItsSources, boolean waiting, int sourcesNeeded) {
+            this(nodeId, state, sources, domains, queriesRun, hasItsSources, waiting, sourcesNeeded,
+                    Collections.<String>emptySet());
+        }
+
+        NodeCoverage(String nodeId, State state, Set<String> sources, Set<String> domains, int queriesRun,
+                     boolean hasItsSources, boolean waiting, int sourcesNeeded, Set<String> primarySources) {
+            this.primarySources = Collections.unmodifiableSet(new LinkedHashSet<String>(
+                    primarySources == null ? Collections.<String>emptySet() : primarySources));
             this.sourcesNeeded = sourcesNeeded;
             this.waiting = waiting;
             this.nodeId = nodeId;
@@ -252,6 +280,16 @@ public final class SearchPlanCoverage {
 
         public int getQueriesRun() {
             return queriesRun;
+        }
+
+        /** The node's own read sources whose address is primary ({@link PrimarySources#isPrimaryAddress}). */
+        public Set<String> getPrimarySources() {
+            return primarySources;
+        }
+
+        /** Whether one of the node's own read sources has a primary address. */
+        public boolean hasPrimarySource() {
+            return !primarySources.isEmpty();
         }
     }
 
@@ -316,6 +354,35 @@ public final class SearchPlanCoverage {
         return covered(nc, verdict) && !nc.hasSearchesWaiting();
     }
 
+    /**
+     * Whether a read source of the node has a primary address: one of its own ({@link NodeCoverage#hasPrimarySource})
+     * or one whose passages the last cycle check assigns to it ({@link EvidenceGaps.Gaps#getPrimarySources}); a check
+     * that does not know (an old record, the source counts alone) leaves it to the node's own.
+     */
+    public static boolean hasReadPrimarySource(NodeCoverage nc, EvidenceGaps.Gaps verdict) {
+        return nc != null && (nc.hasPrimarySource()
+                || verdict != null && verdict.getPrimarySources(nc.getNodeId()) > 0);
+    }
+
+    /**
+     * Whether the node counts as covered for the plan's end, its outcome, the gate and the next cycle: {@link #covered}
+     * and, with the primary source rule on ({@link Caps#needsPrimarySource()}), a read primary source
+     * ({@link #hasReadPrimarySource}). {@link #covered} itself stays the rule for the evidence.
+     */
+    public static boolean coveredWithPrimary(NodeCoverage nc, EvidenceGaps.Gaps verdict, Caps caps) {
+        return covered(nc, verdict) && (caps == null || !caps.needsPrimarySource() || hasReadPrimarySource(nc, verdict));
+    }
+
+    /** Whether the node's evidence is enough but, with the primary source rule on, no primary source of it was read. */
+    public static boolean lacksOnlyPrimary(NodeCoverage nc, EvidenceGaps.Gaps verdict, Caps caps) {
+        return covered(nc, verdict) && caps != null && caps.needsPrimarySource() && !hasReadPrimarySource(nc, verdict);
+    }
+
+    /** {@link #coveredWithPrimary} at a cycle boundary ({@link #coveredAtBoundary}). */
+    static boolean coveredAtBoundaryWithPrimary(NodeCoverage nc, EvidenceGaps.Gaps verdict, Caps caps) {
+        return coveredWithPrimary(nc, verdict, caps) && !nc.hasSearchesWaiting();
+    }
+
     /** The coverage of every active node of the record, in concept order. */
     public static Map<String, NodeCoverage> of(SearchPlanRecord record, Collection<SearchPlanEntry> entries,
                                                Caps caps, Domains domains) {
@@ -326,6 +393,7 @@ public final class SearchPlanCoverage {
             }
             Set<String> sources = new LinkedHashSet<String>();
             Set<String> hosts = new HashSet<String>();
+            Set<String> primary = new LinkedHashSet<String>();
             int run = 0;
             boolean pending = false;
             for (SearchPlanEntry entry : entries) {
@@ -345,6 +413,9 @@ public final class SearchPlanCoverage {
                         String domain = domains.of(sourceId);
                         if (domain != null && !domain.trim().isEmpty()) {
                             hosts.add(domain.trim().toLowerCase(java.util.Locale.ROOT));
+                            if (PrimarySources.isPrimaryAddress(domain)) {
+                                primary.add(sourceId);
+                            }
                         }
                     }
                 }
@@ -360,7 +431,7 @@ public final class SearchPlanCoverage {
                 state = State.OPEN;
             }
             out.put(node.getId(), new NodeCoverage(node.getId(), state, sources, hosts, run, enough, pending,
-                    caps.getSourcesPerNode()));
+                    caps.getSourcesPerNode(), primary));
         }
         return out;
     }
