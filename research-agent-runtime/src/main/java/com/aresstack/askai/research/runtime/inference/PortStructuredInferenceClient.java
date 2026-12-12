@@ -5,6 +5,8 @@ import com.aresstack.askai.agent.model.port.ModelMessage;
 import com.aresstack.askai.agent.model.port.ModelPort;
 import com.aresstack.askai.agent.model.port.ModelSlot;
 import com.aresstack.askai.agent.model.port.ThinkingMode;
+import com.aresstack.askai.agent.model.port.resource.ResourceSnapshot;
+import com.aresstack.askai.agent.model.port.resource.SlotBinding;
 import com.aresstack.askai.browser.search.inference.StructuredInferencePort;
 import com.aresstack.askai.research.runtime.role.ResearchRole;
 import com.aresstack.askai.browser.search.inference.StructuredInferenceRequest;
@@ -24,9 +26,14 @@ import java.time.Duration;
  * request is {@code CANCELLED} (the request's signal is honoured while the call runs, not only before it), a
  * time-out {@code TIMEOUT}, an unusable answer {@code INVALID_RESPONSE}, a slot without a model
  * {@code UNAVAILABLE}, everything else {@code PROVIDER_FAILURE}.</p>
+ *
+ * <p>The model may not cut an oversized prompt: every request is sent with truncation off, so a prompt
+ * that does not fit is refused loudly instead of answered on its cut start. The caller fits its prompt
+ * beforehand against {@link #contextTokens()}, the context of the model bound to the slot (A16).</p>
  */
 public final class PortStructuredInferenceClient implements StructuredInferencePort {
 
+    private final ModelPort port;
     private final ModelSlot slot;
     private final int contextTokens;
     private final Duration timeout;
@@ -52,6 +59,7 @@ public final class PortStructuredInferenceClient implements StructuredInferenceP
         if (contextTokens < 0) {
             throw new IllegalArgumentException("context tokens must be >= 0");
         }
+        this.port = port;
         this.slot = slot;
         this.contextTokens = contextTokens;
         this.timeout = timeout;
@@ -78,6 +86,8 @@ public final class PortStructuredInferenceClient implements StructuredInferenceP
                         ? null : request.temperature)
                 .maxOutputTokens(Math.max(0, request.maximumOutputTokens))
                 .contextTokens(contextTokens)
+                // The model refuses an oversized prompt instead of silently cutting it (plan 4.1 rule 2, A16).
+                .truncate(Boolean.FALSE)
                 .timeout(timeout);
         if (!request.systemPrompt.trim().isEmpty()) {
             chat.message(ModelMessage.system(request.systemPrompt));
@@ -98,6 +108,21 @@ public final class PortStructuredInferenceClient implements StructuredInferenceP
         }
         return StructuredInferenceResult.of(statusOf(outcome.failure.getKind()),
                 "inference call failed: " + outcome.failure);
+    }
+
+    /**
+     * The context of the model bound to the slot, which the layout resolver fits its request into; 0 when
+     * no binding is known (no fit then).
+     */
+    @Override
+    public int contextTokens() {
+        try {
+            ResourceSnapshot snapshot = port.resources();
+            SlotBinding binding = snapshot == null ? null : snapshot.bindingOf(slot).orElse(null);
+            return binding == null ? 0 : binding.getContextTokens();
+        } catch (RuntimeException unavailable) {
+            return 0;
+        }
     }
 
     /** Aborts every inference call in flight. */
