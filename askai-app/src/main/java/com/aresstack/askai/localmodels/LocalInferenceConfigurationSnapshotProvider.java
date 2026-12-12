@@ -55,6 +55,14 @@ public final class LocalInferenceConfigurationSnapshotProvider
         }
 
         /**
+         * Why no model resolves although one may be set, or "": a provider value this build does not know names
+         * itself instead of sending the user to the model settings.
+         */
+        default String noModelReason() {
+            return "";
+        }
+
+        /**
          * Per-call read timeout of the main model — the USER's setting
          * ({@code ai.mainModelTimeoutSeconds}, edited in the configuration panel), never a code
          * constant: with a configurable answer budget, long legitimate answers (a 4096-token review
@@ -104,6 +112,10 @@ public final class LocalInferenceConfigurationSnapshotProvider
             throws InferenceConfigurationException {
         String model = sources.modelName() == null ? "" : sources.modelName().trim();
         if (model.isEmpty()) {
+            String reason = sources.noModelReason() == null ? "" : sources.noModelReason().trim();
+            if (!reason.isEmpty()) {
+                throw new InferenceConfigurationException(reason);
+            }
             throw new InferenceConfigurationException(apiBaseUrl().isEmpty()
                     ? "No default research model is set. Set it under Research settings -> Models."
                     : "No default model of the OpenAI-compatible API is set. Set it under Settings -> AI models "
@@ -182,6 +194,12 @@ public final class LocalInferenceConfigurationSnapshotProvider
                 String slot = com.aresstack.askai.modelport.ModelPortSettings.DEFAULT_SLOT;
                 return modelProviders == null ? modelPortSettings.load().resolveModel(slot)
                         : modelProviders.load().resolveModel(slot, modelPortSettings.load());
+            }
+
+            @Override
+            public String noModelReason() {
+                return modelProviders != null && modelProviders.load().hasUnknownProvider()
+                        ? modelProviders.load().unknownProviderMessage() : "";
             }
 
             @Override
