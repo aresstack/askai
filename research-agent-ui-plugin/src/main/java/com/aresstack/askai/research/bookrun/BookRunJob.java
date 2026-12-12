@@ -1539,8 +1539,11 @@ public final class BookRunJob {
                 + "\n- Sprecher, die keine der zitierten Quellen sind, unverändert: " + weaknesses.getSpeakersLeft()
                 + "\n- Sprecher, die ein Absatz für dieselbe Quelle erneut nannte, herausgenommen: "
                 + weaknesses.getSpeakersOnce() + ", stehen geblieben, wo das Herausnehmen den Satz brechen könnte "
-                + "(etwa am Satzanfang, als Satzgegenstand, mit einem Zusatz hinter dem Namen oder in Klammern): "
-                + weaknesses.getSpeakersRepeated()
+                + "oder die Nennung nicht genau ein Name der Quelle ist (etwa am Satzanfang, als Satzgegenstand, mit "
+                + "einem Wort oder Zusatz hinter dem Namen oder in Klammern): " + weaknesses.getSpeakersRepeated()
+                + "\n- Sätze, die mit \u201eSo\u201c und dem Namen einer zitierten Quelle begannen, mit \u201eLaut\u201c "
+                + "begonnen: " + weaknesses.getSoOpenersTurned() + ", unverändert gelassen (vor einem Wort des Sagens, "
+                + "\u201ezufolge\u201c oder einem Komma): " + weaknesses.getSoOpenersLeft()
                 + "\n- Leere Einleitungen vor einem Doppelpunkt (\u201eZusätzliche Daten bestätigen diese Trends: Laut "
                 + "\u2026\u201c), vom belegten Satz dahinter genommen: " + weaknesses.getLeadInsCut()
                 + "\n- Abschnitte mit weniger als " + BookRunExport.MIN_SENTENCES + " Sätzen, in einen Nachbarn "
@@ -2071,6 +2074,8 @@ public final class BookRunJob {
         weak.addProperty("sprecherImAbsatzHerausgenommen", weaknesses.getSpeakersOnce());
         weak.addProperty("sprecherImAbsatzWiederholt", weaknesses.getSpeakersRepeated());
         weak.addProperty("einleitungVorDoppelpunktEntfernt", weaknesses.getLeadInsCut());
+        weak.addProperty("soAmSatzanfangAlsLaut", weaknesses.getSoOpenersTurned());
+        weak.addProperty("soAmSatzanfangBelassen", weaknesses.getSoOpenersLeft());
         weak.addProperty("abschnitteEingefuegt", weaknesses.getFolded());
         weak.addProperty("aussageJeQuelle", weaknesses.getRestated());
         weak.addProperty("gleicheAussageFolgenImBuch", weaknesses.getSameStatementRuns());
