@@ -4914,7 +4914,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             if (resources != null && resources.getProjectContext() != null) {
                 for (com.aresstack.askai.research.sources.ResearchSourceRecord source : resources.getProjectContext()
                         .getSourceRepository().find(com.aresstack.askai.research.sources.SourceQuery.all())) {
-                    String request = source.getSearchRequestId() == null ? "" : source.getSearchRequestId();
+                    // the search that brought it in: the one that parked a hit a later search read
+                    String request = source.getFoundByRequestId();
                     all.put(source.getSourceId(), request);
                     if (source.getFullText() != null && !source.getFullText().trim().isEmpty()) {
                         withText.add(source.getSourceId());

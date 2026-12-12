@@ -248,7 +248,7 @@ public final class WorkspaceBasket {
                 new SourceBasket(in), new Stock(read), Collections.unmodifiableList(without));
         Map<String, String> requests = new LinkedHashMap<String, String>();
         for (Map.Entry<String, ResearchSourceRecord> entry : counted.entrySet()) {
-            String request = entry.getValue().getSearchRequestId();
+            String request = entry.getValue().getFoundByRequestId(); // the search that brought it in first
             if (request != null && !request.trim().isEmpty()) {
                 requests.put(entry.getKey(), request.trim());
             }
