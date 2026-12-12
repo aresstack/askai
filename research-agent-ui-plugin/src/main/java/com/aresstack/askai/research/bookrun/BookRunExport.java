@@ -3,6 +3,7 @@ package com.aresstack.askai.research.bookrun;
 import com.aresstack.askai.research.domain.basket.SourceBasket;
 import com.aresstack.askai.research.missionreport.MissionReport;
 import com.aresstack.askai.research.planwriter.PlanSectionWriter;
+import com.aresstack.askai.research.planwriter.PrintedText;
 import com.aresstack.askai.research.planwriter.TextShape;
 import com.aresstack.askai.research.planwriter.VisibleAttribution;
 import com.aresstack.askai.research.planwriter.WrittenSection;
@@ -936,38 +937,12 @@ public final class BookRunExport {
      * repeats are taken out by the same reading ({@link BookDuplicates#drop}).
      */
     static String withoutUncovered(WrittenSection section) {
-        String text = section.getText().trim();
-        for (WrittenSection.Mark mark : section.getMarks()) {
-            if (!unprinted(mark) || mark.getSentence().isEmpty()) {
-                continue;
-            }
-            int at = text.indexOf(mark.getSentence());
-            if (at < 0) {
-                continue;
-            }
-            int end = blanks(text, at + mark.getSentence().length());
-            int paragraphEnd = text.indexOf("\n\n", end);
-            end = pointingBack(text, end, paragraphEnd < 0 ? text.length() : paragraphEnd, false);
-            if (paragraphEnd >= 0 && text.substring(end, paragraphEnd).trim().isEmpty()) {
-                // the paragraph ends with it: the sentences that open the next one and point back go with it too
-                int next = paragraphEnd;
-                while (next < text.length() && Character.isWhitespace(text.charAt(next))) {
-                    next++;
-                }
-                int nextEnd = text.indexOf("\n\n", next);
-                int cut = pointingBack(text, next, nextEnd < 0 ? text.length() : nextEnd, true);
-                text = text.substring(0, at) + text.substring(end, next) + text.substring(cut);
-                continue;
-            }
-            text = text.substring(0, at) + text.substring(end);
-        }
-        StringBuilder out = new StringBuilder();
-        for (String paragraph : PARAGRAPHS.split(text)) {
-            if (!paragraph.trim().isEmpty()) {
-                out.append(out.length() == 0 ? "" : "\n\n").append(paragraph.trim());
-            }
-        }
-        return out.toString();
+        return PrintedText.of(section);
+    }
+
+    /** {@link PrintedText#sentenceAt}. */
+    static int sentenceAt(String text, String sentence) {
+        return PrintedText.sentenceAt(text, sentence);
     }
 
     /** Whether a written section cites no passage in any sentence (its sentences are all marked so). */
@@ -999,37 +974,7 @@ public final class BookRunExport {
 
     /** Whether a mark keeps its sentence out of the book: not covered, or no citation at all. */
     static boolean unprinted(WrittenSection.Mark mark) {
-        return mark.getKind() == WrittenSection.Mark.Kind.NICHT_GEDECKT
-                || mark.getKind() == WrittenSection.Mark.Kind.OHNE_BELEG;
-    }
-
-    /**
-     * The place behind the sentences from {@code from} up to {@code limit} that point back plainly
-     * ({@link BookDuplicates#pointsBack}), one after the other; {@code from} when the first does not.
-     */
-    private static int pointingBack(String text, int from, int limit, boolean acrossParagraph) {
-        int end = from;
-        boolean first = true;
-        for (CitationValidator.Sentence next : CitationValidator.sentencesOf(text.substring(from, limit))) {
-            // the first sentence of the next paragraph only with a bare pointing word ("Dies", not "Diese Systeme")
-            boolean points = acrossParagraph && first ? TextShape.pointsBackBare(next.getText())
-                    : BookDuplicates.pointsBack(next.getText());
-            first = false;
-            if (!points || !text.startsWith(next.getText(), end)) {
-                break;
-            }
-            end = blanks(text, end + next.getText().length());
-        }
-        return end;
-    }
-
-    /** The place behind the blanks that follow {@code from} in a line. */
-    private static int blanks(String text, int from) {
-        int end = from;
-        while (end < text.length() && (text.charAt(end) == ' ' || text.charAt(end) == '\t')) {
-            end++;
-        }
-        return end;
+        return PrintedText.unprinted(mark);
     }
 
     /** The section's text with every marker replaced by the book-wide numbers of the sources it cites. */

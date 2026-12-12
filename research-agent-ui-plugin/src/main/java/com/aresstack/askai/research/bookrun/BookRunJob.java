@@ -1398,8 +1398,9 @@ public final class BookRunJob {
                 + "\n- Folgen benachbarter Sätze, die eine Aussage je Quelle wiederholen, gefunden: " + runs[0]
                 + " mit " + runs[1] + " Sätzen, dem Schreiber zum Zusammenfassen gegeben: " + runs[4]
                 + (runs[0] > runs[4] ? " (nicht gegeben: " + (runs[0] - runs[4]) + ", weil ein Satz ungeprüft war, "
-                + "nicht mehr dastand oder der Aufruf nicht passte; nicht gepasst: " + runs[6] + ")" : "") + (runs[5] > 0 ? ", Aufrufe gekürzt: " + runs[5] : "")
-                + ", davon zusammengefasst (nur wo gedeckt): " + runs[2] + ", Sätze dadurch weniger: " + runs[3]
+                + "nicht mehr dastand oder der Aufruf nicht passte; nicht gepasst: " + runs[6] + ")" : "")
+                + (runs[5] > 0 ? " (Aufrufe gekürzt: " + runs[5] + ")" : "")
+                + "; zusammengefasst (nur wo gedeckt): " + runs[2] + ", Sätze dadurch weniger: " + runs[3]
                 + "; im Buch verblieben: " + weaknesses.getSameStatementRuns() + " mit "
                 + weaknesses.getSameStatementSentences() + " Sätzen"
                 + "\n- Quellen, die als Wort ihrer Adresse sprachen (\u201elaut Balkonkraftwerk\u201c), mit dem Namen "
@@ -1410,8 +1411,8 @@ public final class BookRunJob {
                 + weaknesses.getQuotesCredited()
                 + "\n- Sprecher, die keine der zitierten Quellen sind, unverändert: " + weaknesses.getSpeakersLeft()
                 + "\n- Sprecher, die ein Absatz für dieselbe Quelle erneut nannte, herausgenommen: "
-                + weaknesses.getSpeakersOnce() + ", stehen geblieben, weil der Satz ohne sie nicht stünde (etwa am "
-                + "Satzanfang, als Satzgegenstand oder hinter nur einem Wort): "
+                + weaknesses.getSpeakersOnce() + ", stehen geblieben, wo das Herausnehmen den Satz brechen könnte "
+                + "(etwa am Satzanfang, als Satzgegenstand, mit einem Zusatz hinter dem Namen oder in Klammern): "
                 + weaknesses.getSpeakersRepeated()
                 + "\n- Abschnitte mit weniger als " + BookRunExport.MIN_SENTENCES + " Sätzen, in einen Nachbarn "
                 + "eingefügt: " + weaknesses.getFolded()

@@ -1706,7 +1706,7 @@ public final class PlanSectionWriter {
             // every call measured against the context the prompts are planned for (the Architekt's decision of
             // 12.12.2026): what does not fit is shortened, and the counts below say what was taken out
             SectionDraft draft = new SectionWriter(writerChat, log).withContext(CONTEXT_TOKENS)
-                    .write(prepared.assignment);
+                    .withPointsBack(TextShape::pointsBackPlainly).write(prepared.assignment);
             counts.put("schreibAufrufe", draft.getCalls());
             putContextCuts(counts, draft.getContextCuts());
             // a part whose answer cited no passage was written once more (A18 of the closing run); what still cites
@@ -2171,13 +2171,21 @@ public final class PlanSectionWriter {
      * into it from the sentence before: those that sentence names (the check found the claim attributed, or the
      * sentence shows the speaker), and, where it cites no source that did not speak before it, also those it carries.
      * A sentence that cites a source for the first time in the run of sentences leaves only the sources it names
-     * speaking; a sentence without a citation leaves none. The check's verdicts on the text's sentences must be in.
+     * speaking; a sentence the book leaves out (without a citation, not covered, or pointing back plainly at such a
+     * sentence) leaves none. The check's verdicts on the text's sentences must be in.
      */
     void rememberSpeakers(String text, Map<Integer, EvidencePassage> cited) {
+        // whether the sentence before is one the book leaves out: then a sentence that points back at it goes too, in
+        // its paragraph and, with a bare pointing word, at the start of the next (BookRunExport#withoutUncovered)
+        boolean dropping = false;
         for (String paragraph : (text == null ? "" : text).split("\\n\\s*\\n")) {
             Set<String> speaking = new HashSet<String>();
+            boolean first = true;
             for (CitationValidator.Sentence sentence : CitationValidator.sentencesOf(paragraph)) {
                 String key = sentence.getText();
+                boolean follows = dropping && (first ? TextShape.pointsBackBare(key)
+                        : TextShape.pointsBackPlainly(key));
+                first = false;
                 List<BookSection.Citation> its = citations(cited, sentence.getCited());
                 Set<String> sources = new HashSet<String>();
                 for (BookSection.Citation citation : its) {
@@ -2192,11 +2200,15 @@ public final class PlanSectionWriter {
                 } else {
                     spokenBefore.put(key, Collections.unmodifiableSet(new HashSet<String>(speaking)));
                 }
-                if (!its.isEmpty() && lookup.of(key, its).getVerdict() == Verdict.NICHT_GEDECKT) {
-                    // the book does not print an uncovered sentence: what it names speaks into nothing
+                if (sentence.getCited().isEmpty() || follows
+                        || !its.isEmpty() && lookup.of(key, its).getVerdict() == Verdict.NICHT_GEDECKT) {
+                    // the book does not print an uncovered sentence, one without a citation, nor one that points back
+                    // at such a sentence: what it names speaks into nothing (the second review of B5, 12.12.2026)
                     speaking = new HashSet<String>();
+                    dropping = true;
                     continue;
                 }
+                dropping = false;
                 Set<String> named = new HashSet<String>();
                 for (BookSection.Citation citation : its) {
                     if (citation.getSourceId() == null || citation.getSourceId().isEmpty()) {
@@ -2900,8 +2912,10 @@ public final class PlanSectionWriter {
         for (int k = 0; reason == null && k < parts.size(); k++) {
             CitationValidator.Sentence part = parts.get(k);
             run(items(prepared, cited, part, idOf(section, index + k)), pairs);
-            // no speaker carried into the new wording: it cites sources of the run that had not spoken before it, and
-            // each must be named in it (the review of 12.12.2026)
+            // the speakers as they stand in the text with the new wording: a part is carried only where every source
+            // it cites spoke in the sentence before it there, as in the book (the reviews of 12.12.2026); the text
+            // as it was is remembered again where the new wording is not taken
+            rememberSpeakers(merged, cited);
             List<BookSection.Citation> its = citations(cited, part.getCited());
             SentenceLookup.State state = stateOf(part.getText(), its);
             // a merged sentence the check finds stated as a fact or not covered is no gain over the run it replaces,
@@ -2920,6 +2934,7 @@ public final class PlanSectionWriter {
             }
         }
         if (reason != null) {
+            rememberSpeakers(text, cited);
             log.accept(where + "; the new wording is not taken: " + reason);
             Outcome earlier = outcomes.get(first);
             outcomes.put(first, new Outcome(earlier != null && earlier.rewritten, (earlier == null ? ""
@@ -3027,7 +3042,8 @@ public final class PlanSectionWriter {
                         + "or an association claims it, name each of them in that sentence with its own word of "
                         + "saying")
                 .append(example == null || example.isEmpty() ? "" : ", " + example)
-                .append(german ? " (\u201elaut A und laut B\u201c)" : " (\"according to A and according to B\")")
+                .append(german ? " (for several speakers: \u201elaut A und laut B\u201c)"
+                        : " (for several speakers: \"according to A and according to B\")")
                 .append(". Do not repeat what the sentences before and after them say. Answer as JSON: "
                         + "{\"text\": \"...\"}");
         List<ChatMessage> messages = new ArrayList<ChatMessage>();

@@ -744,8 +744,9 @@ public final class BookRun {
         }
 
         /**
-         * Whether the question's section was written and the book prints none of its sentences because none of
-         * them cites a passage: its writer named its sources in words only (A18 of the closing run). Such a section
+         * Whether the question's section was written and the book prints none of its sentences for want of
+         * citations: none of them cites a passage, its writer named its sources in words only (A18 of the closing
+         * run), or the ones that cite point back at one that does not. Such a section
          * stands in the book as a gap, like one with leads only, not as text; its open questions say so.
          */
         public boolean isSectionUnprinted() {
@@ -2078,8 +2079,10 @@ public final class BookRun {
                         : "kein Beleg im Korb")
                         : planned == null ? "nicht im Abschnittsplan"
                         : done == null || !done.isOk() ? "Abschnitt nicht geschrieben"
-                        : unprinted ? "Abschnitt geschrieben, aber ohne eine Quellenangabe, also kein Satz davon "
-                        + "im Buch"
+                        : unprinted && BookRunExport.uncitedOnly(done) ? "Abschnitt geschrieben, aber ohne eine "
+                        + "Quellenangabe, also kein Satz davon im Buch"
+                        : unprinted ? "Abschnitt geschrieben, aber seine Sätze mit Quellenangabe verwiesen auf "
+                        + "solche ohne, also kein Satz davon im Buch"
                         // not all of them need be uncovered: a covered one that points back goes with one that is
                         : uncovered ? "Abschnitt zitiert den direkten Beleg der Frage nur in Sätzen, die nicht im "
                         + "Buch stehen (nicht gedeckt, ohne Quellenangabe oder mit einem solchen Satz entfernt)"

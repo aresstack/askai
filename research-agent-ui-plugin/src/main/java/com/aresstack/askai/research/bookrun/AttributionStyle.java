@@ -583,7 +583,7 @@ final class AttributionStyle {
      * A conjunction that opens the sentence ("Aber auch laut X ist …"): it holds no place of the verb, so the words
      * before a speaker are counted without it (review of B5, 12.12.2026).
      */
-    private static final Pattern LEADING_CONJUNCTION = Pattern.compile("^\\s*(?:Aber|Und|Doch|Denn|Oder|Sondern"
+    private static final Pattern LEADING_CONJUNCTION = Pattern.compile("^\\s*(?:Aber|Und|Denn|Oder|Sondern"
             + "|But|And|Or)\\s+");
 
     /**
@@ -599,7 +599,10 @@ final class AttributionStyle {
         List<Source> its = Collections.singletonList(source);
         for (int k = found.size() - 1; k >= 0; k--) {
             Speaker speaker = found.get(k);
-            if (speaker.role || !namesAny(speaker.said, its)) {
+            // words of an article and a noun behind the name ({@link #FRAMED}, group 3) may be the sentence's subject
+            // ("Zudem liegt laut Blueparc der Ertrag bei 600 kWh") as well as the speaker's attribute: the speaker
+            // stays (the second review of B5, 12.12.2026)
+            if (speaker.role || speaker.attribute || !namesAny(speaker.said, its)) {
                 continue;
             }
             String before = sentence.substring(0, speaker.start);
@@ -1022,7 +1025,7 @@ final class AttributionStyle {
         for (Source source : its) {
             for (String name : source.mentions) {
                 String[] known = name.toLowerCase(Locale.ROOT).replaceAll("\\.[\\p{L}]{2,}$", "").split("-");
-                if (known.length != parts.length || name.equalsIgnoreCase(word)) {
+                if (known.length != parts.length || name.equalsIgnoreCase(word) || inflected(parts, known)) {
                     continue;
                 }
                 for (int i = 0; i < parts.length; i++) {
@@ -1030,6 +1033,22 @@ final class AttributionStyle {
                         return true;
                     }
                 }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether a part of the word differs from the name's only by an ending of up to two letters: "Solarmodul-Vergleich"
+     * beside solarmodule-vergleich.de is a word of the language in its own form, not the name misspelt (the second
+     * review of B5, 12.12.2026).
+     */
+    private static boolean inflected(String[] parts, String[] known) {
+        for (int i = 0; i < parts.length; i++) {
+            String a = parts[i];
+            String b = known[i];
+            if (!a.equals(b) && Math.abs(a.length() - b.length()) <= 2 && (a.startsWith(b) || b.startsWith(a))) {
+                return true;
             }
         }
         return false;

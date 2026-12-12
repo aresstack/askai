@@ -126,15 +126,28 @@ public class SectionWriterSecondAttemptTest {
     public void onATieTheAnswerThatCitesStays() {
         String wrongFigure = "Die Rate stieg auf 99,9 % [1].";
         SectionWriterTest.ScriptedChat chat = new SectionWriterTest.ScriptedChat().answer(wrongFigure)
-                .answer("Die Rate stieg deutlich, so Solaranbieter-Vergleich.");
+                .answer("Die Rate stieg deutlich, so Solaranbieter-Vergleich.").answer(CITED);
         List<String> log = new ArrayList<String>();
         SectionDraft draft = new SectionWriter(chat, log::add).write(SectionWriterTest.assignment(6));
-        assertEquals("first answer and repair, no second attempt", 2, chat.requests.size());
-        assertEquals(wrongFigure, draft.getText());
-        assertEquals(0, draft.getSecondAttempts());
-        assertEquals(0, draft.getUncitedParts());
         assertTrue(log.toString(), log.toString().contains("kept the first answer (0 words without an error, the "
                 + "repaired one 0)"));
+        // every sentence of the kept answer has an error: no valid citation, so it is written once more
+        assertEquals("first answer, repair, second attempt", 3, chat.requests.size());
+        assertEquals(CITED, draft.getText());
+        assertEquals(1, draft.getSecondAttempts());
+        assertEquals(0, draft.getUncitedParts());
+
+        // a second attempt that carries no more keeps the answer that cites
+        SectionWriterTest.ScriptedChat worse = new SectionWriterTest.ScriptedChat().answer(wrongFigure)
+                .answer("Die Rate stieg deutlich, so Solaranbieter-Vergleich.").answer(NAMED);
+        List<String> kept = new ArrayList<String>();
+        SectionDraft same = new SectionWriter(worse, kept::add).write(SectionWriterTest.assignment(6));
+        assertEquals(3, worse.requests.size());
+        assertEquals(wrongFigure, same.getText());
+        assertEquals(1, same.getSecondAttempts());
+        assertEquals(0, same.getUncitedParts());
+        assertTrue(kept.toString(), kept.toString().contains("kept the first answer (0 words without an error, the "
+                + "second attempt 0)"));
     }
 
     /** A sentence the book does not print is no sentence a later one could repeat. */
@@ -144,6 +157,11 @@ public class SectionWriterSecondAttemptTest {
                 + "Das war so, laut Statistik.\n\nKein Zitat hier.\n\nDanach fiel sie [2]."));
         assertEquals("", SectionWriter.citedOnly(NAMED));
         assertEquals("", SectionWriter.citedOnly(null));
+        // a cited sentence that points back at an uncited one goes with it, as the book leaves it out
+        assertEquals("Danach fiel sie [2].", SectionWriter.citedOnly("Kabel müssen ausgelegt sein. Dies gilt auch für "
+                + "Stecker [1]. Danach fiel sie [2].", sentence -> sentence.startsWith("Dies ")));
+        assertEquals("Dies gilt auch für Stecker [1]. Danach fiel sie [2].", SectionWriter.citedOnly("Kabel müssen "
+                + "ausgelegt sein. Dies gilt auch für Stecker [1]. Danach fiel sie [2].", null));
     }
 
     @Test

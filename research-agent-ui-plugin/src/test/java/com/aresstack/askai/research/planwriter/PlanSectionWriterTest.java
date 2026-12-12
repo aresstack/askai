@@ -1913,6 +1913,49 @@ public class PlanSectionWriterTest {
                 CitationValidator.sentencesOf(draft), new TreeSet<Integer>(Arrays.asList(1, 2, 3))));
     }
 
+    /**
+     * A run of sentences a source named in the sentence before speaks into is said once in the same place: the new
+     * wording is carried as the old ones were and needs no name again (the second review of B5, 12.12.2026).
+     */
+    @Test
+    public void aRunTheSpeakerBeforeItCarriesIsSaidOnceWithoutTheNameAgain() throws Exception {
+        PassageLookup vendor = PassageLookup.of(Arrays.asList(
+                new PassageLookup.Passage("v1", "blueparc", "https://www.blueparc.de/wechselrichter",
+                        "Der Wechselrichter von Blueparc ist kompakt.", "hersteller_handel", "DE"),
+                new PassageLookup.Passage("v2", "blueparc", "https://www.blueparc.de/anmeldung",
+                        "Die Anmeldung beim Netzbetreiber entfällt für kleine Anlagen.", "hersteller_handel", "DE"),
+                new PassageLookup.Passage("v3", "blueparc", "https://www.blueparc.de/faq",
+                        "Kleine Anlagen brauchen keine separate Meldung beim Netzbetreiber mehr.", "hersteller_handel",
+                        "DE")));
+        SectionPlan.Section section = section("abschnitt-v", "Anmeldung", 60,
+                Arrays.asList(ev("v1", "blueparc", "q1"), ev("v2", "blueparc", "q1"), ev("v3", "blueparc", "q1")),
+                Collections.<SectionPlan.Evidence>emptyList(),
+                Collections.singletonList(q("q1", Q1, QuestionEvidence.LABEL_DIRECT)),
+                Collections.<SectionPlan.Contradiction>emptyList());
+        String named = "Laut Blueparc ist der Wechselrichter kompakt [1].";
+        final String draft = named + " Die Anmeldung beim Netzbetreiber entfällt für kleine Anlagen [2]. Kleine "
+                + "Anlagen brauchen keine separate Meldung beim Netzbetreiber mehr [3].";
+        final String once = "Die Anmeldung beim Netzbetreiber entfällt für kleine Anlagen [2, 3].";
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        said.put("Laut Blueparc", says("GEDECKT", "Wechselrichter ist kompakt", "Die Passage sagt das."));
+        for (String start : new String[]{"Die Anmeldung", "Kleine Anlagen"}) {
+            said.put(start, new String[]{"GEDECKT", "Anmeldung entfällt", "Die Passage sagt das.", "ALS_TATSACHE",
+                    null});
+        }
+        Scripted writer = new Scripted(messages -> PlanSectionWriter.MERGE_SYSTEM.equals(messages.get(0)
+                .getContent()) ? MainModelChatResult.ok("{\"text\":\"" + once + "\"}") : MainModelChatResult.ok(draft));
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+
+        WrittenSection written = new PlanSectionWriter(writer, checker(said), vendor, new SentenceVerdicts(), null,
+                options(), CLOCK, log::add).write(plan(section), section);
+
+        assertEquals(written.getFailure(), WrittenSection.Status.OK, written.getStatus());
+        assertEquals(log.toString(), named + " " + once, written.getText());
+        assertEquals(1, written.count("gleicheAussageZusammengefasst"));
+        assertEquals(0, written.count("sprecherEingefuegt"));
+        assertTrue(written.getMarks().toString(), written.getMarks().isEmpty());
+    }
+
     @Test
     public void aClaimWhoseSentenceNamesItsSpeakerIsNoFactAndDoesNotGoBack() throws Exception {
         String named = "Nach Angaben des Herstellers erkennen die Blitzer jedes Fahrzeug zuverlässig [2].";
@@ -2004,6 +2047,28 @@ public class PlanSectionWriterTest {
         assertEquals(1, tail.count("sprecherEingefuegt"));
         assertEquals(1, tail.count("sprecherImAbsatz"));
         assertTrue(tail.getMarks().toString(), tail.getMarks().isEmpty());
+
+        // a sentence the book leaves out with the uncovered one before it, because it points back at it, names its
+        // speaker for nobody: the next sentence gets its own (the second review of B5)
+        String uncovered = "Tempo 30 senkt den Lärm in Wohnstraßen um die Hälfte [1].";
+        String pointing = "Dabei erkennen die Blitzer jedes Fahrzeug zuverlässig [2].";
+        Map<String, String[]> dropped = new LinkedHashMap<String, String[]>();
+        dropped.put("Tempo 30 senkt", says("NICHT_GEDECKT", "", "Die Passage nennt keine Hälfte."));
+        for (String start : new String[]{"Dabei erkennen", "Sie arbeiten"}) {
+            dropped.put(start, new String[]{"GEDECKT", "Blitzer erkennen jedes Fahrzeug zuverlässig",
+                    "Die Passage sagt das.", "ALS_TATSACHE", null});
+        }
+        Map<String, String> follows = new LinkedHashMap<String, String>();
+        follows.put("Überwachung", String.join(" ", uncovered, pointing, carried));
+        WrittenSection after = new PlanSectionWriter(writer(follows, new LinkedHashMap<String, String>()),
+                checker(dropped), lookup(), new SentenceVerdicts(), null, options(), CLOCK, null).write(
+                plan(watch()), watch());
+        assertEquals(after.getFailure(), WrittenSection.Status.OK, after.getStatus());
+        assertEquals(String.join(" ", uncovered, "Dabei erkennen die Blitzer jedes Fahrzeug zuverlässig, wie ein "
+                + "Anbieter angibt [2].", "Sie arbeiten auch bei Nacht und auf mehrspurigen Straßen, wie ein Anbieter "
+                + "angibt [2]."), after.getText());
+        assertEquals(2, after.count("sprecherEingefuegt"));
+        assertEquals(0, after.count("sprecherImAbsatz"));
 
         // a new paragraph names its sources anew
         Map<String, String> apart = new LinkedHashMap<String, String>();

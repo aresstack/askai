@@ -81,9 +81,18 @@ public class TextShapeTest {
                 {"Eine Anmeldung beim Netzbetreiber ist seit 2024 nötig [1].", "Laut Stadt B ist eine Anmeldung beim "
                         + "Netzbetreiber seit 2024 nicht mehr nötig [2]."},
                 {"Die Meldung beim Netzbetreiber ist für Steckersolargeräte Pflicht [1].", "Die Meldung beim "
-                        + "Netzbetreiber entfällt für Steckersolargeräte [2]."}}) {
+                        + "Netzbetreiber entfällt für Steckersolargeräte [2]."},
+                {"Laut Stadt A entfällt die Anmeldung beim Netzbetreiber seit 2024 [1].", "Laut Stadt B entfällt die "
+                        + "Anmeldung beim Netzbetreiber seit 2024 nicht [2]."},
+                {"Mieter dürfen ein Balkonkraftwerk ohne Zustimmung des Vermieters anbringen [1].", "Laut Mieterbund "
+                        + "dürfen Mieter ein Balkonkraftwerk nur mit Zustimmung des Vermieters anbringen [2]."}}) {
             assertFalse(two[1], TextShape.sameStatement(two[0], two[1]));
         }
+        // "nicht nur … sondern auch" and "entfallen auf" deny nothing
+        assertTrue(TextShape.sameStatement("Ein Balkonkraftwerk senkt nicht nur die Stromrechnung, sondern auch den "
+                + "Netzbezug [1].", "Laut Stadt B senkt ein Balkonkraftwerk die Stromrechnung und den Netzbezug [2]."));
+        assertTrue(TextShape.sameStatement("Auf die Module entfallen rund 60 Prozent der Kosten einer Anlage [1].",
+                "Die Module machen rund 60 Prozent der Kosten einer Anlage aus [2]."));
         // the same passage again is no other source; a sentence without a marker ends a run
         assertTrue(PlanSectionWriter.sameStatementRuns("Tempo 30 senkt den Lärm in Wohnstraßen [1]. Tempo 30 "
                 + "senkt den Lärm in Wohnstraßen deutlich [1].").isEmpty());

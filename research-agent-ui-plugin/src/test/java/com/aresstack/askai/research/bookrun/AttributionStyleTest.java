@@ -607,6 +607,11 @@ public class AttributionStyleTest {
         String same = "Eine gute Ausrichtung trägt laut Solarkasten zu einem attraktiven Ertrag bei [7, 61].";
         assertEquals(same, quoted.paragraph(same));
         assertEquals(1, quoted.speakersLeft());
+        // a compound of the language beside a source of almost that name stays as written
+        Map<Integer, AttributionStyle.Source> compound = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        compound.put(4, source("https://www.solarmodule-vergleich.de/preise/", "", false));
+        String generic = "Ein Solarmodul-Vergleich zeigt große Preisunterschiede [4].";
+        assertEquals(generic, new AttributionStyle(compound).paragraph(generic));
         for (String stays : new String[]{
                 "Mehrere Ratgeber nennen Ertragsrechner, so Solarkasten [7, 61].",
                 "Eine gute Ausrichtung trägt laut Experten zu einem attraktiven Ertrag bei [7, 61]."}) {
@@ -631,7 +636,13 @@ public class AttributionStyleTest {
         // a speaker behind a comma at the end leaves no comma before the marker
         assertEquals("Der Wechselrichter ist kompakt [2].", AttributionStyle.withoutRepeatedSpeaker(
                 "Der Wechselrichter ist kompakt, laut Blueparc [2].", blueparc));
+        // "Doch" in the first place is no conjunction before it
+        assertEquals("Doch ist eine Anmeldung beim Netzbetreiber nicht nötig [2].", AttributionStyle
+                .withoutRepeatedSpeaker("Doch ist laut Blueparc eine Anmeldung beim Netzbetreiber nicht nötig [2].",
+                        blueparc));
         for (String stays : new String[]{"Laut Blueparc ist der Wechselrichter kompakt [2].",
+                "Zudem liegt laut Blueparc der Ertrag bei 600 kWh im Jahr [2].",
+                "Im Sommer liefert nach Angaben von Blueparc der Wechselrichter 800 Watt [2].",
                 "Auch laut Blueparc ist der Wechselrichter kompakt [2].",
                 "Aber auch laut Blueparc ist der Wechselrichter kompakt [2].",
                 "Und laut Blueparc ist der Wechselrichter kompakt [2].",

@@ -749,6 +749,17 @@ public class BookRunExportTest {
                         pointing, "NICHT_GEDECKT", "", false)), first.getCitations().values().iterator().next());
         assertFalse("an uncovered sentence keeps its own reason", BookRunExport.emptiedByUncited(uncoveredToo));
 
+        // a short sentence left out that is also the end of an earlier one is cut where it stands as a sentence
+        String rule = "Die Anmeldung ist Pflicht.";
+        String cited = "Seit 2024 gilt: Die Anmeldung ist Pflicht. [1] Weitere Geräte brauchen keine Genehmigung "
+                + "[1].";
+        WrittenSection tail = section("abschnitt-4-1", "Implementierung und Praxis", "Kosten-Nutzen-Analyse",
+                cited + " " + rule, Collections.singletonList(new WrittenSection.Mark(
+                        WrittenSection.Mark.Kind.OHNE_BELEG, rule, "", "", false)),
+                first.getCitations().values().iterator().next());
+        assertEquals(cited, BookRunExport.withoutUncovered(tail));
+        assertEquals(-1, BookRunExport.sentenceAt("Seit 2024 gilt: Die Anmeldung ist Pflicht [1].", rule));
+
         // a question whose section prints other sentences, none on its passages, keeps the plain sentence
         BookRun.QuestionLine notTakenUp = line("F032", "Wie lässt sich der Return on Investment durch vermiedene "
                 + "Unfallkosten berechnen?", "thema-4-1", BookRun.QuestionLine.State.OFFEN, "Abschnitt zitiert "

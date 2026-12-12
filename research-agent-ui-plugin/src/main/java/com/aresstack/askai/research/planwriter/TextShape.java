@@ -459,14 +459,33 @@ public final class TextShape {
         return shared >= 2 && shared * 100 >= RESTATE_PERCENT * Math.min(first.size(), second.size());
     }
 
-    /** Words that say something is not there or no longer holds: "entfällt", "abgeschafft", "befreit". */
-    private static final Pattern ABSENT = Pattern.compile("(?<![\\p{L}])(?iu:entfällt|entfallen|entfiel|entfielen"
-            + "|wegfällt|wegfallen|wegfiel|abgeschafft|aufgehoben|befreit|exempt|abolished|waived)(?![\\p{L}])");
+    /**
+     * The words that turn what a sentence says: a negation ("nicht", "kein", "ohne"; not "nicht nur", "not only"), or
+     * a word that says something is not there or no longer holds ("entfällt", "abgeschafft", "befreit"; not
+     * "entfällt auf", a share).
+     */
+    private static final Pattern POLAR = Pattern.compile("(?<![\\p{L}-])(?iu:nicht(?!\\s+(?:nur|allein|bloß|bloss)"
+            + "(?![\\p{L}]))|kein|keine|keinen|keinem|keiner|keines|nie|niemals|nichts|weder|ohne|not(?!\\s+only"
+            + "(?![\\p{L}]))|no|never|nothing|neither|without|entfällt|entfallen|entfiel|entfielen|wegfällt|wegfallen"
+            + "|wegfiel|abgeschafft|aufgehoben|befreit|exempt|abolished|waived)(?![\\p{L}-])");
+    /** A word of {@link #POLAR} that says something is gone. */
+    private static final Pattern GONE = Pattern.compile("(?iu)entf.*");
+    /** "entfällt auf", "Auf … entfallen": a share, not an absence. */
+    private static final Pattern SHARE = Pattern.compile("(?iu)^\\s*auf\\s");
 
-    /** Whether a sentence, without its speaker, denies or says that something is gone ({@link #sameStatement}). */
+    /**
+     * Whether a sentence turns what it says an odd number of times ({@link #POLAR}): "entfällt" and "nicht mehr nötig"
+     * deny, "entfällt nicht" does not ({@link #sameStatement}).
+     */
     private static boolean negative(String sentence) {
-        String said = SPEAKER.matcher(sentence).replaceAll(" ");
-        return NEGATION.matcher(said).find() || ABSENT.matcher(said).find();
+        int turns = 0;
+        Matcher polar = POLAR.matcher(sentence);
+        while (polar.find()) {
+            boolean share = GONE.matcher(polar.group()).matches() && (SHARE.matcher(sentence).find()
+                    || sentence.substring(polar.end()).matches("(?is)\\s+auf(?![\\p{L}]).*"));
+            turns += share ? 0 : 1;
+        }
+        return turns % 2 == 1;
     }
 
     /** The content words of a sentence without a negation and "seit" ({@link #sameStatement}). */
