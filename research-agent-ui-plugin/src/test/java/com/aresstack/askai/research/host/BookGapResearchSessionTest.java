@@ -975,7 +975,8 @@ public class BookGapResearchSessionTest {
     /**
      * A24: in a German session the plan's own end line is German, like the gate and the lines of its cycles, and so is
      * the line that closes its bubble; no English line of the plan's end reaches the chat. The whole plan runs on after
-     * an ended follow-up research and pauses: its searches fail in a row without a word of the engine.
+     * an ended follow-up research and pauses: its searches fail in a row, each with the runtime's reason token as the
+     * wire line carries it (review of A24: the line named the token), and the line names the failure in German.
      */
     @Test
     public void thePlansOwnEndLineAndItsBubbleSpeakTheSessionsGerman() throws Exception {
@@ -987,24 +988,26 @@ public class BookGapResearchSessionTest {
         int bubbles = fx.host.thinking.size();
         assertTrue(fx.session.runSearchPlan());
         long deadline = System.currentTimeMillis() + 30000L;
+        java.util.Set<String> failed = new java.util.HashSet<String>();
         while (queue.isRunning() && System.currentTimeMillis() < deadline) {
             for (SearchPlanEntry entry : queue.entriesInOrder()) {
-                if (entry.getStatus() == SearchPlanEntry.Status.RUNNING) {
-                    queue.onSearchEvent(entry.getRequestId(), "failed", "", false);
+                if (entry.getStatus() == SearchPlanEntry.Status.RUNNING && failed.add(entry.getRequestId())) {
+                    runtimeLine(fx, "#RSX1# manual_search_failed request_id=" + entry.getRequestId()
+                            + " reason=SEARCH_TECHNICAL_PROBLEM");
                 }
             }
             Thread.sleep(20L);
         }
         assertFalse("the plan paused", queue.isRunning());
         String end = awaitInfoStarting(fx, "Suchplan pausiert: 3 geplante Suchen in Folge sind gescheitert, bevor eine"
-                + " Seite durchsucht wurde (zuletzt: die Suche schlug fehl); ", from);
+                + " Seite durchsucht wurde (zuletzt: Websuche technisch fehlgeschlagen); ", from);
         assertTrue(end, end.endsWith(" Die übrigen Suchen bleiben offen: Prüfe die Suchmaschine (eine gesperrte"
                 + " Suchmaschine braucht eine Pause oder eine Ausweich-Suchmaschine in den Browser-Einstellungen),"
                 + " starte dann den Suchplan erneut oder schließe die Quellenphase mit diesen vermerkten Lücken"
                 + " ab."));
         assertFalse(fx.host.infos.toString(), anyInfoStarting(fx, "Search plan", from));
         for (String english : java.util.Arrays.asList(" nodes", "research cycle", "Still uncovered", "finish Sources",
-                "queries", "The search failed")) {
+                "queries", "The search failed", "SEARCH_TECHNICAL_PROBLEM", "\"")) {
             assertFalse(english + ": " + end, end.contains(english));
         }
         boolean german = false;
@@ -1016,6 +1019,57 @@ public class BookGapResearchSessionTest {
         }
         assertTrue("the bubble's closing line: " + fx.host.thinking, german);
     }
+
+    /**
+     * Review of A24: the queries the search hygiene turns away are named in a German session in German, each reason
+     * and the queries in German quotes, the earlier search as written; the line was German but its reasons English. A
+     * writer's gap search repeats a search the plan already ran and is turned away when it would start.
+     */
+    @Test
+    public void theHygienesRejectedQueriesAreNamedInGerman() throws Exception {
+        MemoryStore store = new MemoryStore();
+        Fx fx = sessionWithApprovedSources(new Fx(ProductiveBookJourneyTest.newTempDir(), store));
+        SearchPlanQueue queue = heldBack(fx, store);
+        String searched = null;
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            if (entry.getStatus() == SearchPlanEntry.Status.DONE) {
+                searched = entry.getQuery();
+            }
+        }
+        assertNotNull("a search ran", searched);
+        int from = infoCount(fx);
+        assertNotNull(queue.addPriority(SearchPlanQueue.WRITER_GAP_PREFIX + "s1-1", null, searched,
+                "Lücke im Abschnitt"));
+        store.putInt(ResearchRuntimeSettings.KEY_PLAN_PHASE_SOURCES, 5);
+        assertTrue(fx.session.runSearchPlan());
+        // the follow-up research's held search runs first and ends; then the gap search would start
+        String start = "Suchplan: 1 Suche von der Suchhygiene abgelehnt (Wiederholung, Sperrliste oder Form):";
+        long deadline = System.currentTimeMillis() + 30000L;
+        while (!anyInfoStarting(fx, start, from) && System.currentTimeMillis() < deadline) {
+            for (SearchPlanEntry entry : queue.entriesInOrder()) {
+                if (entry.getStatus() == SearchPlanEntry.Status.RUNNING) {
+                    queue.onSearchEvent(entry.getRequestId(), "completed", "", false);
+                }
+            }
+            Thread.sleep(20L);
+        }
+        String line = awaitInfoStarting(fx, start, from);
+        assertEquals("Suchplan: 1 Suche von der Suchhygiene abgelehnt (Wiederholung, Sperrliste oder Form):\n- „"
+                + searched + "“: wiederholt die Suche „" + searched + "“", line);
+        fx.session.stopSearchPlan();
+        assertFalse(fx.host.infos.toString(), anyInfoStarting(fx, "Search plan", from));
+    }
+
+    /** A line of the runtime as the session receives it: mapped by the event mapper, in the session's sequence. */
+    private static void runtimeLine(Fx fx, String line) {
+        long sequence = RUNTIME_SEQUENCE.incrementAndGet();
+        fx.session.onEvent(com.aresstack.askai.research.agentwire.ResearchAgentEventMapper.mapMessage("p1", line)
+                .envelope("evt-runtime-" + sequence, "s1", "p1", sequence, 0L, sequence, null).build());
+    }
+
+    /** Far above the sequence numbers the fixtures' own events use. */
+    private static final java.util.concurrent.atomic.AtomicLong RUNTIME_SEQUENCE =
+            new java.util.concurrent.atomic.AtomicLong(1000000L);
 
     /**
      * Review of PR #297: a held-back search that ends after a newer book run replaced the result its research was

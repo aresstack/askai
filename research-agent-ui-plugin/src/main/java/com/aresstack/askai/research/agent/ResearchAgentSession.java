@@ -2419,21 +2419,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     }
 
                     public void queriesRejected(final java.util.Map<String, String> rejected) {
-                        final StringBuilder line = playbook.isGerman()
-                                ? new StringBuilder("Suchplan: ").append(count(rejected.size(), "Suche", "Suchen"))
-                                .append(" von der Suchhygiene abgelehnt (Wiederholung, Sperrliste oder Form):")
-                                : new StringBuilder("Search plan: ").append(rejected.size())
-                                .append(rejected.size() == 1 ? " query" : " queries")
-                                .append(" rejected by the search hygiene (repeat, blacklist or form):");
                         for (java.util.Map.Entry<String, String> r : rejected.entrySet()) {
                             technicalLog("search-plan query rejected \"" + r.getKey() + "\": " + r.getValue());
-                            line.append("\n- \"").append(r.getKey()).append("\": ").append(r.getValue());
                         }
+                        final String line = planRejectedLine(rejected, playbook.isGerman());
                         uiExecutor.execute(new Runnable() {
                             public void run() {
                                 if (sink != null) {
                                     String id = "search-plan-rejected-" + System.currentTimeMillis();
-                                    sink.appendInfoMessage(id, line.toString());
+                                    sink.appendInfoMessage(id, line);
                                     journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds
                                             .RESEARCH);
                                     persistJournalNow();
@@ -6524,6 +6518,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         return event.getText();
     }
 
+    /**
+     * Why a page worker's suggested search was dropped, for the plan's bubble in a German session: the runtime's own
+     * reason ({@code WebSearchApplicationService#PAGE_NOT_USEFUL}) in German, any other as it came.
+     */
+    static String teamRejectionGerman(String reason) {
+        return com.aresstack.askai.research.runtime.acquire.WebSearchApplicationService.PAGE_NOT_USEFUL.equals(reason)
+                ? "die Seite war nicht brauchbar" : reason;
+    }
+
     /** The accepted-source count a "completed" manual-search event carries (0 when absent). */
     static int acceptedCount(ResearchBackendEvent event) {
         try {
@@ -6588,7 +6591,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 notePlanActivity(rejected.isEmpty()
                         ? (german ? "Vorschlag beim Lesen: „" + event.getText() + "“"
                         : "Worker suggests search: " + event.getText())
-                        : german ? "Verworfene Suche „" + event.getText() + "“: " + rejected
+                        : german ? "Verworfene Suche „" + event.getText() + "“: " + teamRejectionGerman(rejected)
                         : "Dropped search \"" + event.getText() + "\": " + rejected);
                 planQueue.onTeamQuery(event.getTechnicalDetail(), event.getText(), event.getPublicMessage());
                 return;
@@ -9525,7 +9528,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         } catch (RuntimeException unavailable) {
             technicalLog("search-hygiene nearness of \"" + query + "\": unavailable (" + unavailable.getMessage()
                     + ")");
-            return oldRule ? "scope check unavailable (" + unavailable.getMessage() + ")" : null;
+            return oldRule ? NEARNESS_UNAVAILABLE + unavailable.getMessage() + ")" : null;
         }
         technicalLog("search-hygiene nearness of \"" + query + "\": " + nearnessLine(decision, snapshot.labelsById)
                 + (oldRule ? " (old similarity rule on)" : " (logged only)"));
@@ -9533,13 +9536,67 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return null;
         }
         if (decision.verdict == com.aresstack.askai.research.scope.SearchScopeGate.Verdict.OUT) {
-            return "outside scope (nearest exclusion: " + decision.nearestOutLabel + ")";
+            return NEARNESS_OUT + decision.nearestOutLabel + ")";
         }
         if (decision.verdict == com.aresstack.askai.research.scope.SearchScopeGate.Verdict.KEEP
                 && planGateInAffinity && !decision.nearIn) {
-            return "outside the Weidezaun: near no concept node of the mind map";
+            return NEARNESS_FENCE;
         }
         return null;
+    }
+
+    /** How {@link #planQueryNearness} begins its reason when the scope check fails (the old similarity rule). */
+    private static final String NEARNESS_UNAVAILABLE = "scope check unavailable (";
+    /** How {@link #planQueryNearness} begins its reason for a query nearest an exclusion. */
+    private static final String NEARNESS_OUT = "outside scope (nearest exclusion: ";
+    /** The reason of {@link #planQueryNearness} for a query near no concept node inside the Weidezaun. */
+    private static final String NEARNESS_FENCE = "outside the Weidezaun: near no concept node of the mind map";
+
+    /**
+     * The chat line of the queries the search hygiene turned away ({@code query -> reason}), in the session's
+     * language: in German each reason in German ({@link #rejectionGerman}) and the queries in German quotes, as
+     * written.
+     */
+    static String planRejectedLine(java.util.Map<String, String> rejected, boolean german) {
+        StringBuilder line = german
+                ? new StringBuilder("Suchplan: ").append(count(rejected.size(), "Suche", "Suchen"))
+                .append(" von der Suchhygiene abgelehnt (Wiederholung, Sperrliste oder Form):")
+                : new StringBuilder("Search plan: ").append(rejected.size())
+                .append(rejected.size() == 1 ? " query" : " queries")
+                .append(" rejected by the search hygiene (repeat, blacklist or form):");
+        for (java.util.Map.Entry<String, String> r : rejected.entrySet()) {
+            if (german) {
+                line.append("\n- „").append(r.getKey()).append("“: ").append(rejectionGerman(r.getValue()));
+            } else {
+                line.append("\n- \"").append(r.getKey()).append("\": ").append(r.getValue());
+            }
+        }
+        return line.toString();
+    }
+
+    /**
+     * A query's rejection reason as the plan reports it (English, as stored), in German: the search hygiene's
+     * ({@link com.aresstack.askai.research.plan.SearchHygiene#germanReason}) and the nearness of the old similarity
+     * rule ({@link #planQueryNearness}); the earlier search, the blacklist entry and the exclusion as written, a
+     * scope check's technical message left to the log. Any other text as it is.
+     */
+    static String rejectionGerman(String reason) {
+        String text = reason == null ? "" : reason;
+        String hygiene = com.aresstack.askai.research.plan.SearchHygiene.germanReason(text);
+        if (hygiene != null) {
+            return hygiene;
+        }
+        if (text.startsWith(NEARNESS_UNAVAILABLE) && text.endsWith(")")) {
+            return "Prüfung gegen den Scope nicht verfügbar";
+        }
+        if (text.startsWith(NEARNESS_OUT) && text.endsWith(")")) {
+            return "außerhalb des Scopes (nächster Ausschluss: „"
+                    + text.substring(NEARNESS_OUT.length(), text.length() - 1) + "“)";
+        }
+        if (NEARNESS_FENCE.equals(text)) {
+            return "außerhalb des Weidezauns: keinem Thema der Mindmap nahe";
+        }
+        return text;
     }
 
     /** The reading of one query for the log: the nearest concept node and exclusion with their similarity. */
@@ -10723,7 +10780,10 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             }
             String said = event.getText() == null ? "" : event.getText().trim();
             // German: the mapper's own sentence for the reason ("Websuche technisch fehlgeschlagen. …")
-            return german ? (said.isEmpty() ? "Suche fehlgeschlagen: " + text : said) : "Search failed: " + text;
+            // without one (an event the mapper did not write) a bare token gets the mapper's sentence for it too
+            return german ? (!said.isEmpty() ? said : com.aresstack.askai.research.agentwire.ResearchAgentEventMapper
+                    .isReasonToken(text) ? com.aresstack.askai.research.agentwire.ResearchAgentEventMapper
+                    .manualSearchFailureText(text) : "Suche fehlgeschlagen: " + text) : "Search failed: " + text;
         }
         if (com.aresstack.askai.research.plan.SearchPlanQueue.TEAM_NOTE_KIND.equals(kind)) {
             return (german ? "Seitenleser: " : "Worker: ") + text;

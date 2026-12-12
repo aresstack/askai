@@ -1,5 +1,6 @@
 package com.aresstack.askai.research.plan;
 
+import com.aresstack.askai.research.agentwire.ResearchAgentEventMapper;
 import com.aresstack.askai.research.domain.plan.ConceptQueryPlan;
 import com.aresstack.askai.research.domain.scope.TypedBlacklist;
 import com.aresstack.askai.research.transition.CorruptProjectFileException;
@@ -398,8 +399,8 @@ public final class SearchPlanQueue {
         private final String detail;
         /**
          * The detail of the German line: the queue's own details in German (the planner's failures, the stall, the
-         * searches a bounded run left pending), a search engine's message as it is; {@link #detail} where none was
-         * set.
+         * searches a bounded run left pending, a failed search's reason, {@link #searchFailureGerman}); {@link #detail}
+         * where none was set.
          */
         private final String germanDetail;
         /** The research cycles in a row without a new source when the plan stalled, {@code -1} when unset. */
@@ -479,8 +480,7 @@ public final class SearchPlanQueue {
 
         /**
          * The same outcome whose German line carries {@code german} as its detail ({@code null} = the English detail
-         * as it is, for a raw message such as a search engine's). The English line and the choice of the remedy keep
-         * reading the English detail.
+         * as it is). The English line and the choice of the remedy keep reading the English detail.
          */
         Outcome withGermanDetail(String german) {
             return new Outcome(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail,
@@ -841,7 +841,7 @@ public final class SearchPlanQueue {
                     break;
                 case NO_NEW_QUERIES:
                     sb.append("Suchplan beendet: Es bleibt keine zulässige neue Suche (jede neue Suche lief schon "
-                                    + "oder liegt außerhalb des Scopes oder auf der Blacklist)")
+                                    + "oder liegt außerhalb des Scopes oder auf der Sperrliste)")
                             .append(germanDetail.isEmpty() ? "" : "; " + germanDetail).append("; ").append(coveredOf)
                             .append(" (").append(cost).append(").");
                     break;
@@ -887,8 +887,8 @@ public final class SearchPlanQueue {
             }
             switch (reason) {
                 case PHASE_CAP:
-                    sb.append(" Erhöhe die Einstellung \"Sources for the Sources phase\" und starte den Suchplan "
-                            + "erneut").append(gaps);
+                    // the setting named as the gate names it, in German quotes
+                    sb.append(" Erhöhe „Sources for the Sources phase“ und starte den Suchplan erneut").append(gaps);
                     break;
                 case NO_NEW_QUERIES:
                 case STALLED:
@@ -918,8 +918,8 @@ public final class SearchPlanQueue {
                             + "Browser-Einstellungen), starte dann den Suchplan erneut").append(gaps);
                     break;
                 default:
-                    sb.append(" Füge Suchen zu diesen Themen hinzu, erhöhe die Sicherheitsgrenze \"")
-                            .append(CYCLE_CAP_SETTING).append("\" und starte den Suchplan erneut").append(gaps);
+                    sb.append(" Füge Suchen zu diesen Themen hinzu, erhöhe die Sicherheitsgrenze „")
+                            .append(CYCLE_CAP_SETTING).append("“ und starte den Suchplan erneut").append(gaps);
                     break;
             }
             return sb.toString();
@@ -1042,6 +1042,25 @@ public final class SearchPlanQueue {
     private String lastFailure = "";
     /** The failure a failed search names when its event gave no detail. */
     private static final String SEARCH_FAILED_DEFAULT = "The search failed";
+
+    /**
+     * The last failure of a paused plan for its German line. A failed search's event names the runtime's reason token
+     * ({@code SEARCH_TECHNICAL_PROBLEM}, {@code RERANKER_TIMEOUT}, ...): it gets the German phrase of the chat's own
+     * line for it ({@link ResearchAgentEventMapper#searchFailurePhrase}), an unknown token and a failure without a
+     * word ({@link #SEARCH_FAILED_DEFAULT}) the general one ("Websuche fehlgeschlagen"), so no token and nothing
+     * English of the queue's own shows. Any other text (the chat's German sentence of an event without a token) stays
+     * as it came, without a closing period: the line goes on after it.
+     */
+    static String searchFailureGerman(String failure) {
+        String text = failure == null ? "" : failure.trim();
+        if (text.isEmpty() || SEARCH_FAILED_DEFAULT.equals(text)) {
+            return ResearchAgentEventMapper.searchFailurePhrase(null);
+        }
+        if (ResearchAgentEventMapper.isReasonToken(text)) {
+            return ResearchAgentEventMapper.searchFailurePhrase(text);
+        }
+        return text.endsWith(".") && !text.endsWith("..") ? text.substring(0, text.length() - 1) : text;
+    }
     /** A later research cycle is being planned (the queue is running without a running entry). */
     private boolean replanning;
     /** Guards a planner answer against a stop or a restart meanwhile. */
@@ -1924,7 +1943,7 @@ public final class SearchPlanQueue {
                             SearchPlanCoverage.Caps c = caps;
                             paused = outcome(record, all, c, SearchPlanCoverage.of(record, all.values(), c, sources),
                                     Reason.SEARCH_FAILED, lastFailure).withGermanDetail(
-                                    SEARCH_FAILED_DEFAULT.equals(lastFailure) ? "die Suche schlug fehl" : null);
+                                    searchFailureGerman(lastFailure));
                         }
                     }
                 }
@@ -2447,10 +2466,11 @@ public final class SearchPlanQueue {
 
     /**
      * {@link #thinDetail} in German, from the check's status and counts: "15 verschiedene Passagen, Schwelle 16",
-     * "noch keine Passagen", "4 verschiedene Passagen aus 2 Quellen" and so on; every finding the check writes
-     * ({@link EvidenceGaps}, {@link CoverageQuality}) has its German form here, never the English one. The figures the
-     * check keeps per node come from it, those only the finding holds (all passages of a REDUNDANT node, the share of
-     * the preferred sources) from the finding; the publishers to search stay as written.
+     * "noch keine Passagen", "4 verschiedene Passagen aus 2 Quellen" and so on; every first finding the check writes
+     * (the status line of {@link EvidenceGaps}, the WEAK line of {@link CoverageQuality}) has its German form here,
+     * never the English one. The figures the check keeps per node come from it, those only the finding holds (all
+     * passages of a REDUNDANT node, the share of the preferred sources) from the finding; the publishers to search
+     * stay as written.
      */
     static String thinDetailGerman(EvidenceGaps.Gaps verdict, String nodeId, CoverageQuality quality) {
         List<String> findings = verdict.getEvidenceByNode().get(nodeId);
@@ -2497,13 +2517,7 @@ public final class SearchPlanQueue {
         if (finding.startsWith("THIN")) {
             return passages.isEmpty() ? "zu wenig Material" : passages + fromSources;
         }
-        if (finding.startsWith(EvidenceGaps.FOUND_NOTHING)) {
-            return "erfolglose Suchen: " + finding.substring(EvidenceGaps.FOUND_NOTHING.length());
-        }
-        if (finding.startsWith(EvidenceGaps.MATERIAL_ABOUT)) {
-            return "das bisherige Material handelt von: " + finding.substring(EvidenceGaps.MATERIAL_ABOUT.length());
-        }
-        return passages;
+        return passages; // the check writes its status line first, so no other finding is read here
     }
 
     /** "1 Quelle", "2 Quellen". */
@@ -2753,10 +2767,28 @@ public final class SearchPlanQueue {
 
     /**
      * The model status a failed call's note names, as the planner writes it ("model call failed (TIMEOUT), base query
-     * only: ..."): the German detail keeps the status and leaves the English text of the note out.
+     * only: ..."): the German detail names the status in German ({@link #callStatusGerman}) and leaves the English
+     * text of the note out.
      */
     private static final java.util.regex.Pattern CALL_STATUS =
             java.util.regex.Pattern.compile("^model call failed \\(([A-Z][A-Z0-9_]*)\\)");
+
+    /**
+     * A failed model call's status (the runtime's {@code MainModelChatResult.Status}) in German, {@code null} for a
+     * status this build does not know: the German detail never shows the bare token.
+     */
+    static String callStatusGerman(String status) {
+        if ("TIMEOUT".equals(status)) {
+            return "Zeitüberschreitung";
+        }
+        if ("PROVIDER_FAILURE".equals(status)) {
+            return "Fehler beim Modellanbieter";
+        }
+        if ("INVALID_RESPONSE".equals(status)) {
+            return "ungültige Antwort des Modells";
+        }
+        return null;
+    }
 
     /** How many nodes the planner answered for in a cycle and for how many it gave no answer, and why. */
     static final class PlannerFailures {
@@ -2771,13 +2803,20 @@ public final class SearchPlanQueue {
         final int invalid;
         /** Any other error of the planner ({@link ConceptQueryPlan#FAILURE_ERROR} or an unknown kind). */
         final int error;
+        /**
+         * Unusable answers whose note names the model's context ({@link #PLANNER_CONTEXT_CAUSE}): the planner did not
+         * send the repair, it did not fit.
+         */
+        final int repairContext;
+        /** Failures of another kind (call, error, stopped) whose note names the model's context. */
+        final int otherContext;
         /** The note of the first failed node, "" when none failed. */
         final String first;
-        /** The model statuses of the failed calls in their order ("TIMEOUT"), "" when none is known. */
+        /** The model statuses of the failed calls in their order, in German ("Zeitüberschreitung"), "" for none. */
         final String callStatus;
 
         private PlannerFailures(int asked, int failed, int context, int stopped, int call, int invalid, int error,
-                                String first, String callStatus) {
+                                int repairContext, int otherContext, String first, String callStatus) {
             this.asked = asked;
             this.failed = failed;
             this.context = context;
@@ -2785,6 +2824,8 @@ public final class SearchPlanQueue {
             this.call = call;
             this.invalid = invalid;
             this.error = error;
+            this.repairContext = repairContext;
+            this.otherContext = otherContext;
             this.first = first;
             this.callStatus = callStatus;
         }
@@ -2797,6 +2838,8 @@ public final class SearchPlanQueue {
             int call = 0;
             int invalid = 0;
             int error = 0;
+            int repairContext = 0;
+            int otherContext = 0;
             String first = "";
             java.util.Set<String> statuses = new java.util.LinkedHashSet<String>();
             if (result != null) {
@@ -2805,20 +2848,27 @@ public final class SearchPlanQueue {
                     if (plan.isFailed()) {
                         failed++;
                         String failure = plan.getFailure();
+                        // the marker the remedy reads in the English detail
+                        boolean namesContext = plan.getNote().contains(PLANNER_CONTEXT_CAUSE);
                         if (ConceptQueryPlan.FAILURE_CONTEXT.equals(failure)) {
                             context++;
-                        } else if (ConceptQueryPlan.FAILURE_STOPPED.equals(failure)) {
-                            stopped++;
-                        } else if (ConceptQueryPlan.FAILURE_CALL.equals(failure)) {
-                            call++;
-                            java.util.regex.Matcher status = CALL_STATUS.matcher(plan.getNote());
-                            if (status.find()) {
-                                statuses.add(status.group(1));
-                            }
                         } else if (ConceptQueryPlan.FAILURE_INVALID.equals(failure)) {
                             invalid++;
+                            repairContext += namesContext ? 1 : 0;
                         } else {
-                            error++;
+                            if (ConceptQueryPlan.FAILURE_STOPPED.equals(failure)) {
+                                stopped++;
+                            } else if (ConceptQueryPlan.FAILURE_CALL.equals(failure)) {
+                                call++;
+                                java.util.regex.Matcher status = CALL_STATUS.matcher(plan.getNote());
+                                String german = status.find() ? callStatusGerman(status.group(1)) : null;
+                                if (german != null) {
+                                    statuses.add(german);
+                                }
+                            } else {
+                                error++;
+                            }
+                            otherContext += namesContext ? 1 : 0;
                         }
                         if (first.isEmpty()) {
                             first = plan.getNote().isEmpty() ? plan.getFailure() : plan.getNote();
@@ -2826,8 +2876,8 @@ public final class SearchPlanQueue {
                     }
                 }
             }
-            return new PlannerFailures(asked, failed, context, stopped, call, invalid, error, first,
-                    String.join(", ", statuses));
+            return new PlannerFailures(asked, failed, context, stopped, call, invalid, error, repairContext,
+                    otherContext, first, String.join(", ", statuses));
         }
 
         /** The planner gave no answer for any node (failed, did not fit, or was stopped). */
@@ -2854,16 +2904,18 @@ public final class SearchPlanQueue {
 
         /**
          * {@link #detail()} in the session's language. The German detail is a clause with a German phrase per kind of
-         * failure, e.g. "der Modellaufruf des Suchplaners scheiterte bei 1 von 5 Themen (Status TIMEOUT)"; it keeps
-         * a failed call's model status and leaves out the planner's English note. Only the English detail chooses the
-         * remedy.
+         * failure, e.g. "der Modellaufruf des Suchplaners scheiterte bei 1 von 5 Themen (Zeitüberschreitung)"; it names
+         * a failed call's model status in German and leaves out the planner's English note. Only the English detail
+         * chooses the remedy; the German one names the model's context exactly when the English one does (the
+         * remedy's marker {@link #PLANNER_CONTEXT_CAUSE}), also when only a note names it: "der Suchplaner gab bei 1
+         * von 1 Thema keine brauchbare Antwort, und die Nachbesserung passte nicht in den Kontext des Modells".
          */
         String detail(boolean german) {
             if (failed == 0) {
                 return "";
             }
             if (german) {
-                return germanDetail();
+                return germanDetail(detail(false).contains(PLANNER_CONTEXT_CAUSE));
             }
             String cause;
             if (context == failed) {
@@ -2885,24 +2937,30 @@ public final class SearchPlanQueue {
                     + (note.isEmpty() ? "" : " (first: " + note + ")");
         }
 
-        private String germanDetail() {
+        /**
+         * @param contextNamed whether the English detail names the model's context, so its remedy does: only then the
+         *                     notes that name it (a repair that did not fit) get their German clause
+         */
+        private String germanDetail(boolean contextNamed) {
             String of = failed + " von " + asked + (asked == 1 ? " Thema" : " Themen");
+            String repair = contextNamed ? repairClause() : "";
+            String other = contextNamed ? otherContextClause() : "";
             if (context == failed) {
                 return "die Anfrage des Suchplaners passte bei " + of + " nicht in den Kontext des Modells";
             }
             if (stopped == failed) {
-                return "die Planung wurde bei " + of + " angehalten";
+                return "die Planung wurde bei " + of + " angehalten" + other;
             }
             if (call == failed) {
                 return (failed == 1 ? "der Modellaufruf des Suchplaners scheiterte bei "
                         : "die Modellaufrufe des Suchplaners scheiterten bei ") + of
-                        + (callStatus.isEmpty() ? "" : " (Status " + callStatus + ")");
+                        + (callStatus.isEmpty() ? "" : " (" + callStatus + ")") + other;
             }
             if (invalid == failed) {
-                return "der Suchplaner gab bei " + of + " keine brauchbare Antwort";
+                return "der Suchplaner gab bei " + of + " keine brauchbare Antwort" + repair;
             }
             if (error == failed) {
-                return "der Suchplaner scheiterte bei " + of + " an einem unerwarteten Fehler";
+                return "der Suchplaner scheiterte bei " + of + " an einem unerwarteten Fehler" + other;
             }
             // several kinds: each with its count (two kinds at least, so at least two failed nodes)
             List<String> parts = new ArrayList<String>();
@@ -2912,10 +2970,11 @@ public final class SearchPlanQueue {
             }
             if (call > 0) {
                 parts.add(call + " davon " + (call == 1 ? "scheiterte" : "scheiterten") + " am Modellaufruf"
-                        + (callStatus.isEmpty() ? "" : ", Status " + callStatus));
+                        + (callStatus.isEmpty() ? "" : ": " + callStatus));
             }
             if (invalid > 0) {
-                parts.add(invalid + " davon " + (invalid == 1 ? "ergab" : "ergaben") + " keine brauchbare Antwort");
+                parts.add(invalid + " davon " + (invalid == 1 ? "ergab" : "ergaben") + " keine brauchbare Antwort"
+                        + repair);
             }
             if (error > 0) {
                 parts.add(error + " davon " + (error == 1 ? "scheiterte" : "scheiterten")
@@ -2924,7 +2983,31 @@ public final class SearchPlanQueue {
             if (stopped > 0) {
                 parts.add(stopped + " davon " + (stopped == 1 ? "wurde" : "wurden") + " angehalten");
             }
-            return "die Aufrufe des Suchplaners scheiterten bei " + of + " (" + String.join("; ", parts) + ")";
+            return "die Aufrufe des Suchplaners scheiterten bei " + of + " (" + String.join("; ", parts) + ")"
+                    + other;
+        }
+
+        /**
+         * The unusable answers whose repair did not fit the model's context: ", und die Nachbesserung passte nicht in
+         * den Kontext des Modells" when it was so for all of them, ", bei 1 von ihnen passte die Nachbesserung nicht
+         * ..." for some; "" for none.
+         */
+        private String repairClause() {
+            if (repairContext == 0) {
+                return "";
+            }
+            if (repairContext == invalid) {
+                return invalid == 1 ? ", und die Nachbesserung passte nicht in den Kontext des Modells"
+                        : ", und die Nachbesserungen passten nicht in den Kontext des Modells";
+            }
+            return ", bei " + repairContext + " von ihnen " + (repairContext == 1 ? "passte die Nachbesserung"
+                    : "passten die Nachbesserungen") + " nicht in den Kontext des Modells";
+        }
+
+        /** The failures of another kind whose note names the model's context: "; dabei passte eine Anfrage ...". */
+        private String otherContextClause() {
+            return otherContext == 0 ? "" : "; dabei " + (otherContext == 1 ? "passte eine Anfrage"
+                    : "passten " + otherContext + " Anfragen") + " nicht in den Kontext des Modells";
         }
     }
 

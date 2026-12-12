@@ -578,20 +578,9 @@ public final class FollowUpSearches {
         return verdict.isAdmitted() ? null : german(verdict);
     }
 
-    /** The hygiene's reason in German, for the chat. */
+    /** The hygiene's reason in German, for the chat ({@link SearchHygiene.Verdict#text(boolean)}). */
     static String german(SearchHygiene.Verdict verdict) {
-        switch (verdict.getReason()) {
-            case NO_WORDS:
-                return "kein Suchwort";
-            case TOO_SHORT:
-                return "kürzer als " + SearchHygiene.MIN_LENGTH + " Zeichen";
-            case TOO_LONG:
-                return "länger als " + SearchHygiene.MAX_LENGTH + " Zeichen";
-            case REPEAT:
-                return "wiederholt die Suche „" + verdict.getDetail() + "“";
-            default:
-                return "Sperrliste „" + verdict.getDetail() + "“";
-        }
+        return verdict.text(true);
     }
 
     private static int countOf(List<Search> searches, Origin origin) {

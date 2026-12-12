@@ -985,7 +985,7 @@ public class SearchPlanQueueTest {
         assertTrue(outcome.text(), outcome.text().contains("raise the safety cap \"cycle cap\""));
         assertEquals("cycle cap", SearchPlanQueue.CYCLE_CAP_SETTING);
         assertTrue(outcome.text(true), outcome.text(true).contains(" Noch nicht abgedeckt: A. Füge Suchen zu diesen"
-                + " Themen hinzu, erhöhe die Sicherheitsgrenze \"cycle cap\" und starte den Suchplan erneut"));
+                + " Themen hinzu, erhöhe die Sicherheitsgrenze „cycle cap“ und starte den Suchplan erneut"));
         assertTrue(outcome.report(), outcome.report().contains("Reason: budget"));
         assertTrue(outcome.report(), outcome.report().contains("- A: uncovered (0 sources from 0 domains, 2 queries run)"));
         assertEquals("the budget stop is on record next to the plan", outcome.report(),

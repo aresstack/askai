@@ -1,7 +1,9 @@
 package com.aresstack.askai.research.plan;
 
 import com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess;
+import com.aresstack.askai.research.agentwire.ResearchAgentEventMapper;
 import com.aresstack.askai.research.domain.plan.ConceptQueryPlan;
+import com.aresstack.askai.research.domain.scope.TypedBlacklist;
 import com.aresstack.askai.research.plan.SearchPlanQueue.PlannerFailures;
 import org.junit.Before;
 import org.junit.Rule;
@@ -35,12 +37,21 @@ public class OutcomeGermanTextTest {
     private static final String CONTEXT_NOTE = "request too large for the model's context, nothing sent, base query"
             + " only: 9000 tokens, the model takes 8192";
     private static final String TIMEOUT_NOTE = "model call failed (TIMEOUT), base query only: read timed out";
+    /** An unusable answer whose repair the planner did not send, as it writes the note (QueryPlanner, A16). */
+    private static final String REPAIR_NOTE = "invalid planner answer, base query only: the answer is not valid JSON;"
+            + " the repair was not sent, it does not fit the model's context: prompt about 8300 tokens (31000"
+            + " characters in all messages, 29000 of them the planner prompt) + answer 600 + margin 256 exceed the"
+            + " model's context of 8192 tokens, and nothing in the prompt can be shortened";
+    private static final String INVALID_NOTE = "invalid planner answer, base query only: no JSON";
+    private static final String CONTEXT_DE = " nicht in den Kontext des Modells";
     private static final CoverageQuality BAR = new CoverageQuality(16, 0.0, Collections.<String>emptyList());
     /** English words that must never reach a German line of the plan's end. */
     private static final List<String> ENGLISH = Arrays.asList("base query only", "model call failed", "planner",
             "request too large", "timed out", "invalid", "stopped", "(first:", "passages", "distinct", "threshold",
             "from the preferred sources", "wanted", "search site:", "sources", "nodes", "research cycle", "WEAK",
-            "THIN", "UNCONFIRMED", "REDUNDANT", "found nothing", "Research cycles");
+            "THIN", "UNCONFIRMED", "REDUNDANT", "found nothing", "Research cycles", "repair", "does not fit",
+            "The search failed", "SEARCH_", "RERANKER", "MCP_", "UNKNOWN", "TIMEOUT", "PROVIDER_FAILURE",
+            "INVALID_RESPONSE", "Status ", "\"");
 
     @Rule
     public TemporaryFolder temp = new TemporaryFolder();
@@ -79,7 +90,7 @@ public class OutcomeGermanTextTest {
                 + " ist: 1 von 2 Themen abgedeckt (9 Quellen aus 6 Domains, 40 Suchen in 20 Zyklen). 2 von den"
                 + " Seiten-Workern vorgeschlagene Suchen wurden für einen weiteren Zyklus zurückgestellt und nicht"
                 + " ausgeführt. Noch nicht abgedeckt: Beta. Füge Suchen zu diesen Themen hinzu, erhöhe die"
-                + " Sicherheitsgrenze \"cycle cap\" und starte den Suchplan erneut" + GAPS, two.text(true));
+                + " Sicherheitsgrenze „cycle cap“ und starte den Suchplan erneut" + GAPS, two.text(true));
     }
 
     @Test
@@ -88,19 +99,21 @@ public class OutcomeGermanTextTest {
                 2, 8, 12, 7, "", Collections.singletonList("Gamma"));
         assertEquals("Suchplan angehalten: Die Quellengrenze der Quellenphase ist erreicht (12 Quellen aus 7 Domains,"
                 + " 8 Suchen in 2 Zyklen); 1 von 3 Themen abgedeckt. Noch nicht abgedeckt: Beta, Gamma (Belege zu"
-                + " dünn). Erhöhe die Einstellung \"Sources for the Sources phase\" und starte den Suchplan erneut"
-                + GAPS, outcome.text(true));
+                + " dünn). Erhöhe „Sources for the Sources phase“ und starte den Suchplan erneut" + GAPS,
+                outcome.text(true));
     }
 
     @Test
-    public void aFailingSearchEngineKeepsItsRawMessageAndTheQueuesOwnIsGerman() throws Exception {
+    public void aFailingSearchEngineIsNamedInGermanAndTheQueuesOwnFailureToo() throws Exception {
         SearchPlanQueue.Outcome outcome = outcome(SearchPlanQueue.Reason.SEARCH_FAILED, 2,
-                Arrays.asList("Alpha", "Beta"), 1, 3, 0, 0, "HTTP 429 from the engine", none());
+                Arrays.asList("Alpha", "Beta"), 1, 3, 0, 0, "SEARCH_TECHNICAL_PROBLEM", none())
+                .withGermanDetail(SearchPlanQueue.searchFailureGerman("SEARCH_TECHNICAL_PROBLEM"));
         assertEquals("Suchplan pausiert: 3 geplante Suchen in Folge sind gescheitert, bevor eine Seite durchsucht"
-                + " wurde (zuletzt: HTTP 429 from the engine); 0 von 2 Themen abgedeckt (0 Quellen aus 0 Domains, 3"
-                + " Suchen in 1 Zyklus). Noch nicht abgedeckt: Alpha, Beta. Die übrigen Suchen bleiben offen: Prüfe"
-                + " die Suchmaschine (eine gesperrte Suchmaschine braucht eine Pause oder eine Ausweich-Suchmaschine"
-                + " in den Browser-Einstellungen), starte dann den Suchplan erneut" + GAPS, outcome.text(true));
+                + " wurde (zuletzt: Websuche technisch fehlgeschlagen); 0 von 2 Themen abgedeckt (0 Quellen aus 0"
+                + " Domains, 3 Suchen in 1 Zyklus). Noch nicht abgedeckt: Alpha, Beta. Die übrigen Suchen bleiben"
+                + " offen: Prüfe die Suchmaschine (eine gesperrte Suchmaschine braucht eine Pause oder eine"
+                + " Ausweich-Suchmaschine in den Browser-Einstellungen), starte dann den Suchplan erneut" + GAPS,
+                outcome.text(true));
 
         // through the queue: three searches fail without a word of the engine, the queue's own reason is German
         Map<String, List<String>> queries = new HashMap<String, List<String>>();
@@ -115,10 +128,70 @@ public class OutcomeGermanTextTest {
         SearchPlanQueue.Outcome paused = h.outcomes.get(0);
         assertEquals(SearchPlanQueue.Reason.SEARCH_FAILED, paused.getReason());
         assertTrue(paused.text(true), paused.text(true).startsWith("Suchplan pausiert: 3 geplante Suchen in Folge"
-                + " sind gescheitert, bevor eine Seite durchsucht wurde (zuletzt: die Suche schlug fehl); 0 von 2"
+                + " sind gescheitert, bevor eine Seite durchsucht wurde (zuletzt: Websuche fehlgeschlagen); 0 von 2"
                 + " Themen abgedeckt"));
+        assertGerman(paused.text(true));
         assertTrue(paused.text(), paused.text().startsWith("Search plan paused: 3 planned searches in a row failed"
                 + " before any page was searched (last: The search failed); 0 of 2 nodes covered"));
+    }
+
+    /**
+     * Review of A24: a failed search's event hands the plan the runtime's reason token (the mapper keeps it for the
+     * plan), so the German line named the token. Every token the runtime sends for a failed search reaches the queue
+     * as the session reads it from the wire line and gets the German phrase of the chat's own search line; an
+     * unknown token the general one; a line without a token hands the mapper's German sentence, kept as it is. The
+     * English line keeps the token.
+     */
+    @Test
+    public void everyReasonTokenOfTheRuntimeGetsItsGermanPhraseThroughTheQueue() throws Exception {
+        Map<String, String> phrases = new LinkedHashMap<String, String>();
+        phrases.put("SEARCH_FAILED", "Websuche fehlgeschlagen");
+        phrases.put("SEARCH_TECHNICAL_PROBLEM", "Websuche technisch fehlgeschlagen");
+        phrases.put("MCP_UNAVAILABLE", "Websuche technisch fehlgeschlagen");
+        phrases.put("RERANKER_UNAVAILABLE", "Websuche technisch fehlgeschlagen");
+        phrases.put("RERANKER_TIMEOUT", "Websuche technisch fehlgeschlagen");
+        phrases.put("RERANKER_INVALID_RESPONSE", "Websuche technisch fehlgeschlagen");
+        phrases.put("RERANKER_CONFIGURATION_ERROR", "Websuche technisch fehlgeschlagen");
+        phrases.put("SEARCH_UNAVAILABLE", "Websuche nicht verfügbar");
+        phrases.put("SCOPE_CONTROL_UNAVAILABLE", "Websuche gestoppt: Der Themenzuschnitt-Filter ist nicht verfügbar");
+        phrases.put("CANCELLED", "Websuche abgebrochen");
+        phrases.put("EMPTY_QUERY", "Leere Suchanfrage");
+        phrases.put("UNKNOWN", "Websuche fehlgeschlagen"); // the runtime's word for a failure without a reason
+        phrases.put("SOME_NEW_REASON", "Websuche fehlgeschlagen"); // a token this build does not know
+        phrases.put("", "Websuche fehlgeschlagen"); // a wire line without a token: the mapper's German sentence
+        for (Map.Entry<String, String> phrase : phrases.entrySet()) {
+            String token = phrase.getKey();
+            String detail = ResearchAgentSessionGateAccess.planEventDetail(ResearchAgentEventMapper.mapMessage("p1",
+                    "#RSX1# manual_search_failed request_id=R1" + (token.isEmpty() ? "" : " reason=" + token))
+                    .build());
+            assertEquals(token, token.isEmpty() ? "Websuche fehlgeschlagen." : token, detail);
+
+            PlanQueueHarness run = new PlanQueueHarness(temp.newFolder("project-" + token));
+            Map<String, List<String>> queries = new HashMap<String, List<String>>();
+            queries.put("a", Arrays.asList("Alpha Grundlagen", "Alpha Normen Pflichten", "Alpha Studie Messung"));
+            run.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                    PlanQueueHarness.node("b", "Beta", "Beta Grundlagen")), queries);
+            run.queue(new SearchPlanCoverage.Caps(2, 4, 0, 20), CoverageQuality.OFF).run();
+            for (int i = 0; i < 10 && run.searching() && run.outcomes.isEmpty(); i++) {
+                run.queue.onSearchEvent(run.requests.get(run.requests.size() - 1), "failed", detail, false);
+            }
+            assertEquals(token, 1, run.outcomes.size());
+            SearchPlanQueue.Outcome paused = run.outcomes.get(0);
+            assertEquals(token, SearchPlanQueue.Reason.SEARCH_FAILED, paused.getReason());
+            String german = paused.text(true);
+            assertTrue(token + ": " + german, german.startsWith("Suchplan pausiert: 3 geplante Suchen in Folge sind"
+                    + " gescheitert, bevor eine Seite durchsucht wurde (zuletzt: " + phrase.getValue() + "); 0 von 2"
+                    + " Themen abgedeckt (0 Quellen aus 0 Domains, 0 Suchen in 1 Zyklus)."));
+            assertFalse(token + ": " + german, !token.isEmpty() && german.contains(token));
+            assertFalse("no bare token: " + german, german.matches("(?s).*\\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\\b.*"));
+            assertGerman(german);
+            assertTrue(token + ": " + paused.text(), paused.text().startsWith("Search plan paused: 3 planned searches"
+                    + " in a row failed before any page was searched (last: " + detail + "); 0 of 2 nodes covered (0"
+                    + " sources from 0 domains, 0 queries run in 1 research cycle). Still uncovered: Alpha, Beta."));
+        }
+        assertEquals("free text stays as it came", "HTTP 429 from the engine",
+                SearchPlanQueue.searchFailureGerman("HTTP 429 from the engine"));
+        assertEquals("Websuche fehlgeschlagen", SearchPlanQueue.searchFailureGerman(null));
     }
 
     @Test
@@ -131,7 +204,7 @@ public class OutcomeGermanTextTest {
                 Arrays.asList("Alpha", "Beta"), 1, 2, 0, 0, failures.detail(), none())
                 .withGermanDetail(failures.detail(true));
         assertEquals("Suchplan beendet: Es bleibt keine zulässige neue Suche (jede neue Suche lief schon oder liegt"
-                + " außerhalb des Scopes oder auf der Blacklist); die Anfrage des Suchplaners passte bei 1 von 2"
+                + " außerhalb des Scopes oder auf der Sperrliste); die Anfrage des Suchplaners passte bei 1 von 2"
                 + " Themen nicht in den Kontext des Modells; 0 von 2 Themen abgedeckt (0 Quellen aus 0 Domains, 2"
                 + " Suchen in 1 Zyklus). Noch nicht abgedeckt: Alpha, Beta. Erweitere den Scope, füge selbst Suchen"
                 + " zu diesen Themen hinzu" + GAPS, outcome.text(true));
@@ -140,7 +213,7 @@ public class OutcomeGermanTextTest {
         SearchPlanQueue.Outcome plain = outcome(SearchPlanQueue.Reason.NO_NEW_QUERIES, 1,
                 Collections.singletonList("Alpha"), 2, 4, 1, 1, "", none());
         assertEquals("Suchplan beendet: Es bleibt keine zulässige neue Suche (jede neue Suche lief schon oder liegt"
-                + " außerhalb des Scopes oder auf der Blacklist); 0 von 1 Thema abgedeckt (1 Quelle aus 1 Domain, 4"
+                + " außerhalb des Scopes oder auf der Sperrliste); 0 von 1 Thema abgedeckt (1 Quelle aus 1 Domain, 4"
                 + " Suchen in 2 Zyklen). Noch nicht abgedeckt: Alpha. Erweitere den Scope, füge selbst Suchen zu"
                 + " diesen Themen hinzu" + GAPS, plain.text(true));
     }
@@ -237,7 +310,7 @@ public class OutcomeGermanTextTest {
                 20, 80, 40, 30, "", none());
         assertEquals("Suchplan von der Sicherheitsgrenze der Zyklen angehalten, nicht weil die Recherche erschöpft"
                 + " ist: 3 von 4 Themen abgedeckt (40 Quellen aus 30 Domains, 80 Suchen in 20 Zyklen). Noch nicht"
-                + " abgedeckt: Delta. Füge Suchen zu diesen Themen hinzu, erhöhe die Sicherheitsgrenze \"cycle cap\""
+                + " abgedeckt: Delta. Füge Suchen zu diesen Themen hinzu, erhöhe die Sicherheitsgrenze „cycle cap“"
                 + " und starte den Suchplan erneut" + GAPS, budget.text(true));
         assertEquals("the setting the Search tab shows", "cycle cap", SearchPlanQueue.CYCLE_CAP_SETTING);
     }
@@ -254,14 +327,14 @@ public class OutcomeGermanTextTest {
 
         PlannerFailures call = PlannerFailures.of(result(failure("a", TIMEOUT_NOTE, ConceptQueryPlan.FAILURE_CALL)));
         assertEquals("the planner's calls failed for 1 of 1 node (first: " + TIMEOUT_NOTE + ")", call.detail());
-        assertEquals("der Modellaufruf des Suchplaners scheiterte bei 1 von 1 Thema (Status TIMEOUT)",
+        assertEquals("der Modellaufruf des Suchplaners scheiterte bei 1 von 1 Thema (Zeitüberschreitung)",
                 call.detail(true));
         PlannerFailures calls = PlannerFailures.of(result(failure("a", TIMEOUT_NOTE, ConceptQueryPlan.FAILURE_CALL),
                 failure("b", "model call failed (PROVIDER_FAILURE), base query only: HTTP 503",
                         ConceptQueryPlan.FAILURE_CALL),
                 failure("c", TIMEOUT_NOTE, ConceptQueryPlan.FAILURE_CALL)));
-        assertEquals("die Modellaufrufe des Suchplaners scheiterten bei 3 von 3 Themen (Status TIMEOUT,"
-                + " PROVIDER_FAILURE)", calls.detail(true));
+        assertEquals("die Modellaufrufe des Suchplaners scheiterten bei 3 von 3 Themen (Zeitüberschreitung,"
+                + " Fehler beim Modellanbieter)", calls.detail(true));
         assertEquals("a call without a status keeps the phrase alone",
                 "der Modellaufruf des Suchplaners scheiterte bei 1 von 2 Themen",
                 PlannerFailures.of(result(failure("a", "", ConceptQueryPlan.FAILURE_CALL), answered("b")))
@@ -300,7 +373,7 @@ public class OutcomeGermanTextTest {
                 + " for 7 of 7 nodes (first: model call failed (PROVIDER_FAILURE), base query only: HTTP 503)",
                 mixed.detail());
         assertEquals("die Aufrufe des Suchplaners scheiterten bei 7 von 7 Themen (2 davon passten nicht in den"
-                + " Kontext des Modells; 1 davon scheiterte am Modellaufruf, Status PROVIDER_FAILURE; 1 davon ergab"
+                + " Kontext des Modells; 1 davon scheiterte am Modellaufruf: Fehler beim Modellanbieter; 1 davon ergab"
                 + " keine brauchbare Antwort; 1 davon scheiterte an einem unerwarteten Fehler; 2 davon wurden"
                 + " angehalten)", mixed.detail(true));
         PlannerFailures pair = PlannerFailures.of(result(failure("a", CONTEXT_NOTE, ConceptQueryPlan.FAILURE_CONTEXT),
@@ -313,6 +386,33 @@ public class OutcomeGermanTextTest {
         }
         assertEquals("", PlannerFailures.of(null).detail(true));
         assertEquals("", PlannerFailures.of(result(answered("a"))).detail(true));
+    }
+
+    /**
+     * Re-check of A24: a failed planner call's model status was named as the runtime's token ("Status TIMEOUT"). Each
+     * status the runtime gives a failed call has its German words; one this build does not know is left out.
+     */
+    @Test
+    public void everyModelStatusOfAFailedCallIsNamedInGerman() {
+        Map<String, String> german = new LinkedHashMap<String, String>();
+        german.put("TIMEOUT", "Zeitüberschreitung");
+        german.put("PROVIDER_FAILURE", "Fehler beim Modellanbieter");
+        german.put("INVALID_RESPONSE", "ungültige Antwort des Modells");
+        for (com.aresstack.askai.research.runtime.team.MainModelChatResult.Status status
+                : com.aresstack.askai.research.runtime.team.MainModelChatResult.Status.values()) {
+            if (status != com.aresstack.askai.research.runtime.team.MainModelChatResult.Status.OK) {
+                assertEquals(status.name(), german.get(status.name()), SearchPlanQueue.callStatusGerman(status.name()));
+                PlannerFailures failures = PlannerFailures.of(result(failure("a", "model call failed (" + status
+                        + "), base query only: main-model call failed", ConceptQueryPlan.FAILURE_CALL)));
+                assertEquals("der Modellaufruf des Suchplaners scheiterte bei 1 von 1 Thema (" + german.get(
+                        status.name()) + ")", failures.detail(true));
+                assertGerman(failures.detail(true));
+            }
+        }
+        assertNull(SearchPlanQueue.callStatusGerman("SOME_NEW_STATUS"));
+        assertEquals("an unknown status is left out", "der Modellaufruf des Suchplaners scheiterte bei 1 von 1 Thema",
+                PlannerFailures.of(result(failure("a", "model call failed (SOME_NEW_STATUS), base query only: x",
+                        ConceptQueryPlan.FAILURE_CALL))).detail(true));
     }
 
     @Test
@@ -350,7 +450,7 @@ public class OutcomeGermanTextTest {
                 ConceptQueryPlan.FAILURE_CALL)));
         SearchPlanQueue.Outcome other = plannerFailed(timeout, 1, Collections.singletonList("Alpha"));
         assertEquals("Suchplan angehalten: Der Suchplaner hat für Zyklus 2 keine neuen Suchen geschrieben, denn der"
-                + " Modellaufruf des Suchplaners scheiterte bei 1 von 1 Thema (Status TIMEOUT); 0 von 1 Thema"
+                + " Modellaufruf des Suchplaners scheiterte bei 1 von 1 Thema (Zeitüberschreitung); 0 von 1 Thema"
                 + " abgedeckt (0 Quellen aus 0 Domains, 1 Suche in 1 Zyklus). Noch nicht abgedeckt: Alpha. Starte den"
                 + " Suchplan für einen neuen Versuch erneut, füge selbst Suchen zu diesen Themen hinzu" + GAPS,
                 other.text(true));
@@ -368,6 +468,88 @@ public class OutcomeGermanTextTest {
         assertTrue(bare.text(true), bare.text(true).startsWith("Suchplan angehalten: Der Suchplaner hat für Zyklus 2"
                 + " keine neuen Suchen geschrieben, denn seine Modellaufrufe scheiterten bei jedem Thema; 0 von 1 Thema"
                 + " abgedeckt"));
+    }
+
+    /**
+     * Review of A24: an unusable answer whose repair did not fit the model's context gets the remedy of a larger
+     * context, so its German detail names that cause too, in singular and plural and among other kinds; the German
+     * detail names the context exactly when the English one does, whose marker chooses the remedy.
+     */
+    @Test
+    public void aRepairThatDidNotFitNamesTheContextLikeItsRemedy() {
+        PlannerFailures one = PlannerFailures.of(result(failure("a", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID)));
+        assertTrue(one.detail().contains(SearchPlanQueue.PLANNER_CONTEXT_CAUSE));
+        assertEquals("der Suchplaner gab bei 1 von 1 Thema keine brauchbare Antwort, und die Nachbesserung passte"
+                + CONTEXT_DE, one.detail(true));
+        assertEquals("der Suchplaner gab bei 2 von 3 Themen keine brauchbare Antwort, und die Nachbesserungen passten"
+                + CONTEXT_DE, PlannerFailures.of(result(failure("a", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID),
+                answered("b"), failure("c", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID))).detail(true));
+        assertEquals("der Suchplaner gab bei 3 von 3 Themen keine brauchbare Antwort, bei 1 von ihnen passte die"
+                + " Nachbesserung" + CONTEXT_DE, PlannerFailures.of(result(
+                failure("a", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID),
+                failure("b", INVALID_NOTE, ConceptQueryPlan.FAILURE_INVALID),
+                failure("c", INVALID_NOTE, ConceptQueryPlan.FAILURE_INVALID))).detail(true));
+        assertEquals("der Suchplaner gab bei 3 von 3 Themen keine brauchbare Antwort, bei 2 von ihnen passten die"
+                + " Nachbesserungen" + CONTEXT_DE, PlannerFailures.of(result(
+                failure("a", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID),
+                failure("b", INVALID_NOTE, ConceptQueryPlan.FAILURE_INVALID),
+                failure("c", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID))).detail(true));
+        PlannerFailures mixed = PlannerFailures.of(result(failure("a", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID),
+                failure("b", TIMEOUT_NOTE, ConceptQueryPlan.FAILURE_CALL)));
+        assertEquals("die Aufrufe des Suchplaners scheiterten bei 2 von 2 Themen (1 davon scheiterte am Modellaufruf:"
+                + " Zeitüberschreitung; 1 davon ergab keine brauchbare Antwort, und die Nachbesserung passte"
+                + CONTEXT_DE + ")", mixed.detail(true));
+        PlannerFailures withContext = PlannerFailures.of(result(
+                failure("a", CONTEXT_NOTE, ConceptQueryPlan.FAILURE_CONTEXT),
+                failure("b", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID),
+                failure("c", INVALID_NOTE, ConceptQueryPlan.FAILURE_INVALID)));
+        assertEquals("die Aufrufe des Suchplaners scheiterten bei 3 von 3 Themen (1 davon passte" + CONTEXT_DE + "; 2"
+                + " davon ergaben keine brauchbare Antwort, bei 1 von ihnen passte die Nachbesserung" + CONTEXT_DE
+                + ")", withContext.detail(true));
+        PlannerFailures stoppedAfter = PlannerFailures.of(result(failure("a", REPAIR_NOTE,
+                ConceptQueryPlan.FAILURE_STOPPED)));
+        assertEquals("a stop after the repair did not fit",
+                "die Planung wurde bei 1 von 1 Thema angehalten; dabei passte eine Anfrage" + CONTEXT_DE,
+                stoppedAfter.detail(true));
+        PlannerFailures callsAfter = PlannerFailures.of(result(
+                failure("a", "model call failed (PROVIDER_FAILURE), base query only: " + REPAIR_NOTE,
+                        ConceptQueryPlan.FAILURE_CALL),
+                failure("b", "model call failed (PROVIDER_FAILURE), base query only: " + REPAIR_NOTE,
+                        ConceptQueryPlan.FAILURE_CALL)));
+        assertEquals("die Modellaufrufe des Suchplaners scheiterten bei 2 von 2 Themen (Fehler beim Modellanbieter);"
+                + " dabei passten 2 Anfragen" + CONTEXT_DE, callsAfter.detail(true));
+
+        // the English detail names the context only in its first note: a later node's repair is not named in German
+        PlannerFailures later = PlannerFailures.of(result(failure("a", TIMEOUT_NOTE, ConceptQueryPlan.FAILURE_CALL),
+                failure("b", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID)));
+        assertFalse(later.detail().contains(SearchPlanQueue.PLANNER_CONTEXT_CAUSE));
+        assertEquals("die Aufrufe des Suchplaners scheiterten bei 2 von 2 Themen (1 davon scheiterte am Modellaufruf:"
+                + " Zeitüberschreitung; 1 davon ergab keine brauchbare Antwort)", later.detail(true));
+        StringBuilder longAnswer = new StringBuilder("invalid planner answer, base query only: the answer is ");
+        while (longAnswer.length() < 320) {
+            longAnswer.append("not valid ");
+        }
+        PlannerFailures cut = PlannerFailures.of(result(failure("a", longAnswer + "; the repair was not sent, it does"
+                + " not fit the model's context: too large", ConceptQueryPlan.FAILURE_INVALID)));
+        assertFalse("the note is cut before its cause", cut.detail().contains(SearchPlanQueue.PLANNER_CONTEXT_CAUSE));
+        assertEquals("der Suchplaner gab bei 1 von 1 Thema keine brauchbare Antwort", cut.detail(true));
+
+        for (PlannerFailures failures : Arrays.asList(one, mixed, withContext, stoppedAfter, callsAfter, later, cut,
+                PlannerFailures.of(result(failure("a", CONTEXT_NOTE, ConceptQueryPlan.FAILURE_CONTEXT))),
+                PlannerFailures.of(result(failure("a", INVALID_NOTE, ConceptQueryPlan.FAILURE_INVALID))))) {
+            assertEquals(failures.detail(true), failures.detail().contains(SearchPlanQueue.PLANNER_CONTEXT_CAUSE),
+                    failures.detail(true).contains("Kontext des Modells"));
+            assertGerman(failures.detail(true));
+        }
+
+        // the remedy of the larger context comes with its cause in both languages
+        SearchPlanQueue.Outcome outcome = plannerFailed(one, 1, Collections.singletonList("Alpha"));
+        assertEquals("Suchplan angehalten: Der Suchplaner hat für Zyklus 2 keine neuen Suchen geschrieben, denn der"
+                + " Suchplaner gab bei 1 von 1 Thema keine brauchbare Antwort, und die Nachbesserung passte nicht in"
+                + " den Kontext des Modells; 0 von 1 Thema abgedeckt (0 Quellen aus 0 Domains, 1 Suche in 1 Zyklus)."
+                + " Noch nicht abgedeckt: Alpha. Ein Modell mit größerem Kontext für den Suchplaner hilft, wo seine"
+                + " Anfrage nicht passte; starte den Suchplan erneut, um die übrigen noch einmal zu versuchen, füge"
+                + " selbst Suchen zu diesen Themen hinzu" + GAPS, outcome.text(true));
     }
 
     // ---- every finding of a thin node ------------------------------------------------------------------
@@ -448,13 +630,81 @@ public class OutcomeGermanTextTest {
         assertNull(CoverageQuality.preferredShareGerman("WEAK: only 15 distinct passages, the plan researches a"
                 + " node until 16"));
 
-        // the queries that found nothing and the key terms, should a finding begin with them
-        assertEquals("erfolglose Suchen: Alpha Normen; Alpha Studie", SearchPlanQueue.thinDetailGerman(
-                gaps("n", EvidenceGaps.FOUND_NOTHING + "Alpha Normen; Alpha Studie"), "n", CoverageQuality.OFF));
-        assertEquals("das bisherige Material handelt von: Helm, Ortung", SearchPlanQueue.thinDetailGerman(
-                gaps("n", EvidenceGaps.MATERIAL_ABOUT + "Helm, Ortung"), "n", CoverageQuality.OFF));
         assertEquals(20, EvidenceGaps.redundantPassages("REDUNDANT: 20 passages but only 4 distinct, from 9 sources"));
         assertEquals(-1, EvidenceGaps.redundantPassages("THIN: 4 distinct passages from 2 sources"));
+    }
+
+    // ---- the queries the search hygiene turned away --------------------------------------------------------
+
+    /**
+     * Review of A24: when the plan ends with no new admissible query, the session names the queries the hygiene turned
+     * away. In a German session each reason is German (the hygiene's and the nearness of the old similarity rule),
+     * the queries, the earlier search, the blacklist entry and the exclusion as written in German quotes; the English
+     * line stays as it was.
+     */
+    @Test
+    public void theHygienesRejectedQueriesAreNamedInGermanAndTheEnglishLineStays() {
+        TypedBlacklist blacklist = TypedBlacklist.of(Collections.singletonList("Betriebsrat"));
+        Map<String, String> rejected = new LinkedHashMap<String, String>();
+        rejected.put("Alpha Grundlagen Normen", SearchHygiene.check("Alpha Grundlagen Normen",
+                Collections.singletonList("Normen Alpha Grundlagen"), null).text());
+        rejected.put("Alpha Betriebsrat Pflichten", SearchHygiene.check("Alpha Betriebsrat Pflichten",
+                Collections.<String>emptyList(), blacklist).text());
+        rejected.put("ab", SearchHygiene.check("ab", null, null).text());
+        rejected.put("site:baua.de", SearchHygiene.check("site:baua.de", null, null).text());
+        rejected.put("Betriebsrat", SearchHygiene.NO_WORD_BESIDES_BLACKLIST);
+        rejected.put("Alpha Spiele", "outside scope (nearest exclusion: Video games)");
+        rejected.put("Alpha Kochen", "outside the Weidezaun: near no concept node of the mind map");
+        rejected.put("Alpha Wetter", "scope check unavailable (embedder offline)");
+        assertEquals("Suchplan: 8 Suchen von der Suchhygiene abgelehnt (Wiederholung, Sperrliste oder Form):"
+                + "\n- „Alpha Grundlagen Normen“: wiederholt die Suche „Normen Alpha Grundlagen“"
+                + "\n- „Alpha Betriebsrat Pflichten“: Sperrliste „Betriebsrat“"
+                + "\n- „ab“: kürzer als 3 Zeichen"
+                + "\n- „site:baua.de“: kein Suchwort"
+                + "\n- „Betriebsrat“: kein Suchwort außer Begriffen der Sperrliste"
+                + "\n- „Alpha Spiele“: außerhalb des Scopes (nächster Ausschluss: „Video games“)"
+                + "\n- „Alpha Kochen“: außerhalb des Weidezauns: keinem Thema der Mindmap nahe"
+                + "\n- „Alpha Wetter“: Prüfung gegen den Scope nicht verfügbar",
+                ResearchAgentSessionGateAccess.planRejectedLine(rejected, true));
+        assertEquals("Search plan: 8 queries rejected by the search hygiene (repeat, blacklist or form):"
+                + "\n- \"Alpha Grundlagen Normen\": repeats the search \"Normen Alpha Grundlagen\""
+                + "\n- \"Alpha Betriebsrat Pflichten\": blacklist \"Betriebsrat\""
+                + "\n- \"ab\": shorter than 3 characters"
+                + "\n- \"site:baua.de\": no search word"
+                + "\n- \"Betriebsrat\": no search word besides blacklist terms"
+                + "\n- \"Alpha Spiele\": outside scope (nearest exclusion: Video games)"
+                + "\n- \"Alpha Kochen\": outside the Weidezaun: near no concept node of the mind map"
+                + "\n- \"Alpha Wetter\": scope check unavailable (embedder offline)",
+                ResearchAgentSessionGateAccess.planRejectedLine(rejected, false));
+        Map<String, String> one = Collections.singletonMap("Alpha Grundlagen", "another reason");
+        assertEquals("Suchplan: 1 Suche von der Suchhygiene abgelehnt (Wiederholung, Sperrliste oder Form):\n-"
+                + " „Alpha Grundlagen“: another reason", ResearchAgentSessionGateAccess.planRejectedLine(one, true));
+        assertEquals("Search plan: 1 query rejected by the search hygiene (repeat, blacklist or form):\n- \"Alpha"
+                + " Grundlagen\": another reason", ResearchAgentSessionGateAccess.planRejectedLine(one, false));
+    }
+
+    /** The bubble's line of a failed search without the mapper's sentence never shows the bare token in German. */
+    @Test
+    public void theBubbleNamesAFailedSearchInGerman() {
+        com.aresstack.askai.research.backend.ResearchBackendEvent mapped = ResearchAgentEventMapper.mapMessage("p1",
+                "#RSX1# manual_search_failed request_id=R1 reason=RERANKER_TIMEOUT").build();
+        assertEquals("Websuche technisch fehlgeschlagen. Bitte erneut versuchen.",
+                ResearchAgentSessionGateAccess.planActivityLine(mapped, true));
+        com.aresstack.askai.research.backend.ResearchBackendEvent bare =
+                com.aresstack.askai.research.backend.ResearchBackendEvent.builder(
+                        com.aresstack.askai.research.backend.ResearchBackendEventType.MANUAL_SEARCH)
+                        .activity("manual-search-R1", com.aresstack.askai.research.backend.ResearchActivityKind
+                                .TOOL_UPDATE, "failed", "")
+                        .messages("RERANKER_TIMEOUT", "R1").build();
+        assertEquals("Websuche technisch fehlgeschlagen. Bitte erneut versuchen.",
+                ResearchAgentSessionGateAccess.planActivityLine(bare, true));
+        assertEquals("Search failed: RERANKER_TIMEOUT", ResearchAgentSessionGateAccess.planActivityLine(bare, false));
+        // a page worker's search the runtime dropped because its page was not useful
+        assertEquals("die Seite war nicht brauchbar", ResearchAgentSessionGateAccess.teamRejectionGerman(
+                com.aresstack.askai.research.runtime.acquire.WebSearchApplicationService.PAGE_NOT_USEFUL));
+        assertEquals("the page was not useful",
+                com.aresstack.askai.research.runtime.acquire.WebSearchApplicationService.PAGE_NOT_USEFUL);
+        assertEquals("another reason", ResearchAgentSessionGateAccess.teamRejectionGerman("another reason"));
     }
 
     // ---- the English line stays ------------------------------------------------------------------------
@@ -566,7 +816,7 @@ public class OutcomeGermanTextTest {
         SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
         assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcome.getReason());
         assertEquals("Suchplan angehalten: Der Suchplaner hat für Zyklus 2 keine neuen Suchen geschrieben, denn der"
-                + " Modellaufruf des Suchplaners scheiterte bei 1 von 1 Thema (Status TIMEOUT); 0 von 1 Thema"
+                + " Modellaufruf des Suchplaners scheiterte bei 1 von 1 Thema (Zeitüberschreitung); 0 von 1 Thema"
                 + " abgedeckt (0 Quellen aus 0 Domains, 1 Suche in 1 Zyklus). Noch nicht abgedeckt: Alpha. Starte den"
                 + " Suchplan für einen neuen Versuch erneut, füge selbst Suchen zu diesen Themen hinzu" + GAPS,
                 outcome.text(true));
@@ -588,6 +838,54 @@ public class OutcomeGermanTextTest {
                 + " abgedeckt (0 Quellen aus 0 Domains, 1 Suche in 1 Zyklus). Noch nicht abgedeckt: Alpha. Ein Modell"
                 + " mit größerem Kontext für den Suchplaner hilft; sonst füge selbst Suchen zu diesen Themen hinzu"
                 + GAPS, outcome.text(true));
+    }
+
+    /** The planner's unusable answers whose repair did not fit, through the queue: cause and remedy in German. */
+    @Test
+    public void theQueueGivesARepairThatDidNotFitItsGermanCauseAndRemedy() throws Exception {
+        h.build(Collections.singletonList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen")),
+                new HashMap<String, List<String>>());
+        h.plannerAnswer = result(failure("a", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID));
+        h.queue(new SearchPlanCoverage.Caps(2, 4, 0, 20), CoverageQuality.OFF).run();
+        h.completeAll(10);
+        assertEquals(1, h.outcomes.size());
+        SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcome.getReason());
+        assertEquals("Suchplan angehalten: Der Suchplaner hat für Zyklus 2 keine neuen Suchen geschrieben, denn der"
+                + " Suchplaner gab bei 1 von 1 Thema keine brauchbare Antwort, und die Nachbesserung passte nicht in"
+                + " den Kontext des Modells; 0 von 1 Thema abgedeckt (0 Quellen aus 0 Domains, 1 Suche in 1 Zyklus)."
+                + " Noch nicht abgedeckt: Alpha. Ein Modell mit größerem Kontext für den Suchplaner hilft, wo seine"
+                + " Anfrage nicht passte; starte den Suchplan erneut, um die übrigen noch einmal zu versuchen, füge"
+                + " selbst Suchen zu diesen Themen hinzu" + GAPS, outcome.text(true));
+        assertTrue(outcome.text(), outcome.text().startsWith("Search plan stopped: the planner wrote no new queries"
+                + " for research cycle 2 because the planner's calls failed for 1 of 1 node (first: invalid planner"
+                + " answer, base query only: the answer is not valid JSON; the repair was not sent, it does not fit"
+                + " the model's context: "));
+        assertTrue(outcome.text(), outcome.text().endsWith(" A model with a larger context for the search planner"
+                + " helps where its request did not fit; run the search plan again to retry the others, add queries"
+                + " for these nodes yourself, or finish Sources with these gaps on record."));
+    }
+
+    /** Two nodes, the repair of one did not fit: the German detail counts it among the unusable answers. */
+    @Test
+    public void theQueueCountsTheRepairsThatDidNotFitAmongTheUnusableAnswers() throws Exception {
+        h.build(Arrays.asList(PlanQueueHarness.node("a", "Alpha", "Alpha Grundlagen"),
+                PlanQueueHarness.node("b", "Beta", "Beta Grundlagen")), new HashMap<String, List<String>>());
+        h.plannerAnswer = result(failure("a", REPAIR_NOTE, ConceptQueryPlan.FAILURE_INVALID),
+                failure("b", INVALID_NOTE, ConceptQueryPlan.FAILURE_INVALID));
+        h.queue(new SearchPlanCoverage.Caps(2, 4, 0, 20), CoverageQuality.OFF).run();
+        h.completeAll(10);
+        assertEquals(1, h.outcomes.size());
+        SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcome.getReason());
+        assertTrue(outcome.text(true), outcome.text(true).startsWith("Suchplan angehalten: Der Suchplaner hat für"
+                + " Zyklus 2 keine neuen Suchen geschrieben, denn der Suchplaner gab bei 2 von 2 Themen keine"
+                + " brauchbare Antwort, bei 1 von ihnen passte die Nachbesserung nicht in den Kontext des Modells; 0"
+                + " von 2 Themen abgedeckt"));
+        assertTrue(outcome.text(true), outcome.text(true).endsWith(" Ein Modell mit größerem Kontext für den"
+                + " Suchplaner hilft, wo seine Anfrage nicht passte; starte den Suchplan erneut, um die übrigen noch"
+                + " einmal zu versuchen, füge selbst Suchen zu diesen Themen hinzu" + GAPS));
+        assertGerman(outcome.text(true));
     }
 
     @Test

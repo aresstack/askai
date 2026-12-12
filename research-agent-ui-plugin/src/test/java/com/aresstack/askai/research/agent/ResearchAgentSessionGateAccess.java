@@ -65,6 +65,30 @@ public final class ResearchAgentSessionGateAccess {
         return ResearchAgentSession.planProgressSummary(outcome, german);
     }
 
+    /**
+     * What the session hands the search plan of a failed planned search: the runtime's reason token the mapper
+     * keeps, or the event's text without one.
+     */
+    public static String planEventDetail(com.aresstack.askai.research.backend.ResearchBackendEvent event) {
+        return ResearchAgentSession.planEventDetail(event);
+    }
+
+    /** The plan's activity line of a search event in the bubble, in German or English. */
+    public static String planActivityLine(com.aresstack.askai.research.backend.ResearchBackendEvent event,
+                                          boolean german) {
+        return ResearchAgentSession.planActivityLine(event, german);
+    }
+
+    /** Why a page worker's suggested search was dropped, in German for the plan's bubble. */
+    public static String teamRejectionGerman(String reason) {
+        return ResearchAgentSession.teamRejectionGerman(reason);
+    }
+
+    /** The chat line of the queries the search hygiene turned away, in German or English. */
+    public static String planRejectedLine(java.util.Map<String, String> rejected, boolean german) {
+        return ResearchAgentSession.planRejectedLine(rejected, german);
+    }
+
     /** The gate message the session shows from the plan's outcome (English). */
     public static String gate(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
                               int pendingQueries) {
