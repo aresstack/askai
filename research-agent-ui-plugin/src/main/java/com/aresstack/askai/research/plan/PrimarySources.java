@@ -29,9 +29,15 @@ public final class PrimarySources {
     /** A norm number: letters of a standards body, then a number of three or more digits. */
     private static final Pattern NORM = Pattern.compile(
             "(?<![\\p{L}\\d])(\\p{Lu}{2,}(?:[ \\-/]\\p{Lu}+)*)[ \\-]?(?:\\p{Lu}\\s?)?(\\d{3,})((?:[\\-.:]\\d+)*)");
-    /** A word naming a law, a regulation or a directive. */
+    /**
+     * A word naming a law, a regulation or a directive, in every inflection, also its text or draft
+     * ("Gesetzestext", "Gesetzentwurf", "Richtlinien").
+     */
     private static final Pattern LAW_WORD = Pattern.compile(
-            "(?iu)\\p{L}*(?:gesetz|verordnung|richtlinie)(?:es|s|en|e)?(?!\\p{L})");
+            "(?iu)\\p{L}*(?:gesetz(?:es)?(?:text|entwurf)?|verordnung|richtlinie)(?:es|s|en|e|n)?(?!\\p{L})");
+    /** An English word naming a law, a regulation or a directive, capitalised as in a law's name. */
+    private static final Pattern LAW_WORD_ENGLISH = Pattern.compile(
+            "(?<![\\p{L}\\d])(?:Act|Regulation|Directive|Statute)s?(?![\\p{L}\\d])");
     /** The short name of a law: three to eight letters, two of them capitals, ending in G, GB, V or VO. */
     private static final Pattern LAW_SHORT_NAME = Pattern.compile(
             "(?<![\\p{L}\\d])(?=\\p{L}{3,8}(?![\\p{L}\\d]))(?=\\p{L}*\\p{Lu}\\p{L}*\\p{Lu})\\p{L}{1,6}(?:G|GB|V|VO)"
@@ -64,7 +70,7 @@ public final class PrimarySources {
             return false;
         }
         if (PARAGRAPH.matcher(text).find() || LAW_WORD.matcher(text).find()
-                || LAW_SHORT_NAME.matcher(text).find()) {
+                || LAW_WORD_ENGLISH.matcher(text).find() || LAW_SHORT_NAME.matcher(text).find()) {
             return true;
         }
         Matcher norm = NORM.matcher(text);
@@ -139,9 +145,21 @@ public final class PrimarySources {
                 from = at + 1;
             }
         }
-        List<String> words = tokens(best < 0 ? text : text.substring(0, best));
-        while (words.size() > TITLE_WORDS) {
-            words.remove(words.size() - 1);
+        // only words count toward the limit; a bare separator ("-", ":") is dropped, a paragraph sign stays
+        List<String> words = new ArrayList<String>();
+        int counted = 0;
+        for (String token : tokens(best < 0 ? text : text.substring(0, best))) {
+            boolean word = isWord(token);
+            if (!word && token.indexOf('\u00a7') < 0) {
+                continue;
+            }
+            if (counted >= TITLE_WORDS) {
+                break;
+            }
+            words.add(token);
+            if (word) {
+                counted++;
+            }
         }
         return words;
     }
@@ -159,11 +177,16 @@ public final class PrimarySources {
     private static int wordCount(List<String> tokens) {
         int words = 0;
         for (String token : tokens) {
-            if (token.matches(".*[\\p{L}\\d].*")) {
+            if (isWord(token)) {
                 words++;
             }
         }
         return words;
+    }
+
+    /** Whether a token has a letter or a digit. */
+    private static boolean isWord(String token) {
+        return token.matches(".*[\\p{L}\\d].*");
     }
 
     /**

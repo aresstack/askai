@@ -41,6 +41,20 @@ public class PrimarySourcesTest {
         }
     }
 
+    /** A law's text, draft or plural, and an English law word, name a law as the German kind words do. */
+    @Test
+    public void aSuggestionAskingForALawTextADraftADirectiveOrAnActNamesAPrimarySource() {
+        for (String query : Arrays.asList("Solarpaket I Gesetzestext", "Gesetzentwurf Steckersolar",
+                "EU-Richtlinien Steckersolar", "Gesetzestexte Mietrecht", "Machinery Regulation 2023/1230 requirements",
+                "Low Voltage Directive conformity", "Clean Air Act limits", "Building Regulations balcony")) {
+            assertTrue(query, PrimarySources.namesPrimary(query));
+        }
+        for (String query : Arrays.asList("gesetzliche Förderung Balkon", "regulation of plug-in solar",
+                "acting on balcony solar", "Gesetzmäßigkeit Ertrag")) {
+            assertFalse(query, PrimarySources.namesPrimary(query));
+        }
+    }
+
     /** The held suggestions of the round-5 run that name a tool, a place or a subject only. */
     @Test
     public void aSuggestionNamingAToolAPlaceOrASubjectOnlyNamesNoPrimarySource() {
@@ -60,8 +74,8 @@ public class PrimarySourcesTest {
                 "https://www.gesetze-im-internet.de/bgb/__554.html", "Balkonkraftwerk Mietrecht"));
         assertEquals("Steckersolargeräte anmelden site:bundesnetzagentur.de", PrimarySources.readQuery(
                 "Steckersolargeräte anmelden | Bundesnetzagentur", "https://www.bundesnetzagentur.de/a/b.html", "x y"));
-        assertEquals("the first separator stands before two words: the next one cuts",
-                "BNetzA - Steckersolargeräte site:bundesnetzagentur.de", PrimarySources.readQuery(
+        assertEquals("the first separator stands before two words: the next one cuts; a bare separator is no word",
+                "BNetzA Steckersolargeräte site:bundesnetzagentur.de", PrimarySources.readQuery(
                         "BNetzA - Steckersolargeräte | Bundesnetzagentur", "https://bundesnetzagentur.de/x", "x y"));
         assertEquals("at most eight words of the title",
                 "eins zwei drei vier fünf sechs sieben acht site:recht.nrw.de", PrimarySources.readQuery(
@@ -70,6 +84,14 @@ public class PrimarySourcesTest {
                 "Balkonkraftwerk Montage site:baua.de", PrimarySources.readQuery("Startseite",
                         "https://www.baua.de/", "Balkonkraftwerk Montage"));
         assertEquals("no host, no search", "", PrimarySources.readQuery("§ 554 BGB", "", "Balkonkraftwerk"));
+        assertEquals("separators take no place of the eight words",
+                "BMWK Solarpaket I: Fragen und Antworten zu Steckersolargeräten site:bundeswirtschaftsministerium.de",
+                PrimarySources.readQuery("BMWK - Solarpaket I: Fragen und Antworten zu Steckersolargeräten"
+                                + " | Bundeswirtschaftsministerium",
+                        "https://www.bundeswirtschaftsministerium.de/Redaktion/DE/FAQ/x.html", "x y"));
+        assertEquals("a paragraph sign stays and counts as no word",
+                "§ 1 § 2 eins zwei drei vier fünf sechs site:recht.nrw.de", PrimarySources.readQuery(
+                        "§ 1 § 2 eins zwei drei vier fünf sechs sieben", "https://recht.nrw.de/x", "x y"));
         StringBuilder longTitle = new StringBuilder();
         for (int i = 0; i < 8; i++) {
             longTitle.append("Wortwortwortwortwort").append(i).append(' ');
