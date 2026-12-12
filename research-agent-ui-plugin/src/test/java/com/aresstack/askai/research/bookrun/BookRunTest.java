@@ -1099,6 +1099,93 @@ public class BookRunTest {
                 "Wie werden Trinkwasser- und Regenwasserleitungen getrennt?"), met);
     }
 
+    /**
+     * A17: guide portals whose publisher earns by what they recommend met the tier clause of the rule as the second
+     * tier, and the reading stopped after one call. With every source but the town utility rated a consultancy with
+     * self-interest, a rule that asks for a source of the second tier is met only where the utility answers; the
+     * others read to the cap. Switched off, the kind alone counts and the rule is met after the first call.
+     */
+    @Test
+    public void aSourceWithSelfInterestNoLongerMeetsTheTierOfTheRule() throws Exception {
+        BasketStock stock;
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            stock = BasketStock.korb(in);
+        }
+        Faulty model = new Faulty((script, messages, schema) -> {
+            if (!messages.get(0).getContent().startsWith("Du beschreibst Quellen")) {
+                return null;
+            }
+            boolean utility = messages.get(messages.size() - 1).getContent().contains("stadtwerke-musterstadt");
+            JsonObject o = new JsonObject();
+            o.addProperty("anbieter", utility ? "Stadtwerke" : "Ratgeberportal");
+            o.addProperty("grund", "Erfundene Quelle des Tests.");
+            o.addProperty("quellenart", utility ? "BEHOERDE_UNFALLVERSICHERUNG" : "KANZLEI_BERATUNG");
+            o.addProperty("rechtsraum", "DE");
+            o.addProperty("eigeninteresse", utility ? "NEIN" : "JA");
+            o.addProperty("datum", "");
+            o.addProperty("gegenstand", "Wasser");
+            o.addProperty("zaun", "INNEN");
+            o.add("aussenTeile", new JsonArray());
+            return MainModelChatResult.ok(o.toString());
+        });
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null,
+                com.aresstack.askai.research.evidence.EvidenceBundleJudge.Options.defaults().withContextTokens(1024),
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(1)
+                .withEvidenceRounds(new EvidenceRounds(3, 1, 1, 2));
+        assertTrue("on unless switched off", settings.isHostTiers());
+        assertFalse(settings.withHostTiers(false).withSourceTiers(true).isHostTiers());
+        List<String> log = new ArrayList<String>();
+
+        BookRun.Result byHost = new BookRun(model, model, model, new WordVectors(), settings, CLOCK, log::add)
+                .run(stock.fence, stock.basket, stock);
+        BookRun.Result byKind = new BookRun(model, model, model, new WordVectors(), settings.withHostTiers(false),
+                CLOCK, null).run(stock.fence, stock.basket, stock);
+
+        assertEquals(Arrays.asList("Wem muss man die Anlage anzeigen, bevor sie in Betrieb geht?",
+                "Wie werden Trinkwasser- und Regenwasserleitungen getrennt?"), met(byHost));
+        // by kind the five questions whose evidence the first call reads meet the rule at once
+        assertEquals(5, met(byKind).size());
+        for (String question : met(byKind)) {
+            assertEquals(question, 1, byKind.getReadings().get(idOf(byKind, question)).getCalls());
+        }
+        assertTrue(met(byKind).containsAll(met(byHost)));
+        for (BookRun.QuestionLine line : byHost.getQuestionLines()) {
+            if (!met(byHost).contains(line.getQuestion().getText())) {
+                assertEquals(line.getQuestion().getText(), 3,
+                        byHost.getReadings().get(line.getQuestion().getId()).getCalls());
+            }
+        }
+        assertTrue(byHost.getRunTiers().isByHost());
+        assertFalse(byKind.getRunTiers().isByHost());
+        int portals = byHost.getRunTiers().moves()[1];
+        assertTrue("the portals are set back for self-interest: " + portals, portals > 0);
+        assertEquals(1, filtered(log, "book run: source tiers by host (").size());
+        assertEquals("the shares by kind stay as they were", byKind.getEvidenceTiers().count(2) > 0,
+                byHost.getEvidenceTiers().count(2) > 0);
+        assertEquals("by the run's tiers no direct evidence of a portal stands in the second tier", 0,
+                byHost.getEvidenceRunTiers().count(2));
+        assertEquals(byKind.getEvidenceTiers().describe(), byKind.getEvidenceRunTiers().describe());
+    }
+
+    private static String idOf(BookRun.Result result, String question) {
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            if (line.getQuestion().getText().equals(question)) {
+                return line.getQuestion().getId();
+            }
+        }
+        throw new AssertionError("no question " + question);
+    }
+
+    private static List<String> met(BookRun.Result result) {
+        List<String> met = new ArrayList<String>();
+        for (BookRun.QuestionLine line : result.getQuestionLines()) {
+            if (result.getReadings().get(line.getQuestion().getId()).getEnd() == EvidenceRounds.End.REGEL_ERFUELLT) {
+                met.add(line.getQuestion().getText());
+            }
+        }
+        return met;
+    }
+
     private static List<String> readings(BookRun.Result result) {
         List<String> out = new ArrayList<String>();
         for (BookRun.QuestionLine line : result.getQuestionLines()) {

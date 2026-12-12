@@ -1245,8 +1245,14 @@ public final class PlanSectionWriter {
         return false;
     }
 
-    /** The tier of a passage's source by the kind its rating gave it ({@link SourceTier#of}); 2 without one. */
+    /**
+     * The tier of a passage's source: the tier the run gave it where it gave one ({@link PassageLookup.Passage#getTier},
+     * by host and self-interest), else by the kind its rating gave it ({@link SourceTier#of}); 2 without either.
+     */
     static int tierOf(PassageLookup.Passage passage) {
+        if (passage != null && passage.getTier() > 0) {
+            return passage.getTier();
+        }
         String kind = passage == null || passage.getSourceKind() == null ? "" : passage.getSourceKind().trim();
         for (SourceRating.Kind each : SourceRating.Kind.values()) {
             if (each.name().equalsIgnoreCase(kind)) {

@@ -4,8 +4,10 @@ import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
 import com.aresstack.askai.research.runtime.sourcerating.SourceTier;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -74,6 +76,158 @@ public final class SourceTiers {
 
     private static int clamp(Integer tier) {
         return SourceTier.clamp(tier);
+    }
+
+    /**
+     * The tier of a source profile by its kind and its self-interest ({@link SourceTier#of(SourceRating.Kind,
+     * SourceRating.SelfInterest)}): a second-tier source whose publisher sells what the text is about counts as the
+     * third; 2 without a usable profile.
+     */
+    public static int tierWithInterestOf(SourceRating profile) {
+        return profile == null || !profile.isOk() ? SourceTier.of(null)
+                : SourceTier.of(profile.getKind(), profile.getSelfInterest());
+    }
+
+    /**
+     * The tiers of a run's sources, one per host (A17): every page of a host gets the tier most of its rated pages
+     * have, by kind and with a page whose publisher sells what it is about counted as the third tier
+     * ({@link #tierWithInterestOf}); on a tie the lower tier (the larger number) wins. A guide portal rated a law firm
+     * or consultancy on one page and a seller on the next is one portal, so it stands in one tier. A source whose host
+     * has no rated page keeps tier 2, neither lifted nor set back. Nothing but the ratings decides: no name, no
+     * address, no word of the text; the host is only what groups the pages.
+     *
+     * @param profiles     the ratings of the run, by source id
+     * @param hostOfSource the host (seat) of every source of the run, by source id ({@code BookRun.seatOf}); a
+     *                     source without one counts as a host of its own
+     * @param byHost       {@code false} keeps the tier of each source's kind alone, as before A17
+     */
+    public static RunTiers ofRun(Map<String, SourceRating> profiles, Map<String, String> hostOfSource,
+                                 boolean byHost) {
+        Map<String, SourceRating> rated = profiles == null ? Collections.<String, SourceRating>emptyMap() : profiles;
+        Map<String, String> hosts = hostOfSource == null ? Collections.<String, String>emptyMap() : hostOfSource;
+        Map<String, Integer> bySource = new LinkedHashMap<String, Integer>();
+        if (!byHost) {
+            for (Map.Entry<String, SourceRating> profile : rated.entrySet()) {
+                bySource.put(profile.getKey(), tierOf(profile.getValue()));
+            }
+            return new RunTiers(bySource, rated, false, 0);
+        }
+        Map<String, int[]> counts = new LinkedHashMap<String, int[]>();
+        java.util.Set<String> all = new java.util.LinkedHashSet<String>(hosts.keySet());
+        all.addAll(rated.keySet());
+        for (String sourceId : all) {
+            SourceRating profile = rated.get(sourceId);
+            if (profile == null || !profile.isOk() || profile.getKind() == null) {
+                continue;
+            }
+            int[] count = counts.get(hostKey(sourceId, hosts));
+            if (count == null) {
+                count = new int[TIERS];
+                counts.put(hostKey(sourceId, hosts), count);
+            }
+            count[clamp(tierWithInterestOf(profile)) - 1]++;
+        }
+        Map<String, Integer> tierOfHost = new LinkedHashMap<String, Integer>();
+        int mixed = 0;
+        for (Map.Entry<String, int[]> host : counts.entrySet()) {
+            int best = 0;
+            int kinds = 0;
+            for (int tier = 1; tier <= TIERS; tier++) {
+                int count = host.getValue()[tier - 1];
+                kinds += count > 0 ? 1 : 0;
+                if (count > 0 && count >= (best == 0 ? 0 : host.getValue()[best - 1])) {
+                    best = tier; // a later (lower) tier wins a tie
+                }
+            }
+            tierOfHost.put(host.getKey(), best);
+            mixed += kinds > 1 ? 1 : 0;
+        }
+        for (String sourceId : all) {
+            Integer tier = tierOfHost.get(hostKey(sourceId, hosts));
+            if (tier != null) {
+                bySource.put(sourceId, tier);
+            }
+        }
+        return new RunTiers(bySource, rated, true, mixed);
+    }
+
+    private static String hostKey(String sourceId, Map<String, String> hosts) {
+        String host = hosts.get(sourceId);
+        return host == null || host.trim().isEmpty() ? "quelle:" + sourceId : host.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** The tier of every source of one run ({@link #ofRun}). */
+    public static final class RunTiers {
+        private final Map<String, Integer> bySource;
+        private final Map<String, SourceRating> profiles;
+        private final boolean byHost;
+        private final int mixedHosts;
+
+        RunTiers(Map<String, Integer> bySource, Map<String, SourceRating> profiles, boolean byHost, int mixedHosts) {
+            this.bySource = Collections.unmodifiableMap(new LinkedHashMap<String, Integer>(bySource));
+            this.profiles = profiles;
+            this.byHost = byHost;
+            this.mixedHosts = mixedHosts;
+        }
+
+        /** The tiers of each source's kind alone, as before A17 ({@code byHost} off). */
+        public static RunTiers ofKinds(Map<String, SourceRating> profiles) {
+            return ofRun(profiles, Collections.<String, String>emptyMap(), false);
+        }
+
+        /** The tier of a source in this run, 1 (first) to {@link #TIERS}; 2 for a source the run knows no tier of. */
+        public int tierOf(String sourceId) {
+            Integer tier = sourceId == null ? null : bySource.get(sourceId);
+            return tier == null ? 2 : tier.intValue();
+        }
+
+        /** Whether the tiers are one per host with self-interest counted ({@link #ofRun} with {@code byHost}). */
+        public boolean isByHost() {
+            return byHost;
+        }
+
+        /** The hosts whose rated pages fall in more than one tier (by kind and self-interest). */
+        public int getMixedHosts() {
+            return mixedHosts;
+        }
+
+        /**
+         * Per rated source how its run tier differs from the tier of its kind alone: {@code [lifted, set back for
+         * self-interest, set back by its host]}; a source set back by both counts for self-interest.
+         */
+        public int[] moves() {
+            int lifted = 0;
+            int interest = 0;
+            int host = 0;
+            for (Map.Entry<String, SourceRating> profile : profiles.entrySet()) {
+                if (profile.getValue() == null || !profile.getValue().isOk()) {
+                    continue;
+                }
+                int kind = SourceTiers.tierOf(profile.getValue());
+                int run = tierOf(profile.getKey());
+                if (run < kind) {
+                    lifted++;
+                } else if (run > kind) {
+                    if (tierWithInterestOf(profile.getValue()) > kind) {
+                        interest++;
+                    } else {
+                        host++;
+                    }
+                }
+            }
+            return new int[]{lifted, interest, host};
+        }
+
+        /** One line for the log of the run. */
+        public String describe() {
+            if (!byHost) {
+                return "source tiers by the kind of each source";
+            }
+            int[] moves = moves();
+            return "source tiers by host (" + mixedHosts + (mixedHosts == 1 ? " host" : " hosts")
+                    + " with pages in several tiers): " + moves[1] + " sources set back for self-interest, "
+                    + moves[2] + " set back and " + moves[0] + " lifted by the tier of their host";
+        }
     }
 
     /** How the direct evidence of a run spreads over the tiers. */

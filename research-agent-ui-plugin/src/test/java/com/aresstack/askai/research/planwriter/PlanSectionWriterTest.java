@@ -3362,4 +3362,28 @@ public class PlanSectionWriterTest {
         assertFalse("the vendor's form is no association's", VisibleAttribution.attributes("Die Anlage erzeugt im "
                 + "Jahr 600 Kilowattstunden, so der Anbieter [1].", 1, Collections.<String>emptyList(), "VERBAND"));
     }
+
+    /**
+     * The writer's package seats its hosts by the tier the book run gave a source (A17: one per host, a self-interested
+     * page in the third tier) where it gave one, else by the source's kind; the passage keeps everything else.
+     */
+    @Test
+    public void theTierTheRunGaveASourceStandsBeforeTheTierOfItsKind() {
+        PassageLookup.Passage portal = new PassageLookup.Passage("p1", "s1", "https://portal.example/a", "Text.",
+                "KANZLEI_BERATUNG", "DE", "Portal");
+        assertEquals("by its kind alone", 2, PlanSectionWriter.tierOf(portal));
+        PassageLookup.Passage setBack = portal.withTier(3);
+        assertEquals(3, PlanSectionWriter.tierOf(setBack));
+        assertEquals(0, portal.getTier());
+        assertEquals(Arrays.asList("p1", "s1", "https://portal.example/a", "Text.", "KANZLEI_BERATUNG", "DE", "Portal"),
+                Arrays.asList(setBack.getPassageId(), setBack.getSourceId(), setBack.getSourceUrl(),
+                        setBack.getText(), setBack.getSourceKind(), setBack.getLegalSpace(),
+                        setBack.getSourceName()));
+        assertEquals("a host of the first tier lifts its page", 1, PlanSectionWriter.tierOf(new PassageLookup.Passage(
+                "p2", "s2", "https://amt.example/b", "Text.", "SONSTIGE", "").withTier(1)));
+        assertEquals("no tier and a tier out of range leave the kind to decide", 2,
+                PlanSectionWriter.tierOf(portal.withTier(0)));
+        assertEquals(2, PlanSectionWriter.tierOf(portal.withTier(4)));
+        assertEquals(3, PlanSectionWriter.tierOf(setBack.withTier(-1).withTier(3)));
+    }
 }
