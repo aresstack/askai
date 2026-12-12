@@ -1477,6 +1477,7 @@ public class BookRunJobTest {
         JsonObject before = result(project);
         assertEquals(0, before.getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
         assertEquals(sources, before.getAsJsonObject("lauf").get("steckbriefeNeu").getAsInt());
+        assertEquals(0, before.getAsJsonObject("lauf").get("steckbriefeOhneErgebnis").getAsInt());
         File folder = new File(project.getProjectDirectory(), BookRunJob.FOLDER);
         KeptProfiles stored = KeptProfiles.read(folder, KeptProfiles.checksumOf(folder));
         assertNotNull("the result names its profiles", stored);
@@ -1502,27 +1503,88 @@ public class BookRunJobTest {
         assertTrue(BookRunJob.keptProfilesLine(1).startsWith("Zum letzten Lauf liegt 1 Quellensteckbrief vor"));
         assertTrue(BookRunJob.keptProfilesLine(2).startsWith("Zum letzten Lauf liegen 2 Quellensteckbriefe vor"));
         String summary = heard.await().getText();
-        assertTrue(summary, summary.contains("\n" + BookRunJob.keptProfilesSummary(sources, 0) + "\n"));
+        assertTrue(summary, summary.contains("\n" + BookRunJob.keptProfilesSummary(sources, 0, 0) + "\n"));
         assertEquals("Quellensteckbriefe: 7 aus dem letzten Lauf übernommen, 1 neu erstellt.",
-                BookRunJob.keptProfilesSummary(7, 1));
-        assertTrue(read(new File(folder, "bericht.txt")).contains("\n" + BookRunJob.keptProfilesSummary(sources, 0)
-                + " Übernommen wird der Steckbrief einer Quelle, deren Adresse, Titel, Textanfang und Überschriften "
-                + "seit dem letzten Lauf unverändert sind.\n"));
+                BookRunJob.keptProfilesSummary(7, 1, 0));
+        assertEquals("Quellensteckbriefe: 7 aus dem letzten Lauf übernommen, 1 neu erstellt, 2 ohne Ergebnis.",
+                BookRunJob.keptProfilesSummary(7, 1, 2));
+        assertTrue(read(new File(folder, "bericht.txt")).contains("\n" + BookRunJob.keptProfilesSummary(sources, 0, 0)
+                + " Übernommen wird der Steckbrief einer Quelle, die im letzten Lauf einen Steckbrief bekam und deren "
+                + "Adresse, Titel, Textanfang und Überschriften seither unverändert sind.\n"));
         assertEquals("the record goes on", stored.toJsonText(), KeptProfiles.read(folder,
                 KeptProfiles.checksumOf(folder)).toJsonText());
 
-        // a follow-up research found a source: only it is profiled
+        // a follow-up research found a source the model gives no profile for: it is without result, not drawn, and
+        // the record keeps no profile of it
         addFundingSource(project);
+        Counting failing = new Counting("slot research.evidence");
+        ProfileFails fails = new ProfileFails(failing, "foerderratgeber.example");
+        Heard failed = finishedRun(project, new BookRunJob.Models(fails, fails, fails, ScriptedBookRun.vectors(), 1,
+                0, "m-0a1b2c"), false);
+        assertTrue("the new source was asked", fails.failed.get() > 0);
+        assertEquals("every other profile taken", 0, failing.count(PROFILE_ROLE));
+        JsonObject partly = result(project);
+        assertEquals(sources, partly.getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
+        assertEquals(0, partly.getAsJsonObject("lauf").get("steckbriefeNeu").getAsInt());
+        assertEquals(1, partly.getAsJsonObject("lauf").get("steckbriefeOhneErgebnis").getAsInt());
+        String partlySummary = failed.await().getText();
+        assertTrue(partlySummary, partlySummary.contains("\n" + BookRunJob.keptProfilesSummary(sources, 0, 1) + "\n"));
+        assertTrue(read(new File(folder, "bericht.txt")).contains("\n" + BookRunJob.keptProfilesSummary(sources, 0, 1)
+                + BookRunJob.KEPT_PROFILES_RULE + "\n"));
+        assertEquals(sources, KeptProfiles.read(folder, KeptProfiles.checksumOf(folder)).size());
+
+        // the next run asks the model for it again: only it is profiled
         Counting grown = new Counting("slot research.evidence");
-        finishedRun(project, bound(grown, "m-0a1b2c"), false);
+        Heard grew = finishedRun(project, bound(grown, "m-0a1b2c"), false);
         assertEquals(1, grown.count(PROFILE_ROLE));
         JsonObject third = result(project);
         assertEquals(sources, third.getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
         assertEquals(1, third.getAsJsonObject("lauf").get("steckbriefeNeu").getAsInt());
+        assertEquals(0, third.getAsJsonObject("lauf").get("steckbriefeOhneErgebnis").getAsInt());
+        assertTrue(grew.await().getText().contains("\n" + BookRunJob.keptProfilesSummary(sources, 1, 0) + "\n"));
         assertEquals(sources + 1, KeptProfiles.read(folder, KeptProfiles.checksumOf(folder)).size());
 
-        // a record the result does not name is never taken: every source is profiled anew
+        // a record whose every request differs from this run's is handed over and takes nothing: the summary says so
         File file = new File(folder, KeptProfiles.FILE);
+        JsonObject changed = JsonParser.parseString(read(file)).getAsJsonObject();
+        for (com.google.gson.JsonElement entry : changed.getAsJsonArray("quellen")) {
+            entry.getAsJsonObject().addProperty("anfrage", "0f");
+        }
+        rewriteProfiles(folder, changed.toString());
+        Counting other = new Counting("slot research.evidence");
+        Heard otherHeard = finishedRun(project, bound(other, "m-0a1b2c"), false);
+        assertTrue(otherHeard.lines.toString(), otherHeard.lines.contains(BookRunJob.keptProfilesLine(sources + 1)));
+        assertEquals(sources + 1, other.count(PROFILE_ROLE));
+        assertTrue(otherHeard.await().getText().contains("\n" + BookRunJob.keptProfilesSummary(0, sources + 1, 0)
+                + "\n"));
+        assertEquals(sources + 1, result(project).getAsJsonObject("lauf").get("steckbriefeNeu").getAsInt());
+
+        // profiles drawn under other rules (an older version of the program) are not taken: every source anew
+        String record = read(file);
+        String older = record.replaceFirst("\"steckbriefRegeln\": \"[0-9a-f]+\"", "\"steckbriefRegeln\": \"0f\"");
+        assertFalse(older.equals(record));
+        rewriteProfiles(folder, older);
+        Counting ruled = new Counting("slot research.evidence");
+        Heard rules = finishedRun(project, bound(ruled, "m-0a1b2c"), false);
+        assertTrue(rules.lines.toString(), rules.lines.contains("Die Vorgaben der Quellensteckbriefe haben sich mit "
+                + "einer neuen Programmversion geändert." + BookRunJob.PROFILES_ANEW));
+        assertEquals(sources + 1, ruled.count(PROFILE_ROLE));
+        assertEquals(0, result(project).getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
+        assertFalse(rules.await().getText().contains("Quellensteckbriefe:"));
+
+        // a record without any profile (a run whose every profile failed) promises nothing: every source anew
+        JsonObject empty = JsonParser.parseString(read(file)).getAsJsonObject();
+        empty.add("quellen", new JsonArray());
+        rewriteProfiles(folder, empty.toString());
+        assertEquals(0, KeptProfiles.read(folder, KeptProfiles.checksumOf(folder)).size());
+        Counting none = new Counting("slot research.evidence");
+        Heard noneHeard = finishedRun(project, bound(none, "m-0a1b2c"), false);
+        assertTrue(noneHeard.lines.toString(), noneHeard.lines.contains(BookRunJob.NO_PROFILES
+                + BookRunJob.PROFILES_ANEW));
+        assertEquals(sources + 1, none.count(PROFILE_ROLE));
+        assertFalse(noneHeard.await().getText().contains("Quellensteckbriefe:"));
+
+        // a record the result does not name is never taken: every source is profiled anew
         Files.write(file.toPath(), read(file).replace("\"INNEN\"", "\"AUSSEN\"").getBytes(StandardCharsets.UTF_8));
         Counting tampered = new Counting("slot research.evidence");
         Heard told = finishedRun(project, bound(tampered, "m-0a1b2c"), false);
@@ -1538,6 +1600,49 @@ public class BookRunJobTest {
                 + " Quellensteckbriefe"));
         assertEquals(sources + 1, drafting.count(PROFILE_ROLE));
         assertEquals(0, result(project).getAsJsonObject("lauf").get("steckbriefeAusLetztemLauf").getAsInt());
+    }
+
+    /** Writes {@code text} as the stored source profiles and names it in the result, as a run would. */
+    private static void rewriteProfiles(File folder, String text) throws Exception {
+        File file = new File(folder, KeptProfiles.FILE);
+        String was = read(file);
+        Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8));
+        File figures = new File(folder, KeptOutline.FILE);
+        String result = read(figures);
+        assertTrue(result.contains(KeptVerdicts.sha256(was)));
+        Files.write(figures.toPath(), result.replace(KeptVerdicts.sha256(was), KeptVerdicts.sha256(text))
+                .getBytes(StandardCharsets.UTF_8));
+        assertEquals(KeptVerdicts.sha256(text), KeptProfiles.checksumOf(folder));
+    }
+
+    /** The scripted model that answers no valid profile for the sources whose request names {@code marker}. */
+    private static final class ProfileFails implements MainModelChat {
+        private final MainModelChat model;
+        private final String marker;
+        final AtomicInteger failed = new AtomicInteger();
+
+        ProfileFails(MainModelChat model, String marker) {
+            this.model = model;
+            this.marker = marker;
+        }
+
+        public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+            return model.complete(messages, temperature, maxOutputTokens);
+        }
+
+        public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature, int maxOutputTokens,
+                                                String schemaJson) {
+            if (messages.get(0).getContent().startsWith(PROFILE_ROLE)
+                    && messages.stream().anyMatch(message -> message.getContent().contains(marker))) {
+                failed.incrementAndGet();
+                return MainModelChatResult.ok("Dazu kann ich nichts sagen.");
+            }
+            return model.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+        }
+
+        public String modelName() {
+            return model.modelName();
+        }
     }
 
     /** The host of the sources with the most texts of direct evidence in the verdicts a run kept. */

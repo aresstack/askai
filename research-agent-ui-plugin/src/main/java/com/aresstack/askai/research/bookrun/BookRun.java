@@ -647,6 +647,8 @@ public final class BookRun {
         Map<String, String> profileRequests = Collections.emptyMap();
         /** The sources whose profile this run took from the last run ({@link Settings#withKeptProfiles}). */
         Set<String> profilesKept = Collections.emptySet();
+        /** Whether the last run's profiles were handed to this run, even when it took none of them. */
+        boolean profilesOffered;
         private Map<String, String> sourceNames;
 
         Opening(ResearchFence fence, List<BasketPassage> passages, Map<String, String> setAside,
@@ -725,6 +727,30 @@ public final class BookRun {
         /** The sources whose profile this run took from the last run instead of asking the model; empty for none. */
         public Set<String> getProfilesKept() {
             return Collections.unmodifiableSet(profilesKept);
+        }
+
+        /**
+         * Whether the last run's profiles were handed to this run ({@link Settings#withKeptProfiles}): a run that takes
+         * the last run's outline, with a record of profiles by the same model under the same rules; then it says how
+         * many it took and how many it drew, even when it took none.
+         */
+        public boolean isProfilesOffered() {
+            return profilesOffered;
+        }
+
+        /** The profiles the model drew in this run and gave an answer for: not taken from the last run, not failed. */
+        public int getProfilesDrawn() {
+            int drawn = 0;
+            for (Map.Entry<String, SourceRating> profile : profiles.entrySet()) {
+                drawn += !profilesKept.contains(profile.getKey()) && profile.getValue() != null
+                        && profile.getValue().isOk() ? 1 : 0;
+            }
+            return drawn;
+        }
+
+        /** The sources the model was asked to profile in this run without a valid answer. */
+        public int getProfilesFailed() {
+            return profiles.size() - profilesKept.size() - getProfilesDrawn();
         }
 
         /**
@@ -1337,6 +1363,7 @@ public final class BookRun {
             byMission.heldInside = heldInside;
             byMission.profileRequests = requests;
             byMission.profilesKept = taken.keySet();
+            byMission.profilesOffered = settings.kept != null && !settings.keptProfiles.isEmpty();
             if (!heldInside.isEmpty()) {
                 Set<String> held = new LinkedHashSet<String>();
                 for (BasketPassage passage : inside) {

@@ -176,14 +176,20 @@ public final class SourceRater {
 
     /**
      * The fixed rules of a rating with a fence in a language, the part of every {@link #request} that no source and no
-     * fence changes: the system prompt, the answer schema, the answer budget and the temperature. A new version of the
-     * program that changes them changes this text.
+     * fence changes: the system prompt, the instructions of the prompt (the kinds of source, legal space,
+     * self-interest, date and the fence verdict, as the prompt of a source without any address, text or heading under
+     * an empty fence gives them), the answer schema, the answer budget and the temperature. A new version of the
+     * program that changes any of them changes this text.
      */
     public static String rules(String language) {
         boolean german = !"en".equalsIgnoreCase(language == null ? "" : language.trim());
-        return (german ? SYSTEM_DE : SYSTEM_EN) + "\n\n" + schema(true) + "\n\n" + (ANSWER_TOKENS
-                + FENCE_ANSWER_TOKENS) + " " + TEMPERATURE;
+        return (german ? SYSTEM_DE : SYSTEM_EN) + "\n\n" + prompt(BLANK, null, 0, german, ResearchFence.of(""))
+                + "\n\n" + schema(true) + "\n\n" + (ANSWER_TOKENS + FENCE_ANSWER_TOKENS) + " " + TEMPERATURE;
     }
+
+    /** A source without address, title, text or headings: its prompt is the bare instructions ({@link #rules}). */
+    private static final SourceSample BLANK = new SourceSample("", "", "", "", "",
+            Collections.<String>emptyList());
 
     /** One source: at most {@link #ATTEMPTS} calls. */
     public SourceRating rate(SourceSample sample) {

@@ -1020,9 +1020,34 @@ public class BookRunTest {
         assertNull("a run that drafts its own outline", BookRun.keptProfile(base.withKeptProfiles(kept), "s1", "r1"));
         assertNull("a run the basket leads", BookRun.keptProfile(taking.withMissionLed(false), "s1", "r1"));
         assertNull(BookRun.keptProfile(taking.withKeptProfiles(null), "s1", "r1"));
+        assertNull("a failed profile is asked again", BookRun.keptProfile(taking.withKeptProfiles(
+                Collections.singletonMap("s1", new KeptProfiles.Kept("r1",
+                        KeptProfilesTest.failed("s1", "https://a.example/1")))), "s1", "r1"));
         assertTrue(taking.withKeptProfiles(null).getKeptProfiles().isEmpty());
         assertEquals("the settings keep them on every copy", kept.keySet(),
                 taking.withStaleDropped(false).getKeptProfiles().keySet());
+
+        // what a run says of its profiles: taken, drawn with an answer, and asked without one
+        Map<String, com.aresstack.askai.research.runtime.sourcerating.SourceRating> profiles =
+                new LinkedHashMap<String, com.aresstack.askai.research.runtime.sourcerating.SourceRating>();
+        profiles.put("s1", KeptProfilesTest.profile("s1", "https://a.example/1", "INNEN"));
+        profiles.put("s2", KeptProfilesTest.profile("s2", "https://b.example/1", "AUSSEN"));
+        profiles.put("s3", KeptProfilesTest.failed("s3", "https://c.example/1"));
+        profiles.put("s4", KeptProfilesTest.profile("s4", "https://d.example/1", "INNEN"));
+        BookRun.Opening opening = new BookRun.Opening(null, Collections.<BookRun.BasketPassage>emptyList(),
+                Collections.<String, String>emptyMap(), null, profiles, Collections.<BookRun.Group>emptyList(),
+                Collections.<BookRun.Question>emptyList(), Collections.<BookRun.Step>emptyList(), null);
+        assertFalse(opening.isProfilesOffered());
+        assertEquals(3, opening.getProfilesDrawn());
+        assertEquals(1, opening.getProfilesFailed());
+        opening.profilesKept = new LinkedHashSet<String>(Arrays.asList("s1", "s4"));
+        assertEquals(1, opening.getProfilesDrawn());
+        assertEquals(1, opening.getProfilesFailed());
+        profiles.put("s5", null);
+        assertEquals("a source without any rating is without result", 2, new BookRun.Opening(null,
+                Collections.<BookRun.BasketPassage>emptyList(), Collections.<String, String>emptyMap(), null, profiles,
+                Collections.<BookRun.Group>emptyList(), Collections.<BookRun.Question>emptyList(),
+                Collections.<BookRun.Step>emptyList(), null).getProfilesFailed());
     }
 
     /**

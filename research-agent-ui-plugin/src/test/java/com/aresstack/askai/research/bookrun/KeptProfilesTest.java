@@ -142,7 +142,8 @@ public class KeptProfilesTest {
         }
     }
 
-    private static SourceRating failed(String id, String url) {
+    /** A failed profile: no fence verdict, nothing to keep. */
+    static SourceRating failed(String id, String url) {
         try {
             return SourceRatingLog.parse("{\"v\":1,\"art\":\"quelle\",\"quelleId\":\"" + id + "\",\"adresse\":\""
                     + url + "\",\"domain\":\"x\",\"titel\":\"\",\"quellenart\":\"\",\"rechtsraum\":\"\","
