@@ -252,12 +252,23 @@ public final class ResearchTeamAgent {
      * paragraph again (a live run showed one paragraph after seven different searches).
      */
     public synchronized TeamAgentResult reviewTurn(String instruction, TeamAgentStateView state) {
-        TeamAgentResult result = internalTurn(instruction, state, null, reviewBudget(state.getPhaseId()),
-                HistoryWindow.REVIEW_WINDOW_TOKENS);
+        return reviewTurn(instruction, null, state);
+    }
+
+    /**
+     * The post-search review with its source material apart from the instruction, so the material can be fitted
+     * (A16): the request goes out unchanged when it fits the model's context; otherwise the history window
+     * shrinks first, as for every turn, and then the material is shortened ({@link ReviewMaterial#within}: the
+     * longest source texts first down to a floor, then fewer sources by rank) until prompt + answer budget +
+     * margin fit. When even the shortest material does not fit, the review fails as {@code CONTEXT_TOO_LARGE}
+     * and nothing is sent. {@code material == null}: the instruction already carries its material (old callers).
+     */
+    public synchronized TeamAgentResult reviewTurn(String instruction, ReviewMaterial material,
+                                                   TeamAgentStateView state) {
+        TeamAgentResult result = reviewOnce(instruction, "", material, state);
         if (result.isOk() && repeatsAnEarlierAnswer(result)) {
             System.err.println("[team-agent] review answer repeats an earlier answer; one second try");
-            result = internalTurn(instruction + "\n\n" + TeamAgentPlaybook.repeatedReviewNote(), state, null,
-                    reviewBudget(state.getPhaseId()), HistoryWindow.REVIEW_WINDOW_TOKENS);
+            result = reviewOnce(instruction, "\n\n" + TeamAgentPlaybook.repeatedReviewNote(), material, state);
             if (result.isOk() && repeatsAnEarlierAnswer(result)) {
                 result = TeamAgentResult.unusableAnswer("the review repeated an earlier answer twice");
             }
@@ -269,6 +280,61 @@ public final class ResearchTeamAgent {
             recordFinal(state, result.getOutput());
         }
         return result;
+    }
+
+    /** At most this many shortening steps: rounding of the estimate can leave a first cut a few tokens over. */
+    private static final int MAX_MATERIAL_FITS = 4;
+
+    /**
+     * One review call: the instruction, its material behind it (the last thing the model reads, see
+     * {@link TeamAgentPlaybook#withSourceMaterial}) and {@code note} after the material.
+     */
+    private TeamAgentResult reviewOnce(String instruction, String note, ReviewMaterial material,
+                                       TeamAgentStateView state) {
+        int budget = reviewBudget(state.getPhaseId());
+        if (material == null) {
+            return internalTurn(instruction + note, state, null, budget, HistoryWindow.REVIEW_WINDOW_TOKENS);
+        }
+        material.markUsed(null, 0);
+        PhaseAssistantProfile profile = profiles.forPhase(state.getPhaseId());
+        boolean pin = turnUserIndex >= 0;
+        String full = material.full();
+        Prompt prompt = fitWindow(profile, state, HistoryWindow.REVIEW_WINDOW_TOKENS, budget,
+                PromptBlockMeter.TOOL_FEEDBACK, reviewMessage(instruction, full, note), pin);
+        ReviewMaterial.Cut cut = null;
+        int allowed = full.length();
+        for (int step = 0; prompt.over > 0 && step < MAX_MATERIAL_FITS; step++) {
+            // The history window is empty now; only the material is left to shorten.
+            allowed = Math.min(allowed, (cut == null ? full : cut.getText()).length())
+                    - prompt.over * PromptBlockMeter.CHARS_PER_TOKEN;
+            cut = material.canShorten() ? material.within(allowed) : null;
+            if (cut == null) {
+                break;
+            }
+            prompt = fitWindow(profile, state, 0, budget, PromptBlockMeter.TOOL_FEEDBACK,
+                    reviewMessage(instruction, cut.getText(), note), pin);
+        }
+        if (prompt.over > 0) {
+            String detail = prompt.detail + (material.canShorten()
+                    ? " (even with the shortest review material: every source text cut to at most "
+                            + ReviewMaterial.FLOOR_CHARS + " characters, then fewer sources down to one)"
+                    : "");
+            System.err.println("[team-agent] " + detail + " | blocks " + prompt.meter.render());
+            return TeamAgentResult.contextTooLarge(detail);
+        }
+        if (cut != null && cut.isCut()) {
+            int context = chatFor(state.getPhaseId()).contextTokens();
+            material.markUsed(cut, context);
+            System.err.println("[team-agent] " + cut.describe() + " to fit the context of "
+                    + context + " tokens (prompt about "
+                    + prompt.meter.estimatedTokens() + " + answer " + budget + " + margin "
+                    + CONTEXT_MARGIN_TOKENS + ") | blocks " + prompt.meter.render());
+        }
+        return runTurn(prompt.messages, prompt.meter, state, profile.getOutputContract(), null, budget);
+    }
+
+    private static ChatMessage reviewMessage(String instruction, String material, String note) {
+        return ChatMessage.user((TeamAgentPlaybook.withSourceMaterial(instruction, material) + note).trim());
     }
 
     private boolean repeatsAnEarlierAnswer(TeamAgentResult result) {
@@ -330,6 +396,21 @@ public final class ResearchTeamAgent {
      */
     private Prompt fit(PhaseAssistantProfile profile, TeamAgentStateView state, int windowTokens, int budget,
                        String tailBlock, ChatMessage tail, boolean pinOpenTurn) {
+        Prompt prompt = fitWindow(profile, state, windowTokens, budget, tailBlock, tail, pinOpenTurn);
+        if (prompt.over > 0) {
+            System.err.println("[team-agent] " + prompt.detail + " | blocks " + prompt.meter.render());
+            return Prompt.fail(TeamAgentResult.contextTooLarge(prompt.detail));
+        }
+        return prompt;
+    }
+
+    /**
+     * The guard of {@link #fit} without its verdict: the prompt with the largest history window that fits, or, when
+     * even an empty window does not fit, the prompt with an empty window and by how many tokens it is over
+     * ({@link Prompt#over}), so a caller with something else to shorten can go on.
+     */
+    private Prompt fitWindow(PhaseAssistantProfile profile, TeamAgentStateView state, int windowTokens, int budget,
+                             String tailBlock, ChatMessage tail, boolean pinOpenTurn) {
         MainModelChat model = chatFor(state.getPhaseId());
         // In a tool round the open turn's user message (and its latest answer) are pinned like the tail: the
         // window and the guard only ever shrink the conversation BEFORE the turn.
@@ -366,8 +447,7 @@ public final class ResearchTeamAgent {
                 String detail = "Context too large for " + model.modelName() + ": prompt about " + prompt
                         + " tokens + answer " + budget + " + margin " + CONTEXT_MARGIN_TOKENS + " exceed num_ctx "
                         + context;
-                System.err.println("[team-agent] " + detail + " | blocks " + meter.render());
-                return Prompt.fail(TeamAgentResult.contextTooLarge(detail));
+                return Prompt.over(messages, meter, over, detail);
             }
             window = Math.max(0, historyTokens - over);
         }
@@ -512,24 +592,35 @@ public final class ResearchTeamAgent {
         return history.size() - 1;
     }
 
-    /** A fitted prompt OR the guard's visible failure — never both. */
+    /** A fitted prompt OR the guard's visible failure — never both (or, from {@link #fitWindow}, a prompt over). */
     private static final class Prompt {
         final List<ChatMessage> messages;
         final PromptBlockMeter meter;
         final TeamAgentResult failure;
 
-        private Prompt(List<ChatMessage> messages, PromptBlockMeter meter, TeamAgentResult failure) {
+        /** Tokens over the context with an empty history window; 0 = fits. Only {@link #fitWindow} sets it. */
+        final int over;
+        final String detail;
+
+        private Prompt(List<ChatMessage> messages, PromptBlockMeter meter, TeamAgentResult failure, int over,
+                       String detail) {
             this.messages = messages;
             this.meter = meter;
             this.failure = failure;
+            this.over = over;
+            this.detail = detail;
         }
 
         static Prompt ok(List<ChatMessage> messages, PromptBlockMeter meter) {
-            return new Prompt(messages, meter, null);
+            return new Prompt(messages, meter, null, 0, "");
         }
 
         static Prompt fail(TeamAgentResult failure) {
-            return new Prompt(null, null, failure);
+            return new Prompt(null, null, failure, 0, "");
+        }
+
+        static Prompt over(List<ChatMessage> messages, PromptBlockMeter meter, int over, String detail) {
+            return new Prompt(messages, meter, null, over, detail);
         }
     }
 

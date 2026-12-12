@@ -16,6 +16,15 @@ public final class PostSearchReview {
      */
     public interface Model {
         TeamAgentResult internalTurn(String instruction, TeamAgentStateView view);
+
+        /**
+         * The review with its material apart from the instruction, so the model side can fit the material into the
+         * context (A16) — productive: {@code ResearchTeamAgent.reviewTurn(instruction, material, view)}. The
+         * default sends the material whole behind the instruction, as before.
+         */
+        default TeamAgentResult reviewTurn(String instruction, ReviewMaterial material, TeamAgentStateView view) {
+            return internalTurn(TeamAgentPlaybook.withSourceMaterial(instruction, material.full()), view);
+        }
     }
 
     /** The three ways a review surfaces — productive: emitTeamAgentResult / plain message / wire log. */
@@ -36,13 +45,27 @@ public final class PostSearchReview {
      */
     public static com.aresstack.askai.research.domain.search.PostSearchReviewOutcome run(
             TeamAgentStateView view, String material, Model model, Emitter emitter, String languageCode) {
+        return run(view, ReviewMaterial.fixed(material), model, emitter, languageCode);
+    }
+
+    /**
+     * As above with a material the model side may shorten to fit its context (A16); when it did, the technical log
+     * says what was cut.
+     */
+    public static com.aresstack.askai.research.domain.search.PostSearchReviewOutcome run(
+            TeamAgentStateView view, ReviewMaterial material, Model model, Emitter emitter, String languageCode) {
         boolean scoping = "scoping".equalsIgnoreCase(view.getPhaseId());
         System.err.println("[manual-search] review state phase=" + view.getPhaseId()
                 + " mode=" + (scoping ? "summary+suggestions" : "summary-only"));
-        TeamAgentResult result = model.internalTurn(TeamAgentPlaybook.withSourceMaterial(scoping
+        ReviewMaterial reviewed = material == null ? ReviewMaterial.fixed("") : material;
+        TeamAgentResult result = model.reviewTurn(scoping
                 ? TeamAgentPlaybook.sourceReviewInstruction()
-                : TeamAgentPlaybook.sourceSummaryInstruction(), material), view);
+                : TeamAgentPlaybook.sourceSummaryInstruction(), reviewed, view);
         System.err.println("[manual-search] review result=" + result.getStatus());
+        String cut = reviewed.usedNote();
+        if (cut != null) {
+            emitter.emitLog(cut);
+        }
         if (result.isOk()) {
             emitter.emitResult(result, view.getPhaseId());
             return com.aresstack.askai.research.domain.search.PostSearchReviewOutcome.SUCCEEDED;

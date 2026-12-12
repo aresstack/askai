@@ -2015,7 +2015,8 @@ public final class ResearchAgentSession {
         }
         // the research context keeps the bounded overview; this search's material goes behind the instruction
         final com.aresstack.askai.research.runtime.team.TeamAgentStateView view = readStateView(ctx);
-        final String material = readReviewContext(ctx, capturedThrough);
+        final com.aresstack.askai.research.runtime.team.ReviewMaterial material =
+                readReviewContext(ctx, capturedThrough);
         // Serialised with chat turns (PR 17): the review never interleaves with a turn's tool rounds.
         return teamAgent.exclusively(new java.util.function.Supplier<
                 com.aresstack.askai.research.domain.search.PostSearchReviewOutcome>() {
@@ -2027,13 +2028,22 @@ public final class ResearchAgentSession {
 
     private com.aresstack.askai.research.domain.search.PostSearchReviewOutcome runPostSearchReview(
             final AgentOutput ctx, com.aresstack.askai.research.runtime.team.TeamAgentStateView view,
-            String material) {
+            com.aresstack.askai.research.runtime.team.ReviewMaterial material) {
         return com.aresstack.askai.research.runtime.team.PostSearchReview.run(view, material,
                 new com.aresstack.askai.research.runtime.team.PostSearchReview.Model() {
                     public com.aresstack.askai.research.runtime.team.TeamAgentResult internalTurn(
                             String instruction,
                             com.aresstack.askai.research.runtime.team.TeamAgentStateView v) {
                         return teamAgent.reviewTurn(instruction, v);
+                    }
+
+                    @Override
+                    public com.aresstack.askai.research.runtime.team.TeamAgentResult reviewTurn(
+                            String instruction,
+                            com.aresstack.askai.research.runtime.team.ReviewMaterial reviewMaterial,
+                            com.aresstack.askai.research.runtime.team.TeamAgentStateView v) {
+                        // The agent fits the material into the model's context (A16).
+                        return teamAgent.reviewTurn(instruction, reviewMaterial, v);
                     }
                 },
                 new com.aresstack.askai.research.runtime.team.PostSearchReview.Emitter() {
@@ -2060,9 +2070,10 @@ public final class ResearchAgentSession {
      * turned into "review the titles instead": the review then honestly has nothing to work with, which
      * the instruction and the material itself make visible to the model.
      */
-    private String readReviewContext(AgentOutput ctx, long capturedThrough) {
+    private com.aresstack.askai.research.runtime.team.ReviewMaterial readReviewContext(AgentOutput ctx,
+                                                                                        long capturedThrough) {
         try {
-            java.util.Map<String, Object> args = new java.util.HashMap<String, Object>();
+            final java.util.Map<String, Object> args = new java.util.HashMap<String, Object>();
             args.put("captured_through", String.valueOf(Math.max(0L, capturedThrough)));
             // "The NEW sources" means THIS search's window: without the lower edge every review re-read
             // the whole cumulative corpus and produced the same summary and clusters, search after search.
@@ -2076,12 +2087,26 @@ public final class ResearchAgentSession {
             System.err.println("[manual-search] review context chars="
                     + (context == null ? 0 : context.length()) + " capturedThrough=" + capturedThrough
                     + " capturedSince=" + lastManualSearchStartedAt);
-            return context == null ? "" : context;
+            // A16: the same material, rendered by the host with lower limits, when the review does not fit the
+            // model's context (the same window and request id, so it is always the same sources).
+            return com.aresstack.askai.research.runtime.team.ReviewMaterial.of(context == null ? "" : context,
+                    new com.aresstack.askai.research.runtime.team.ReviewMaterial.Renderer() {
+                        public String render(int maxSources, int maxCharsPerSource) {
+                            java.util.Map<String, Object> limited = new java.util.HashMap<String, Object>(args);
+                            if (maxSources > 0) {
+                                limited.put("max_sources", String.valueOf(maxSources));
+                            }
+                            if (maxCharsPerSource > 0) {
+                                limited.put("max_characters_per_source", String.valueOf(maxCharsPerSource));
+                            }
+                            return researchCall("source_review_context", limited);
+                        }
+                    });
         } catch (RuntimeException unavailable) {
             ctx.message(com.aresstack.askai.research.runtime.loop.ResearchRunWire
                     .log("source_review_context unavailable: " + unavailable.getMessage()));
             System.err.println("[manual-search] review context unavailable: " + unavailable.getMessage());
-            return "";
+            return com.aresstack.askai.research.runtime.team.ReviewMaterial.fixed("");
         }
     }
 
