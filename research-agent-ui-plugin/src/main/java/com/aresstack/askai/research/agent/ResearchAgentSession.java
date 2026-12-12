@@ -2494,7 +2494,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         releaseSearchPlanJob();
                         boolean spoke = maybeFinishBookGaps(outcome);
                         // the follow-up research's own run: its German line says how it ended or paused, and the
-                        // plan's English outcome (concept coverage, "run the plan again") would contradict it. Without
+                        // plan's outcome (concept coverage, "run the plan again") would contradict it. Without
                         // any line of it (no record) the plan's outcome is the only word on the run.
                         final boolean ownSummary = (spoke && bookGapBounded) || (outcome.getReason()
                                 == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.ENTRIES_DONE
@@ -2504,7 +2504,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                 finishPlanProgress(outcome);
                                 if (sink != null && !ownSummary) {
                                     String id = "search-plan-outcome-" + System.currentTimeMillis();
-                                    sink.appendInfoMessage(id, outcome.text());
+                                    sink.appendInfoMessage(id, outcome.text(playbook.isGerman()));
                                     journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds
                                             .RESEARCH);
                                     persistJournalNow();

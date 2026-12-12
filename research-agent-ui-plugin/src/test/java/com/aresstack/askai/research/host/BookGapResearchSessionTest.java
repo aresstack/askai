@@ -306,8 +306,9 @@ public class BookGapResearchSessionTest {
         assertTrue(done, done.contains("Dann /finish-sources und /approve. Danach schreibt /start-book-run das Buch "
                 + "mit denselben Fragen erneut und nimmt die neuen Quellen mit"));
         assertFalse("the run's result keeps its outline: " + done, done.contains("keine Gliederung"));
-        assertFalse("the plan's English outcome is not posted beside it",
-                anyInfoStarting(fx, "Follow-up searches finished"));
+        assertFalse("the plan's outcome is not posted beside it",
+                anyInfoStarting(fx, "Follow-up searches finished")
+                        || anyInfoStarting(fx, "Suchen der Nachrecherche beendet"));
         assertFalse(queue.isRunning());
         for (SearchPlanEntry entry : queue.entriesInOrder()) {
             if (!entry.getId().startsWith(SearchPlanQueue.BOOK_GAP_PREFIX)
@@ -431,8 +432,8 @@ public class BookGapResearchSessionTest {
                 "Nachrecherche angehalten: ");
         assertEquals("Nachrecherche angehalten: 2 Suchen stehen noch aus. /research-book-gaps setzt sie fort.",
                 paused);
-        assertFalse("the plan's English pause, which says to run the plan again, is not posted beside it",
-                anyInfoStarting(fx, "Search plan paused"));
+        assertFalse("the plan's pause, which says to run the plan again, is not posted beside it",
+                anyInfoStarting(fx, "Search plan paused") || anyInfoStarting(fx, "Suchplan pausiert"));
         assertFalse(fx.session.searchPlanQueue().isRunning());
         assertFalse(FollowUpSearches.Recorded.read(FollowUpSearches.recordFile(projectDir(fx))).isFinished());
 
@@ -972,6 +973,51 @@ public class BookGapResearchSessionTest {
     }
 
     /**
+     * A24: in a German session the plan's own end line is German, like the gate and the lines of its cycles, and so is
+     * the line that closes its bubble; no English line of the plan's end reaches the chat. The whole plan runs on after
+     * an ended follow-up research and pauses: its searches fail in a row without a word of the engine.
+     */
+    @Test
+    public void thePlansOwnEndLineAndItsBubbleSpeakTheSessionsGerman() throws Exception {
+        MemoryStore store = new MemoryStore();
+        Fx fx = sessionWithApprovedSources(new Fx(ProductiveBookJourneyTest.newTempDir(), store));
+        SearchPlanQueue queue = heldBack(fx, store);
+        store.putInt(ResearchRuntimeSettings.KEY_PLAN_PHASE_SOURCES, 5);
+        int from = infoCount(fx);
+        int bubbles = fx.host.thinking.size();
+        assertTrue(fx.session.runSearchPlan());
+        long deadline = System.currentTimeMillis() + 30000L;
+        while (queue.isRunning() && System.currentTimeMillis() < deadline) {
+            for (SearchPlanEntry entry : queue.entriesInOrder()) {
+                if (entry.getStatus() == SearchPlanEntry.Status.RUNNING) {
+                    queue.onSearchEvent(entry.getRequestId(), "failed", "", false);
+                }
+            }
+            Thread.sleep(20L);
+        }
+        assertFalse("the plan paused", queue.isRunning());
+        String end = awaitInfoStarting(fx, "Suchplan pausiert: 3 geplante Suchen in Folge sind gescheitert, bevor eine"
+                + " Seite durchsucht wurde (zuletzt: die Suche schlug fehl); ", from);
+        assertTrue(end, end.endsWith(" Die übrigen Suchen bleiben offen: Prüfe die Suchmaschine (eine gesperrte"
+                + " Suchmaschine braucht eine Pause oder eine Ausweich-Suchmaschine in den Browser-Einstellungen),"
+                + " starte dann den Suchplan erneut oder schließe die Quellenphase mit diesen vermerkten Lücken"
+                + " ab."));
+        assertFalse(fx.host.infos.toString(), anyInfoStarting(fx, "Search plan", from));
+        for (String english : java.util.Arrays.asList(" nodes", "research cycle", "Still uncovered", "finish Sources",
+                "queries", "The search failed")) {
+            assertFalse(english + ": " + end, end.contains(english));
+        }
+        boolean german = false;
+        synchronized (fx.host.thinking) {
+            for (String text : fx.host.thinking.subList(bubbles, fx.host.thinking.size())) {
+                assertFalse("the bubble closes in German: " + text, text.matches("\\d+ quer(y|ies) · .*"));
+                german |= text.matches("\\d+ Suchen? · \\d+ Quellen? aus \\d+ Domains?( · \\d+ Zykl(us|en))?");
+            }
+        }
+        assertTrue("the bubble's closing line: " + fx.host.thinking, german);
+    }
+
+    /**
      * Review of PR #297: a held-back search that ends after a newer book run replaced the result its research was
      * planned for goes into the record too, but the line promises no count as the research's: the next run compares
      * against the newer result.
@@ -1243,8 +1289,9 @@ public class BookGapResearchSessionTest {
                     fx.host.infos.indexOf(planned) < fx.host.infos.indexOf(done));
         }
         assertFalse(queue.isRunning());
-        assertFalse("the plan's English outcome is not posted beside it",
-                anyInfoStarting(fx, "Follow-up searches finished", before));
+        assertFalse("the plan's outcome is not posted beside it",
+                anyInfoStarting(fx, "Follow-up searches finished", before)
+                        || anyInfoStarting(fx, "Suchen der Nachrecherche beendet", before));
         return queue;
     }
 

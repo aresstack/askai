@@ -981,7 +981,11 @@ public class SearchPlanQueueTest {
                 "Search plan stopped by the safety cap of research cycles, not because the topic is exhausted: 0 of 1 "
                         + "nodes covered"));
         assertTrue(outcome.text(), outcome.text().contains("Still uncovered: A."));
-        assertTrue(outcome.text(), outcome.text().contains("raise the safety cap \"Research cycles\""));
+        // the setting the line names is the one the Search tab shows
+        assertTrue(outcome.text(), outcome.text().contains("raise the safety cap \"cycle cap\""));
+        assertEquals("cycle cap", SearchPlanQueue.CYCLE_CAP_SETTING);
+        assertTrue(outcome.text(true), outcome.text(true).contains(" Noch nicht abgedeckt: A. Füge Suchen zu diesen"
+                + " Themen hinzu, erhöhe die Sicherheitsgrenze \"cycle cap\" und starte den Suchplan erneut"));
         assertTrue(outcome.report(), outcome.report().contains("Reason: budget"));
         assertTrue(outcome.report(), outcome.report().contains("- A: uncovered (0 sources from 0 domains, 2 queries run)"));
         assertEquals("the budget stop is on record next to the plan", outcome.report(),
@@ -2570,6 +2574,11 @@ public class SearchPlanQueueTest {
         assertEquals(1, outcomes.size());
         assertEquals(SearchPlanQueue.Reason.STALLED, outcomes.get(0).getReason());
         assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains("without a new source"));
+        // one idle cycle: the line speaks of one cycle in both languages
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().startsWith("Search plan finished: the last research"
+                + " cycle found no new source (1 research cycle in a row without a new source); 0 of 1 nodes covered"));
+        assertTrue(outcomes.get(0).text(true), outcomes.get(0).text(true).startsWith("Suchplan beendet: Der letzte"
+                + " Zyklus fand keine neue Quelle (1 Zyklus in Folge ohne neue Quelle); 0 von 1 Thema abgedeckt"));
     }
 
     @Test

@@ -59,6 +59,12 @@ public final class ResearchAgentSessionGateAccess {
         return ResearchAgentSession.gateCoverageText(outcome, pendingPlan, pendingFollowUp, heldFollowUp, german);
     }
 
+    /** The line that closes the plan's bubble when the plan ends, in German or English. */
+    public static String planSummary(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
+                                     boolean german) {
+        return ResearchAgentSession.planProgressSummary(outcome, german);
+    }
+
     /** The gate message the session shows from the plan's outcome (English). */
     public static String gate(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
                               int pendingQueries) {

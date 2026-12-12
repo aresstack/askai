@@ -935,10 +935,13 @@ public class SearchPlanCycleEndTest {
         assertEquals("15 distinct passages, threshold 16", SearchPlanQueue.thinDetail(gaps, "b", both));
         assertEquals("REDUNDANT: 20 passages but only 4 distinct, from 9 sources",
                 SearchPlanQueue.thinDetail(gaps, "c", both));
-        assertEquals("15 verschiedene Passagen, Schwelle 16; zu wenig aus den bevorzugten Quellen",
-                SearchPlanQueue.thinDetailGerman(gaps, "a", both));
+        // both bars fail: each in German, the publishers to search as written
+        assertEquals("15 verschiedene Passagen, Schwelle 16; zu wenig aus den bevorzugten Quellen, 0 % (0 von 10"
+                + " Passagen) statt mindestens 50 %: suche site:dguv.de", SearchPlanQueue.thinDetailGerman(gaps, "a",
+                both));
         assertEquals("15 verschiedene Passagen, Schwelle 16", SearchPlanQueue.thinDetailGerman(gaps, "b", both));
-        assertEquals("4 verschiedene Passagen, viel Wiederholung", SearchPlanQueue.thinDetailGerman(gaps, "c", both));
+        assertEquals("viel Wiederholung: 20 Passagen, aber nur 4 verschiedene, aus 9 Quellen",
+                SearchPlanQueue.thinDetailGerman(gaps, "c", both));
         assertEquals(-1, EvidenceGaps.Gaps.NONE.getDistinctPassages("a"));
     }
 

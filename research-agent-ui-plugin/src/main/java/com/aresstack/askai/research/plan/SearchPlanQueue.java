@@ -376,9 +376,15 @@ public final class SearchPlanQueue {
     static final int MAX_CONSECUTIVE_FAILURES = 3;
 
     /**
+     * The label of the setting that caps the research cycles (the Search tab's "Search plan" group): the end line of a
+     * plan the cap stopped names it, so the user finds it.
+     */
+    public static final String CYCLE_CAP_SETTING = "cycle cap";
+
+    /**
      * The outcome of the plan: the reason it ended, how many nodes are covered, which are not, and what it cost
-     * (cycles, queries run, sources and domains). {@link #text()} is the one chat line, {@link #report()} the
-     * gap report stored next to the plan.
+     * (cycles, queries run, sources and domains). {@link #text(boolean)} is the one chat line in the session's
+     * language, {@link #report()} the gap report stored next to the plan (English).
      */
     public static final class Outcome {
         private final Reason reason;
@@ -390,6 +396,14 @@ public final class SearchPlanQueue {
         private final int domains;
         private final List<String> nodeLines;
         private final String detail;
+        /**
+         * The detail of the German line: the queue's own details in German (the planner's failures, the stall, the
+         * searches a bounded run left pending), a search engine's message as it is; {@link #detail} where none was
+         * set.
+         */
+        private final String germanDetail;
+        /** The research cycles in a row without a new source when the plan stalled, {@code -1} when unset. */
+        private final int idleCycles;
         private final List<String> weak;
         /** The searches the page workers suggested that waited for a further research cycle and never ran. */
         private final List<String> unsearched;
@@ -419,17 +433,18 @@ public final class SearchPlanQueue {
 
         Outcome(Reason reason, int nodes, List<String> uncovered, int cycles, int queriesRun, int sources,
                 int domains, List<String> nodeLines, String detail, List<String> weak) {
-            this(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail, weak,
+            this(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail, null, -1, weak,
                     Collections.<String>emptyList(), Collections.<String, String>emptyMap(),
                     Collections.<String, String>emptyMap(), Collections.<String>emptyList(), false, CheckBefore.NONE,
                     -1);
         }
 
         private Outcome(Reason reason, int nodes, List<String> uncovered, int cycles, int queriesRun, int sources,
-                        int domains, List<String> nodeLines, String detail, List<String> weak,
-                        List<String> unsearched, Map<String, String> thin, Map<String, String> thinGerman,
-                        List<String> unchecked, boolean afterFollowUp, CheckBefore checkBefore,
-                        int deepeningCycles) {
+                        int domains, List<String> nodeLines, String detail, String germanDetail, int idleCycles,
+                        List<String> weak, List<String> unsearched, Map<String, String> thin,
+                        Map<String, String> thinGerman, List<String> unchecked, boolean afterFollowUp,
+                        CheckBefore checkBefore, int deepeningCycles) {
+            this.idleCycles = idleCycles;
             this.checkBefore = checkBefore == null ? CheckBefore.NONE : checkBefore;
             this.thin = Collections.unmodifiableMap(new LinkedHashMap<String, String>(thin));
             this.thinGerman = Collections.unmodifiableMap(new LinkedHashMap<String, String>(thinGerman));
@@ -440,6 +455,7 @@ public final class SearchPlanQueue {
             this.weak = Collections.unmodifiableList(new ArrayList<String>(weak == null
                     ? Collections.<String>emptyList() : weak));
             this.detail = detail == null ? "" : detail;
+            this.germanDetail = germanDetail == null ? this.detail : germanDetail;
             this.reason = reason;
             this.nodes = nodes;
             this.uncovered = Collections.unmodifiableList(uncovered);
@@ -457,7 +473,28 @@ public final class SearchPlanQueue {
         /** The same outcome naming the page workers' searches that waited for a further cycle and never ran. */
         Outcome withUnsearched(List<String> queries) {
             return queries.equals(unsearched) ? this : new Outcome(reason, nodes, uncovered, cycles, queriesRun,
-                    sources, domains, nodeLines, detail, weak, queries, thin, thinGerman, unchecked, afterFollowUp,
+                    sources, domains, nodeLines, detail, germanDetail, idleCycles, weak, queries, thin, thinGerman,
+                    unchecked, afterFollowUp, checkBefore, deepeningCycles);
+        }
+
+        /**
+         * The same outcome whose German line carries {@code german} as its detail ({@code null} = the English detail
+         * as it is, for a raw message such as a search engine's). The English line and the choice of the remedy keep
+         * reading the English detail.
+         */
+        Outcome withGermanDetail(String german) {
+            return new Outcome(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail,
+                    german, idleCycles, weak, unsearched, thin, thinGerman, unchecked, afterFollowUp, checkBefore,
+                    deepeningCycles);
+        }
+
+        /**
+         * The same outcome of a stall after {@code idle} research cycles in a row without a new source: its line
+         * speaks of one cycle or of several, and its German detail says why ({@link #stallDetail}).
+         */
+        Outcome withStall(int idle) {
+            return new Outcome(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail,
+                    stallDetail(idle, true), idle, weak, unsearched, thin, thinGerman, unchecked, afterFollowUp,
                     checkBefore, deepeningCycles);
         }
 
@@ -468,8 +505,8 @@ public final class SearchPlanQueue {
          */
         Outcome withThin(Map<String, String> thinByNode, Map<String, String> thinGermanByNode, int deepening) {
             return new Outcome(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail,
-                    weak, unsearched, thinByNode, thinGermanByNode, unchecked, afterFollowUp, checkBefore,
-                    deepening);
+                    germanDetail, idleCycles, weak, unsearched, thinByNode, thinGermanByNode, unchecked,
+                    afterFollowUp, checkBefore, deepening);
         }
 
         /**
@@ -479,7 +516,8 @@ public final class SearchPlanQueue {
          */
         Outcome withUnchecked(List<String> uncheckedNodes, boolean followUpLast, CheckBefore before) {
             return new Outcome(reason, nodes, uncovered, cycles, queriesRun, sources, domains, nodeLines, detail,
-                    weak, unsearched, thin, thinGerman, uncheckedNodes, followUpLast, before, deepeningCycles);
+                    germanDetail, idleCycles, weak, unsearched, thin, thinGerman, uncheckedNodes, followUpLast, before,
+                    deepeningCycles);
         }
 
         /**
@@ -558,12 +596,35 @@ public final class SearchPlanQueue {
                     : " searches the page workers suggested were kept for another research cycle and not run.");
         }
 
+        /** {@link #unsearchedSentence()} in the session's language. */
+        private String unsearchedSentence(boolean german) {
+            if (!german) {
+                return unsearchedSentence();
+            }
+            int count = unsearched.size();
+            return count == 0 ? "" : " " + count + (count == 1
+                    ? " von den Seiten-Workern vorgeschlagene Suche wurde für einen weiteren Zyklus zurückgestellt"
+                    + " und nicht ausgeführt."
+                    : " von den Seiten-Workern vorgeschlagene Suchen wurden für einen weiteren Zyklus zurückgestellt"
+                    + " und nicht ausgeführt.");
+        }
+
         /** The thin nodes with what the last cycle check found, e.g. "X (15 distinct passages, threshold 16)". */
         private String thinNodes() {
+            return thinNodes(false);
+        }
+
+        /**
+         * {@link #thinNodes()} in the session's language: in German each node with its German finding
+         * ({@link #getThin(boolean)}), never the English one.
+         */
+        private String thinNodes(boolean german) {
             StringBuilder sb = new StringBuilder();
             for (Map.Entry<String, String> node : thin.entrySet()) {
+                String found = !german ? node.getValue() : thinGerman.containsKey(node.getKey())
+                        ? thinGerman.get(node.getKey()) : "";
                 sb.append(sb.length() > 0 ? ", " : "").append(node.getKey())
-                        .append(node.getValue().isEmpty() ? "" : " (" + node.getValue() + ")");
+                        .append(found.isEmpty() ? "" : " (" + found + ")");
             }
             return sb.toString();
         }
@@ -610,6 +671,18 @@ public final class SearchPlanQueue {
 
         /** The one outcome line (English). */
         public String text() {
+            return text(false);
+        }
+
+        /**
+         * The one outcome line in the session's language: English, or German like the lines that tell the user the
+         * plan goes on ({@link SearchPlanQueue#cycleGoesOnLine}). Both choose the remedy from the English detail.
+         */
+        public String text(boolean german) {
+            return german ? germanText() : englishText();
+        }
+
+        private String englishText() {
             int covered = nodes - uncovered.size();
             String cost = sources + (sources == 1 ? " source" : " sources") + " from " + domains
                     + (domains == 1 ? " domain" : " domains") + ", " + queriesRun
@@ -657,7 +730,8 @@ public final class SearchPlanQueue {
                             .append(cost).append(").");
                     break;
                 case STALLED:
-                    sb.append("Search plan finished: the last research cycles found no new source")
+                    sb.append(idleCycles == 1 ? "Search plan finished: the last research cycle found no new source"
+                                    : "Search plan finished: the last research cycles found no new source")
                             .append(detail.isEmpty() ? "" : " (" + detail + ")").append("; ").append(covered)
                             .append(" of ").append(nodes).append(" nodes covered (").append(cost).append(").");
                     break;
@@ -725,8 +799,127 @@ public final class SearchPlanQueue {
                             + "finish Sources with these gaps on record.");
                     break;
                 default:
-                    sb.append(" Add queries for these nodes, raise the safety cap \"Research cycles\" and run the plan again, or "
-                            + "finish Sources with these gaps on record.");
+                    sb.append(" Add queries for these nodes, raise the safety cap \"" + CYCLE_CAP_SETTING
+                            + "\" and run the plan again, or finish Sources with these gaps on record.");
+                    break;
+            }
+            return sb.toString();
+        }
+
+        /** {@link #englishText()} in German, the same parts in the same order. */
+        private String germanText() {
+            int covered = nodes - uncovered.size();
+            String cost = count(sources, "Quelle", "Quellen") + " aus " + count(domains, "Domain", "Domains") + ", "
+                    + count(queriesRun, "Suche", "Suchen") + " in " + count(cycles, "Zyklus", "Zyklen");
+            String coveredOf = covered + " von " + count(nodes, "Thema", "Themen") + " abgedeckt";
+            String gaps = " oder schließe die Quellenphase mit diesen vermerkten Lücken ab.";
+            StringBuilder sb = new StringBuilder();
+            switch (reason) {
+                case ENTRIES_DONE:
+                    sb.append("Suchen der Nachrecherche beendet: ").append(count(queriesRun, "Suche", "Suchen"))
+                            .append(" ausgeführt, ").append(count(sources, "Quelle", "Quellen")).append(" aus ")
+                            .append(count(domains, "Domain", "Domains")).append('.');
+                    if (!germanDetail.isEmpty()) {
+                        sb.append(' ').append(germanDetail);
+                    }
+                    return sb.toString();
+                case COVERED:
+                    sb.append("Suchplan beendet: ").append(nodes == 1 ? "Das Thema ist"
+                                    : "Alle " + nodes + " Themen sind").append(" abgedeckt (").append(cost).append(").")
+                            .append(unsearchedSentence(true))
+                            .append(" Schließe die Quellenphase ab, wenn du so weit bist.");
+                    return sb.toString();
+                case PHASE_CAP:
+                    sb.append("Suchplan angehalten: Die Quellengrenze der Quellenphase ist erreicht (").append(cost)
+                            .append("); ").append(coveredOf).append('.');
+                    break;
+                case SEARCH_FAILED:
+                    sb.append("Suchplan pausiert: ").append(MAX_CONSECUTIVE_FAILURES)
+                            .append(" geplante Suchen in Folge sind gescheitert, bevor eine Seite durchsucht wurde")
+                            .append(germanDetail.isEmpty() ? "" : " (zuletzt: " + germanDetail + ")").append("; ")
+                            .append(coveredOf).append(" (").append(cost).append(").");
+                    break;
+                case NO_NEW_QUERIES:
+                    sb.append("Suchplan beendet: Es bleibt keine zulässige neue Suche (jede neue Suche lief schon "
+                                    + "oder liegt außerhalb des Scopes oder auf der Blacklist)")
+                            .append(germanDetail.isEmpty() ? "" : "; " + germanDetail).append("; ").append(coveredOf)
+                            .append(" (").append(cost).append(").");
+                    break;
+                case PLANNER_FAILED:
+                    sb.append("Suchplan angehalten: Der Suchplaner hat für Zyklus ").append(cycles + 1)
+                            .append(" keine neuen Suchen geschrieben, denn ").append(germanDetail.isEmpty()
+                                    ? "seine Modellaufrufe scheiterten bei jedem Thema" : germanDetail)
+                            .append("; ").append(coveredOf).append(" (").append(cost).append(").");
+                    break;
+                case STALLED:
+                    sb.append(idleCycles == 1 ? "Suchplan beendet: Der letzte Zyklus fand keine neue Quelle"
+                                    : "Suchplan beendet: Die letzten Zyklen fanden keine neue Quelle")
+                            .append(germanDetail.isEmpty() ? "" : " (" + germanDetail + ")").append("; ")
+                            .append(coveredOf).append(" (").append(cost).append(").");
+                    break;
+                case STAYED_THIN:
+                    sb.append("Suchplan beendet: Jedes Thema hat seine Quellen, aber bei ")
+                            .append(count(thin.size(), "Thema", "Themen")).append(" blieben die Belege ")
+                            .append(furtherCycles(deepeningCycles, true)).append(" zu dünn: ")
+                            .append(thinNodes(true)).append(". Der Buchlauf listet seine offenen Fragen auf;")
+                            .append(" /research-book-gaps recherchiert sie gezielt (").append(cost).append(").")
+                            .append(unsearchedSentence(true));
+                    return sb.toString();
+                case PLANNER_UNAVAILABLE:
+                    sb.append("Suchplan angehalten: Der Suchplaner hat für Zyklus ").append(cycles + 1)
+                            .append(" keine neuen Suchen geschrieben (Modell nicht erreichbar oder keine brauchbare "
+                                    + "Antwort); ").append(coveredOf).append(" (").append(cost).append(").");
+                    break;
+                case BUDGET:
+                default:
+                    sb.append("Suchplan von der Sicherheitsgrenze der Zyklen angehalten, nicht weil die Recherche "
+                            + "erschöpft ist: ").append(coveredOf).append(" (").append(cost).append(").");
+                    break;
+            }
+            sb.append(unsearchedSentence(true));
+            if (!uncovered.isEmpty()) {
+                sb.append(" Noch nicht abgedeckt: ");
+                for (int i = 0; i < uncovered.size(); i++) {
+                    sb.append(i > 0 ? ", " : "").append(uncovered.get(i))
+                            .append(weak.contains(uncovered.get(i)) ? " (Belege zu dünn)" : "");
+                }
+                sb.append('.');
+            }
+            switch (reason) {
+                case PHASE_CAP:
+                    sb.append(" Erhöhe die Einstellung \"Sources for the Sources phase\" und starte den Suchplan "
+                            + "erneut").append(gaps);
+                    break;
+                case NO_NEW_QUERIES:
+                case STALLED:
+                    sb.append(" Erweitere den Scope, füge selbst Suchen zu diesen Themen hinzu").append(gaps);
+                    break;
+                case PLANNER_UNAVAILABLE:
+                    sb.append(" Starte den Suchplan für einen neuen Versuch erneut, füge selbst Suchen zu diesen "
+                            + "Themen hinzu").append(gaps);
+                    break;
+                case PLANNER_FAILED:
+                    // chosen from the English detail, as in the English line
+                    if (detail.startsWith(PLANNER_CONTEXT_ONLY)) {
+                        sb.append(" Ein Modell mit größerem Kontext für den Suchplaner hilft; sonst füge selbst "
+                                + "Suchen zu diesen Themen hinzu").append(gaps);
+                    } else if (detail.contains(PLANNER_CONTEXT_CAUSE)) {
+                        sb.append(" Ein Modell mit größerem Kontext für den Suchplaner hilft, wo seine Anfrage "
+                                + "nicht passte; starte den Suchplan erneut, um die übrigen noch einmal zu versuchen, "
+                                + "füge selbst Suchen zu diesen Themen hinzu").append(gaps);
+                    } else {
+                        sb.append(" Starte den Suchplan für einen neuen Versuch erneut, füge selbst Suchen zu diesen "
+                                + "Themen hinzu").append(gaps);
+                    }
+                    break;
+                case SEARCH_FAILED:
+                    sb.append(" Die übrigen Suchen bleiben offen: Prüfe die Suchmaschine (eine gesperrte "
+                            + "Suchmaschine braucht eine Pause oder eine Ausweich-Suchmaschine in den "
+                            + "Browser-Einstellungen), starte dann den Suchplan erneut").append(gaps);
+                    break;
+                default:
+                    sb.append(" Füge Suchen zu diesen Themen hinzu, erhöhe die Sicherheitsgrenze \"")
+                            .append(CYCLE_CAP_SETTING).append("\" und starte den Suchplan erneut").append(gaps);
                     break;
             }
             return sb.toString();
@@ -734,6 +927,15 @@ public final class SearchPlanQueue {
 
         /** "after 3 further research cycles", or "with no further research cycle" when deepening is off. */
         public static String furtherCycles(int cycles) {
+            return furtherCycles(cycles, false);
+        }
+
+        /** {@link #furtherCycles(int)} in the session's language: "nach 3 weiteren Zyklen", "ohne weiteren Zyklus". */
+        public static String furtherCycles(int cycles, boolean german) {
+            if (german) {
+                return cycles <= 0 ? "ohne weiteren Zyklus" : "nach " + cycles
+                        + (cycles == 1 ? " weiteren Zyklus" : " weiteren Zyklen");
+            }
             return cycles <= 0 ? "with no further research cycle" : "after " + cycles
                     + (cycles == 1 ? " further research cycle" : " further research cycles");
         }
@@ -838,6 +1040,8 @@ public final class SearchPlanQueue {
     /** Planned queries that failed in a row since the last one that searched (see {@link Reason#SEARCH_FAILED}). */
     private int failedStreak;
     private String lastFailure = "";
+    /** The failure a failed search names when its event gave no detail. */
+    private static final String SEARCH_FAILED_DEFAULT = "The search failed";
     /** A later research cycle is being planned (the queue is running without a running entry). */
     private boolean replanning;
     /** Guards a planner answer against a stop or a restart meanwhile. */
@@ -1705,7 +1909,7 @@ public final class SearchPlanQueue {
                     noWorkerBrowser = true;
                     backToPending(entry, NO_TEAM_BROWSER, now);
                 } else {
-                    String reason = detail == null || detail.isEmpty() ? "The search failed" : detail;
+                    String reason = detail == null || detail.isEmpty() ? SEARCH_FAILED_DEFAULT : detail;
                     store.save(entry.failedRun(reason, now));
                     failedStreak++;
                     lastFailure = reason;
@@ -1719,7 +1923,8 @@ public final class SearchPlanQueue {
                         if (record != null) {
                             SearchPlanCoverage.Caps c = caps;
                             paused = outcome(record, all, c, SearchPlanCoverage.of(record, all.values(), c, sources),
-                                    Reason.SEARCH_FAILED, lastFailure);
+                                    Reason.SEARCH_FAILED, lastFailure).withGermanDetail(
+                                    SEARCH_FAILED_DEFAULT.equals(lastFailure) ? "die Suche schlug fehl" : null);
                         }
                     }
                 }
@@ -2126,10 +2331,17 @@ public final class SearchPlanQueue {
         }
         sourcesAtLastBoundary = now;
         if (c.getIdleCycles() > 0 && idleCycles >= c.getIdleCycles()) {
-            return idleCycles + (idleCycles == 1 ? " research cycle" : " research cycles")
-                    + " in a row without a new source";
+            return stallDetail(idleCycles, false);
         }
         return null;
+    }
+
+    /** Why the plan stalls: "2 research cycles in a row without a new source", or the same in German. */
+    static String stallDetail(int idle, boolean german) {
+        if (german) {
+            return idle + (idle == 1 ? " Zyklus" : " Zyklen") + " in Folge ohne neue Quelle";
+        }
+        return idle + (idle == 1 ? " research cycle" : " research cycles") + " in a row without a new source";
     }
 
     /**
@@ -2235,15 +2447,20 @@ public final class SearchPlanQueue {
 
     /**
      * {@link #thinDetail} in German, from the check's status and counts: "15 verschiedene Passagen, Schwelle 16",
-     * "noch keine Passagen", "zu wenig aus den bevorzugten Quellen" and so on.
+     * "noch keine Passagen", "4 verschiedene Passagen aus 2 Quellen" and so on; every finding the check writes
+     * ({@link EvidenceGaps}, {@link CoverageQuality}) has its German form here, never the English one. The figures the
+     * check keeps per node come from it, those only the finding holds (all passages of a REDUNDANT node, the share of
+     * the preferred sources) from the finding; the publishers to search stay as written.
      */
     static String thinDetailGerman(EvidenceGaps.Gaps verdict, String nodeId, CoverageQuality quality) {
         List<String> findings = verdict.getEvidenceByNode().get(nodeId);
         String finding = findings == null || findings.isEmpty() ? "" : findings.get(0);
         int distinct = verdict.getDistinctPassages(nodeId);
         int bar = quality.getMinimumDistinctPassages();
-        String passages = distinct < 0 ? "" : distinct + (distinct == 1 ? " verschiedene Passage"
-                : " verschiedene Passagen");
+        int sourceCount = verdict.getSources(nodeId);
+        int domainCount = verdict.getDomains(nodeId);
+        String passages = distinct < 0 ? "" : count(distinct, "verschiedene Passage", "verschiedene Passagen");
+        String fromSources = sourceCount < 0 ? "" : " aus " + count(sourceCount, "Quelle", "Quellen");
         if (finding.startsWith("MISSING")) {
             return "noch keine Passagen";
         }
@@ -2252,21 +2469,46 @@ public final class SearchPlanQueue {
             if (distinct >= 0 && bar > 0 && distinct < bar) {
                 parts.add(passages + ", Schwelle " + bar);
             }
-            if (finding.contains("from the preferred sources")) {
+            String share = CoverageQuality.preferredShareGerman(finding);
+            if (share != null) {
+                parts.add(share); // with the publishers to search, as the check wrote them
+            } else if (finding.contains("from the preferred sources")) {
                 parts.add("zu wenig aus den bevorzugten Quellen");
             }
             return parts.isEmpty() ? passages : String.join("; ", parts);
         }
         if (finding.startsWith("REDUNDANT")) {
-            return passages.isEmpty() ? "viel Wiederholung" : passages + ", viel Wiederholung";
+            int all = EvidenceGaps.redundantPassages(finding);
+            if (all >= 0 && distinct >= 0) {
+                return "viel Wiederholung: " + count(all, "Passage", "Passagen") + ", aber nur " + distinct
+                        + " verschiedene" + (fromSources.isEmpty() ? "" : "," + fromSources);
+            }
+            return passages.isEmpty() ? "viel Wiederholung" : passages + fromSources + ", viel Wiederholung";
         }
         if (finding.startsWith("UNCONFIRMED")) {
-            return passages.isEmpty() ? "aus zu wenigen Quellen" : passages + ", aber aus zu wenigen Quellen";
+            String where = sourceCount < 0 ? "aus zu wenigen Quellen" : "nur" + fromSources
+                    + (domainCount > 0 ? " auf " + count(domainCount, "Domain", "Domains") : "");
+            return (passages.isEmpty() ? where : passages + ", aber " + where)
+                    + ": suche weitere Herausgeber, die es bestätigen";
         }
         if (finding.startsWith("ONE_SIDED")) {
-            return "nur ein Teil des Themas belegt";
+            return "nur ein Teil des Themas belegt: suche die Teilthemen, die noch fehlen";
+        }
+        if (finding.startsWith("THIN")) {
+            return passages.isEmpty() ? "zu wenig Material" : passages + fromSources;
+        }
+        if (finding.startsWith(EvidenceGaps.FOUND_NOTHING)) {
+            return "erfolglose Suchen: " + finding.substring(EvidenceGaps.FOUND_NOTHING.length());
+        }
+        if (finding.startsWith(EvidenceGaps.MATERIAL_ABOUT)) {
+            return "das bisherige Material handelt von: " + finding.substring(EvidenceGaps.MATERIAL_ABOUT.length());
         }
         return passages;
+    }
+
+    /** "1 Quelle", "2 Quellen". */
+    private static String count(int n, String one, String many) {
+        return n + " " + (n == 1 ? one : many);
     }
 
     /** The check of this cycle boundary for the line that says why the plan goes on. */
@@ -2361,7 +2603,9 @@ public final class SearchPlanQueue {
                     } else if (forced == null && replanner == null && !allCovered(record, coverage, gaps)) {
                         forced = Reason.NO_NEW_QUERIES; // no planner: nothing can add a query
                     }
-                    outcome = outcome(record, all, c, coverage, forced, forced == Reason.STALLED ? stall : "");
+                    outcome = forced == Reason.STALLED
+                            ? outcome(record, all, c, coverage, forced, stall).withStall(idleCycles)
+                            : outcome(record, all, c, coverage, forced, "");
                 }
             } catch (CorruptProjectFileException | RuntimeException failed) {
                 replanning = false;
@@ -2507,6 +2751,13 @@ public final class SearchPlanQueue {
     /** How {@link PlannerFailures#detail()} begins when every failed call did not fit the model's context. */
     static final String PLANNER_CONTEXT_ONLY = "the planner's request did not fit " + PLANNER_CONTEXT_CAUSE;
 
+    /**
+     * The model status a failed call's note names, as the planner writes it ("model call failed (TIMEOUT), base query
+     * only: ..."): the German detail keeps the status and leaves the English text of the note out.
+     */
+    private static final java.util.regex.Pattern CALL_STATUS =
+            java.util.regex.Pattern.compile("^model call failed \\(([A-Z][A-Z0-9_]*)\\)");
+
     /** How many nodes the planner answered for in a cycle and for how many it gave no answer, and why. */
     static final class PlannerFailures {
         /** Nodes in the planner's answer: answered (with variants or with nothing new) or failed. */
@@ -2514,15 +2765,28 @@ public final class SearchPlanQueue {
         final int failed;
         final int context;
         final int stopped;
+        /** Failed model calls ({@link ConceptQueryPlan#FAILURE_CALL}). */
+        final int call;
+        /** Answers that stayed unusable ({@link ConceptQueryPlan#FAILURE_INVALID}). */
+        final int invalid;
+        /** Any other error of the planner ({@link ConceptQueryPlan#FAILURE_ERROR} or an unknown kind). */
+        final int error;
         /** The note of the first failed node, "" when none failed. */
         final String first;
+        /** The model statuses of the failed calls in their order ("TIMEOUT"), "" when none is known. */
+        final String callStatus;
 
-        private PlannerFailures(int asked, int failed, int context, int stopped, String first) {
+        private PlannerFailures(int asked, int failed, int context, int stopped, int call, int invalid, int error,
+                                String first, String callStatus) {
             this.asked = asked;
             this.failed = failed;
             this.context = context;
             this.stopped = stopped;
+            this.call = call;
+            this.invalid = invalid;
+            this.error = error;
             this.first = first;
+            this.callStatus = callStatus;
         }
 
         static PlannerFailures of(ConceptQueryPlan.Result result) {
@@ -2530,16 +2794,31 @@ public final class SearchPlanQueue {
             int failed = 0;
             int context = 0;
             int stopped = 0;
+            int call = 0;
+            int invalid = 0;
+            int error = 0;
             String first = "";
+            java.util.Set<String> statuses = new java.util.LinkedHashSet<String>();
             if (result != null) {
                 for (ConceptQueryPlan.NodePlan plan : result.getNodes()) {
                     asked++;
                     if (plan.isFailed()) {
                         failed++;
-                        if (ConceptQueryPlan.FAILURE_CONTEXT.equals(plan.getFailure())) {
+                        String failure = plan.getFailure();
+                        if (ConceptQueryPlan.FAILURE_CONTEXT.equals(failure)) {
                             context++;
-                        } else if (ConceptQueryPlan.FAILURE_STOPPED.equals(plan.getFailure())) {
+                        } else if (ConceptQueryPlan.FAILURE_STOPPED.equals(failure)) {
                             stopped++;
+                        } else if (ConceptQueryPlan.FAILURE_CALL.equals(failure)) {
+                            call++;
+                            java.util.regex.Matcher status = CALL_STATUS.matcher(plan.getNote());
+                            if (status.find()) {
+                                statuses.add(status.group(1));
+                            }
+                        } else if (ConceptQueryPlan.FAILURE_INVALID.equals(failure)) {
+                            invalid++;
+                        } else {
+                            error++;
                         }
                         if (first.isEmpty()) {
                             first = plan.getNote().isEmpty() ? plan.getFailure() : plan.getNote();
@@ -2547,7 +2826,8 @@ public final class SearchPlanQueue {
                     }
                 }
             }
-            return new PlannerFailures(asked, failed, context, stopped, first);
+            return new PlannerFailures(asked, failed, context, stopped, call, invalid, error, first,
+                    String.join(", ", statuses));
         }
 
         /** The planner gave no answer for any node (failed, did not fit, or was stopped). */
@@ -2569,8 +2849,21 @@ public final class SearchPlanQueue {
          * {@link #PLANNER_CONTEXT_ONLY} exactly when every failure was a request that did not fit.
          */
         String detail() {
+            return detail(false);
+        }
+
+        /**
+         * {@link #detail()} in the session's language. The German detail is a clause with a German phrase per kind of
+         * failure, e.g. "der Modellaufruf des Suchplaners scheiterte bei 1 von 5 Themen (Status TIMEOUT)"; it keeps
+         * a failed call's model status and leaves out the planner's English note. Only the English detail chooses the
+         * remedy.
+         */
+        String detail(boolean german) {
             if (failed == 0) {
                 return "";
+            }
+            if (german) {
+                return germanDetail();
             }
             String cause;
             if (context == failed) {
@@ -2590,6 +2883,48 @@ public final class SearchPlanQueue {
             String note = first.length() > 300 ? first.substring(0, 299) + "\u2026" : first;
             return cause + " for " + failed + " of " + asked + (asked == 1 ? " node" : " nodes")
                     + (note.isEmpty() ? "" : " (first: " + note + ")");
+        }
+
+        private String germanDetail() {
+            String of = failed + " von " + asked + (asked == 1 ? " Thema" : " Themen");
+            if (context == failed) {
+                return "die Anfrage des Suchplaners passte bei " + of + " nicht in den Kontext des Modells";
+            }
+            if (stopped == failed) {
+                return "die Planung wurde bei " + of + " angehalten";
+            }
+            if (call == failed) {
+                return (failed == 1 ? "der Modellaufruf des Suchplaners scheiterte bei "
+                        : "die Modellaufrufe des Suchplaners scheiterten bei ") + of
+                        + (callStatus.isEmpty() ? "" : " (Status " + callStatus + ")");
+            }
+            if (invalid == failed) {
+                return "der Suchplaner gab bei " + of + " keine brauchbare Antwort";
+            }
+            if (error == failed) {
+                return "der Suchplaner scheiterte bei " + of + " an einem unerwarteten Fehler";
+            }
+            // several kinds: each with its count (two kinds at least, so at least two failed nodes)
+            List<String> parts = new ArrayList<String>();
+            if (context > 0) {
+                parts.add(context + " davon " + (context == 1 ? "passte" : "passten")
+                        + " nicht in den Kontext des Modells");
+            }
+            if (call > 0) {
+                parts.add(call + " davon " + (call == 1 ? "scheiterte" : "scheiterten") + " am Modellaufruf"
+                        + (callStatus.isEmpty() ? "" : ", Status " + callStatus));
+            }
+            if (invalid > 0) {
+                parts.add(invalid + " davon " + (invalid == 1 ? "ergab" : "ergaben") + " keine brauchbare Antwort");
+            }
+            if (error > 0) {
+                parts.add(error + " davon " + (error == 1 ? "scheiterte" : "scheiterten")
+                        + " an einem unerwarteten Fehler");
+            }
+            if (stopped > 0) {
+                parts.add(stopped + " davon " + (stopped == 1 ? "wurde" : "wurden") + " angehalten");
+            }
+            return "die Aufrufe des Suchplaners scheiterten bei " + of + " (" + String.join("; ", parts) + ")";
         }
     }
 
@@ -2658,7 +2993,7 @@ public final class SearchPlanQueue {
                                 + failures.asked + " nodes: " + failures.first);
                     }
                     outcome = outcome(record, all, c, SearchPlanCoverage.of(record, all.values(), c, sources),
-                            reason, failures.detail());
+                            reason, failures.detail()).withGermanDetail(failures.detail(true));
                 } else {
                     priorityAtBoundary = false; // the priority entries run before the new cycle's anyway
                     store.saveAll(noteGaps(kept));
@@ -2765,8 +3100,10 @@ public final class SearchPlanQueue {
         }
         String detail = pending == 0 ? "" : pending + (pending == 1 ? " query stays" : " queries stay")
                 + " pending: the source limit of its phase is reached.";
+        String german = pending == 0 ? "" : pending + (pending == 1 ? " Suche bleibt" : " Suchen bleiben")
+                + " offen: die Quellengrenze ihrer Phase ist erreicht.";
         return new Outcome(Reason.ENTRIES_DONE, 0, Collections.<String>emptyList(), record.getCycle(), run,
-                found.size(), domains.size(), lines, detail);
+                found.size(), domains.size(), lines, detail).withGermanDetail(german);
     }
 
     /** @param forced the reason when the caller knows it; {@code null} derives COVERED or BUDGET from coverage */

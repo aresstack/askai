@@ -34,7 +34,8 @@ final class SearchPlanSettingsRows {
                 "Safety cap of research cycles: after each cycle the nodes without covering sources are planned again "
                         + "from another angle. The plan ends by itself when every node is covered, no admissible new "
                         + "query is left or it stalls; this cap only stops a runaway plan. 0 = no cap.", true);
-        JLabel cyclesLabel = new JLabel("cycle cap");
+        // the plan's end line names this label when the cap stopped it
+        JLabel cyclesLabel = new JLabel(com.aresstack.askai.research.plan.SearchPlanQueue.CYCLE_CAP_SETTING);
         cyclesLabel.setToolTipText(cycles.getToolTipText());
         form.row("Queries per node", field(store, ResearchRuntimeSettings.KEY_PLAN_QUERIES_PER_NODE,
                 ResearchRuntimeSettings.DEFAULT_PLAN_QUERIES_PER_NODE,
