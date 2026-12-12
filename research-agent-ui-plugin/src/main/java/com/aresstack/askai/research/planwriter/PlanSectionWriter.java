@@ -784,7 +784,8 @@ public final class PlanSectionWriter {
                 }
                 boolean seen = given.contains(entry.number);
                 direct += seen ? 1 : 0;
-                boolean firstTier = tierOf(entry.passage) == 1;
+                // counted by the kind of the source, as the report names them: statute, authority, science
+                boolean firstTier = kindTierOf(entry.passage) == 1;
                 first += firstTier ? 1 : 0;
                 firstGiven += firstTier && seen ? 1 : 0;
                 for (String id : entry.evidence.getQuestionIds()) {
@@ -1232,9 +1233,11 @@ public final class PlanSectionWriter {
      * by host and self-interest), else by the kind its rating gave it ({@link SourceTier#of}); 2 without either.
      */
     static int tierOf(PassageLookup.Passage passage) {
-        if (passage != null && passage.getTier() > 0) {
-            return passage.getTier();
-        }
+        return passage != null && passage.getTier() > 0 ? passage.getTier() : kindTierOf(passage);
+    }
+
+    /** The tier of a passage's source by the kind its rating gave it alone ({@link SourceTier#of}); 2 without one. */
+    static int kindTierOf(PassageLookup.Passage passage) {
         String kind = passage == null || passage.getSourceKind() == null ? "" : passage.getSourceKind().trim();
         for (SourceRating.Kind each : SourceRating.Kind.values()) {
             if (each.name().equalsIgnoreCase(kind)) {
