@@ -51,7 +51,10 @@ public final class ContextCut {
                 toPack(shortened, packed), toPack(leftOut, packed), soFarCut, planLineChars, fits, sent);
     }
 
-    /** The same cut, not sent (a continuation, repair or top-up that does not fit even after every step). */
+    /**
+     * The same cut, not sent: a continuation, repair or top-up that does not fit even after every step, or a top-up
+     * that fits only without every passage it would add.
+     */
     ContextCut notSent() {
         return new ContextCut(call, part, context, before, after, memoryLeftOut, passageChars, shortened, leftOut,
                 soFarCut, planLineChars, fits, false);
@@ -194,7 +197,8 @@ public final class ContextCut {
             steps.add("left out passages " + markers(leftOut));
         }
         sb.append(steps.isEmpty() ? "" : ": " + String.join(", ", steps)).append("; ")
-                .append(fits ? "now " + after : "still " + after + ", " + (sent ? "sent as it is" : "not sent"));
+                .append(fits ? "now " + after + (sent ? "" : ", not sent")
+                        : "still " + after + ", " + (sent ? "sent as it is" : "not sent"));
         return sb.toString();
     }
 

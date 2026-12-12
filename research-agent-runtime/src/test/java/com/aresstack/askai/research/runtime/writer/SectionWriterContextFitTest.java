@@ -409,6 +409,10 @@ public class SectionWriterContextFitTest {
         assertTrue("the sentence that crosses the floor stays: " + whole.length(),
                 whole.startsWith(heading + " Ein langer Satz") && whole.length() >= PromptFit.FLOOR_CHARS
                         && !whole.contains("dritter"));
+        String address = early + " unter https://www." + "a".repeat(170) + ".gov.example/seite " + words(600) + ".";
+        String through = PromptFit.cut(address, 500, false);
+        assertTrue("a long token is cut through, the floor holds: " + through.length(),
+                through.length() >= PromptFit.FLOOR_CHARS && through.length() <= 502);
         assertEquals("below the floor the old rule", "Eins zwei drei vier fünf sechs.",
                 PromptFit.cut("Eins zwei drei vier fünf sechs. Sieben.", 10, true));
     }
@@ -519,6 +523,34 @@ public class SectionWriterContextFitTest {
         assertTrue(log.toString(), log.toString().contains("no top-up, the fit to the writer's context left out "
                 + "every uncited passage"));
         assertEquals(answer, draft.getText());
+        ContextCut topUp = draft.getContextCuts().get(draft.getContextCuts().size() - 1);
+        assertEquals("top-up", topUp.getCall());
+        assertTrue(topUp.describe(), topUp.isFits() && !topUp.isSent() && topUp.describe().endsWith(", not sent"));
+    }
+
+    @Test
+    public void aTopUpThatIsNotSentLeavesNoPassageOutOfTheReport() {
+        SectionAssignment a = SectionAssignment.builder("s1").title("Lärm").keyPoints(Arrays.asList("Tag"))
+                .passages(Arrays.asList(passage(1, 2000), passage(2, 2000)))
+                .keyPointPassages(Collections.singletonList(Arrays.asList(1, 2))).bookLanguage("German")
+                .wordsPerCall(450).answerTokens(1200).topUp(new TopUpCriteria(0.85, 2)).build();
+        String answer = "Satz 1 nennt Lärm mit einigen weiteren Wörtern für die Länge [1].";
+        // the top-up does not fit with both passages at the floor; the first call does, so it shows both
+        int context = tokens(SectionWriterPrompt.topUp(cutTo(a, PromptFit.FLOOR_CHARS), answer,
+                Collections.singletonList(2), 400), a) - 20;
+        Chat chat = new Chat().answer(answer);
+        List<String> log = new ArrayList<String>();
+        SectionDraft draft = new SectionWriter(chat, log::add).withContext(context).write(a);
+
+        assertEquals("no top-up call: " + log, 1, chat.requests.size());
+        assertTrue("the first call shows both", shown(prompt(chat.requests.get(0)), 2) != null);
+        ContextCut topUp = draft.getContextCuts().get(draft.getContextCuts().size() - 1);
+        assertEquals("top-up", topUp.getCall());
+        assertEquals(Collections.singletonList(2), topUp.getLeftOut());
+        assertFalse(topUp.isSent());
+        ContextCut.Totals totals = ContextCut.totals(draft.getContextCuts());
+        assertEquals("the only call sent left nothing out", 0, totals.leftOut);
+        assertEquals(0, totals.tooLarge);
     }
 
     @Test

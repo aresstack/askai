@@ -1813,7 +1813,13 @@ public final class PlanSectionWriter {
             int notSent = rewriteFit[1];
             String answer = rewrite(prepared, sentence, cited, letter, shape, neighbour(current, i - 1),
                     neighbour(current, i + 1), rewriteFit);
-            String reason = answer == null ? "Neufassung fehlgeschlagen" + (rewriteFit[1] > notSent
+            boolean unsent = rewriteFit[1] > notSent;
+            if (unsent) {
+                // no call went out: it counts as a sentence sent back, not as a rewrite call
+                calls--;
+                shapeCalls -= onlyShape ? 1 : 0;
+            }
+            String reason = answer == null ? "Neufassung fehlgeschlagen" + (unsent
                     ? ": passt nicht in den Schreibkontext" : "") : null;
             String fresh = answer == null ? null : parseSentence(answer);
             fresh = fresh != null && options.german() ? withoutSoBeforeLaut(fresh, names) : fresh;

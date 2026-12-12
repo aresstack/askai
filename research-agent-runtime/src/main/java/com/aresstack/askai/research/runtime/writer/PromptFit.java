@@ -22,7 +22,7 @@ import java.util.function.IntPredicate;
  * entry by entry from its end, the end of the previous section sentence by sentence from its start;</li>
  * <li>the longest passage texts, each cut to one length from its end after a sentence that keeps at least
  * {@link #FLOOR_CHARS} characters, so that the longest lose most and a short one nothing; no passage keeps less than
- * the floor (a cut inside a sentence ends at a word, at most one word short of it);</li>
+ * the floor (a cut inside a sentence ends at a word, at most {@link #WORD_CHARS} characters short of it);</li>
  * <li>the text of the section's earlier parts a later part reads, from its start (at a paragraph, a sentence or a
  * word), never below {@link #FLOOR_CHARS} less a word;</li>
  * <li>the key points of the section's other parts in the section plan a part call shows ("already written", "a later
@@ -45,6 +45,9 @@ final class PromptFit {
 
     /** A passage keeps at least this many characters of its text: about four sentences, one statement with context. */
     static final int FLOOR_CHARS = 500;
+
+    /** The longest word a cut at a word passes over; a longer token is cut through. */
+    static final int WORD_CHARS = 40;
 
     /** A key point of another part keeps at least this many characters in the section plan: its subject. */
     static final int PLAN_FLOOR_CHARS = 40;
@@ -175,10 +178,10 @@ final class PromptFit {
     /**
      * A passage's text cut to at most {@code chars} characters (two more for the mark of a cut inside a sentence): its
      * start, up to a sentence end in the second half, else up to a word with " …". A cut to {@link #FLOOR_CHARS} or
-     * more keeps the floor: its sentence end lies at the floor or later, a word cut ends at most one word short of
-     * {@code chars}. With sentence tags only whole sentences, as {@link SentenceTags} splits them, so every tag the
-     * call shows is the tag the check maps back; there the sentence that crosses the floor stays, even beyond
-     * {@code chars}.
+     * more keeps the floor: its sentence end lies at the floor or later, a word cut ends at most {@link #WORD_CHARS}
+     * characters short of the floor. With sentence tags only whole sentences, as {@link SentenceTags} splits them,
+     * so every tag the call shows is the tag the check maps back; there the sentence that crosses the floor stays,
+     * even beyond {@code chars}.
      */
     static String cut(String text, int chars, boolean wholeSentences) {
         if (text.length() <= chars) {
@@ -205,8 +208,10 @@ final class PromptFit {
                 return t.substring(0, i + 1);
             }
         }
+        // a word cut ends at most one ordinary word short of the cut (a long token such as an address is cut through)
         int space = t.lastIndexOf(' ', chars);
-        return (space > chars / 2 ? t.substring(0, space) : t.substring(0, chars)) + " …";
+        boolean atWord = space > Math.max(chars / 2, floor > 0 ? floor - WORD_CHARS : 0);
+        return (atWord ? t.substring(0, space) : t.substring(0, chars)) + " …";
     }
 
     /** Whether {@link #cut} gives less of the text than the call would show of it whole. */

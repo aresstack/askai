@@ -275,9 +275,21 @@ public final class SectionWriter {
      */
     private PromptFit.Fitted fit(SectionAssignment a, java.util.function.Function<SectionAssignment,
             List<ChatMessage>> build, String call, Scope scope) {
+        return fit(a, build, call, scope, null);
+    }
+
+    /**
+     * @param worth whether the fitted call is still worth sending (a top-up that shows an uncited passage); null:
+     *              always. A cut of a call that is not sent is recorded as not sent, so the report does not count it.
+     */
+    private PromptFit.Fitted fit(SectionAssignment a, java.util.function.Function<SectionAssignment,
+            List<ChatMessage>> build, String call, Scope scope,
+                                 java.util.function.Predicate<SectionAssignment> worth) {
         PromptFit.Fitted fitted = PromptFit.fit(a, build, call, scope.part, scope.context, scope.keep);
         if (fitted.cut != null) {
-            ContextCut cut = fitted.fits() || FIRST.equals(call) ? fitted.cut : fitted.cut.notSent();
+            boolean sent = FIRST.equals(call)
+                    || fitted.fits() && (worth == null || worth.test(fitted.assignment));
+            ContextCut cut = sent ? fitted.cut : fitted.cut.notSent();
             cut = scope.packed == null ? cut : cut.inPack(scope.packed);
             scope.cuts.add(cut);
             log.accept("section " + a.getSectionId() + ": " + cut.describe());
@@ -334,11 +346,9 @@ public final class SectionWriter {
             return "[...] " + tail.substring(sentence.end()).trim();
         }
         int space = tail.indexOf(' ');
-        return "[...] " + (space >= 0 && space < Math.max(reach, WORD_CHARS) ? tail.substring(space + 1) : tail).trim();
+        return "[...] " + (space >= 0 && space < Math.max(reach, PromptFit.WORD_CHARS) ? tail.substring(space + 1)
+                : tail).trim();
     }
-
-    /** The longest word a cut at a word start passes over. */
-    private static final int WORD_CHARS = 40;
 
     /** One call's worth: first answer, at most one continuation, at most one repair (with its own continuation). */
     SectionDraft writePart(SectionAssignment a) {
@@ -456,7 +466,8 @@ public final class SectionWriter {
                     + (byPoints ? ", by key points" : ""));
             final int missing = target - have;
             PromptFit.Fitted call = fit(a, x -> byPoints ? SectionWriterPrompt.topUpByKeyPoints(x, text, missing)
-                    : SectionWriterPrompt.topUp(x, text, shown(uncited, x), missing), "top-up", scope);
+                    : SectionWriterPrompt.topUp(x, text, shown(uncited, x), missing), "top-up", scope,
+                    x -> !shown(uncited, x).isEmpty());
             if (!call.fits()) {
                 log.accept("section " + a.getSectionId() + ": no top-up, its call does not fit the writer's context");
                 break;

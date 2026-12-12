@@ -941,39 +941,9 @@ public class PlanSectionWriterTest {
      */
     @Test
     public void theRewriteOfASentenceCitingElevenPassagesFitsTheWritersContext() throws Exception {
-        PlanSectionWriter.Options options = options();
-        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
-        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
-        List<SectionPlan.Question> questions = new ArrayList<SectionPlan.Question>();
-        for (int i = 1; i <= 11; i++) {
-            passages.add(new PassageLookup.Passage("d" + i, "quelle-" + i, "https://www.solarhaendler-" + i
-                    + ".at/ratgeber-" + i, "Passage " + i + ". " + filler(options), "HERSTELLER_HANDEL", "AT"));
-            evidence.add(ev("d" + i, "quelle-" + i, "f" + i));
-            questions.add(q("f" + i, "Welche Sensortypen der Gruppe " + i
-                    + " erfassen Umgebungsgefahren am Arbeitsplatz?", QuestionEvidence.LABEL_DIRECT));
-        }
-        SectionPlan.Section section = section("abschnitt-1-1", "Sensorische Grundlagen", 450, evidence,
-                Collections.<SectionPlan.Evidence>emptyList(), questions,
-                Collections.<SectionPlan.Contradiction>emptyList());
-        String all = "Sensoren am Körper messen Lärm, Staub und Erschütterungen im laufenden Betrieb "
-                + "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].";
-        Scripted writer = new Scripted(messages -> {
-            if (PlanSectionWriter.REWRITE_SYSTEM.equals(messages.get(0).getContent())) {
-                return MainModelChatResult.ok("{\"sentence\":\"Sensoren am Körper messen Lärm im Betrieb [1].\"}");
-            }
-            return MainModelChatResult.ok(messages.get(messages.size() - 1).getContent()
-                    .contains("SECTION TEXT SO FAR") ? PART_TWO : all);
-        });
-        StringBuilder reason = new StringBuilder("Die Passage nennt Sensoren am Körper, ");
-        while (reason.length() < 320) {
-            reason.append("aber nicht alle Gefahren, die der Satz aufzählt, und nicht den laufenden Betrieb; ");
-        }
-        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
-        said.put("Sensoren am Körper", new String[]{"TEILWEISE", "Sensoren am Körper messen Lärm",
-                reason.toString(), "ALS_TATSACHE", "NICHT_GEKENNZEICHNET"});
+        Scripted writer = elevenSellersWriter();
         List<String> log = Collections.synchronizedList(new ArrayList<String>());
-        WrittenSection written = new PlanSectionWriter(writer, checker(said), PassageLookup.of(passages),
-                new SentenceVerdicts(), null, options, CLOCK, log::add).write(plan(section), section);
+        WrittenSection written = writeElevenSellers(writer, options(), log);
 
         List<ChatMessage> eleven = null;
         for (List<ChatMessage> rewrite : writer.rewrites()) {
@@ -993,6 +963,69 @@ public class PlanSectionWriterTest {
         assertTrue(lines, lines.contains("the rewrite call did not fit the writer's context of 8192 tokens"));
         assertTrue(written.getCounts().toString(), written.count("neuKontextGekuerzt") >= 1);
         assertEquals(0, written.count("neuKontextZuGross"));
+    }
+
+    /**
+     * A rewrite that does not fit even with every cited passage at the floor (here with an answer budget of 4,096
+     * tokens) is not sent: the sentence stays, the count says so, and it is no rewrite call.
+     */
+    @Test
+    public void aRewriteThatDoesNotFitEvenAtTheFloorIsNotSentAndNoRewriteCall() throws Exception {
+        Scripted writer = elevenSellersWriter();
+        List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        WrittenSection written = writeElevenSellers(writer, options().withRewriteTokens(4096), log);
+
+        assertTrue("no rewrite went out", writer.rewrites().isEmpty());
+        assertTrue(String.join("\n", log), String.join("\n", log).contains("a rewrite was not sent, its call does "
+                + "not fit the writer's context; the sentence stays"));
+        assertEquals(1, written.count("zurueck"));
+        assertEquals(0, written.count("neuAufrufe"));
+        assertEquals(1, written.count("neuKontextGekuerzt"));
+        assertEquals(1, written.count("neuKontextZuGross"));
+        assertTrue(written.getText(), written.getText().contains("[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]"));
+    }
+
+    /** The writer of {@link #writeElevenSellers}: one sentence citing all eleven, a rewrite citing the first. */
+    private static Scripted elevenSellersWriter() {
+        String all = "Sensoren am Körper messen Lärm, Staub und Erschütterungen im laufenden Betrieb "
+                + "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].";
+        return new Scripted(messages -> {
+            if (PlanSectionWriter.REWRITE_SYSTEM.equals(messages.get(0).getContent())) {
+                return MainModelChatResult.ok("{\"sentence\":\"Sensoren am Körper messen Lärm im Betrieb [1].\"}");
+            }
+            return MainModelChatResult.ok(messages.get(messages.size() - 1).getContent()
+                    .contains("SECTION TEXT SO FAR") ? PART_TWO : all);
+        });
+    }
+
+    /**
+     * A section of eleven questions with one Austrian seller passage each, written in one call; the check finds every
+     * pair partly carried, stated as a fact and of another legal space, with a reason of 320 characters.
+     */
+    private static WrittenSection writeElevenSellers(Scripted writer, PlanSectionWriter.Options options,
+                                                     List<String> log) throws Exception {
+        List<PassageLookup.Passage> passages = new ArrayList<PassageLookup.Passage>();
+        List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
+        List<SectionPlan.Question> questions = new ArrayList<SectionPlan.Question>();
+        for (int i = 1; i <= 11; i++) {
+            passages.add(new PassageLookup.Passage("d" + i, "quelle-" + i, "https://www.solarhaendler-" + i
+                    + ".at/ratgeber-" + i, "Passage " + i + ". " + filler(options), "HERSTELLER_HANDEL", "AT"));
+            evidence.add(ev("d" + i, "quelle-" + i, "f" + i));
+            questions.add(q("f" + i, "Welche Sensortypen der Gruppe " + i
+                    + " erfassen Umgebungsgefahren am Arbeitsplatz?", QuestionEvidence.LABEL_DIRECT));
+        }
+        SectionPlan.Section section = section("abschnitt-1-1", "Sensorische Grundlagen", 450, evidence,
+                Collections.<SectionPlan.Evidence>emptyList(), questions,
+                Collections.<SectionPlan.Contradiction>emptyList());
+        StringBuilder reason = new StringBuilder("Die Passage nennt Sensoren am Körper, ");
+        while (reason.length() < 320) {
+            reason.append("aber nicht alle Gefahren, die der Satz aufzählt, und nicht den laufenden Betrieb; ");
+        }
+        Map<String, String[]> said = new LinkedHashMap<String, String[]>();
+        said.put("Sensoren am Körper", new String[]{"TEILWEISE", "Sensoren am Körper messen Lärm",
+                reason.toString(), "ALS_TATSACHE", "NICHT_GEKENNZEICHNET"});
+        return new PlanSectionWriter(writer, checker(said), PassageLookup.of(passages), new SentenceVerdicts(), null,
+                options, CLOCK, log::add).write(plan(section), section);
     }
 
     /**
