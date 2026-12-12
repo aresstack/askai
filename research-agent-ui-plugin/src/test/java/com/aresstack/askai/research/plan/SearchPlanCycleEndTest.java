@@ -878,6 +878,37 @@ public class SearchPlanCycleEndTest {
     }
 
     @Test
+    public void theGateNamesThemesWithoutAPrimarySourceApartFromThoseWithoutSources() {
+        List<String> none = Collections.<String>emptyList();
+        Map<String, String> noThin = Collections.<String, String>emptyMap();
+        assertEquals("1 node has no covering sources yet: Beta. 2 nodes have their sources, but no primary source"
+                        + " (law text, authority, standards body or study) was read for them: Technik und Komponenten,"
+                        + " Wirtschaftlichkeit. Request changes with a search as the comment (/request-changes …) to"
+                        + " search for them, or approve the sources as they are.",
+                ResearchAgentSessionGateAccess.gate(Arrays.asList("Technik und Komponenten", "Beta",
+                        "Wirtschaftlichkeit"), noThin, none, Arrays.asList("Technik und Komponenten",
+                        "Wirtschaftlichkeit"), -1, 0, none, false));
+        assertEquals("1 node has its sources, but no primary source (law text, authority, standards body or study)"
+                        + " was read for it: Wirtschaftlichkeit. Approve the sources, or request changes naming the"
+                        + " searches you want run.",
+                ResearchAgentSessionGateAccess.gate(Collections.singletonList("Wirtschaftlichkeit"), noThin, none,
+                        Collections.singletonList("Wirtschaftlichkeit"), -1, 0, none, false));
+        assertEquals("2 Themen haben ihre Quellen, aber zu ihnen wurde keine Primärquelle (Gesetzestext, Behörde,"
+                        + " Normungsgremium oder Studie) gelesen: Technik und Komponenten, Wirtschaftlichkeit. Gib die"
+                        + " Quellen frei (/approve) oder verlange Änderungen (/request-changes) und nenne die Suchen,"
+                        + " die laufen sollen.",
+                ResearchAgentSessionGateAccess.gate(Arrays.asList("Technik und Komponenten", "Wirtschaftlichkeit"),
+                        noThin, none, Arrays.asList("Technik und Komponenten", "Wirtschaftlichkeit"), -1, 0, none,
+                        true));
+        assertEquals("1 Thema hat seine Quellen, aber zu ihm wurde keine Primärquelle (Gesetzestext, Behörde,"
+                        + " Normungsgremium oder Studie) gelesen: Wirtschaftlichkeit. Gib die Quellen frei (/approve)"
+                        + " oder verlange Änderungen (/request-changes) und nenne die Suchen, die laufen sollen.",
+                ResearchAgentSessionGateAccess.gate(Collections.singletonList("Wirtschaftlichkeit"), noThin, none,
+                        Collections.singletonList("Wirtschaftlichkeit"), -1, 0, none, true));
+        assertNull(ResearchAgentSessionGateAccess.gate(none, noThin, none, none, -1, 0, none, true));
+    }
+
+    @Test
     public void theGateSpeaksGermanInAGermanSession() {
         Map<String, String> thin = Collections.singletonMap("Entstehung", "15 verschiedene Passagen, Schwelle 16");
         List<String> none = Collections.<String>emptyList();

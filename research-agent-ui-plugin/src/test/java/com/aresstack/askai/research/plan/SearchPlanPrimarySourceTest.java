@@ -450,6 +450,11 @@ public class SearchPlanPrimarySourceTest {
         // a reopened session reads the same end from the record
         assertEquals(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, h.queue(rule(), BAR).outcome().getReason());
         assertEquals(Collections.singletonList("Alpha"), h.queue.outcome().getNoPrimary());
+        assertEquals("1 Thema hat seine Quellen, aber zu ihm wurde keine Primärquelle (Gesetzestext, Behörde,"
+                + " Normungsgremium oder Studie) gelesen: Alpha. Gib die Quellen frei (/approve) oder verlange"
+                + " Änderungen (/request-changes) und nenne die Suchen, die laufen sollen.",
+                com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.gate(h.queue.outcome(),
+                        h.pending(), 0, true));
     }
 
     @Test
