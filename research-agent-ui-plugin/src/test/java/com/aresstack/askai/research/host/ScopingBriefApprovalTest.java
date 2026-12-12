@@ -278,9 +278,10 @@ public class ScopingBriefApprovalTest {
     public void anExclusionCardsSubCardsGoToTheBlacklistAtSubmitAndTheDividerSaysSoOnce() throws Exception {
         Fx fx = new Fx();
         toSubmittableConcept(fx);
+        assertEquals(null, fx.session.editMission("Plugin isolation. Desktop toolkits are not covered."));
         addCard(fx, "Out of scope");
         assertTrue(fx.session.conceptBranchService().addCards(java.util.Collections.singletonList("Out of scope"),
-                java.util.Arrays.asList("Swing", "AWT")).isApplied());
+                java.util.Arrays.asList("Swing", "AWT", "tasks")).isApplied());
 
         assertEquals(ScopingApprovalOutcome.SUCCESS, fx.session.approveScopingBriefAndContinue());
 
@@ -292,8 +293,8 @@ public class ScopingBriefApprovalTest {
                 com.aresstack.askai.research.plan.ConceptPlanNodes.of(frozen.getApprovedDocument(),
                         frozen.getEffectiveDocument(), null, frozen.getMission(), frozen.getPin().getBlacklist())));
         assertEquals("infos: " + fx.sink.infos, 1, countContaining(fx.sink.infos,
-                "The search plan takes the card \"Out of scope\" as the mission's exclusions, not as a theme: no "
-                        + "search, no coverage, no primary source. Its sub-cards are on the blacklist: Swing, AWT."));
+                "The search plan treats the card \"Out of scope\" as what the mission excludes, not as a theme: no "
+                        + "search, no coverage check, no primary source. Its sub-cards are on the blacklist: Swing, AWT."));
 
         // a reopen and a second submit say it once more, for the new transition, and add nothing twice
         assertTrue(fx.session.dispatch(ResearchCommandType.REOPEN_CONCEPT, null).isAccepted());
@@ -303,19 +304,36 @@ public class ScopingBriefApprovalTest {
         assertEquals(1, java.util.Collections.frequency(fx.session.currentScopeDraft().getExclusions(), "Swing"));
     }
 
-    /** The concept of round 6T: an exclusion card without sub-cards adds nothing to the blacklist. */
+    /** A mission that leaves nothing out: a card titled like exclusions stays a theme and nothing is said. */
     @Test
-    public void anEmptyExclusionCardIsNamedAtSubmitAndAddsNothingToTheBlacklist() throws Exception {
+    public void withoutAnExclusionInTheMissionTheCardStaysATheme() throws Exception {
         Fx fx = new Fx();
         toSubmittableConcept(fx);
         addCard(fx, "Exclusions");
 
         assertEquals(ScopingApprovalOutcome.SUCCESS, fx.session.approveScopingBriefAndContinue());
 
+        assertEquals("infos: " + fx.sink.infos, 0, countContaining(fx.sink.infos, "what the mission excludes"));
+        FrozenConcept frozen = fx.session.frozenConcept();
+        assertEquals(java.util.Arrays.asList("Tasks", "Applets", "Exclusions"), planLabels(
+                com.aresstack.askai.research.plan.ConceptPlanNodes.of(frozen.getApprovedDocument(),
+                        frozen.getEffectiveDocument(), null, frozen.getMission(), frozen.getPin().getBlacklist())));
+    }
+
+    /** The concept of round 6T: an exclusion card without sub-cards adds nothing to the blacklist. */
+    @Test
+    public void anEmptyExclusionCardIsNamedAtSubmitAndAddsNothingToTheBlacklist() throws Exception {
+        Fx fx = new Fx();
+        toSubmittableConcept(fx);
+        assertEquals(null, fx.session.editMission("Plugin isolation. Applets in the browser are out of scope."));
+        addCard(fx, "Exclusions");
+
+        assertEquals(ScopingApprovalOutcome.SUCCESS, fx.session.approveScopingBriefAndContinue());
+
         assertTrue(fx.session.currentScopeDraft().getExclusions().isEmpty());
         assertEquals("infos: " + fx.sink.infos, 1, countContaining(fx.sink.infos,
-                "The search plan takes the card \"Exclusions\" as the mission's exclusions, not as a theme: no "
-                        + "search, no coverage, no primary source."));
+                "The search plan treats the card \"Exclusions\" as what the mission excludes, not as a theme: no "
+                        + "search, no coverage check, no primary source."));
         assertEquals("infos: " + fx.sink.infos, 0, countContaining(fx.sink.infos, "sub-cards"));
         FrozenConcept frozen = fx.session.frozenConcept();
         assertEquals(java.util.Arrays.asList("Tasks", "Applets"), planLabels(

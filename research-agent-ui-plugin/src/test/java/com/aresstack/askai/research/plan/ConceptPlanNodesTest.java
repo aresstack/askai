@@ -172,10 +172,14 @@ public class ConceptPlanNodesTest {
             assertEquals(plain.get(i).getBaseQuery(), nodes.get(i).getBaseQuery());
         }
 
-        // an exclusion card at any level is left out with its sub-cards, the excluded things
+        // a first-level exclusion card is left out with its sub-cards; a nested "Ausschlüsse" is a theme
         List<String> deep = labels(ConceptPlanNodes.of(ExclusionCardsTest.WITH_SUB_CARDS,
                 ExclusionCardsTest.WITH_SUB_CARDS, null, mission, Collections.<String>emptyList()));
-        assertEquals(Arrays.asList("Technik", "Wechselrichter", "Recht"), deep);
+        assertEquals(Arrays.asList("Technik", "Wechselrichter", "Speicher", "Versicherung und Haftung",
+                "Ausschlüsse", "Grobe Fahrlässigkeit"), deep);
+        // a mission that leaves nothing out keeps the card a theme
+        assertTrue(labels(ConceptPlanNodes.of(ExclusionCardsTest.ROUND_6T, ExclusionCardsTest.ROUND_6T, null,
+                "Ein Praxisbuch über Balkonkraftwerke.", Collections.<String>emptyList())).contains("Ausschlüsse"));
     }
 
     static List<String> labels(List<ConceptQueryPlan.Node> nodes) {
