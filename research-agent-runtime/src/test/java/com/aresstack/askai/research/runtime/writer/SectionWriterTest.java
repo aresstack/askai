@@ -394,6 +394,10 @@ public class SectionWriterTest {
     @Test
     public void aSectionIsWrittenInOnePartPerCallTargetAndAtMostOnePerKeyPoint() {
         assertEquals(3, SectionAssignment.partCount(1100, 450, 4));
+        assertEquals("eleven key points fit one part", 1, SectionAssignment.partCount(450, 450, 11));
+        assertEquals("twelve do not", 2, SectionAssignment.partCount(450, 450, 12));
+        assertEquals(4, SectionAssignment.partCount(900, 450, 40));
+        assertEquals(3, SectionAssignment.partCount(0, 450, 30));
         assertEquals(2, SectionAssignment.partCount(1100, 450, 2));
         assertEquals(1, SectionAssignment.partCount(0, 450, 4));
         assertEquals(1, SectionAssignment.partCount(1100, 450, 0));

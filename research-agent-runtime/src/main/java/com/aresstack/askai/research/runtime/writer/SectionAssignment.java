@@ -145,7 +145,8 @@ public final class SectionAssignment {
 
     /**
      * How many key-point parts, one writer call each, a section is written in: its words over the words per call,
-     * at least one and at most one per key point. {@code EvidenceAssignments} sizes the evidence pack with it.
+     * and at least enough parts that none has more than {@link #MAX_KEY_POINTS_PER_PART} key points; at least one and
+     * at most one per key point. {@code EvidenceAssignments} sizes the evidence pack with it.
      *
      * @param sectionWords words the section aims for (0 = one call's target)
      * @param wordsPerCall the word target of one call (at least {@link #MIN_WORDS_PER_CALL})
@@ -154,8 +155,18 @@ public final class SectionAssignment {
     public static int partCount(int sectionWords, int wordsPerCall, int keyPoints) {
         int per = Math.max(MIN_WORDS_PER_CALL, wordsPerCall);
         int words = sectionWords > 0 ? sectionWords : per;
-        return Math.max(1, Math.min((words + per - 1) / per, keyPoints));
+        int byKeyPoints = (keyPoints + MAX_KEY_POINTS_PER_PART - 1) / MAX_KEY_POINTS_PER_PART;
+        return Math.max(1, Math.min(Math.max((words + per - 1) / per, byKeyPoints), keyPoints));
     }
+
+    /**
+     * The most key points one part is written with. Each keeps its first passage in the writer's call (a fit to the
+     * context never leaves it out), so a part with more does not fit the writer's context of 8,192 tokens even with
+     * every passage at the floor of the fit: measured on the stock of the book run (review of the fit check,
+     * 12.12.2026), a part with twenty key points of one passage each still came to 8,197 tokens after the fit, one
+     * with thirty to 11,191; parts of eleven fit.
+     */
+    public static final int MAX_KEY_POINTS_PER_PART = 11;
 
     public static Builder builder(String sectionId) {
         return new Builder(sectionId);
