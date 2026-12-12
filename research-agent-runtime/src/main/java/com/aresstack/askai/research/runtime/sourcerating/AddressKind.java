@@ -20,6 +20,11 @@ import java.util.Locale;
  * {@code bund.de}, {@code europa.eu}, {@code admin.ch}), a host named as a public body (it starts with
  * {@code bundes}, but not {@code bundesverband}, or holds {@code ministerium}, {@code bundesamt}, {@code landesamt},
  * or ends in {@code register}) and a consumer advice centre ({@code verbraucherzentrale}, {@code vzbv}) are tier 1;
+ * the name counts only under a domain a public body can have: a country code ({@code .de}, {@code .at}, ...) that
+ * is neither a commercial second level ({@code co.uk}, {@code com.au}) nor one sold as a brand ({@code .io},
+ * {@code .co}, ...), or {@code .org}, {@code .int}; a name like a public body on {@code .com}, {@code .net},
+ * {@code .info}, {@code .shop} or another generic domain anyone can buy is a private site and gets no tier from it
+ * (a public body there must be on the list);
  * </li>
  * <li>an address shaped like a shop or a company blog (a path part {@code shop}, {@code produkt}, {@code products},
  * {@code collections}, {@code kaufen}, {@code blog}, {@code blogs}, a first path part {@code pages}, ..., a host under
@@ -84,6 +89,18 @@ public final class AddressKind {
     /** Second-level labels under a country code that only public bodies and universities get. */
     private static final List<String> PUBLIC_SECOND_LEVEL =
             Collections.unmodifiableList(java.util.Arrays.asList("gov", "gouv", "govt", "gv", "gob", "gc", "ac", "edu"));
+    /**
+     * Country codes sold worldwide as brand domains ({@code .io}, {@code .co}, ...): a name like a public body there
+     * says as little as under {@code .com}.
+     */
+    private static final List<String> BRAND_COUNTRY_CODES = Collections.unmodifiableList(
+            java.util.Arrays.asList("io", "co", "me", "tv", "cc", "ai", "ws", "to", "fm", "ly"));
+    /** Second levels under a country code that anyone can register a business under ({@code co.uk}, {@code com.au}). */
+    private static final List<String> COMMERCIAL_SECOND_LEVEL = Collections.unmodifiableList(
+            java.util.Arrays.asList("co", "com", "net", "biz", "ltd", "plc"));
+    /** Generic top-level domains a public body may have besides the public ones: the rest anyone can buy. */
+    private static final List<String> NON_COMMERCIAL_GENERIC =
+            Collections.unmodifiableList(java.util.Arrays.asList("org", "int"));
     /** Public domains that are not a top-level suffix but a public second level. */
     private static final List<String> PUBLIC_DOMAINS =
             Collections.unmodifiableList(java.util.Arrays.asList("bund.de", "europa.eu", "admin.ch"));
@@ -147,7 +164,7 @@ public final class AddressKind {
         }
         String name = registrableName(labels);
         String publicBody = publicBodyPart(name);
-        if (publicBody != null) {
+        if (publicBody != null && !commercialDomain(labels)) {
             return new Guess(1, Reason.PUBLIC_BODY_NAME, publicBody);
         }
         if (name.contains("verbraucherzentrale") || "vzbv".equals(name)) {
@@ -192,6 +209,26 @@ public final class AddressKind {
             }
         }
         return null;
+    }
+
+    /**
+     * Whether the host lies under a domain anyone can buy for a business, so that a name like a public body says
+     * nothing: a generic domain other than {@code .org} and {@code .int} ({@code .com}, {@code .net}, {@code .info},
+     * {@code .shop}, ...), a country code sold as a brand ({@code .io}, {@code .co}, ...) or a commercial second level
+     * under a country code ({@code co.uk}, {@code com.au}). A plain country domain ({@code .de}, {@code .at}) is none.
+     */
+    static boolean commercialDomain(String[] labels) {
+        String last = labels[labels.length - 1];
+        if (labels.length < 2) {
+            return false;
+        }
+        if (last.length() != 2) {
+            return !NON_COMMERCIAL_GENERIC.contains(last);
+        }
+        if (BRAND_COUNTRY_CODES.contains(last)) {
+            return true;
+        }
+        return labels.length >= 3 && COMMERCIAL_SECOND_LEVEL.contains(labels[labels.length - 2]);
     }
 
     /** The name a host is registered under, without hyphens: {@code verbraucherzentrale-bayern.de} -> its first label. */
