@@ -922,8 +922,9 @@ public final class BookRunJob {
             say(run, listener, PROFILES_UNREADABLE + PROFILES_ANEW);
             return Collections.emptyMap();
         }
-        if (earlier == null) {
-            // a run of an older version, or a folder only partly written: no profiles that belong to the result
+        if (earlier == null || earlier.size() == 0) {
+            // a run of an older version, a folder only partly written, or a run whose every profile failed: no
+            // profiles that belong to the result
             say(run, listener, NO_PROFILES + PROFILES_ANEW);
             return Collections.emptyMap();
         }
@@ -944,6 +945,9 @@ public final class BookRunJob {
                 + "am Weidezaun; nur neue oder geänderte Quellen bewertet das Modell neu.";
     }
 
+    /** What the report says of the profiles a run takes from the last one. */
+    static final String KEPT_PROFILES_RULE = " Übernommen wird der Steckbrief einer Quelle, die im letzten Lauf einen "
+            + "Steckbrief bekam und deren Adresse, Titel, Textanfang und Überschriften seither unverändert sind.";
     /** The end of a line that says why the run takes no profiles of the last run. */
     static final String PROFILES_ANEW = " Die Quellensteckbriefe werden für jede Quelle neu erstellt.";
     /** No profiles belong to the last result: an older version of the program, or a folder only partly written. */
@@ -952,11 +956,19 @@ public final class BookRunJob {
     static final String PROFILES_UNREADABLE = "Die Quellensteckbriefe des letzten Laufs sind nicht lesbar.";
 
     /**
-     * The line of the summary and the report on the profiles a run took from the last one:
-     * {@code "Quellensteckbriefe: 130 aus dem letzten Lauf übernommen, 3 neu erstellt."}
+     * The line of the summary and the report on the profiles of a run that was handed the last run's profiles:
+     * {@code "Quellensteckbriefe: 130 aus dem letzten Lauf übernommen, 3 neu erstellt, 1 ohne Ergebnis."}; the last
+     * part only when the model gave no valid profile for a source.
      */
-    static String keptProfilesSummary(int kept, int drawn) {
-        return "Quellensteckbriefe: " + kept + " aus dem letzten Lauf übernommen, " + drawn + " neu erstellt.";
+    static String keptProfilesSummary(int kept, int drawn, int failed) {
+        return "Quellensteckbriefe: " + kept + " aus dem letzten Lauf übernommen, " + drawn + " neu erstellt"
+                + (failed > 0 ? ", " + failed + " ohne Ergebnis" : "") + ".";
+    }
+
+    /** The line of the summary and the report on the profiles of a run, from its opening. */
+    static String keptProfilesSummary(BookRun.Opening opening) {
+        return keptProfilesSummary(opening.getProfilesKept().size(), opening.getProfilesDrawn(),
+                opening.getProfilesFailed());
     }
 
     /** The line that says the check takes the verdicts of the last run. */
@@ -1384,11 +1396,9 @@ public final class BookRunJob {
                     + "Quellenart zuerst, dann folgte der Rest nach Nähe.\n"
                     : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
         }
-        if (!result.getOpening().getProfilesKept().isEmpty()) {
-            report.append("\n").append(keptProfilesSummary(result.getOpening().getProfilesKept().size(),
-                    result.getOpening().getProfiles().size() - result.getOpening().getProfilesKept().size()))
-                    .append(" Übernommen wird der Steckbrief einer Quelle, deren Adresse, Titel, Textanfang und "
-                            + "Überschriften seit dem letzten Lauf unverändert sind.\n");
+        if (result.getOpening().isProfilesOffered()) {
+            report.append("\n").append(keptProfilesSummary(result.getOpening())).append(KEPT_PROFILES_RULE)
+                    .append('\n');
         }
         report.append(readingReport(result));
         report.append(heldReport(result.getOpening(), basket));
@@ -1901,9 +1911,9 @@ public final class BookRunJob {
         run.addProperty("kontextTokens", models.contextTokens);
         run.addProperty("gliederungAusLetztemLauf", result.getOpening().isKept());
         run.addProperty("urteileAusLetztemLauf", EvidenceRounds.totals(result.getReadings().values()).getKept());
-        int profilesKept = result.getOpening().getProfilesKept().size();
-        run.addProperty("steckbriefeAusLetztemLauf", profilesKept);
-        run.addProperty("steckbriefeNeu", result.getOpening().getProfiles().size() - profilesKept);
+        run.addProperty("steckbriefeAusLetztemLauf", result.getOpening().getProfilesKept().size());
+        run.addProperty("steckbriefeNeu", result.getOpening().getProfilesDrawn());
+        run.addProperty("steckbriefeOhneErgebnis", result.getOpening().getProfilesFailed());
         run.addProperty("modell", models.research.modelName());
         run.addProperty("schreibModell", models.writer.modelName());
         run.addProperty("pruefModell", models.check.modelName());
@@ -2070,10 +2080,8 @@ public final class BookRunJob {
         if (reading.getKept() > 0) {
             text.append(keptVerdictsSummary(reading)).append('\n');
         }
-        if (!result.getOpening().getProfilesKept().isEmpty()) {
-            text.append(keptProfilesSummary(result.getOpening().getProfilesKept().size(),
-                    result.getOpening().getProfiles().size() - result.getOpening().getProfilesKept().size()))
-                    .append('\n');
+        if (result.getOpening().isProfilesOffered()) {
+            text.append(keptProfilesSummary(result.getOpening())).append('\n');
         }
         if (!result.getOpening().getHeldInside().isEmpty()) {
             text.append(heldInsideSummary(result.getOpening().getHeldInside().size())).append('\n');

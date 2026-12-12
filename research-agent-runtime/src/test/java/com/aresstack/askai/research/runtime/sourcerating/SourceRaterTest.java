@@ -549,5 +549,22 @@ public class SourceRaterTest {
         assertTrue(SourceRater.rules("de").startsWith(SourceRater.SYSTEM_DE));
         assertTrue(SourceRater.rules("en").startsWith(SourceRater.SYSTEM_EN));
         assertTrue(SourceRater.rules("de").contains(SourceRater.schema(true)));
+        // the rules hold the instructions of the prompt, so a version that changes them changes the rules
+        String request = rater.request(sample);
+        String kinds = request.substring(request.indexOf("Quellenarten:"), request.indexOf("Weidezaun des Buchs:"));
+        assertTrue(kinds.contains("Eigeninteresse:") && kinds.contains("Datum:"));
+        assertTrue(kinds, SourceRater.rules("de").contains(kinds));
+        String verdict = request.substring(request.indexOf("gegenstand: in einem Satz"),
+                request.indexOf(SourceRater.schema(true)));
+        assertTrue(verdict.contains("Im Zweifel UNKLAR, nie AUSSEN."));
+        assertTrue(verdict, SourceRater.rules("de").contains(verdict));
+        SourceRater english = new SourceRater(chat, KnownDomains.none(), "en", new SourceRater.Options(1, 200), null,
+                CLOCK, ResearchFence.of("Mission: rainwater in the house"));
+        String englishRequest = english.request(sample);
+        String englishKinds = englishRequest.substring(englishRequest.indexOf("Kinds of source"),
+                englishRequest.indexOf("Weidezaun (fence) of the book:"));
+        assertTrue(englishKinds, SourceRater.rules("en").contains(englishKinds));
+        assertFalse(SourceRater.rules("de").contains("Kinds of source"));
+        assertFalse(SourceRater.rules("de").contains("Regenwasser"));
     }
 }
