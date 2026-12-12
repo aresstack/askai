@@ -71,6 +71,7 @@ public class AddressKindTest {
         assertTrue(!RULES.of("https://www.bundesstelle-verbraucherschutz.com/x").isPrimary());
         assertGuess(2, AddressKind.Reason.NONE, RULES.of("https://bundesamt-fuer-solar.net/x"));
         assertGuess(2, AddressKind.Reason.NONE, RULES.of("https://www.landesamt-energie.info/x"));
+        assertGuess(2, AddressKind.Reason.NONE, RULES.of("https://www.bundesstelle-verbraucherschutz.org/x"));
         assertGuess(2, AddressKind.Reason.NONE, RULES.of("https://umweltministerium.shop/x"));
         assertGuess(2, AddressKind.Reason.NONE, RULES.of("https://www.solarregister.online/x"));
         assertGuess(2, AddressKind.Reason.NONE, RULES.of("https://bundesnetz.io/x"));
@@ -83,14 +84,18 @@ public class AddressKindTest {
     }
 
     @Test
-    public void aPublicBodyNameOnACountryDomainOrOrgOrIntStaysFirst() {
+    public void aPublicBodyNameOnACountryDomainOrIntStaysFirst() {
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://www.bundesnetzagentur.de/x"));
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://www.sozialministerium.at/x"));
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://www.bundesamt-x.ch/x"));
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://www.bundesministerium-x.eu/x"));
-        assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://www.bundesstiftung-x.org/x"));
+        assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://www.bundesamt-x.int/x"));
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://landesamt-x.or.at/x"));
+        assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("https://bundesministerium.xn--p1ai/x"));
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("www.bundesnetzagentur.de › DE › Vportal"));
+        // text glued to the ending is not read as a domain anyone can buy
+        assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("www.bundesnetzagentur.de\u203aDE\u203aVportal"));
+        assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("bundesnetzagentur.de,"));
     }
 
     @Test
@@ -98,6 +103,12 @@ public class AddressKindTest {
         AddressKind.Guess guess = AddressKind.shipped().of("https://link.springer.com/article/x");
         assertEquals(guess.toString(), AddressKind.Reason.LISTED, guess.getReason());
         assertTrue(guess.isPrimary());
+        // a public body on a domain anyone can buy counts only through the list, and then fully
+        AddressKind listed = new AddressKind(KnownDomains.parse("{\"domains\":[{\"domain\":\"bundesamt-x.com\","
+                + "\"quellenart\":\"BEHOERDE_UNFALLVERSICHERUNG\",\"rechtsraum\":\"DE\"}]}"));
+        assertGuess(1, AddressKind.Reason.LISTED, listed.of("https://www.bundesamt-x.com/x"));
+        assertTrue(listed.of("https://www.bundesamt-x.com/x").isPrimary());
+        assertGuess(2, AddressKind.Reason.NONE, RULES.of("https://www.bundesamt-x.com/x"));
     }
 
     @Test
@@ -112,8 +123,11 @@ public class AddressKindTest {
         assertTrue(!AddressKind.commercialDomain("www.x.de".split("\\.")));
         assertTrue(!AddressKind.commercialDomain("x.at".split("\\.")));
         assertTrue(!AddressKind.commercialDomain("x.eu".split("\\.")));
-        assertTrue(!AddressKind.commercialDomain("x.org".split("\\.")));
+        assertTrue(AddressKind.commercialDomain("x.org".split("\\.")));
         assertTrue(!AddressKind.commercialDomain("x.int".split("\\.")));
+        assertTrue(!AddressKind.commercialDomain("x.xn--p1ai".split("\\.")));
+        assertTrue(!AddressKind.commercialDomain("x.de\u203ade\u203avportal".split("\\.")));
+        assertTrue(!AddressKind.commercialDomain(new String[0]));
         assertTrue(!AddressKind.commercialDomain("x.or.at".split("\\.")));
         assertTrue(!AddressKind.commercialDomain("localhost".split("\\.")));
     }
