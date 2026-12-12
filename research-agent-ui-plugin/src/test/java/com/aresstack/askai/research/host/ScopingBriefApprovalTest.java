@@ -278,7 +278,9 @@ public class ScopingBriefApprovalTest {
     public void anExclusionCardsSubCardsGoToTheBlacklistAtSubmitAndTheDividerSaysSoOnce() throws Exception {
         Fx fx = new Fx();
         toSubmittableConcept(fx);
-        assertEquals(null, fx.session.editMission("Plugin isolation. Desktop toolkits are not covered."));
+        // the mission names the sub-cards it leaves out; "tasks" names a theme card and stays off the blacklist
+        assertEquals(null, fx.session.editMission("Plugin isolation. Desktop toolkits such as Swing and AWT are not "
+                + "covered."));
         addCard(fx, "Out of scope");
         assertTrue(fx.session.conceptBranchService().addCards(java.util.Collections.singletonList("Out of scope"),
                 java.util.Arrays.asList("Swing", "AWT", "tasks")).isApplied());

@@ -6005,9 +6005,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * The sub-cards of the first-level cards that hold the mission's exclusions ("Ausschlüsse",
      * {@link com.aresstack.askai.research.plan.ExclusionCards}) that are not on the blacklist yet: at submit they go
      * there, the scope's typed exclusions, so the fence, the query hygiene and the search-result filter know them
-     * (after the freeze a card name is refused there). A sub-card named like a card elsewhere in the concept stays
-     * off: that card is a theme. The plan leaves the exclusion card out ({@code ConceptPlanNodes}); the divider says
-     * so once ({@link #exclusionCardsLine}).
+     * (after the freeze a card name is refused there). Only sub-cards the mission itself leaves out by name go
+     * there; one that a card elsewhere in the concept names stays off, since that card is a theme. The plan leaves
+     * the exclusion card out ({@code ConceptPlanNodes}); the divider says so once ({@link #exclusionCardsLine}).
      */
     private java.util.List<String> pendingExclusionCardTerms() {
         com.aresstack.askai.research.concept.ConceptBranchService service = conceptBranchService();
@@ -6018,8 +6018,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 com.aresstack.askai.research.plan.ExclusionCards.of(service.store().effectiveContent(),
                         currentMission());
         if (!found.getSkipped().isEmpty()) {
-            scopeApproveDiag("exclusion card sub-cards kept off the blacklist (a card elsewhere has the name): "
-                    + found.getSkipped());
+            scopeApproveDiag("exclusion card sub-cards kept off the blacklist (a card elsewhere names them, or the "
+                    + "mission does not leave them out by name): " + found.getSkipped());
         }
         return com.aresstack.askai.research.plan.ExclusionCards.missing(found.getTerms(), currentBlacklistTerms());
     }
