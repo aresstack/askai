@@ -236,6 +236,14 @@ public final class KeptVerdicts {
      * there is no result.
      */
     public static String checksumOf(File folder) throws IOException {
+        return checksumIn(folder, CHECKSUM_KEY);
+    }
+
+    /**
+     * The SHA-256 {@code ergebnis.json} of a book run folder names under a key of its block {@code lauf}; {@code ""}
+     * when it names none or there is no result.
+     */
+    static String checksumIn(File folder, String key) throws IOException {
         File file = new File(folder, KeptOutline.FILE);
         if (!file.isFile()) {
             return "";
@@ -247,7 +255,7 @@ public final class KeptVerdicts {
                 return "";
             }
             JsonElement run = parsed.getAsJsonObject().get("lauf");
-            JsonElement sum = run == null || !run.isJsonObject() ? null : run.getAsJsonObject().get(CHECKSUM_KEY);
+            JsonElement sum = run == null || !run.isJsonObject() ? null : run.getAsJsonObject().get(key);
             return sum == null || !sum.isJsonPrimitive() ? "" : sum.getAsString().trim();
         } catch (JsonSyntaxException | IllegalStateException broken) {
             throw new IOException(file + " is no valid JSON: " + broken.getMessage(), broken);

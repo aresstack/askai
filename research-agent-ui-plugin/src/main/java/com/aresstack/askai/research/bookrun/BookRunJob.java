@@ -678,6 +678,7 @@ public final class BookRunJob {
             settings = settings.withKeptOutline(kept);
             if (kept != null) {
                 settings = settings.withKeptVerdicts(keptVerdicts(folder, kept, settings, models, run, listener));
+                settings = settings.withKeptProfiles(keptProfiles(folder, settings, models, run, listener));
             }
             run.kept = kept != null;
             BookRun bookRun = new BookRun(run.research, run.writer, run.check, models.embeddings, settings, clock,
@@ -903,6 +904,59 @@ public final class BookRunJob {
         List<EvidenceVerdict> verdicts = earlier.of(kept);
         say(run, listener, keptVerdictsLine(verdicts.size()));
         return verdicts;
+    }
+
+    /**
+     * The source profiles of the last run when this run takes its outline and the rating is the same: the same model
+     * bound to the research model's slot, the same rules ({@link KeptProfiles#whyNot}). Says in the chat which it is.
+     *
+     * @return the kept profiles by source id; empty when every source is profiled anew
+     */
+    private Map<String, KeptProfiles.Kept> keptProfiles(File folder, BookRun.Settings settings, Models models, Run run,
+                                                        Listener listener) {
+        KeptProfiles earlier;
+        try {
+            earlier = KeptProfiles.read(folder, KeptProfiles.checksumOf(folder));
+        } catch (IOException unreadable) {
+            log.accept("book run: the source profiles of the last run cannot be read: " + unreadable.getMessage());
+            say(run, listener, PROFILES_UNREADABLE + PROFILES_ANEW);
+            return Collections.emptyMap();
+        }
+        if (earlier == null) {
+            // a run of an older version, or a folder only partly written: no profiles that belong to the result
+            say(run, listener, NO_PROFILES + PROFILES_ANEW);
+            return Collections.emptyMap();
+        }
+        String why = earlier.whyNot(models.boundResearchModel, settings.getLanguage());
+        if (!why.isEmpty()) {
+            say(run, listener, why + PROFILES_ANEW);
+            return Collections.emptyMap();
+        }
+        say(run, listener, keptProfilesLine(earlier.size()));
+        return earlier.getProfiles();
+    }
+
+    /** The line that says the run takes the source profiles of the last run. */
+    static String keptProfilesLine(int profiles) {
+        return "Zum letzten Lauf " + (profiles == 1 ? "liegt " : "liegen ") + count(profiles, "Quellensteckbrief",
+                "Quellensteckbriefe") + " vor (dasselbe Modell, dieselben Vorgaben): Eine Quelle, deren Adresse, "
+                + "Titel, Textanfang und Überschriften unverändert sind, behält ihren Steckbrief und damit ihren Platz "
+                + "am Weidezaun; nur neue oder geänderte Quellen bewertet das Modell neu.";
+    }
+
+    /** The end of a line that says why the run takes no profiles of the last run. */
+    static final String PROFILES_ANEW = " Die Quellensteckbriefe werden für jede Quelle neu erstellt.";
+    /** No profiles belong to the last result: an older version of the program, or a folder only partly written. */
+    static final String NO_PROFILES = "Zum letzten Ergebnis liegen keine Quellensteckbriefe vor.";
+    /** The stored profiles cannot be read. */
+    static final String PROFILES_UNREADABLE = "Die Quellensteckbriefe des letzten Laufs sind nicht lesbar.";
+
+    /**
+     * The line of the summary and the report on the profiles a run took from the last one:
+     * {@code "Quellensteckbriefe: 130 aus dem letzten Lauf übernommen, 3 neu erstellt."}
+     */
+    static String keptProfilesSummary(int kept, int drawn) {
+        return "Quellensteckbriefe: " + kept + " aus dem letzten Lauf übernommen, " + drawn + " neu erstellt.";
     }
 
     /** The line that says the check takes the verdicts of the last run. */
@@ -1329,6 +1383,12 @@ public final class BookRunJob {
                     + "Nähe, gleich welcher Quellenart; dahinter bekam jeder weitere Host einen Platz, die bessere "
                     + "Quellenart zuerst, dann folgte der Rest nach Nähe.\n"
                     : "- Die Passagen einer Frage wurden allein nach ihrer Nähe zur Frage geprüft.\n");
+        }
+        if (!result.getOpening().getProfilesKept().isEmpty()) {
+            report.append("\n").append(keptProfilesSummary(result.getOpening().getProfilesKept().size(),
+                    result.getOpening().getProfiles().size() - result.getOpening().getProfilesKept().size()))
+                    .append(" Übernommen wird der Steckbrief einer Quelle, deren Adresse, Titel, Textanfang und "
+                            + "Überschriften seit dem letzten Lauf unverändert sind.\n");
         }
         report.append(readingReport(result));
         report.append(heldReport(result.getOpening(), basket));
@@ -1841,6 +1901,9 @@ public final class BookRunJob {
         run.addProperty("kontextTokens", models.contextTokens);
         run.addProperty("gliederungAusLetztemLauf", result.getOpening().isKept());
         run.addProperty("urteileAusLetztemLauf", EvidenceRounds.totals(result.getReadings().values()).getKept());
+        int profilesKept = result.getOpening().getProfilesKept().size();
+        run.addProperty("steckbriefeAusLetztemLauf", profilesKept);
+        run.addProperty("steckbriefeNeu", result.getOpening().getProfiles().size() - profilesKept);
         run.addProperty("modell", models.research.modelName());
         run.addProperty("schreibModell", models.writer.modelName());
         run.addProperty("pruefModell", models.check.modelName());
@@ -1964,6 +2027,13 @@ public final class BookRunJob {
                     .toJsonText();
             out.files.put(KeptVerdicts.FILE, verdicts);
             run.addProperty(KeptVerdicts.CHECKSUM_KEY, KeptVerdicts.sha256(verdicts));
+            // the source profiles beside them: the next run that takes this outline keeps a source on its side of
+            // the fence as long as its request is unchanged
+            String keptProfiles = KeptProfiles.of(result.getOpening().getProfiles(),
+                    result.getOpening().getProfileRequests(), settings.getKeptProfiles(), models.boundResearchModel,
+                    settings.getLanguage()).toJsonText();
+            out.files.put(KeptProfiles.FILE, keptProfiles);
+            run.addProperty(KeptProfiles.CHECKSUM_KEY, KeptVerdicts.sha256(keptProfiles));
         }
         json.add("schritte", steps);
         json.addProperty("aufrufe", calls);
@@ -1999,6 +2069,11 @@ public final class BookRunJob {
         EvidenceRounds.Totals reading = EvidenceRounds.totals(result.getReadings().values());
         if (reading.getKept() > 0) {
             text.append(keptVerdictsSummary(reading)).append('\n');
+        }
+        if (!result.getOpening().getProfilesKept().isEmpty()) {
+            text.append(keptProfilesSummary(result.getOpening().getProfilesKept().size(),
+                    result.getOpening().getProfiles().size() - result.getOpening().getProfilesKept().size()))
+                    .append('\n');
         }
         if (!result.getOpening().getHeldInside().isEmpty()) {
             text.append(heldInsideSummary(result.getOpening().getHeldInside().size())).append('\n');

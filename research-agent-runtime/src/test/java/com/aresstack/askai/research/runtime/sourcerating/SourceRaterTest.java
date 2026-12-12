@@ -496,4 +496,58 @@ public class SourceRaterTest {
         assertTrue(rating.isOk());
         assertEquals(SourceRating.Relation.UNKLAR, rating.getFit().getRelation());
     }
+
+    /**
+     * The request of a source is what its first call sends (system prompt, prompt, schema, answer budget and
+     * temperature): the same source with the same fence asks the same, another start of the text, other headings,
+     * another title or another fence ask otherwise, and the rules are part of every request.
+     */
+    @Test
+    public void theRequestOfASourceIsWhatItsFirstCallSends() {
+        final List<String> sent = new ArrayList<String>();
+        MainModelChat chat = new MainModelChat() {
+            public MainModelChatResult complete(List<ChatMessage> messages, double temperature, int maxOutputTokens) {
+                throw new UnsupportedOperationException();
+            }
+
+            public MainModelChatResult completeJson(List<ChatMessage> messages, double temperature,
+                                                    int maxOutputTokens, String schemaJson) {
+                if (sent.isEmpty()) {
+                    sent.add(messages.get(0).getContent() + "\n\n" + messages.get(1).getContent() + "\n\n" + schemaJson
+                            + "\n\n" + maxOutputTokens + " " + temperature);
+                }
+                return MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE, "test");
+            }
+
+            public String modelName() {
+                return "m";
+            }
+        };
+        SourceRater rater = new SourceRater(chat, KnownDomains.none(), "de", new SourceRater.Options(1, 200), null,
+                CLOCK, ResearchFence.of("Auftrag: Regenwasser im Haus"));
+        SourceSample sample = new SourceSample("s1", "https://nord.example/a", "Titel", "", "Der Anfang.",
+                Arrays.asList("A", "A > B"));
+        rater.rate(sample);
+        assertEquals(sent.get(0), rater.request(sample));
+        assertTrue(rater.request(sample).startsWith(SourceRater.SYSTEM_DE));
+        assertTrue(rater.request(sample).contains(SourceRater.schema(true)));
+        assertEquals(rater.request(sample), rater.request(new SourceSample("s2", "https://nord.example/a", "Titel",
+                "", "Der Anfang.", Arrays.asList("A", "A > B"))));
+        for (SourceSample other : Arrays.asList(
+                new SourceSample("s1", "https://nord.example/a", "Titel", "", "Ein anderer Anfang.",
+                        Arrays.asList("A", "A > B")),
+                new SourceSample("s1", "https://nord.example/a", "Titel", "", "Der Anfang.",
+                        Arrays.asList("A", "A > C")),
+                new SourceSample("s1", "https://nord.example/a", "Anderer Titel", "", "Der Anfang.",
+                        Arrays.asList("A", "A > B")),
+                new SourceSample("s1", "https://nord.example/b", "Titel", "", "Der Anfang.",
+                        Arrays.asList("A", "A > B")))) {
+            assertFalse(other.toString(), rater.request(sample).equals(rater.request(other)));
+        }
+        assertFalse("another fence", rater.request(sample).equals(new SourceRater(chat, KnownDomains.none(), "de",
+                new SourceRater.Options(1, 200), null, CLOCK, ResearchFence.of("Auftrag: Brunnen")).request(sample)));
+        assertTrue(SourceRater.rules("de").startsWith(SourceRater.SYSTEM_DE));
+        assertTrue(SourceRater.rules("en").startsWith(SourceRater.SYSTEM_EN));
+        assertTrue(SourceRater.rules("de").contains(SourceRater.schema(true)));
+    }
 }

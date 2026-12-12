@@ -37,6 +37,7 @@ import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -989,6 +990,34 @@ public class BookRunTest {
                 BookRun.keptDirectTexts(taking.withMissionLed(false)).isEmpty());
         assertTrue(BookRun.heldByDirectEvidence(Collections.<String, Set<String>>emptyMap(), "s1", answers, taking,
                 today).isEmpty());
+    }
+
+    /**
+     * A run takes the last run's profile of a source only when it is led by the mission and takes the last run's
+     * outline, the profile is valid, and the source's request is the same.
+     */
+    @Test
+    public void aRunTakesAKeptProfileOnlyForTheSameRequestInARunThatTakesTheOutline() {
+        BookRun.Settings base = new BookRun.Settings("de", 4000, 0, 1, null, null,
+                com.aresstack.askai.research.evidence.EvidenceBundleJudge.Options.defaults(),
+                PlanSectionWriter.Options.defaults()).withMissionLed(true);
+        KeptOutline outline = new KeptOutline("abc123", "de", 2, "slot research.evidence", "m-0a1b2c", "f00d",
+                "Regenwasser", Arrays.asList(new KeptOutline.KeptSection("thema-1-1", "Aufbau", "teil-1", "Anlage",
+                Arrays.asList(new KeptOutline.KeptQuestion("F001", "Woraus besteht die Anlage?",
+                        StockQuestions.Relation.INNEN, "")))));
+        Map<String, KeptProfiles.Kept> kept = new LinkedHashMap<String, KeptProfiles.Kept>();
+        kept.put("s1", new KeptProfiles.Kept("r1", KeptProfilesTest.profile("s1", "https://a.example/1", "INNEN")));
+        BookRun.Settings taking = base.withKeptOutline(outline).withKeptProfiles(kept);
+
+        assertEquals(kept.get("s1").getProfile(), BookRun.keptProfile(taking, "s1", "r1"));
+        assertNull("another request: the source changed", BookRun.keptProfile(taking, "s1", "r2"));
+        assertNull("no profile of the source", BookRun.keptProfile(taking, "s2", "r1"));
+        assertNull("a run that drafts its own outline", BookRun.keptProfile(base.withKeptProfiles(kept), "s1", "r1"));
+        assertNull("a run the basket leads", BookRun.keptProfile(taking.withMissionLed(false), "s1", "r1"));
+        assertNull(BookRun.keptProfile(taking.withKeptProfiles(null), "s1", "r1"));
+        assertTrue(taking.withKeptProfiles(null).getKeptProfiles().isEmpty());
+        assertEquals("the settings keep them on every copy", kept.keySet(),
+                taking.withStaleDropped(false).getKeptProfiles().keySet());
     }
 
     /**
