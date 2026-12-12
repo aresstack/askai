@@ -9,6 +9,8 @@ import java.util.Arrays;
 import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Plan PR 13: pins the plan_queries wire across the process boundary — the HOST encoders (ui-plugin classes on this
@@ -85,6 +87,27 @@ public class QueryPlanWireRoundTripTest {
         assertEquals(Collections.singletonList("Classloader Module Java"), host.getNodes().get(1).queries());
         assertEquals("invalid planner answer, base query only: no usable new query",
                 host.getNodes().get(1).getNote());
+        assertFalse("a node plan without a failure kind stays without one", host.getNodes().get(1).isFailed());
+    }
+
+    /** A16: the failure kind of a node crosses the wire, so the host can name why the planner wrote nothing. */
+    @Test
+    public void theFailureKindOfANodeSurvivesIntoTheHost() {
+        ConceptQueryPlan.Result runtime = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("root", "Java Plugin Isolation",
+                        Arrays.asList("Plugin Sandbox Java"), ""),
+                new ConceptQueryPlan.NodePlan("n1", "Classloader Module Java", Collections.<String>emptyList(),
+                        "request too large for the model's context, nothing sent, base query only: sizes",
+                        ConceptQueryPlan.FAILURE_CONTEXT)));
+        String json = QueryPlanWire.renderResult(runtime);
+        assertFalse("an answered node carries no failure field", json.contains("\"failure\":\"\""));
+        ConceptQueryPlan.Result host = com.aresstack.askai.research.plan.QueryPlanWireCodec.decodeResult(json);
+        assertFalse(host.getNodes().get(0).isFailed());
+        assertTrue(host.getNodes().get(1).isFailed());
+        assertEquals(ConceptQueryPlan.FAILURE_CONTEXT, host.getNodes().get(1).getFailure());
+        assertEquals(json, com.aresstack.askai.research.plan.QueryPlanWireCodec.encodeResult(host));
+        assertEquals(ConceptQueryPlan.FAILURE_CONTEXT,
+                QueryPlanWire.parseResult(json).getNodes().get(1).getFailure());
     }
 
     @Test(expected = IllegalArgumentException.class)
