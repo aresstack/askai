@@ -103,9 +103,6 @@ final class AttributionStyle {
             }
             all.add(name);
             all.add(given);
-            // the publisher's spelling of the site's name is one of its names too: the book prints it ({@link #shown}),
-            // so a repeated "laut Netze BW" is the same source as "netze-bw.de" (review of B8, 12.12.2026)
-            all.add(spelling);
             all.add(renamed);
             all.remove("");
             List<String> sorted = new ArrayList<String>(all);
@@ -121,6 +118,9 @@ final class AttributionStyle {
             this.label = !front.isEmpty() ? front : VisibleAttribution.hostOf(url);
             Set<String> said = new LinkedHashSet<String>(sorted);
             said.add(label);
+            // the publisher's spelling of the site's name names the source as a speaker too: the book prints it
+            // ({@link #shown}), so a repeated "laut Netze BW" is the same speaker as "netze-bw.de" (review of B8)
+            said.add(spelling);
             said.remove("");
             this.mentions = Collections.unmodifiableList(new ArrayList<String>(said));
         }
@@ -549,7 +549,9 @@ final class AttributionStyle {
                     kinds.add(LEAD_IN);
                     sentence = bare;
                 }
+                int soLeft = soOpenersLeft;
                 String laut = withLautForSo(sentence, span.cited);
+                boolean soStays = soOpenersLeft > soLeft;
                 if (!laut.equals(sentence)) {
                     soOpenersTurned++;
                     kinds.add(SO_OPENER);
@@ -590,7 +592,8 @@ final class AttributionStyle {
                         speakersOnce++;
                         kinds.add(SPEAKER_ONCE);
                         sentence = once;
-                    } else {
+                    } else if (!soStays) {
+                        // a "So X" opener left as written is counted once, as such
                         speakersRepeated++;
                         repeated = true;
                     }
@@ -865,7 +868,7 @@ final class AttributionStyle {
             // Halterung an"), a comma clause or no verb behind it ("So X und Y raten …"): "Laut X" would not read, the
             // sentence stays as written and is counted (review of B8)
             String word = next.replaceAll("[^\\p{L}]", "").toLowerCase(Locale.ROOT);
-            if (next.endsWith(",") || !SO_CLAIM_VERBS.contains(word)) {
+            if (next.endsWith(",") || !SO_CLAIM_VERBS.contains(word) || !subjectBehind(words, k + 1, word)) {
                 soOpenersLeft++;
                 return sentence;
             }
@@ -886,6 +889,63 @@ final class AttributionStyle {
             "dürften", "gilt", "gelten", "liegt", "liegen", "beträgt", "betragen", "reicht", "reichen", "lohnt",
             "lohnen", "gibt"));
 
+    /** Articles that open the subject of a clause behind its verb: "muss der Platz", "ist die Anmeldung". */
+    private static final Set<String> SO_SUBJECT_ARTICLES = new HashSet<String>(Arrays.asList("der", "die", "das",
+            "dieser", "diese", "dieses", "jeder", "jede", "jedes", "kein", "keine", "alle"));
+    /** The verbs of "sein" and "werden": behind them "ein X" may be what the source is ("So X ist ein Ratgeber"). */
+    private static final Set<String> SO_COPULAS = new HashSet<String>(Arrays.asList("ist", "sind", "war", "waren",
+            "wäre", "wären", "wird", "werden", "wurde", "wurden"));
+    /** Nouns of an opinion: "ist der Ansicht, dass" makes X the subject. */
+    private static final Set<String> SO_OPINIONS = new HashSet<String>(Arrays.asList("Ansicht", "Meinung",
+            "Auffassung", "Überzeugung", "Einschätzung"));
+    /** "zu" before an infinitive in lower case: "ist eine Halterung zu wählen". */
+    private static final Pattern ZU_INFINITIVE = Pattern.compile("\\szu\\s+\\p{Ll}");
+
+    /**
+     * Whether the clause behind "So X <verb>" has a subject of its own, so that X is no subject and "Laut X" reads
+     * (review of B8, 12.12.2026): "es" or "man" ("So X gibt es …"), an article and a noun ("So X muss der Platz …",
+     * "So X ist die Anmeldung kostenlos"), not an opinion ("So X ist der Ansicht, dass …"); after "sein" or "werden"
+     * "ein X" only before "zu" and an infinitive ("So X ist eine Halterung zu wählen"), not "So X ist ein Ratgeber".
+     * "gibt" only as "gibt es": "So X gibt an, dass …" is X speaking.
+     */
+    private static boolean subjectBehind(String[] words, int at, String verb) {
+        int i = at;
+        if (i < words.length && "sich".equals(words[i])) {
+            i++;
+        }
+        if (i >= words.length || !words[i].matches("\\p{L}+")) {
+            return false;
+        }
+        String first = words[i].toLowerCase(Locale.ROOT);
+        if ("gibt".equals(verb)) {
+            return "es".equals(first);
+        }
+        if ("es".equals(first) || "man".equals(first)) {
+            return true;
+        }
+        if (i + 1 >= words.length || !Character.isUpperCase(words[i + 1].charAt(0))
+                || SO_OPINIONS.contains(words[i + 1].replaceAll("[^\\p{L}]", ""))) {
+            return false;
+        }
+        if (SO_SUBJECT_ARTICLES.contains(first)) {
+            return true;
+        }
+        if (!"ein".equals(first) && !"eine".equals(first)) {
+            return false;
+        }
+        if (!SO_COPULAS.contains(verb)) {
+            return true;
+        }
+        StringBuilder clause = new StringBuilder();
+        for (int j = i; j < words.length && !words[j].startsWith("["); j++) {
+            clause.append(' ').append(words[j]);
+            if (words[j].endsWith(",")) {
+                break;
+            }
+        }
+        return ZU_INFINITIVE.matcher(clause).find();
+    }
+
     /** Whether the words are exactly a name of one of the cited sources ({@link #exactly}). */
     private boolean namesCited(String words, Set<Integer> cited) {
         for (Integer number : cited) {
@@ -896,6 +956,12 @@ final class AttributionStyle {
         }
         return false;
     }
+
+    /** A focus word right before a frame: "nur laut X", "nicht nur laut X", "auch laut X", "zumindest laut X". */
+    private static final Pattern FOCUS_BEFORE = Pattern.compile("(?iu)(?<![\\p{L}])(?:auch|nur|nicht|zumindest"
+            + "|wenigstens|jedenfalls|selbst|sogar|allein|gerade|eben|insbesondere|allem|besonders)\\s+$");
+    /** A focus word right behind a speaker's name: "laut X selbst", "laut X allein". */
+    private static final Pattern FOCUS_AFTER = Pattern.compile("\\s+(?:selbst|allein)(?![\\p{L}])");
 
     /** Words that may stand before a speaker the style takes out: the sentence's own words before its verb. */
     private static final Pattern TWO_WORDS = Pattern.compile("\\p{L}[\\p{L}\\d-]*\\s+[^\\s]*\\p{L}");
@@ -934,13 +1000,27 @@ final class AttributionStyle {
             }
             String before = sentence.substring(0, speaker.start);
             String after = sentence.substring(speaker.end);
+            // a focus word belongs to the frame ("nicht nur laut X", "laut X selbst"): without the frame it would
+            // speak of the claim; the speaker stays and is counted (review of B8, 12.12.2026)
+            if (FOCUS_AFTER.matcher(after).lookingAt()
+                    || !speaker.endTag() && FOCUS_BEFORE.matcher(before).find()) {
+                continue;
+            }
             if (speaker.endTag()) {
                 int comma = before.lastIndexOf(',');
                 if (comma < 0 || !before.substring(comma + 1).trim().isEmpty()) {
                     continue;
                 }
                 // ", so X weiter [n]": "weiter" belongs to the frame and goes with it
-                return before.substring(0, comma) + after.replaceFirst("^\\s+weiter(?![\\p{L}])", "");
+                String head = before.substring(0, comma);
+                String tail = after.replaceFirst("^\\s+weiter(?![\\p{L}])", "");
+                // "… notwendig [65], so X [65].": the group once
+                Matcher own = Pattern.compile("(\\[[^\\]]+\\])\\s*$").matcher(head);
+                Matcher its = Pattern.compile("^\\s*(\\[[^\\]]+\\])").matcher(tail);
+                if (own.find() && its.find() && own.group(1).equals(its.group(1))) {
+                    tail = tail.substring(its.end());
+                }
+                return head + tail;
             }
             if (speaker.frame.isEmpty()
                     || !TWO_WORDS.matcher(LEADING_CONJUNCTION.matcher(before).replaceFirst("")).find()) {
@@ -2520,7 +2600,8 @@ final class AttributionStyle {
      */
     private static final Pattern DOCUMENT = Pattern.compile("(?iu)(?:[\\p{L}-]*(?:anleitung|anweisung|vorschrift"
             + "|richtlinie|verordnung|gesetz|regelung|bestimmung|vorgabe|datenblatt|datenblätter|handbuch|vertrag"
-            + "|verträge|satzung|spezifikation|dokumentation|leitfaden|merkblatt|zulassung|genehmigung)"
+            + "|verträge|satzung|spezifikation|dokumentation|leitfaden|merkblatt|zulassung|genehmigung|plan|schild"
+            + "|prüfbericht|testbericht|bedingung|hinweis)"
             // "Norm", "DIN-Norm", "Industrienorm"; not "Enorm" or "abnorm"
             + "|(?:\\p{L}{3,}|[\\p{L}-]*-)?norm)(?:en|n|es|s|e)?");
 
@@ -2531,9 +2612,21 @@ final class AttributionStyle {
      */
     private boolean document(Speaker speaker) {
         String said = speaker.said.trim();
-        return !speaker.role && !said.isEmpty() && !said.matches(".*\\s.*")
-                && DOCUMENT.matcher(said.replaceAll("[^\\p{L}-]", "")).matches() && otherSource(said, null) == null;
+        if (speaker.role || speaker.attribute || said.isEmpty() || otherSource(said, null) != null) {
+            // a document with its author behind it ("laut Leitfaden der Verbraucherzentrale") is a speaker
+            return false;
+        }
+        String[] words = said.split("\\s+");
+        // an adjective before it counts with it: "gemäß den Technischen Anschlussbedingungen"
+        if (words.length == 2 && DOCUMENT_ADJECTIVE.matcher(words[0]).matches()) {
+            words = new String[]{words[1]};
+        }
+        return words.length == 1 && DOCUMENT.matcher(words[0].replaceAll("[^\\p{L}-]", "")).matches();
     }
+
+    /** An adjective in capitals before a document: "Technischen", "Allgemeinen", "Gesetzlichen". */
+    private static final Pattern DOCUMENT_ADJECTIVE = Pattern.compile("\\p{Lu}\\p{Ll}+(?:isch|lich|ig|ell|iv|gemein)"
+            + "(?:e|en|er|es|em)");
 
     /** Words a site with an interest of its own uses for itself: "Das Unternehmen betont, dass …". */
     private static final Pattern SELF = Pattern.compile("(?:Unternehmen|Firma|Konzern)");

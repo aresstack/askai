@@ -852,6 +852,21 @@ public class AttributionStyleTest {
                 + "Lagen sind verstärkte Halter notwendig [65].", weiter.paragraph("Laut Stromdiagnose ist eine "
                 + "Halterung zu wählen, die zur Windzone passt [65]. In exponierten Lagen sind verstärkte Halter "
                 + "notwendig, so Stromdiagnose weiter [65]."));
+        // the group before the frame and behind it: printed once
+        assertEquals("Laut Stromdiagnose ist eine Halterung zu wählen [65]. In exponierten Lagen sind verstärkte "
+                + "Halter notwendig [65].", mounting().paragraph("Laut Stromdiagnose ist eine Halterung zu wählen "
+                + "[65]. In exponierten Lagen sind verstärkte Halter notwendig [65], so Stromdiagnose weiter [65]."));
+        // a focus word belongs to the frame: the speaker stays and is counted
+        AttributionStyle focus = new AttributionStyle(sources);
+        for (String kept : new String[]{"Die Anlage ist laut Netze BW anzumelden [41]. Die Anmeldung ist nicht nur "
+                + "laut Netze BW kostenlos [41].", "Die Anlage ist laut Netze BW anzumelden [41]. Die Frist beträgt "
+                + "laut Netze BW selbst vier Wochen [41]."}) {
+            assertEquals(kept, focus.paragraph(kept));
+        }
+        assertEquals(2, focus.speakersRepeated());
+        // the spelling names the source as a speaker, not as a word anywhere: "laut [41]" still gets its name
+        assertEquals("Laut Netze BW [41] muss die Anlage bei Netze BW angemeldet werden.",
+                new AttributionStyle(sources).paragraph("Laut [41] muss die Anlage bei Netze BW angemeldet werden."));
     }
 
     /**
@@ -884,11 +899,30 @@ public class AttributionStyleTest {
         for (String kept : new String[]{"So Stromdiagnose empfiehlt, sollten die Befestigungen jährlich geprüft "
                 + "werden [65].", "So Stromdiagnose rät eine Prüfung nach jedem Sturm [65].",
                 "So Stromdiagnose und Solartechnik-Helfer raten zu einer Prüfung [63, 65].",
-                "So Stromdiagnose bietet eine verstärkte Halterung an [65]."}) {
+                "So Stromdiagnose bietet eine verstärkte Halterung an [65].",
+                "So Stromdiagnose gibt an, dass die Halterung zur Windzone passen muss [65].",
+                "So Stromdiagnose ist der Ansicht, dass eine Verschraubung sicherer ist [65].",
+                "So Stromdiagnose ist überzeugt, dass Ballast nicht reicht [65].",
+                "So Stromdiagnose wird von einem Elektromeister betrieben [65].",
+                "So Stromdiagnose kann bei der Auswahl der Halterung helfen [65].",
+                "So Stromdiagnose ist ein Ratgeber für die Montage [65]."}) {
             assertEquals(kept, left.paragraph(kept));
         }
-        assertEquals(4, left.soOpenersLeft());
+        assertEquals(10, left.soOpenersLeft());
         assertEquals(0, left.soOpenersTurned());
+        // with a subject of its own behind the verb, "Laut X" reads
+        AttributionStyle turned = mounting();
+        assertEquals("Laut Stromdiagnose gibt es zwei Arten der Befestigung [65].",
+                turned.paragraph("So Stromdiagnose gibt es zwei Arten der Befestigung [65]."));
+        assertEquals("Laut Stromdiagnose ist die Prüfung nach einem Sturm nötig [65].",
+                turned.paragraph("So Stromdiagnose ist die Prüfung nach einem Sturm nötig [65]."));
+        // a "So X" opener left as written is counted once, not again as a repeated speaker
+        AttributionStyle once = mounting();
+        String carried = "Laut Stromdiagnose ist eine Prüfung nötig [65]. So Stromdiagnose empfiehlt, die "
+                + "Befestigungen jährlich zu prüfen [65].";
+        assertEquals(carried, once.paragraph(carried));
+        assertEquals(1, once.soOpenersLeft());
+        assertEquals(0, once.speakersRepeated());
     }
 
     /**
@@ -914,5 +948,20 @@ public class AttributionStyleTest {
         assertEquals(speaker, named.paragraph(speaker));
         assertEquals(0, named.quotesCredited());
         assertEquals(1, named.speakersLeft());
+        // more documents of the subject, also with an adjective before them, where the passage holds them
+        Map<Integer, AttributionStyle.Source> sources = new LinkedHashMap<Integer, AttributionStyle.Source>();
+        AttributionStyle.Source ntv = source("https://www.n-tv.de/ratgeber/balkonkraftwerk-montage.html", "n-tv",
+                false);
+        ntv.cites("Die Module müssen gemäß dem Montageplan befestigt werden. Der Wechselrichter darf laut Typenschild "
+                + "höchstens 800 Watt einspeisen. Die Anlage muss gemäß den Technischen Anschlussbedingungen "
+                + "angeschlossen werden.");
+        sources.put(67, ntv);
+        AttributionStyle documents = new AttributionStyle(sources);
+        for (String kept : new String[]{"Die Module müssen gemäß dem Montageplan befestigt werden [67].",
+                "Der Wechselrichter darf laut Typenschild höchstens 800 Watt einspeisen [67].",
+                "Die Anlage muss gemäß den Technischen Anschlussbedingungen angeschlossen werden [67]."}) {
+            assertEquals(kept, documents.paragraph(kept));
+        }
+        assertEquals(0, documents.quotesCredited());
     }
 }

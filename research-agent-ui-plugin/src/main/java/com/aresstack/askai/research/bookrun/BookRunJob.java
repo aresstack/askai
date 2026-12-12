@@ -1542,8 +1542,9 @@ public final class BookRunJob {
                 + "oder die Nennung nicht genau ein Name der Quelle ist (etwa am Satzanfang, als Satzgegenstand, mit "
                 + "einem Wort oder Zusatz hinter dem Namen oder in Klammern): " + weaknesses.getSpeakersRepeated()
                 + "\n- Sätze, die mit \u201eSo\u201c und dem Namen einer zitierten Quelle begannen, mit \u201eLaut\u201c "
-                + "begonnen: " + weaknesses.getSoOpenersTurned() + ", unverändert gelassen (vor einem Wort des Sagens, "
-                + "\u201ezufolge\u201c oder einem Komma): " + weaknesses.getSoOpenersLeft()
+                + "begonnen: " + weaknesses.getSoOpenersTurned() + ", unverändert gelassen, wo \u201eLaut\u201c nicht "
+                + "sicher liest (etwa vor einem Wort des Sagens oder Tuns, einem Komma oder \u201eund\u201c): "
+                + weaknesses.getSoOpenersLeft()
                 + "\n- Leere Einleitungen vor einem Doppelpunkt (\u201eZusätzliche Daten bestätigen diese Trends: Laut "
                 + "\u2026\u201c), vom belegten Satz dahinter genommen: " + weaknesses.getLeadInsCut()
                 + "\n- Abschnitte mit weniger als " + BookRunExport.MIN_SENTENCES + " Sätzen, in einen Nachbarn "
