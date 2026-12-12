@@ -181,4 +181,113 @@ public class SearchPlanPrimarySourceTest {
         assertEquals(0, removed.getRecord().primaryCycleOf("a"));
         assertEquals(2, removed.getRecord().primaryCycleOf("b"));
     }
+
+    // ---- the lines -----------------------------------------------------------------------------------
+
+    private static SearchPlanQueue.Outcome ended(SearchPlanQueue.Reason reason, List<String> uncovered,
+                                                 List<String> noPrimary) {
+        return new SearchPlanQueue.Outcome(reason, 5, uncovered, 2, 24, 30, 18, Collections.<String>emptyList(), "",
+                Collections.<String>emptyList()).withNoPrimary(noPrimary);
+    }
+
+    @Test
+    public void theEndOnThemesWithoutAPrimarySourceNamesThemAndTheOneCycleThatSearched() {
+        List<String> two = Arrays.asList("Technik und Komponenten", "Wirtschaftlichkeit");
+        SearchPlanQueue.Outcome outcome = ended(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, two, two);
+        assertEquals("Suchplan beendet: Jedes Thema hat seine Quellen, aber zu 2 Themen wurde keine Primärquelle"
+                + " (Gesetzestext, Behörde, Normungsgremium oder Studie) gelesen, auch nicht im zusätzlichen Zyklus,"
+                + " der gezielt danach suchte: Technik und Komponenten, Wirtschaftlichkeit (30 Quellen aus 18 Domains,"
+                + " 24 Suchen in 2 Zyklen). Füge selbst Suchen zu diesen Themen hinzu oder schließe die Quellenphase"
+                + " mit diesen vermerkten Lücken ab.", outcome.text(true));
+        assertEquals("Search plan finished: every node has its sources, but for 2 nodes no primary source (law text,"
+                + " authority, standards body or study) was read, also not in the one further research cycle that"
+                + " searched for one: Technik und Komponenten, Wirtschaftlichkeit (30 sources from 18 domains, 24"
+                + " queries run in 2 research cycles). Add queries for these nodes yourself, or finish Sources with"
+                + " these gaps on record.", outcome.text(false));
+        String one = ended(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, Collections.singletonList("Wirtschaftlichkeit"),
+                Collections.singletonList("Wirtschaftlichkeit")).text(true);
+        assertTrue(one, one.contains("aber zu 1 Thema wurde keine Primärquelle"));
+        for (String line : Arrays.asList(outcome.text(true), one)) {
+            assertFalse(line, line.contains("\""));
+            assertFalse(line, line.contains("NO_PRIMARY"));
+        }
+    }
+
+    @Test
+    public void anEndForAnotherReasonMarksTheThemesWithoutAPrimarySource() {
+        SearchPlanQueue.Outcome capped = ended(SearchPlanQueue.Reason.PHASE_CAP,
+                Arrays.asList("Technik und Komponenten", "Montage und Sicherheit"),
+                Collections.singletonList("Technik und Komponenten"));
+        assertTrue(capped.text(true), capped.text(true).contains(
+                "Noch nicht abgedeckt: Technik und Komponenten (keine Primärquelle), Montage und Sicherheit."));
+        assertTrue(capped.text(false), capped.text(false).contains(
+                "Still uncovered: Technik und Komponenten (no primary source), Montage und Sicherheit."));
+        SearchPlanQueue.Outcome thin = new SearchPlanQueue.Outcome(SearchPlanQueue.Reason.STAYED_THIN, 5,
+                Arrays.asList("Alpha", "Beta"), 4, 30, 30, 18, Collections.<String>emptyList(), "",
+                Collections.<String>emptyList()).withThin(Collections.singletonMap("Alpha", "15 distinct passages"),
+                Collections.singletonMap("Alpha", "15 eigenständige Passagen"), 3)
+                .withNoPrimary(Collections.singletonList("Beta"));
+        assertTrue(thin.text(true), thin.text(true).contains("zu dünn: Alpha (15 eigenständige Passagen). Bei 1 Thema"
+                + " fehlt zudem eine gelesene Primärquelle: Beta. Der Buchlauf"));
+        assertTrue(thin.text(false), thin.text(false).contains("stayed thin by the evidence threshold after 3 further"
+                + " research cycles: Alpha (15 distinct passages). 1 node also lacks a read primary source: Beta. The"
+                + " book run"));
+    }
+
+    @Test
+    public void theBoundaryLineNamesTheThemesWithoutAPrimarySourceAndThatTheNextCycleSearchesOnce() {
+        Map<String, SearchPlanQueue.CycleCheck.Kind> open = new LinkedHashMap<String, SearchPlanQueue.CycleCheck.Kind>();
+        open.put("Technik und Komponenten", SearchPlanQueue.CycleCheck.Kind.NO_PRIMARY_SOURCE);
+        open.put("Wirtschaftlichkeit", SearchPlanQueue.CycleCheck.Kind.NO_PRIMARY_SOURCE);
+        SearchPlanQueue.CycleCheck two = new SearchPlanQueue.CycleCheck(1, 5, 1, open, 0, 3);
+        assertEquals("Zyklus 1 geprüft: 1 von 5 Themen abgedeckt. Der Suchplan forscht in Zyklus 2 weiter zu: Technik"
+                + " und Komponenten (keine Primärquelle gelesen), Wirtschaftlichkeit (keine Primärquelle gelesen)."
+                + " Diesen Themen fehlt eine gelesene Primärquelle (Gesetzestext, Behörde, Normungsgremium oder"
+                + " Studie); Zyklus 2 sucht einmal gezielt danach.", SearchPlanQueue.cycleGoesOnLine(true, two));
+        assertEquals("Research cycle 1 checked: 1 of 5 themes covered. The search plan goes on in cycle 2 for: Technik"
+                + " und Komponenten (no primary source read), Wirtschaftlichkeit (no primary source read). These themes"
+                + " lack a read primary source (law text, authority, standards body or study); cycle 2 searches for"
+                + " one once.", SearchPlanQueue.cycleGoesOnLine(false, two));
+        SearchPlanQueue.CycleCheck one = new SearchPlanQueue.CycleCheck(2, 5, 4,
+                Collections.singletonMap("Wirtschaftlichkeit", SearchPlanQueue.CycleCheck.Kind.NO_PRIMARY_SOURCE),
+                1, 3);
+        assertTrue(SearchPlanQueue.cycleGoesOnLine(true, one), SearchPlanQueue.cycleGoesOnLine(true, one).endsWith(
+                " Diesem Thema fehlt eine gelesene Primärquelle (Gesetzestext, Behörde, Normungsgremium oder Studie);"
+                        + " Zyklus 3 sucht einmal gezielt danach."));
+        assertTrue(SearchPlanQueue.cycleGoesOnLine(false, one).endsWith(" This theme lacks a read primary source (law"
+                + " text, authority, standards body or study); cycle 3 searches for one once."));
+        Map<String, SearchPlanQueue.CycleCheck.Kind> mixed = new LinkedHashMap<String, SearchPlanQueue.CycleCheck.Kind>();
+        mixed.put("Alpha", SearchPlanQueue.CycleCheck.Kind.THIN_EVIDENCE);
+        mixed.put("Beta", SearchPlanQueue.CycleCheck.Kind.NO_PRIMARY_SOURCE);
+        SearchPlanQueue.CycleCheck both = new SearchPlanQueue.CycleCheck(2, 2, 0, mixed, 1, 3);
+        assertEquals("Zyklus 2 geprüft: 0 von 2 Themen abgedeckt. Der Suchplan forscht in Zyklus 3 weiter zu: Alpha"
+                + " (Belege zu dünn), Beta (keine Primärquelle gelesen). Für das Thema ohne gelesene Primärquelle"
+                + " (Gesetzestext, Behörde, Normungsgremium oder Studie) sucht Zyklus 3 einmal gezielt danach."
+                + " Vertiefung 2 von 3.", SearchPlanQueue.cycleGoesOnLine(true, both));
+        assertEquals("Research cycle 2 checked: 0 of 2 themes covered. The search plan goes on in cycle 3 for: Alpha"
+                + " (thin evidence), Beta (no primary source read). For the theme without a read primary source (law"
+                + " text, authority, standards body or study), cycle 3 searches for one once. Deepening 2 of 3.",
+                SearchPlanQueue.cycleGoesOnLine(false, both));
+    }
+
+    @Test
+    public void theMidCycleLineUnderTheRuleSaysThePlanAlsoSearchesForAPrimarySource() {
+        assertEquals("Alle 5 Themen haben Quellen, 48 Quellen gelesen. Ob die Belege je Thema reichen, prüft der"
+                + " Suchplan am Ende dieses Zyklus; danach sucht er nur zu Themen mit zu dünnen Belegen oder ohne"
+                + " gelesene Primärquelle weiter oder endet. Wer jetzt abschließen will: /stop-search-plan, dann"
+                + " /finish-sources.", SearchPlanQueue.allCoveredLine(true, 5, 48, true));
+        assertEquals("Das Thema hat Quellen, 1 Quelle gelesen. Ob die Belege reichen, prüft der Suchplan am Ende"
+                + " dieses Zyklus; danach sucht er nur bei zu dünnen Belegen oder ohne gelesene Primärquelle weiter"
+                + " oder endet. Wer jetzt abschließen will: /stop-search-plan, dann /finish-sources.",
+                SearchPlanQueue.allCoveredLine(true, 1, 1, true));
+        assertEquals("All 5 themes have sources, 48 sources read. Whether the evidence per theme is enough, the search"
+                + " plan checks at the end of this research cycle; then it searches on only for themes with thin"
+                + " evidence or without a read primary source, or ends. To finish now: /stop-search-plan, then"
+                + " /finish-sources.", SearchPlanQueue.allCoveredLine(false, 5, 48, true));
+        assertEquals("The theme has sources, 1 source read. Whether the evidence is enough, the search plan checks at"
+                + " the end of this research cycle; then it searches on only if the evidence is thin or no primary"
+                + " source was read, or ends. To finish now: /stop-search-plan, then /finish-sources.",
+                SearchPlanQueue.allCoveredLine(false, 1, 1, true));
+        assertEquals(SearchPlanQueue.allCoveredLine(true, 5, 48), SearchPlanQueue.allCoveredLine(true, 5, 48, false));
+    }
 }
