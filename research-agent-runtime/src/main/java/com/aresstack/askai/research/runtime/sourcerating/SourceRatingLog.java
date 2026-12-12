@@ -164,7 +164,8 @@ public final class SourceRatingLog {
         }
     }
 
-    static String line(SourceRating r) {
+    /** One rating as a line of the log: a JSON object without line breaks; {@link #parse} reads it back. */
+    public static String line(SourceRating r) {
         JsonObject o = new JsonObject();
         o.addProperty("v", VERSION);
         o.addProperty("art", KIND);
@@ -210,7 +211,13 @@ public final class SourceRatingLog {
         return GSON.toJson(o);
     }
 
-    static SourceRating parse(String line) throws NewerVersionException {
+    /**
+     * A rating from a line of the log ({@link #line}).
+     *
+     * @throws NewerVersionException    when a newer version of the program wrote it
+     * @throws IllegalArgumentException when it is no valid rating
+     */
+    public static SourceRating parse(String line) throws NewerVersionException {
         JsonObject o = JsonParser.parseString(line).getAsJsonObject();
         int version = o.get("v").getAsInt();
         if (version > VERSION) {

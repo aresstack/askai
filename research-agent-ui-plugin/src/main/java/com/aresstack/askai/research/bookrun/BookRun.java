@@ -161,6 +161,7 @@ public final class BookRun {
         private int requestedMaxWords;
         private KeptOutline kept;
         private List<EvidenceVerdict> keptVerdicts = Collections.emptyList();
+        private Map<String, KeptProfiles.Kept> keptProfiles = Collections.emptyMap();
 
         /**
          * @param targetWords   the length the book is planned for; also the length asked for, unless
@@ -312,11 +313,26 @@ public final class BookRun {
             return copy;
         }
 
+        /**
+         * The source profiles of the run whose outline this run takes ({@link #withKeptOutline}), by source id: a
+         * source whose request is unchanged ({@link SourceRater#request}) keeps its profile, and the model is asked
+         * only for new or changed sources, so the same source is not inside the fence in one run and outside in the
+         * next. They count only in a run that takes an outline; the caller hands over only profiles drawn by the same
+         * model under the same rules ({@link KeptProfiles#whyNot}). Empty or {@code null} for none.
+         */
+        public Settings withKeptProfiles(Map<String, KeptProfiles.Kept> value) {
+            Settings copy = copy();
+            copy.keptProfiles = value == null ? Collections.<String, KeptProfiles.Kept>emptyMap()
+                    : Collections.unmodifiableMap(new LinkedHashMap<String, KeptProfiles.Kept>(value));
+            return copy;
+        }
+
         private Settings copy() {
             Settings copy = new Settings(language, targetWords, groupDistance, capacity, rater, questions, judge,
                     writer);
             copy.kept = kept;
             copy.keptVerdicts = keptVerdicts;
+            copy.keptProfiles = keptProfiles;
             copy.missionLed = missionLed;
             copy.evidenceCalls = evidenceCalls;
             copy.rounds = rounds;
@@ -341,6 +357,11 @@ public final class BookRun {
         /** The verdicts of the run whose outline this run takes ({@link #withKeptVerdicts}); empty for none. */
         public List<EvidenceVerdict> getKeptVerdicts() {
             return keptVerdicts;
+        }
+
+        /** The profiles of the run whose outline this run takes ({@link #withKeptProfiles}); empty for none. */
+        public Map<String, KeptProfiles.Kept> getKeptProfiles() {
+            return keptProfiles;
         }
 
         /** The language of the book ({@code de} unless another is given). */
@@ -603,6 +624,12 @@ public final class BookRun {
         Map<String, String> statementless = Collections.emptyMap();
         /** Passages kept inside by a kept verdict of direct evidence, the profile's reason by passage id. */
         Map<String, String> heldInside = Collections.emptyMap();
+        /** The fingerprint of every profiled source's request, by source id ({@link SourceRater#request}). */
+        Map<String, String> profileRequests = Collections.emptyMap();
+        /** The sources whose profile this run took from the last run ({@link Settings#withKeptProfiles}). */
+        Set<String> profilesKept = Collections.emptySet();
+        /** Whether the last run's profiles were handed to this run, even when it took none of them. */
+        boolean profilesOffered;
         private Map<String, String> sourceNames;
 
         Opening(ResearchFence fence, List<BasketPassage> passages, Map<String, String> setAside,
@@ -668,6 +695,43 @@ public final class BookRun {
          */
         public Map<String, String> getHeldInside() {
             return Collections.unmodifiableMap(heldInside);
+        }
+
+        /**
+         * The SHA-256 of the whole request of every profiled source, by source id ({@link SourceRater#request}): the
+         * next run takes a kept profile only for the same request. Empty in a run not led by the mission.
+         */
+        public Map<String, String> getProfileRequests() {
+            return Collections.unmodifiableMap(profileRequests);
+        }
+
+        /** The sources whose profile this run took from the last run instead of asking the model; empty for none. */
+        public Set<String> getProfilesKept() {
+            return Collections.unmodifiableSet(profilesKept);
+        }
+
+        /**
+         * Whether the last run's profiles were handed to this run ({@link Settings#withKeptProfiles}): a run that takes
+         * the last run's outline, with a record of profiles by the same model under the same rules; then it says how
+         * many it took and how many it drew, even when it took none.
+         */
+        public boolean isProfilesOffered() {
+            return profilesOffered;
+        }
+
+        /** The profiles the model drew in this run and gave an answer for: not taken from the last run, not failed. */
+        public int getProfilesDrawn() {
+            int drawn = 0;
+            for (Map.Entry<String, SourceRating> profile : profiles.entrySet()) {
+                drawn += !profilesKept.contains(profile.getKey()) && profile.getValue() != null
+                        && profile.getValue().isOk() ? 1 : 0;
+            }
+            return drawn;
+        }
+
+        /** The sources the model was asked to profile in this run without a valid answer. */
+        public int getProfilesFailed() {
+            return profiles.size() - profilesKept.size() - getProfilesDrawn();
         }
 
         /**
@@ -1175,14 +1239,42 @@ public final class BookRun {
         }
         SourceRater rater = new SourceRater(new Metered(researchChat, profileStep, switches), KnownDomains.none(),
                 settings.language, settings.rater, log, idea);
+        // a run that takes the last run's outline takes the profile of every source whose request is unchanged
+        Map<String, String> requests = new LinkedHashMap<String, String>();
+        Map<String, SourceRating> taken = new LinkedHashMap<String, SourceRating>();
+        List<SourceSample> ask = new ArrayList<SourceSample>();
+        for (SourceSample sample : samples) {
+            String request = KeptProfiles.request(rater.request(sample));
+            requests.put(sample.getSourceId(), request);
+            SourceRating kept = keptProfile(settings, sample.getSourceId(), request);
+            if (kept != null) {
+                taken.put(sample.getSourceId(), kept);
+            } else {
+                ask.add(sample);
+            }
+        }
+        Map<String, SourceRating> drawn = new LinkedHashMap<String, SourceRating>();
+        if (!ask.isEmpty()) {
+            for (SourceRating rating : rater.rateAll(ask, Collections.<String, SourceRating>emptyMap())) {
+                drawn.put(rating.getSourceId(), rating);
+            }
+        }
         Map<String, SourceRating> profiles = new LinkedHashMap<String, SourceRating>();
-        for (SourceRating rating : rater.rateAll(samples, Collections.<String, SourceRating>emptyMap())) {
-            profiles.put(rating.getSourceId(), rating);
-            profileStep.failedTasks.addAndGet(rating.isOk() ? 0 : 1);
+        int answered = 0;
+        for (SourceSample sample : samples) {
+            SourceRating rating = taken.containsKey(sample.getSourceId()) ? taken.get(sample.getSourceId())
+                    : drawn.get(sample.getSourceId());
+            profiles.put(sample.getSourceId(), rating);
+            profileStep.failedTasks.addAndGet(rating != null && rating.isOk() ? 0 : 1);
+            answered += !taken.containsKey(sample.getSourceId()) && rating != null && rating.isOk() ? 1 : 0;
         }
         profileStep.tasks.set(samples.size());
         finish(profileStep, began);
-        log.accept("book run: " + profiles.size() + " source profiles" + failedNote(profileStep)
+        boolean offered = settings.missionLed && settings.kept != null && !settings.keptProfiles.isEmpty();
+        log.accept("book run: " + profiles.size() + " source profiles"
+                + (offered ? " (" + taken.size() + " kept from the last run, " + answered + " drawn"
+                + (ask.size() > answered ? ", " + (ask.size() - answered) + " without a profile" : "") + ")" : "")
+                + failedNote(profileStep)
                 + (statementless.isEmpty() ? "" : ", " + statementless.size() + " passages without a statement set aside"));
 
         // 2 passages outside the fence set aside by the profile and the heading path; the rest is clustered. In a
@@ -1214,6 +1306,9 @@ public final class BookRun {
                     heldFor);
             byMission.statementless = statementless;
             byMission.heldInside = heldInside;
+            byMission.profileRequests = requests;
+            byMission.profilesKept = taken.keySet();
+            byMission.profilesOffered = offered;
             if (!heldInside.isEmpty()) {
                 Set<String> held = new LinkedHashSet<String>();
                 for (BasketPassage passage : inside) {
@@ -1765,6 +1860,20 @@ public final class BookRun {
     private boolean stopped() {
         BooleanSupplier asked = stop;
         return asked != null && asked.getAsBoolean();
+    }
+
+    /**
+     * The profile of the last run a run takes for a source ({@link Settings#withKeptProfiles}): only in a run led by
+     * the mission that takes the last run's outline, only a valid one, and only for the same request ({@code request},
+     * the fingerprint of {@link SourceRater#request}); {@code null} when the model is asked.
+     */
+    static SourceRating keptProfile(Settings settings, String sourceId, String request) {
+        if (!settings.missionLed || settings.kept == null) {
+            return null;
+        }
+        KeptProfiles.Kept kept = settings.keptProfiles.get(sourceId);
+        return kept == null || kept.getProfile() == null || !kept.getProfile().isOk()
+                || !kept.getRequest().equals(request) ? null : kept.getProfile();
     }
 
     /**
