@@ -496,6 +496,80 @@ public class FollowUpSearchesTest {
         assertEquals("the old call counts no other search", new java.util.TreeSet<String>(Arrays.asList("q-5", "q-6",
                 "q-7", "q-8", "q-9")), added.getCame());
         assertTrue("nothing came in when nothing was known before", unknown.getCame().isEmpty());
+        assertNull("not told which have text", exact.getCameWithoutText());
+
+        // told which sources have text: a hit parked and never read is kept apart
+        java.util.Set<String> withText = new java.util.HashSet<String>(all.keySet());
+        withText.remove("q-10");
+        withText.remove("q-2");
+        FollowUpSearches.Additions told = FollowUpSearches.Additions.of(accepted, requests, evidence,
+                Arrays.asList("q-1", "q-2"), all, Arrays.asList("r-other", "", " "), withText);
+        assertEquals(exact.getCame(), told.getCame());
+        assertEquals(Collections.singleton("q-10"), told.getCameWithoutText());
+    }
+
+    /**
+     * The closing run of 12.12.2026: the record named 9 new sources, 6 of them search hits parked and never read. It
+     * names the sources with text under {@code neueQuellenIds} and keeps the hits without text apart; the next book
+     * run still counts both as the research's, since a hit read later came in with it. A search that ends after the
+     * research reads what it accepts: its hit leaves the unread ones.
+     */
+    @Test
+    public void theRecordNamesTheNewSourcesWithTextAndKeepsTheUnreadHitsApart() throws IOException {
+        OpenQuestions.Result open = open(
+                OpenQuestionsTest.line("F002", "Welche Normen gelten für Exoskelette am Bau?", "NACHRECHERCHE", 0, 0));
+        FollowUpSearches.Plan plan = new FollowUpSearches(null, "de", null).plan(open.getQuestions(), MISSION,
+                SUBJECT, Collections.<String>emptyList(), TypedBlacklist.empty(), Collections.<String>emptyList());
+        File file = FollowUpSearches.recordFile(open.getFile().getParentFile().getParentFile());
+        FollowUpSearches.Recorded recorded = FollowUpSearches.Recorded.read(write(file, FollowUpSearches.record(open,
+                plan, Arrays.asList("nachrecherche-x-1"), open.getBasis(), null, 1_000L, Arrays.asList("q-1"))));
+        Map<String, FollowUpSearches.EntryResult> held = new LinkedHashMap<String, FollowUpSearches.EntryResult>();
+        held.put("nachrecherche-x-1", new FollowUpSearches.EntryResult("PENDING", Collections.<String>emptyList(), "",
+                "").withRequests(Collections.<String>emptyList()));
+        FollowUpSearches.Recorded ended = FollowUpSearches.Recorded.read(write(file, recorded.finished(held, "",
+                2_000L, Arrays.asList("q-8"), Arrays.asList("q-8", "q-9", "q-10", "q-11"),
+                Arrays.asList("q-10", "q-11", "q-99"))));
+        JsonObject json = JsonParser.parseString(new String(Files.readAllBytes(file.toPath()),
+                StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals("only sources with text", Arrays.asList("q-8", "q-9"), strings(json.getAsJsonArray(
+                "neueQuellenIds")));
+        assertEquals("the hits without text apart, none that did not come in", Arrays.asList("q-10", "q-11"),
+                strings(json.getAsJsonArray("neueTrefferOhneTextIds")));
+        assertEquals("the next run counts both", new java.util.HashSet<String>(Arrays.asList("q-8", "q-9", "q-10",
+                "q-11")), ended.getNewSources());
+        assertEquals(new java.util.HashSet<String>(Arrays.asList("q-10", "q-11")), ended.getNewSourcesWithoutText());
+
+        Map<String, FollowUpSearches.EntryResult> late = new LinkedHashMap<String, FollowUpSearches.EntryResult>();
+        late.put("nachrecherche-x-1", new FollowUpSearches.EntryResult("DONE", Arrays.asList("q-10", "q-12"), "", "")
+                .withRequests(Arrays.asList("r7")));
+        FollowUpSearches.Recorded after = FollowUpSearches.Recorded.read(write(file, ended.updated(late,
+                Arrays.asList("q-10", "q-12"))));
+        json = JsonParser.parseString(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))
+                .getAsJsonObject();
+        assertEquals(Arrays.asList("q-10", "q-12", "q-8", "q-9"), strings(json.getAsJsonArray("neueQuellenIds")));
+        assertEquals("the late search read q-10", Arrays.asList("q-11"), strings(json.getAsJsonArray(
+                "neueTrefferOhneTextIds")));
+        assertEquals(new java.util.HashSet<String>(Arrays.asList("q-8", "q-9", "q-10", "q-11", "q-12")),
+                after.getNewSources());
+
+        // a record that does not keep them apart keeps every new source under neueQuellenIds
+        FollowUpSearches.Recorded whole = FollowUpSearches.Recorded.read(write(file, recorded.finished(held, "",
+                2_000L, Arrays.asList("q-8"), Arrays.asList("q-8", "q-10"))));
+        assertNull(whole.getNewSourcesWithoutText());
+        assertEquals(new java.util.HashSet<String>(Arrays.asList("q-8", "q-10")), whole.getNewSources());
+        FollowUpSearches.Recorded.read(write(file, whole.updated(late, Arrays.asList("q-12"))));
+        json = JsonParser.parseString(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))
+                .getAsJsonObject();
+        assertFalse(json.has("neueTrefferOhneTextIds"));
+        assertEquals(Arrays.asList("q-10", "q-12", "q-8"), strings(json.getAsJsonArray("neueQuellenIds")));
+    }
+
+    private static List<String> strings(JsonArray array) {
+        List<String> out = new ArrayList<String>();
+        for (com.google.gson.JsonElement element : array) {
+            out.add(element.getAsString());
+        }
+        return out;
     }
 
     /**

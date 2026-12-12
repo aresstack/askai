@@ -181,9 +181,11 @@ public class FollowUpEffectTest {
                 + "neue Quellen).\n"
                 + "- F002 „" + COSTS + "“: vorher aus einer Quelle, jetzt aus 2 Quellen (1 Suche, 1 neue Quelle).\n"
                 + "- F003 „" + PERMIT + "“: unverändert aus einer Quelle (1 Suche, 0 neue Quellen).\n"
-                + "Übrige Fragen: 0 von 1 haben ihren Stand geändert, 1 nur die Zahl ihrer Quellen (die "
-                + "Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu wirken neue Quellen, die "
-                + "neue Bewertung der Quellen und das neue Schreiben auf alle Fragen).\n"
+                + "Übrige Fragen: 0 von 1 haben ihren Stand geändert, 1 nur die Zahl ihrer Quellen (0 jetzt mit "
+                + "mehr, 1 mit weniger; die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu "
+                + "wirken neue Quellen, die neue Bewertung der Quellen und das neue Schreiben auf alle Fragen).\n"
+                + "- F004 „Wie groß muss eine Zisterne sein?“: vorher beantwortet aus 2 Quellen, jetzt beantwortet "
+                + "aus 1 Quelle.\n"
                 + "Quellen der Nachrecherche: 1 im Korb dieses Laufs, 1 noch ohne Passagen (fehlt in diesem Lauf; sie "
                 + "wird im Hintergrund zerlegt), 1 nicht im Korb (ausgeschlossen oder nicht freigegeben).",
                 effect.text(FollowUpEffect.CHAT_LINES));
@@ -388,7 +390,8 @@ public class FollowUpEffectTest {
                 + "Passagen).\n"
                 + "- F002 „" + COSTS + "“: vorher aus einer Quelle, jetzt aus 3 Quellen (1 Suche, 1 neue Quelle; "
                 + "kein neuer direkter Beleg aus der Nachrecherche; gelesen vorher 117, jetzt 352 Passagen).\n"
-                + "Übrige Fragen: 0 von 2 haben ihren Stand geändert, 1 nur die Zahl ihrer Quellen (die Belegprüfung "
+                + "Übrige Fragen: 0 von 2 haben ihren Stand geändert, 1 nur die Zahl ihrer Quellen (1 jetzt mit mehr, "
+                + "0 mit weniger; die Belegprüfung "
                 + "schwankt schon zwischen zwei Läufen auf demselben Korb; dazu wirken neue Quellen, die neue "
                 + "Bewertung der Quellen, das neue Schreiben und das andere Lesen auf alle Fragen); Quellen der "
                 + "Nachrecherche bringen bei 1 der geänderten einen neuen direkten Beleg.\n"
@@ -537,7 +540,7 @@ public class FollowUpEffectTest {
                                 Collections.<String, java.util.Set<String>>emptyMap()));
         String othersText = others.text(FollowUpEffect.CHAT_LINES);
         assertTrue(othersText, othersText.contains("\nÜbrige Fragen: 1 von 3 hat ihren Stand geändert, 1 nur die "
-                + "Zahl ihrer Quellen (die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu "
+                + "Zahl ihrer Quellen (1 jetzt mit mehr, 0 mit weniger; die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu "
                 + "wirken neue Quellen, die neue Bewertung der Quellen und das neue Schreiben auf alle Fragen); "
                 + "Quellen der Nachrecherche bringen bei 1 der geänderten einen neuen direkten Beleg, 1 ist nicht "
                 + "vollständig geprüft."));
@@ -745,6 +748,40 @@ public class FollowUpEffectTest {
     }
 
     /**
+     * The closing run of 12.12.2026 said "15 nur die Zahl ihrer Quellen" where 12 questions had more sources and 3
+     * fewer. The block says how many have more and how many fewer, and names each that has fewer: research must never
+     * make an answer thinner, so a loss is told when it happens.
+     */
+    @Test
+    public void theOtherQuestionsThatChangedOnlyTheirSourcesAreCountedByDirectionAndALossIsNamed() throws Exception {
+        File folder = folder(search("e1", "F001", NORMS, "OHNE_BELEG", 1, "s1"));
+        FollowUpEffect effect = FollowUpEffect.read(folder).after(Arrays.asList(
+                line("F001", NORMS, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F002", COSTS, BookRun.QuestionLine.State.BEANTWORTET, 3, 2),
+                line("F003", PERMIT, BookRun.QuestionLine.State.BEANTWORTET, 1, 1),
+                line("F004", SIZE, BookRun.QuestionLine.State.BEANTWORTET, 2, 1)), true,
+                new HashSet<String>(Arrays.asList("s1")), Collections.<String>emptySet(),
+                new FollowUpEffect.Evidence(Arrays.asList(direct("F001", "p1", "s1", "Die DIN 1989 gilt.")),
+                        readings(), null, Collections.<String, java.util.Set<String>>emptyMap()));
+        String text = effect.text(FollowUpEffect.CHAT_LINES);
+        assertTrue(text, text.contains("\nÜbrige Fragen: 0 von 3 haben ihren Stand geändert, 2 nur die Zahl ihrer "
+                + "Quellen (1 jetzt mit mehr, 1 mit weniger; die Belegprüfung schwankt"));
+        assertTrue(text, text.contains(".\n- F004 „" + SIZE + "“: vorher beantwortet aus 2 Quellen, jetzt "
+                + "beantwortet aus 1 Quelle.\nQuellen der Nachrecherche:"));
+        assertFalse("F002 has more: " + text, text.contains("- F002"));
+        assertTrue(effect.text(0), effect.text(0).contains("\n- … und 1 weitere mit weniger Quellen in bericht.txt."));
+        JsonObject json = effect.toJson();
+        assertEquals(1, json.get("uebrigeMitMehrQuellen").getAsInt());
+        assertEquals(1, json.get("uebrigeMitWenigerQuellen").getAsInt());
+        JsonArray fewer = json.getAsJsonArray("uebrigeMitWenigerQuellenListe");
+        assertEquals(1, fewer.size());
+        assertEquals("F004", fewer.get(0).getAsJsonObject().get("id").getAsString());
+        assertEquals(2, fewer.get(0).getAsJsonObject().getAsJsonObject("vorher").get("belegtQuellen").getAsInt());
+        assertEquals(1, fewer.get(0).getAsJsonObject().getAsJsonObject("jetzt").get("belegtQuellen").getAsInt());
+        assertEquals("no state changed", 0, json.getAsJsonArray("uebrigeMitNeuemStand").size());
+    }
+
+    /**
      * A12 of round 4: a question answered from 3 sources lost its answer and its section, and the block said only
      * "1 von 34 hat ihren Stand geändert". Every other question whose state changed is named with its direction.
      */
@@ -807,14 +844,16 @@ public class FollowUpEffectTest {
         String kept = FollowUpEffect.read(folder).after(lines, true, new HashSet<String>(Arrays.asList("s1")),
                 Collections.<String>emptySet(), new FollowUpEffect.Evidence(verdicts, readings(), null,
                         Collections.<String, java.util.Set<String>>emptyMap(), 41)).text(FollowUpEffect.CHAT_LINES);
-        assertTrue(kept, kept.contains("1 nur die Zahl ihrer Quellen (die Belegprüfung hat 41 Urteile des letzten "
+        assertTrue(kept, kept.contains("1 nur die Zahl ihrer Quellen (1 jetzt mit mehr, 0 mit weniger; die "
+                + "Belegprüfung hat 41 Urteile des letzten "
                 + "Laufs übernommen und nur Texte ohne Urteil neu gelesen; es wirken neue Quellen, die neue Bewertung "
                 + "der Quellen und das neue Schreiben auf alle Fragen)"));
         assertFalse(kept, kept.contains("schwankt"));
         String anew = FollowUpEffect.read(folder).after(lines, true, new HashSet<String>(Arrays.asList("s1")),
                 Collections.<String>emptySet(), new FollowUpEffect.Evidence(verdicts, readings(), null,
                         Collections.<String, java.util.Set<String>>emptyMap())).text(FollowUpEffect.CHAT_LINES);
-        assertTrue(anew, anew.contains("(die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb;"));
+        assertTrue(anew, anew.contains("(1 jetzt mit mehr, 0 mit weniger; die Belegprüfung schwankt schon zwischen "
+                + "zwei Läufen auf demselben Korb;"));
     }
 
     /**

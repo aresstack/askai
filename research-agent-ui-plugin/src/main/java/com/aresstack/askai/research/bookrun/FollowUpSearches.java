@@ -719,11 +719,27 @@ public final class FollowUpSearches {
         private final Map<String, Set<String>> bySearch;
         private final Set<String> further;
         private final Set<String> came;
+        /** Of {@link #came}, those without text when the research ended; {@code null} when not told. */
+        private final Set<String> withoutText;
 
         Additions(Map<String, Set<String>> bySearch, Set<String> further, Set<String> came) {
+            this(bySearch, further, came, null);
+        }
+
+        Additions(Map<String, Set<String>> bySearch, Set<String> further, Set<String> came, Set<String> withoutText) {
             this.bySearch = java.util.Collections.unmodifiableMap(bySearch);
             this.further = java.util.Collections.unmodifiableSet(further);
             this.came = java.util.Collections.unmodifiableSet(came);
+            this.withoutText = withoutText == null ? null : java.util.Collections.unmodifiableSet(withoutText);
+        }
+
+        /**
+         * Of {@link #getCame()}, the sources without text when the research ended: search hits parked and never read
+         * (the closing run of 12.12.2026 recorded 9 new sources, 6 of them such hits). {@code null} when the caller
+         * did not tell which sources have text.
+         */
+        public Set<String> getCameWithoutText() {
+            return withoutText;
         }
 
         /**
@@ -771,6 +787,19 @@ public final class FollowUpSearches {
         public static Additions of(Map<String, ? extends Collection<String>> accepted,
                                    Map<String, ? extends Collection<String>> requests, Map<String, String> evidence,
                                    Collection<String> before, Map<String, String> all, Collection<String> others) {
+            return of(accepted, requests, evidence, before, all, others, null);
+        }
+
+        /**
+         * The same, told which sources have text now: those of {@link #getCame()} without it are kept apart
+         * ({@link #getCameWithoutText()}).
+         *
+         * @param withText the ids of every source of the workspace whose text is read now; {@code null} unknown
+         */
+        public static Additions of(Map<String, ? extends Collection<String>> accepted,
+                                   Map<String, ? extends Collection<String>> requests, Map<String, String> evidence,
+                                   Collection<String> before, Map<String, String> all, Collection<String> others,
+                                   Collection<String> withText) {
             Set<String> foreign = clean(others);
             Map<String, Set<String>> bySearch = new LinkedHashMap<String, Set<String>>();
             Map<String, String> entryOfRequest = new HashMap<String, String>();
@@ -815,7 +844,12 @@ public final class FollowUpSearches {
                 came.addAll(counted); // what its searches accepted came in with it, wherever it stands now
                 came.removeAll(old);
             }
-            return new Additions(bySearch, further, came);
+            Set<String> unread = null;
+            if (withText != null) {
+                unread = new java.util.TreeSet<String>(came);
+                unread.removeAll(clean(withText));
+            }
+            return new Additions(bySearch, further, came, unread);
         }
     }
 
@@ -917,10 +951,25 @@ public final class FollowUpSearches {
 
         /**
          * Every source that came in while the research ran, except those of a search outside it
-         * ({@link Additions#getCame()}); {@code null} when the record does not say (an older one, or one not ended).
+         * ({@link Additions#getCame()}), with text or without; {@code null} when the record does not say (an older
+         * one, or one not ended). The record keeps them in two lists: {@code neueQuellenIds} with text when the
+         * research ended, {@code neueTrefferOhneTextIds} without (search hits parked and not read).
          */
         public Set<String> getNewSources() {
-            return idSet("neueQuellenIds");
+            Set<String> withText = idSet("neueQuellenIds");
+            Set<String> without = idSet("neueTrefferOhneTextIds");
+            if (withText != null && without != null) {
+                withText.addAll(without);
+            }
+            return withText;
+        }
+
+        /**
+         * Of {@link #getNewSources()}, those without text when the research ended (search hits parked and not read);
+         * {@code null} when the record does not keep them apart (an older one, or one not ended).
+         */
+        public Set<String> getNewSourcesWithoutText() {
+            return idSet("neueTrefferOhneTextIds");
         }
 
         /** How many of its searches ended only after the research did ({@link #updated}). */
@@ -1031,6 +1080,18 @@ public final class FollowUpSearches {
          */
         public String finished(Map<String, EntryResult> results, String why, long timeMillis,
                                Collection<String> further, Collection<String> came) {
+            return finished(results, why, timeMillis, further, came, null);
+        }
+
+        /**
+         * The same with the sources of {@code came} that had no text when the research ended
+         * ({@link Additions#getCameWithoutText()}): {@code neueQuellenIds} names only sources with text, and
+         * {@code neueTrefferOhneTextIds} the rest.
+         *
+         * @param withoutText {@code null} when not told: then {@code neueQuellenIds} names every source of {@code came}
+         */
+        public String finished(Map<String, EntryResult> results, String why, long timeMillis,
+                               Collection<String> further, Collection<String> came, Collection<String> withoutText) {
             JsonObject copy = json.deepCopy();
             for (com.google.gson.JsonElement element : copy.getAsJsonArray("suchen")) {
                 if (!element.isJsonObject()) {
@@ -1046,7 +1107,14 @@ public final class FollowUpSearches {
                 copy.add("weitereQuellenIds", ids(further));
             }
             if (came != null) {
-                copy.add("neueQuellenIds", ids(came));
+                Set<String> read = clean(came);
+                if (withoutText != null) {
+                    Set<String> unread = clean(withoutText);
+                    unread.retainAll(read);
+                    read.removeAll(unread);
+                    copy.add("neueTrefferOhneTextIds", ids(new java.util.TreeSet<String>(unread)));
+                }
+                copy.add("neueQuellenIds", ids(new java.util.TreeSet<String>(read)));
             }
             copy.addProperty("beendet", true);
             copy.addProperty("ende", java.time.Instant.ofEpochMilli(timeMillis).toString());
@@ -1089,6 +1157,14 @@ public final class FollowUpSearches {
                 Set<String> before = getSourcesBefore();
                 if (before != null) {
                     came.removeAll(before);
+                }
+                // a search accepts what it read: its sources have text; a hit still unread stays apart
+                Set<String> unread = getNewSourcesWithoutText();
+                if (unread != null) {
+                    unread.removeAll(brought);
+                    unread.retainAll(came);
+                    came.removeAll(unread);
+                    copy.add("neueTrefferOhneTextIds", ids(new java.util.TreeSet<String>(unread)));
                 }
                 copy.add("neueQuellenIds", ids(new java.util.TreeSet<String>(came)));
             }

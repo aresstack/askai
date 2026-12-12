@@ -596,7 +596,9 @@ public final class FollowUpEffect {
             int stateChanged = 0;
             int changedByFound = 0;
             int changedUnjudged = 0;
+            int gained = 0;
             List<Moved> moved = new ArrayList<Moved>();
+            List<Moved> thinner = new ArrayList<Moved>();
             for (Line line : earlier) {
                 if (searchedWordings.contains(line.wording)) {
                     continue;
@@ -614,6 +616,10 @@ public final class FollowUpEffect {
                     stateChanged += otherState ? 1 : 0;
                     if (otherState) {
                         moved.add(new Moved(line, now));
+                    } else if (sourcesNow > sourcesBefore) {
+                        gained++;
+                    } else {
+                        thinner.add(new Moved(line, now));
                     }
                     if (judged(now, evidence, attributed)) {
                         changedByFound += attributed.containsKey(now.getQuestion().getId()) ? 1 : 0;
@@ -649,7 +655,7 @@ public final class FollowUpEffect {
             return new FollowUpEffect(time, finished, kept, entries, compared, changed, stateChanged,
                     attributable ? changedByFound : -1, attributable ? changedUnjudged : 0, readsOtherwise,
                     found != null, inBasket, withoutPassages, outside).with(moved, inBasketWithoutSearch,
-                    evidence.kept);
+                    evidence.kept).withSources(gained, thinner);
         }
 
         /** Whether a search of the follow-up counted the source. */
@@ -1104,6 +1110,10 @@ public final class FollowUpEffect {
     private int inBasketWithoutSearch;
     /** The verdicts this run's check took from the last run. */
     private int keptVerdicts;
+    /** Of the other questions that changed only their number of sources, those that have more now. */
+    private int gainedSources;
+    /** Of the other questions that changed only their number of sources, those that have fewer now, in order. */
+    private List<Moved> thinner = Collections.emptyList();
 
     FollowUpEffect(String time, boolean finished, boolean kept, List<Entry> entries, int compared, int changed,
                    int stateChanged, int changedByFound, int changedUnjudged, List<String> readsOtherwise, boolean sourcesKnown,
@@ -1122,6 +1132,17 @@ public final class FollowUpEffect {
         this.inBasket = inBasket;
         this.withoutPassages = withoutPassages;
         this.outside = outside;
+    }
+
+    /**
+     * This block with the direction of the other questions that changed only their number of sources: how many have
+     * more now, and those that have fewer (the closing run of 12.12.2026 said "15 nur die Zahl ihrer Quellen" where 12
+     * had more and 3 fewer; research must never make an answer thinner, so a loss is named).
+     */
+    FollowUpEffect withSources(int gained, List<Moved> fewer) {
+        this.gainedSources = gained;
+        this.thinner = Collections.unmodifiableList(new ArrayList<Moved>(fewer));
+        return this;
     }
 
     /** This block with the other questions whose state changed, the sources without a search, the kept verdicts. */
@@ -1242,10 +1263,16 @@ public final class FollowUpEffect {
                     .append(onlySources > 0 ? onlySources + " nur" : stateChanged > 0 ? "keine weitere" : "keine")
                     .append(" die Zahl ihrer Quellen");
             if (changed > 0) {
-                text.append(keptVerdicts > 0 ? " (die Belegprüfung hat " + count(keptVerdicts, "Urteil", "Urteile")
+                text.append(" (");
+                if (onlySources > 0) {
+                    // "keine mehr" would read as "none any more": the numbers say it
+                    text.append(gainedSources).append(" jetzt mit mehr, ").append(thinner.size())
+                            .append(" mit weniger; ");
+                }
+                text.append(keptVerdicts > 0 ? "die Belegprüfung hat " + count(keptVerdicts, "Urteil", "Urteile")
                         + " des letzten Laufs übernommen und nur Texte ohne Urteil neu gelesen; es wirken neue "
                         + "Quellen, die neue Bewertung der Quellen"
-                        : " (die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu wirken "
+                        : "die Belegprüfung schwankt schon zwischen zwei Läufen auf demselben Korb; dazu wirken "
                         + "neue Quellen, die neue Bewertung der Quellen")
                         .append(readsOtherwise.isEmpty() ? " und das neue Schreiben" : ", das neue Schreiben und "
                                 + "das andere Lesen")
@@ -1265,6 +1292,16 @@ public final class FollowUpEffect {
             for (Moved question : moved) {
                 if (named == limit) {
                     text.append("\n- … und ").append(moved.size() - named).append(" weitere in bericht.txt.");
+                    break;
+                }
+                text.append("\n- ").append(question.describe()).append('.');
+                named++;
+            }
+            named = 0;
+            for (Moved question : thinner) {
+                if (named == limit) {
+                    text.append("\n- … und ").append(thinner.size() - named).append(" weitere mit weniger Quellen in "
+                            + "bericht.txt.");
                     break;
                 }
                 text.append("\n- ").append(question.describe()).append('.');
@@ -1315,6 +1352,13 @@ public final class FollowUpEffect {
             changedState.add(question.toJson());
         }
         json.add("uebrigeMitNeuemStand", changedState);
+        json.addProperty("uebrigeMitMehrQuellen", gainedSources);
+        json.addProperty("uebrigeMitWenigerQuellen", thinner.size());
+        JsonArray fewer = new JsonArray();
+        for (Moved question : thinner) {
+            fewer.add(question.toJson());
+        }
+        json.add("uebrigeMitWenigerQuellenListe", fewer);
         json.addProperty("urteileAusLetztemLauf", keptVerdicts);
         if (changedByFound >= 0) {
             json.addProperty("uebrigeGeaendertMitQuellenDerNachrecherche", changedByFound);

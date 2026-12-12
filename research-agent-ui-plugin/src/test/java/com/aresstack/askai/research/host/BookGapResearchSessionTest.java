@@ -273,6 +273,12 @@ public class BookGapResearchSessionTest {
                                         .url("https://example.org/pumpe").status(SourceStatus.NEW)
                                         .fullText(text.toString().replace("Speicher", "Pumpe"))
                                         .checksum("sum-link").capturedAt(4L).build());
+                        // the closing run of 12.12.2026: a hit of its request parked and never read
+                        fx.resources.getProjectContext().getFileSourceRepository().put(
+                                ResearchSourceRecord.builder("src-geparkt").title("Filter")
+                                        .url("https://example.org/filter").status(SourceStatus.PARKED)
+                                        .fullText("").checksum("sum-parked").capturedAt(5L)
+                                        .searchRequestId(firstRequest).build());
                     }
                     queue.onSearchEvent(entry.getRequestId(), "completed", "", false);
                     left = true;
@@ -324,6 +330,14 @@ public class BookGapResearchSessionTest {
                 "src-nachrecherche-spaet")), foundIds);
         assertEquals(java.util.Collections.singleton("src-ueber-link"), ended.getFurtherSources());
         assertEquals("the sources before stay", held, ended.getSourcesBefore());
+        // the record names the new sources with text, and keeps the hit never read apart
+        assertEquals(java.util.Collections.singleton("src-geparkt"), ended.getNewSourcesWithoutText());
+        assertTrue("the next run counts it, should it be read", ended.getNewSources().contains("src-geparkt"));
+        com.google.gson.JsonObject stored = com.google.gson.JsonParser.parseString(new String(
+                java.nio.file.Files.readAllBytes(FollowUpSearches.recordFile(projectDir(fx)).toPath()),
+                java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals("[\"src-nachrecherche-1\",\"src-nachrecherche-spaet\",\"src-ueber-link\"]",
+                stored.getAsJsonArray("neueQuellenIds").toString());
         assertEquals("nothing approved by itself", "research/running", phase(fx));
         // asked again for the same run, the questions that name the subject take their key words alone ...
         int before = infoCount(fx);

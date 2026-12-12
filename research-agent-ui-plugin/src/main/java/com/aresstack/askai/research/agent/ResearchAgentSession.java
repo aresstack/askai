@@ -4723,7 +4723,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 try {
                     writeBookGapFile(projectDir, record.finished(results, "", System.currentTimeMillis(),
                             record.getSourcesBefore() == null ? null : added.getFurther(),
-                            record.getSourcesBefore() == null ? null : added.getCame()));
+                            record.getSourcesBefore() == null ? null : added.getCame(),
+                            record.getSourcesBefore() == null ? null : added.getCameWithoutText()));
                 } catch (java.io.IOException failed) {
                     technicalLog("book gaps -> record not updated: " + failed.getMessage());
                 }
@@ -4912,6 +4913,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
         java.util.Map<String, String> evidence = new java.util.LinkedHashMap<String, String>();
         java.util.Map<String, String> all = new java.util.LinkedHashMap<String, String>();
+        // the sources whose text is read: a search hit parked and never read is kept apart in the record
+        java.util.Set<String> withText = new java.util.HashSet<String>();
         com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
         try {
             if (resources != null && resources.getProjectContext() != null) {
@@ -4919,6 +4922,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         .getSourceRepository().find(com.aresstack.askai.research.sources.SourceQuery.all())) {
                     String request = source.getSearchRequestId() == null ? "" : source.getSearchRequestId();
                     all.put(source.getSourceId(), request);
+                    if (source.getFullText() != null && !source.getFullText().trim().isEmpty()) {
+                        withText.add(source.getSourceId());
+                    }
                     if (com.aresstack.askai.research.sources.SourceEligibility.isEvidence(source)) {
                         evidence.put(source.getSourceId(), request);
                     }
@@ -4928,6 +4934,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             technicalLog("book gaps -> sources unreadable at the end: " + unreadable.getMessage());
             evidence.clear();
             all.clear();
+            withText = null;
         }
         // the searches outside the research (the plan's own beside it, an earlier research's): their sources are not
         // the research's
@@ -4949,7 +4956,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             }
         }
         return com.aresstack.askai.research.bookrun.FollowUpSearches.Additions.of(accepted, requests, evidence,
-                record.getSourcesBefore(), all, others);
+                record.getSourcesBefore(), all, others, withText);
     }
 
     /**
