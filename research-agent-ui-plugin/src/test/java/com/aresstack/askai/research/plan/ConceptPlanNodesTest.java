@@ -150,6 +150,34 @@ public class ConceptPlanNodesTest {
         assertEquals(before.get(1).getBaseQuery(), after.get(1).getBaseQuery());
     }
 
+    /** Round 6T: the mission's exclusions as a card of their own became a theme ("Ausschlüsse Balkonkraftwerke ..."). */
+    @Test
+    public void aCardHoldingTheMissionsExclusionsIsNoNodeAndTheOtherNodesStayAsTheyWere() {
+        String mission = "Erstelle ein Praxisbuch über Balkonkraftwerke: Technik, Recht und Wirtschaftlichkeit. "
+                + "Große Dachanlagen und Inselanlagen gehören nicht zum Buch.";
+        List<ConceptQueryPlan.Node> nodes = ConceptPlanNodes.of(ExclusionCardsTest.ROUND_6T,
+                ExclusionCardsTest.ROUND_6T, null, mission, Collections.<String>emptyList());
+        assertEquals(Arrays.asList("Technik und Komponenten", "Rechtliche Regeln und Normen",
+                "Wirtschaftlichkeit und Förderung", "Montage und Sicherheit"), labels(nodes));
+        for (ConceptQueryPlan.Node node : nodes) {
+            assertFalse(node.getBaseQuery(), node.getBaseQuery().contains("Ausschlüsse"));
+        }
+        // the same concept without the card gives the same nodes, ids and base queries
+        String without = ExclusionCardsTest.ROUND_6T.replace(",\"Ausschlüsse\":[]", "");
+        List<ConceptQueryPlan.Node> plain = ConceptPlanNodes.of(without, without, null, mission,
+                Collections.<String>emptyList());
+        assertEquals(plain.size(), nodes.size());
+        for (int i = 0; i < nodes.size(); i++) {
+            assertEquals(plain.get(i).getId(), nodes.get(i).getId());
+            assertEquals(plain.get(i).getBaseQuery(), nodes.get(i).getBaseQuery());
+        }
+
+        // an exclusion card at any level is left out with its sub-cards, the excluded things
+        List<String> deep = labels(ConceptPlanNodes.of(ExclusionCardsTest.WITH_SUB_CARDS,
+                ExclusionCardsTest.WITH_SUB_CARDS, null, mission, Collections.<String>emptyList()));
+        assertEquals(Arrays.asList("Technik", "Wechselrichter", "Recht"), deep);
+    }
+
     static List<String> labels(List<ConceptQueryPlan.Node> nodes) {
         String[] out = new String[nodes.size()];
         for (int i = 0; i < out.length; i++) {

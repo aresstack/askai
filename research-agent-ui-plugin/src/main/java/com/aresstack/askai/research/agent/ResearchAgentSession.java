@@ -1611,6 +1611,13 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         sink.appendInfoMessage(id, phaseDividerText(transition, playbook.isGerman())
                                 + conceptRevisionSuffix(transition));
                         journal.attribute(id, transition.getTo().getPhaseId());
+                        // a card holding the mission's exclusions is no theme of the plan: said once, at submit
+                        String exclusions = exclusionCardsLine(transition);
+                        if (exclusions != null) {
+                            String note = "exclusion-cards-" + transition.getId();
+                            sink.appendInfoMessage(note, exclusions);
+                            journal.attribute(note, transition.getTo().getPhaseId());
+                        }
                         // the approval of the sources opens the way to the book run, and only a typed command
                         // starts it: the chat says so once, where the user stands when the approval is given
                         if (sourcesApprovedIn(transition.getTo().getPhaseId())
@@ -2991,6 +2998,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         java.util.List<com.aresstack.askai.research.domain.plan.ConceptQueryPlan.Node> nodes =
                 com.aresstack.askai.research.plan.ConceptPlanNodes.of(frozen.getApprovedDocument(),
                         frozen.getEffectiveDocument(), identity, frozen.getMission(), blacklist);
+        java.util.List<String> exclusionCards =
+                com.aresstack.askai.research.plan.ExclusionCards.cards(frozen.getEffectiveDocument());
+        if (!exclusionCards.isEmpty()) {
+            System.err.println("[search-plan] cards taken as the mission's exclusions, no theme: " + exclusionCards);
+        }
         com.aresstack.askai.research.plan.SearchPlanCoverage.Caps caps =
                 com.aresstack.askai.research.host.ResearchRuntimeSettings.loadSearchPlanCaps(hostStateStore);
         try {
@@ -5961,6 +5973,56 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
     }
 
+    /**
+     * The divider's note that the search plan takes the cards holding the mission's exclusions
+     * ({@link com.aresstack.askai.research.plan.ExclusionCards}) as exclusions, not as themes, with their sub-cards
+     * on the recorded blacklist; {@code null} for another transition or a concept without such a card.
+     */
+    private String exclusionCardsLine(com.aresstack.askai.research.transition.PhaseTransition transition) {
+        if (transition.getCommand() != ResearchCommandType.SUBMIT_SCOPE) {
+            return null;
+        }
+        try {
+            com.aresstack.askai.research.book.FrozenConcept frozen = frozenConcept();
+            if (frozen == null || !transition.getId().equals(frozen.getPin().getTransitionId())) {
+                return null;
+            }
+            java.util.List<String> cards =
+                    com.aresstack.askai.research.plan.ExclusionCards.cards(frozen.getEffectiveDocument());
+            java.util.List<String> terms =
+                    com.aresstack.askai.research.plan.ExclusionCards.terms(frozen.getApprovedDocument());
+            java.util.List<String> listed = new java.util.ArrayList<String>(terms);
+            listed.removeAll(com.aresstack.askai.research.plan.ExclusionCards.missing(terms,
+                    frozen.getPin().getBlacklist()));
+            return com.aresstack.askai.research.plan.ExclusionCards.submitLine(playbook.isGerman(), cards, listed);
+        } catch (com.aresstack.askai.research.transition.CorruptProjectFileException corrupt) {
+            return null;
+        }
+    }
+
+    /**
+     * Before the concept is frozen: the sub-cards of a card that holds the mission's exclusions ("Ausschlüsse",
+     * {@link com.aresstack.askai.research.plan.ExclusionCards}) go to the blacklist, the scope's typed exclusions,
+     * where they are not there yet, so the fence, the query hygiene and the search-result filter know them (after
+     * the freeze a card name is refused there). Quietly: they are the concept's own words, so no excluded topic is
+     * opened against the concept and no dialog asks. The plan leaves the card out ({@code ConceptPlanNodes}); the
+     * divider says so once ({@link #exclusionCardsLine}).
+     */
+    private void recordExclusionCardTerms() {
+        com.aresstack.askai.research.concept.ConceptBranchService service = conceptBranchService();
+        if (service == null) {
+            return;
+        }
+        java.util.List<String> terms = com.aresstack.askai.research.plan.ExclusionCards.missing(
+                com.aresstack.askai.research.plan.ExclusionCards.terms(service.store().effectiveContent()),
+                currentBlacklistTerms());
+        for (String term : terms) {
+            String refusal = applyExclusionPatch(term, true);
+            scopeApproveDiag("exclusion card term '" + term + "' "
+                    + (refusal == null ? "recorded" : "not recorded: " + refusal));
+        }
+    }
+
     /** The mission shown above the concept tree ("" when none is recorded yet). */
     public String currentMission() {
         return currentScopeDraft().getMission();
@@ -6449,6 +6511,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             scopeApproveDiag("cancelled: the user adds a book length first");
             return ScopingApprovalOutcome.USER_CANCELLED; // nothing dispatched
         }
+        recordExclusionCardTerms(); // before the freeze: afterwards a card name is refused as an exclusion
         scopeApproveDiag("before=" + snapshot.getPhaseId() + "/" + snapshot.getStateId());
         // PR 07: the single, explicit transition. The concept approval and the Phase-1 record are the
         // transition's own record (ConceptFreezeHook); a failed approval refuses the transition.

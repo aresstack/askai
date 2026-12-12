@@ -137,6 +137,15 @@ public class ScopingBriefApprovalTest {
         assertEquals("infos: " + fx.sink.infos, 0, countContaining(fx.sink.infos, "switches between"));
     }
 
+    private static List<String> planLabels(
+            List<com.aresstack.askai.research.domain.plan.ConceptQueryPlan.Node> nodes) {
+        List<String> labels = new ArrayList<String>();
+        for (com.aresstack.askai.research.domain.plan.ConceptQueryPlan.Node node : nodes) {
+            labels.add(node.getLabel());
+        }
+        return labels;
+    }
+
     private static int countContaining(List<String> lines, String text) {
         int count = 0;
         for (String line : lines) {
@@ -262,6 +271,56 @@ public class ScopingBriefApprovalTest {
         assertTrue(fx.session.bookManifest().conceptPins().size() == 1);
         assertTrue("divider: " + fx.sink.infos, fx.sink.infos.toString()
                 .contains("Phase 2: Sources, started by you (concept revision 1)"));
+    }
+
+    /** Round 6T: a card holding the mission's exclusions is no theme; its sub-cards go to the blacklist at submit. */
+    @Test
+    public void anExclusionCardsSubCardsGoToTheBlacklistAtSubmitAndTheDividerSaysSoOnce() throws Exception {
+        Fx fx = new Fx();
+        toSubmittableConcept(fx);
+        addCard(fx, "Out of scope");
+        assertTrue(fx.session.conceptBranchService().addCards(java.util.Collections.singletonList("Out of scope"),
+                java.util.Arrays.asList("Swing", "AWT")).isApplied());
+
+        assertEquals(ScopingApprovalOutcome.SUCCESS, fx.session.approveScopingBriefAndContinue());
+
+        java.util.List<String> exclusions = fx.session.currentScopeDraft().getExclusions();
+        assertEquals(java.util.Arrays.asList("Swing", "AWT"), exclusions);
+        FrozenConcept frozen = fx.session.frozenConcept();
+        assertTrue(frozen.getPin().getBlacklist().toString(), frozen.getPin().getBlacklist().contains("Swing"));
+        assertEquals(java.util.Arrays.asList("Tasks", "Applets"), planLabels(
+                com.aresstack.askai.research.plan.ConceptPlanNodes.of(frozen.getApprovedDocument(),
+                        frozen.getEffectiveDocument(), null, frozen.getMission(), frozen.getPin().getBlacklist())));
+        assertEquals("infos: " + fx.sink.infos, 1, countContaining(fx.sink.infos,
+                "The search plan takes the card \"Out of scope\" as the mission's exclusions, not as a theme: no "
+                        + "search, no coverage, no primary source. Its sub-cards are on the blacklist: Swing, AWT."));
+
+        // a reopen and a second submit say it once more, for the new transition, and add nothing twice
+        assertTrue(fx.session.dispatch(ResearchCommandType.REOPEN_CONCEPT, null).isAccepted());
+        toScopingRunning(fx);
+        assertEquals(ScopingApprovalOutcome.SUCCESS, fx.session.approveScopingBriefAndContinue());
+        assertEquals("infos: " + fx.sink.infos, 2, countContaining(fx.sink.infos, "\"Out of scope\""));
+        assertEquals(1, java.util.Collections.frequency(fx.session.currentScopeDraft().getExclusions(), "Swing"));
+    }
+
+    /** The concept of round 6T: an exclusion card without sub-cards adds nothing to the blacklist. */
+    @Test
+    public void anEmptyExclusionCardIsNamedAtSubmitAndAddsNothingToTheBlacklist() throws Exception {
+        Fx fx = new Fx();
+        toSubmittableConcept(fx);
+        addCard(fx, "Exclusions");
+
+        assertEquals(ScopingApprovalOutcome.SUCCESS, fx.session.approveScopingBriefAndContinue());
+
+        assertTrue(fx.session.currentScopeDraft().getExclusions().isEmpty());
+        assertEquals("infos: " + fx.sink.infos, 1, countContaining(fx.sink.infos,
+                "The search plan takes the card \"Exclusions\" as the mission's exclusions, not as a theme: no "
+                        + "search, no coverage, no primary source."));
+        assertEquals("infos: " + fx.sink.infos, 0, countContaining(fx.sink.infos, "sub-cards"));
+        FrozenConcept frozen = fx.session.frozenConcept();
+        assertEquals(java.util.Arrays.asList("Tasks", "Applets"), planLabels(
+                com.aresstack.askai.research.plan.ConceptPlanNodes.of(frozen.getApprovedDocument(),
+                        frozen.getEffectiveDocument(), null, frozen.getMission(), frozen.getPin().getBlacklist())));
     }
 
     @Test

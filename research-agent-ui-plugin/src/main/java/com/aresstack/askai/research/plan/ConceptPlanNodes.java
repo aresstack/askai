@@ -16,6 +16,8 @@ import java.util.Map;
 /**
  * The concept nodes of the search plan (plan PR 14, D5): every card of the effective frozen concept (the approved
  * revision minus the recorded blacklist), in concept order, with its stable id and its deterministic base query.
+ * A card that holds what the mission leaves out ({@link ExclusionCards}: "Ausschlüsse", "Out of scope") is no theme
+ * and gives no node, with its sub-cards: no base query, no coverage demand, no primary-source cycle.
  * <ul>
  * <li>The id of a card comes from the concept's ID sidecar of the working revision the Phase-1 record names, so a
  * renamed card keeps its id. A plain string item has no sidecar id; it gets one from its parent id and its label.
@@ -76,7 +78,7 @@ public final class ConceptPlanNodes {
         for (JsonElement element : level) {
             if (element.isJsonPrimitive()) {
                 String label = element.getAsString().trim();
-                if (label.isEmpty() || blacklisted(label, blacklist)) {
+                if (label.isEmpty() || blacklisted(label, blacklist) || ExclusionCards.isExclusionCard(label)) {
                     continue;
                 }
                 List<String> nodePath = append(path, label);
@@ -87,8 +89,9 @@ public final class ConceptPlanNodes {
             } else if (element.isJsonObject()) {
                 for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
                     String label = entry.getKey().trim();
-                    if (label.isEmpty() || !entry.getValue().isJsonArray() || blacklisted(label, blacklist)) {
-                        continue;
+                    if (label.isEmpty() || !entry.getValue().isJsonArray() || blacklisted(label, blacklist)
+                            || ExclusionCards.isExclusionCard(label)) {
+                        continue; // left out with its subtree; the ids of the other cards do not change
                     }
                     List<String> nodePath = append(path, entry.getKey());
                     String id = identity == null ? null : identity.idAtPath(approvedRoot, nodePath);
