@@ -1868,24 +1868,10 @@ public final class ResearchAgentSession {
         final com.aresstack.askai.research.runtime.team.ReloadableMainModelChat chat =
                 roleChat(com.aresstack.askai.research.runtime.acquire.PageWorker.ROLE);
         final int answerTokens = command.getTeamAnswerTokens(); // 0 = the model's own limit
+        // A16: the worker reads the bound context from this chat before every call (a reload of the binding is
+        // seen) and fits each request into it; a failed call comes back with its status and detail.
         return new com.aresstack.askai.research.runtime.acquire.PageWorker(
-                new com.aresstack.askai.research.runtime.acquire.PageWorker.Model() {
-                    public String complete(
-                            java.util.List<com.aresstack.askai.research.runtime.acquire.PageWorker.Turn> turns) {
-                        java.util.List<com.aresstack.askai.research.runtime.team.ChatMessage> messages =
-                                new java.util.ArrayList<com.aresstack.askai.research.runtime.team.ChatMessage>();
-                        for (com.aresstack.askai.research.runtime.acquire.PageWorker.Turn turn : turns) {
-                            messages.add("system".equals(turn.getRole())
-                                    ? com.aresstack.askai.research.runtime.team.ChatMessage.system(turn.getText())
-                                    : "assistant".equals(turn.getRole())
-                                    ? com.aresstack.askai.research.runtime.team.ChatMessage.assistant(turn.getText())
-                                    : com.aresstack.askai.research.runtime.team.ChatMessage.user(turn.getText()));
-                        }
-                        com.aresstack.askai.research.runtime.team.MainModelChatResult result =
-                                chat.complete(messages, 0.0, answerTokens);
-                        return result.isOk() ? result.getText() : null;
-                    }
-                },
+                com.aresstack.askai.research.runtime.acquire.PageWorker.chatModel(chat, answerTokens),
                 mailbox, taskId, command.getTeamNode(), command.getTeamBook(), command.getTeamFollow(),
                 command.getTeamPageCharacters() > 0 ? command.getTeamPageCharacters() : Integer.MAX_VALUE,
                 command.getTeamSearches(), command.getScope(),
