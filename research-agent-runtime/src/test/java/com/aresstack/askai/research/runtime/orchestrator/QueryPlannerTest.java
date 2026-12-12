@@ -306,6 +306,24 @@ public class QueryPlannerTest {
     }
 
     @Test
+    public void theConceptSystemExplainsTheNoPrimarySourceLine() {
+        assertTrue(QueryPlanner.CONCEPT_SYSTEM.contains("- NO PRIMARY SOURCE in WHAT THE MATERIAL SHOWS means the "
+                + "node has enough sources but none from a primary publisher."));
+        assertTrue(QueryPlanner.CONCEPT_SYSTEM.contains("name the law or regulation with its paragraph, the competent "
+                + "authority, the standards body and its standard number, or a scientific study"));
+        String line = "NO PRIMARY SOURCE: none of the 6 sources read for this node comes from a law or standards text, "
+                + "an authority or a scientific publisher (domains read: a.example, b.example). Aim the queries at the "
+                + "node's primary sources: the law or regulation and its paragraph, the competent authority, the "
+                + "standard and its number, a study.";
+        ConceptQueryPlan.Node node = new ConceptQueryPlan.Node("n1", "Kosten", Arrays.asList("Kosten"), "", "Kosten")
+                .withEvidence(Collections.singletonList(line));
+        ConceptQueryPlan.Request request = new ConceptQueryPlan.Request("de", "Wearables am Bau",
+                Collections.singletonList(node), Collections.<String>emptyList(), Collections.<String>emptyList(), 2, 2);
+        String prompt = QueryPlanner.conceptPrompt(request, node, "Kosten", request.getQueriesRun());
+        assertTrue(prompt, prompt.contains("WHAT THE MATERIAL SHOWS\n- " + line));
+    }
+
+    @Test
     public void theMissionsPreferredSourcesReachThePromptAndCrossTheWire() {
         ConceptQueryPlan.Node node = new ConceptQueryPlan.Node("n1", "Hitze", Arrays.asList("Hitze"), "", "Hitze Bau");
         ConceptQueryPlan.Request request = new ConceptQueryPlan.Request("de", "Wearables am Bau",

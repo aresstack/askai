@@ -165,6 +165,18 @@ public class ResearchSourcesSearchesTest {
     }
 
     @Test
+    public void theGateLineNamesANodeWithoutAPrimarySourceApartFromOneWithoutSources() {
+        assertEquals("1 node has no covering sources yet: Licensing. 1 node has its sources, but no primary source"
+                        + " (law text, authority, standards body or study) was read for it: Costs. Request changes with"
+                        + " a search as the comment (/request-changes …) to search for them, or approve the sources as"
+                        + " they are.",
+                com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.gate(
+                        Arrays.asList("Licensing", "Costs"), Collections.<String, String>emptyMap(),
+                        Collections.<String>emptyList(), Collections.singletonList("Costs"), -1, 0,
+                        Collections.<String>emptyList(), false));
+    }
+
+    @Test
     public void theGateLineNamesTheWorkersSuggestionsThatNeverRan() {
         assertEquals("2 further searches the page workers suggested are kept for another research cycle and were not"
                         + " run: \"Alpha Kosten\", \"Beta Normen\". Approve the sources, or request changes naming the"
@@ -186,5 +198,53 @@ public class ResearchSourcesSearchesTest {
                         Arrays.asList("Licensing", "Implementierung"), Collections.singletonList("Implementierung")));
         assertEquals("1 of 1 searches done · uncovered: Licensing", ResearchSourcesView.searchSummary(
                 Collections.singletonList(done), Collections.singletonList("Licensing")));
+    }
+
+    @Test
+    public void aNodeWithoutAReadPrimarySourceIsMarkedInTheSearchSummary() {
+        SearchPlanEntry done = SearchPlanEntries.done("e1", "A", "alpha", "s-1");
+        assertEquals("1 of 1 searches done · uncovered: Licensing, Implementierung (weak evidence), Costs (no primary"
+                        + " source)", ResearchSourcesView.searchSummary(Collections.singletonList(done),
+                Arrays.asList("Licensing", "Implementierung", "Costs"), Collections.singletonList("Implementierung"),
+                Collections.singletonList("Costs")));
+        assertEquals("a plan without the rule names none", new SourceSearchPlanStub().noPrimary(),
+                Collections.<String>emptyList());
+    }
+
+    /** A plan of an older build: it knows no theme without a primary source. */
+    private static final class SourceSearchPlanStub implements SourceSearchPlan {
+        public java.util.List<SearchPlanEntry> entries() {
+            return Collections.emptyList();
+        }
+
+        public boolean running() {
+            return false;
+        }
+
+        public boolean runnable() {
+            return false;
+        }
+
+        public java.util.List<String> uncovered() {
+            return Collections.emptyList();
+        }
+
+        public void run() {
+        }
+
+        public void stop() {
+        }
+
+        public void drop(String entryId) {
+        }
+
+        public void edit(String entryId, String query) {
+        }
+
+        public void rerun(String entryId) {
+        }
+
+        public void searchAgain() {
+        }
     }
 }

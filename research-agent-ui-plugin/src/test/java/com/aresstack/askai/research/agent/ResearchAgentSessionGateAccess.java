@@ -108,6 +108,18 @@ public final class ResearchAgentSessionGateAccess {
                 pendingFollowUp, heldFollowUp, unsearched, afterFollowUp, before, capReached, german);
     }
 
+    /**
+     * The gate message with every input and the uncovered nodes of which no primary source was read
+     * ({@code noPrimary}, named apart from the nodes without sources).
+     */
+    public static String gate(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                              java.util.List<String> unchecked, java.util.List<String> noPrimary, int stayedThinAfter,
+                              int pendingQueries, java.util.List<String> unsearched, boolean german) {
+        return ResearchAgentSession.gateCoverageText(uncovered, thin, unchecked, noPrimary, stayedThinAfter,
+                pendingQueries, 0, 0, unsearched, false,
+                com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore.NONE, false, german);
+    }
+
     /** The chat line for a held-back search of a follow-up research that ended later. */
     public static String lateLine(String question, com.aresstack.askai.research.plan.SearchPlanEntry.Status status,
                                   String note, int sources, boolean counted) {

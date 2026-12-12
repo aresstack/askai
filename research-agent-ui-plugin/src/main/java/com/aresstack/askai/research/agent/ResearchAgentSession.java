@@ -1649,8 +1649,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         boolean stayedThin = outcome.getReason()
                 == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.STAYED_THIN;
         return gateCoverageText(outcome.getUncovered(), outcome.getThin(german), outcome.getUnchecked(),
-                stayedThin ? Math.max(0, outcome.getDeepeningCycles()) : -1, pendingPlan, pendingFollowUp,
-                heldFollowUp, outcome.getUnsearchedQueries(), outcome.isAfterFollowUp(), outcome.getCheckBefore(),
+                outcome.getNoPrimary(), stayedThin ? Math.max(0, outcome.getDeepeningCycles()) : -1, pendingPlan,
+                pendingFollowUp, heldFollowUp, outcome.getUnsearchedQueries(), outcome.isAfterFollowUp(),
+                outcome.getCheckBefore(),
                 outcome.getReason() == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.PHASE_CAP, german);
     }
 
@@ -1721,6 +1722,23 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                    int pendingFollowUp, int heldFollowUp, java.util.List<String> unsearchedQueries,
                                    boolean afterFollowUp, com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore before,
                                    boolean capReached, boolean german) {
+        return gateCoverageText(uncovered, thin, unchecked, java.util.Collections.<String>emptyList(), stayedThinAfter,
+                pendingQueries, pendingFollowUp, heldFollowUp, unsearchedQueries, afterFollowUp, before, capReached,
+                german);
+    }
+
+    /**
+     * The same with the uncovered nodes that have their sources and enough evidence but of which no primary source
+     * (a law or standards text, an authority, a scientific publisher) was read
+     * ({@link com.aresstack.askai.research.plan.SearchPlanQueue.Outcome#getNoPrimary()}): they are named apart from
+     * the nodes without sources.
+     */
+    static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                                   java.util.List<String> unchecked, java.util.List<String> noPrimary,
+                                   int stayedThinAfter, int pendingQueries, int pendingFollowUp, int heldFollowUp,
+                                   java.util.List<String> unsearchedQueries, boolean afterFollowUp,
+                                   com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore before,
+                                   boolean capReached, boolean german) {
         int held = Math.max(0, Math.min(heldFollowUp, pendingFollowUp));
         int openFollowUp = Math.max(0, pendingFollowUp - held);
         boolean checkBefore = before != null && before != com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore.NONE;
@@ -1731,12 +1749,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 ? java.util.Collections.<String, String>emptyMap() : thin;
         java.util.List<String> notChecked = new ArrayList<String>();
         List<String> noSources = new ArrayList<String>();
+        List<String> withoutPrimary = new ArrayList<String>();
         if (uncovered != null) {
             for (String node : uncovered) {
                 if (thinNodes.containsKey(node)) {
                     continue;
                 }
-                if (unchecked != null && unchecked.contains(node)) {
+                if (noPrimary != null && noPrimary.contains(node)) {
+                    withoutPrimary.add(node);
+                } else if (unchecked != null && unchecked.contains(node)) {
                     notChecked.add(node);
                 } else {
                     noSources.add(node);
@@ -1744,8 +1765,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             }
         }
         int unsearched = unsearchedQueries == null ? 0 : unsearchedQueries.size();
-        if (noSources.isEmpty() && notChecked.isEmpty() && thinNodes.isEmpty() && pendingQueries <= 0
-                && pendingFollowUp <= 0 && unsearched <= 0) {
+        if (noSources.isEmpty() && notChecked.isEmpty() && thinNodes.isEmpty() && withoutPrimary.isEmpty()
+                && pendingQueries <= 0 && pendingFollowUp <= 0 && unsearched <= 0) {
             return null;
         }
         StringBuilder text = new StringBuilder();
@@ -1817,6 +1838,17 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     + " gesehen. " : "Keine Zyklusprüfung hat die Quellen der späteren Suchen bisher gesehen. ")
                     : beforeFollowUp ? "No cycle check has seen the follow-up research's sources yet. "
                     : "No cycle check has seen the later searches' sources yet. ");
+        }
+        if (!withoutPrimary.isEmpty()) {
+            boolean one = withoutPrimary.size() == 1;
+            text.append(german ? (one ? "1 Thema hat seine Quellen, aber zu ihm wurde"
+                    : withoutPrimary.size() + " Themen haben ihre Quellen, aber zu ihnen wurde")
+                    + " keine Primärquelle (" + com.aresstack.askai.research.plan.SearchPlanQueue.PRIMARY_KINDS_GERMAN
+                    + ") gelesen: "
+                    : (one ? "1 node has its sources" : withoutPrimary.size() + " nodes have their sources")
+                    + ", but no primary source (" + com.aresstack.askai.research.plan.SearchPlanQueue.PRIMARY_KINDS
+                    + ") was read for " + (one ? "it: " : "them: ")).append(String.join(", ", withoutPrimary))
+                    .append(". ");
         }
         if (pendingQueries > 0) {
             boolean one = pendingQueries == 1;
@@ -2402,6 +2434,24 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                 project.getSourceRepository().get(sourceId);
                         return record == null ? "" : record.getOrigin();
                     }
+
+                    @Override
+                    public java.util.List<com.aresstack.askai.research.plan.SearchPlanQueue.ParkedHit> parked() {
+                        java.util.List<com.aresstack.askai.research.plan.SearchPlanQueue.ParkedHit> hits =
+                                new java.util.ArrayList<com.aresstack.askai.research.plan.SearchPlanQueue.ParkedHit>();
+                        for (com.aresstack.askai.research.sources.ResearchSourceRecord record
+                                : project.getSourceRepository().find(
+                                        com.aresstack.askai.research.sources.SourceQuery.all())) {
+                            if (record.isParked() && record.getStatus()
+                                    == com.aresstack.askai.research.sources.SourceStatus.PARKED) {
+                                hits.add(new com.aresstack.askai.research.plan.SearchPlanQueue.ParkedHit(
+                                        record.getSourceId(), record.getUrl(), record.getTitle(),
+                                        record.getPlanEntryId(), record.getSearchRequestId(),
+                                        record.getRerankScore()));
+                            }
+                        }
+                        return hits;
+                    }
                 },
                 new com.aresstack.askai.research.plan.SearchPlanQueue.Busy() {
                     public boolean busy() {
@@ -2444,7 +2494,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                 if (sink != null) {
                                     String id = "search-plan-covered-" + System.currentTimeMillis();
                                     sink.appendInfoMessage(id, com.aresstack.askai.research.plan.SearchPlanQueue
-                                            .allCoveredLine(playbook.isGerman(), nodes, sources));
+                                            .allCoveredLine(playbook.isGerman(), nodes, sources,
+                                                    com.aresstack.askai.research.host.ResearchRuntimeSettings
+                                                            .loadPlanPrimarySource(hostStateStore)));
                                     journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds
                                             .RESEARCH);
                                     persistJournalNow();
@@ -2582,6 +2634,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                         project.getSourceRepository().get(sourceId);
                                 return record == null ? "" : com.aresstack.askai.research.host.TopicAnalysisInputs
                                         .host(record.getUrl());
+                            }
+                        }, new java.util.function.Predicate<String>() {
+                            public boolean test(String sourceId) {
+                                // read as the plan's coverage counts a source: its primary address counts only then
+                                return com.aresstack.askai.research.sources.SourceEligibility.isEvidence(
+                                        project.getSourceRepository().get(sourceId));
                             }
                         })));
         // every source carries the phase and the plan entry of the search that found it
@@ -4914,7 +4972,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             if (resources != null && resources.getProjectContext() != null) {
                 for (com.aresstack.askai.research.sources.ResearchSourceRecord source : resources.getProjectContext()
                         .getSourceRepository().find(com.aresstack.askai.research.sources.SourceQuery.all())) {
-                    String request = source.getSearchRequestId() == null ? "" : source.getSearchRequestId();
+                    // the search that brought it in: the one that parked a hit a later search read
+                    String request = source.getFoundByRequestId();
                     all.put(source.getSourceId(), request);
                     if (source.getFullText() != null && !source.getFullText().trim().isEmpty()) {
                         withText.add(source.getSourceId());

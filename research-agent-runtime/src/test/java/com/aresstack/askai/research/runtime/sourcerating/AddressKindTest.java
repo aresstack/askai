@@ -127,6 +127,53 @@ public class AddressKindTest {
     }
 
     @Test
+    public void aPrimaryAddressIsAListedLawAuthorityOrScienceHostAPublicDomainOrAPublicBodyName() {
+        AddressKind shipped = AddressKind.shipped();
+        assertTrue(shipped.of("https://www.gesetze-im-internet.de/bgb/__554.html").isPrimary());
+        assertTrue(shipped.of("https://www.dguv.de/de/praevention/index.jsp").isPrimary());
+        assertTrue(shipped.of("https://link.springer.com/article/x").isPrimary());
+        assertTrue(RULES.of("https://www.energy.gov/eere/solar").isPrimary());
+        assertTrue(RULES.of("https://www.bmwk.bund.de/x").isPrimary());
+        assertTrue(RULES.of("https://www.bundesnetzagentur.de/DE/x.html").isPrimary());
+        assertTrue(RULES.of("https://www.bundeswirtschaftsministerium.de/x").isPrimary());
+        assertTrue(RULES.of("https://www.marktstammdatenregister.de/x").isPrimary());
+    }
+
+    @Test
+    public void aConsumerAdviceCentreIsTierOneButNoPrimaryAddress() {
+        AddressKind.Guess guess = RULES.of("https://www.verbraucherzentrale.de/wissen/x");
+        assertEquals(1, guess.getTier());
+        assertTrue(!guess.isPrimary());
+    }
+
+    @Test
+    public void associationsPressReferenceWorksAndPlainAddressesAreNoPrimaryAddress() {
+        AddressKind shipped = AddressKind.shipped();
+        assertTrue(!shipped.of("https://www.vdma.org/x").isPrimary());
+        assertTrue(!shipped.of("https://www.heise.de/x").isPrimary());
+        assertTrue(!shipped.of("https://de.wikipedia.org/wiki/x").isPrimary());
+        assertTrue(!RULES.of("https://www.bundesverband-solar.de/x").isPrimary());
+        assertTrue(!RULES.of("https://www.solarhandel.de/products/set-800").isPrimary());
+        assertTrue(!RULES.of("https://www.adac.de/rund-ums-haus/x/").isPrimary());
+        assertTrue(!RULES.of("").isPrimary());
+    }
+
+    @Test
+    public void aQueryWordNamesAPublicBodyByTheHostCues() {
+        assertTrue(AddressKind.namesPublicBody("Bundesnetzagentur"));
+        assertTrue(AddressKind.namesPublicBody("Bundeswirtschaftsministerium"));
+        assertTrue(AddressKind.namesPublicBody("Umweltbundesamt"));
+        assertTrue(AddressKind.namesPublicBody("Landesamt"));
+        assertTrue(AddressKind.namesPublicBody("Marktstammdatenregister"));
+        assertTrue(AddressKind.namesPublicBody("Bundes-Netzagentur"));
+        assertTrue(!AddressKind.namesPublicBody("Bundesverband"));
+        assertTrue(!AddressKind.namesPublicBody("Register"));
+        assertTrue(!AddressKind.namesPublicBody("Balkonkraftwerk"));
+        assertTrue(!AddressKind.namesPublicBody(""));
+        assertTrue(!AddressKind.namesPublicBody(null));
+    }
+
+    @Test
     public void aDisplayedDomainWithABreadcrumbIsReadAsItsHost() {
         assertGuess(1, AddressKind.Reason.PUBLIC_BODY_NAME, RULES.of("www.bundesnetzagentur.de › DE › Vportal"));
     }

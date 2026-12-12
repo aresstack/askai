@@ -5,7 +5,10 @@ import com.aresstack.askai.research.domain.scope.TypedBlacklist;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -62,7 +65,202 @@ public final class SearchPlanCycles {
         }
     }
 
+    /**
+     * What the one further research cycle of the themes without a read primary source
+     * ({@link SearchPlanCoverage#lacksOnlyPrimary}) reads first, chosen at the cycle boundary: per theme the searches
+     * that read its parked hits with a primary address on their host, then the page workers' held suggestions that
+     * name a paragraph, a norm, a law or an authority, before the planner's variants, and how many variants the
+     * planner may add for it. All its entries carry the aim {@link SearchPlanEntry#AIM_PRIMARY}. Immutable.
+     */
+    public static final class PrimaryPlan {
+        /** No theme due: the cycle is planned as without the rule. */
+        public static final PrimaryPlan NONE = new PrimaryPlan(Collections.<String, List<String>>emptyMap(),
+                Collections.<String, List<String>>emptyMap(), Collections.<String, Integer>emptyMap());
+
+        private final Map<String, List<String>> first;
+        private final Map<String, List<String>> named;
+        private final Map<String, Integer> variantRoom;
+
+        PrimaryPlan(Map<String, List<String>> first, Map<String, List<String>> named,
+                    Map<String, Integer> variantRoom) {
+            this.first = Collections.unmodifiableMap(new LinkedHashMap<String, List<String>>(first));
+            this.named = Collections.unmodifiableMap(new LinkedHashMap<String, List<String>>(named));
+            this.variantRoom = Collections.unmodifiableMap(new LinkedHashMap<String, Integer>(variantRoom));
+        }
+
+        /**
+         * The themes the cycle runs the further cycle of, by node id, in concept order: the due ones whose query
+         * budget up to the cycle leaves a search.
+         */
+        public Set<String> getAimed() {
+            return variantRoom.keySet();
+        }
+
+        /** The searches the theme's further cycle runs first (parked reads, then held suggestions). */
+        public List<String> first(String nodeId) {
+            List<String> queries = first.get(nodeId);
+            return queries == null ? Collections.<String>emptyList() : queries;
+        }
+
+        /** The held suggestions naming a primary source that got no search of their own (at most three). */
+        public List<String> named(String nodeId) {
+            List<String> queries = named.get(nodeId);
+            return queries == null ? Collections.<String>emptyList() : queries;
+        }
+
+        /** The planner's variants the theme's further cycle may add; {@code -1} for a theme that is not due. */
+        public int variantRoom(String nodeId) {
+            Integer room = variantRoom.get(nodeId);
+            return room == null ? -1 : room.intValue();
+        }
+
+        public boolean isEmpty() {
+            return variantRoom.isEmpty();
+        }
+    }
+
     private SearchPlanCycles() {
+    }
+
+    /**
+     * The further cycle of the themes in {@code due}: per theme at most {@code q} searches, the smaller of
+     * {@link SearchPlanCoverage.Caps#getQueriesPerNode()} and what its budget up to the next cycle leaves
+     * ({@link SearchPlanCoverage.Caps#queriesUpTo}). First the searches that read its parked hits with a primary
+     * address (one per host, the highest reranked first, at most two), then its held suggestions that name a primary
+     * source ({@link PrimarySources#namesPrimary}, oldest first, at most two), together at most {@code q - 1}: the
+     * planner keeps at least one variant. A search the hygiene would turn away is not taken. A theme whose budget
+     * up to the next cycle is spent (the user's searches count in it too) is left out: no search of it could run.
+     *
+     * @param parked    the parked hits of the workspace ({@link SearchPlanQueue.Sources#parked()})
+     * @param blacklist the typed blacklist; a hit it hits is not read
+     */
+    static PrimaryPlan primaryPlan(SearchPlanRecord record, Collection<SearchPlanEntry> entries,
+                                   Map<String, SearchPlanCoverage.NodeCoverage> coverage,
+                                   SearchPlanCoverage.Caps caps, Collection<String> due,
+                                   List<SearchPlanQueue.ParkedHit> parked, TypedBlacklist blacklist) {
+        if (due == null || due.isEmpty()) {
+            return PrimaryPlan.NONE;
+        }
+        TypedBlacklist bl = blacklist == null ? TypedBlacklist.empty() : blacklist;
+        int cycle = record.getCycle();
+        List<String> earlier = SearchPlanQueue.searchedOrPlanned(entries);
+        // the theme of a parked hit: the plan entry that parked it, else the entry whose search request did
+        Map<String, String> nodeOfEntry = new HashMap<String, String>();
+        Map<String, String> nodeOfRequest = new HashMap<String, String>();
+        for (SearchPlanEntry entry : entries) {
+            nodeOfEntry.put(entry.getId(), entry.getNodeId());
+            for (String request : entry.getRequestIds()) {
+                nodeOfRequest.put(request, entry.getNodeId());
+            }
+        }
+        Set<String> ran = SearchPlanProgress.ranQueries(entries);
+        int perNodeMax = Math.max(1, Math.min(MAX_QUERIES_PER_NODE_AND_CYCLE, caps.getQueriesPerNode()));
+        Map<String, List<String>> first = new LinkedHashMap<String, List<String>>();
+        Map<String, List<String>> named = new LinkedHashMap<String, List<String>>();
+        Map<String, Integer> room = new LinkedHashMap<String, Integer>();
+        for (SearchPlanRecord.Node node : record.getNodes()) {
+            if (!node.isActive() || !due.contains(node.getId())) {
+                continue;
+            }
+            SearchPlanCoverage.NodeCoverage nc = coverage.get(node.getId());
+            int left = caps.queriesUpTo(cycle + 1) - (nc == null ? 0 : nc.getQueriesRun());
+            if (left <= 0) {
+                continue; // its budget up to the next cycle is spent: every search of it would be skipped
+            }
+            int q = Math.min(caps.getQueriesPerNode(), left);
+            List<String> queries = new ArrayList<String>();
+            // a) its parked hits with a primary address, read through a search on their host
+            List<SearchPlanQueue.ParkedHit> hits = new ArrayList<SearchPlanQueue.ParkedHit>();
+            for (SearchPlanQueue.ParkedHit hit : parked == null
+                    ? Collections.<SearchPlanQueue.ParkedHit>emptyList() : parked) {
+                String nodeId = nodeOfEntry.get(hit.getPlanEntryId());
+                if (nodeId == null || nodeId.isEmpty()) {
+                    nodeId = nodeOfRequest.get(hit.getSearchRequestId());
+                }
+                if (node.getId().equals(nodeId) && PrimarySources.isPrimaryAddress(hit.getUrl())
+                        && !bl.matches(hit.getTitle(), "", hit.getUrl())) {
+                    hits.add(hit);
+                }
+            }
+            Collections.sort(hits, new java.util.Comparator<SearchPlanQueue.ParkedHit>() {
+                public int compare(SearchPlanQueue.ParkedHit a, SearchPlanQueue.ParkedHit b) {
+                    double x = Double.isNaN(a.getRerankScore()) ? Double.NEGATIVE_INFINITY : a.getRerankScore();
+                    double y = Double.isNaN(b.getRerankScore()) ? Double.NEGATIVE_INFINITY : b.getRerankScore();
+                    return Double.compare(y, x);
+                }
+            });
+            Set<String> hosts = new HashSet<String>();
+            int read = 0;
+            for (SearchPlanQueue.ParkedHit hit : hits) {
+                if (read >= 2 || queries.size() >= q - 1) {
+                    break;
+                }
+                String host = com.aresstack.askai.research.runtime.sourcerating.SourceSample.hostOf(hit.getUrl());
+                if (hosts.contains(host)) {
+                    continue;
+                }
+                String query = PrimarySources.readQuery(hit.getTitle(), hit.getUrl(), node.getBaseQuery());
+                if (!query.isEmpty() && SearchHygiene.check(query, earlier, bl).isAdmitted()) {
+                    queries.add(query);
+                    earlier.add(query);
+                    hosts.add(host);
+                    read++;
+                }
+            }
+            // b) the page workers' held suggestions that name a primary source, oldest first
+            List<SearchPlanEntry> held = new ArrayList<SearchPlanEntry>();
+            for (SearchPlanEntry entry : entries) {
+                if (node.getId().equals(entry.getNodeId()) && SearchPlanProgress.waits(entry, cycle, ran)
+                        && PrimarySources.namesPrimary(entry.getQuery())) {
+                    held.add(entry);
+                }
+            }
+            Collections.sort(held, new java.util.Comparator<SearchPlanEntry>() {
+                public int compare(SearchPlanEntry a, SearchPlanEntry b) {
+                    return Long.compare(a.getCreatedAtMillis(), b.getCreatedAtMillis());
+                }
+            });
+            Set<String> seen = new HashSet<String>();
+            List<String> notTaken = new ArrayList<String>();
+            int taken = 0;
+            for (SearchPlanEntry entry : held) {
+                if (!seen.add(SearchPlanProgress.key(entry.getQuery()))) {
+                    continue;
+                }
+                if (taken < 2 && queries.size() < q - 1
+                        && SearchHygiene.check(entry.getQuery(), earlier, bl).isAdmitted()) {
+                    queries.add(entry.getQuery());
+                    earlier.add(entry.getQuery());
+                    taken++;
+                } else if (notTaken.size() < 3) {
+                    notTaken.add(entry.getQuery());
+                }
+            }
+            first.put(node.getId(), queries);
+            named.put(node.getId(), notTaken);
+            room.put(node.getId(), Math.max(1, Math.min(perNodeMax, q - queries.size())));
+        }
+        return new PrimaryPlan(first, named, room);
+    }
+
+    /**
+     * Per due theme the evidence line the planner reads ({@link PrimarySources#missingLine}): the sources read for it
+     * (its own, or as many as the last check assigns it), its domains and the suggestions naming a primary source that
+     * got no search of their own.
+     */
+    static Map<String, String> missingLines(PrimaryPlan plan, Map<String, SearchPlanCoverage.NodeCoverage> coverage,
+                                            EvidenceGaps.Gaps gaps) {
+        Map<String, String> lines = new LinkedHashMap<String, String>();
+        EvidenceGaps.Gaps g = gaps == null ? EvidenceGaps.Gaps.NONE : gaps;
+        for (String nodeId : plan.getAimed()) {
+            SearchPlanCoverage.NodeCoverage nc = coverage.get(nodeId);
+            // the check's sources only when it looked at their addresses (its primary count is known)
+            int own = nc == null ? 0 : nc.getSources().size();
+            int read = g.getPrimarySources(nodeId) >= 0 ? Math.max(own, g.getSources(nodeId)) : own;
+            lines.put(nodeId, PrimarySources.missingLine(read, nc == null ? Collections.<String>emptySet()
+                    : nc.getDomains(), plan.named(nodeId)));
+        }
+        return lines;
     }
 
     /**
@@ -88,7 +286,24 @@ public final class SearchPlanCycles {
                                                             Collection<SearchPlanEntry> entries,
                                                             Map<String, SearchPlanCoverage.NodeCoverage> coverage,
                                                             SearchPlanCoverage.Caps caps, EvidenceGaps.Gaps gaps) {
+        return nextCycleRequest(record, entries, coverage, caps, gaps, Collections.<String, String>emptyMap(), false);
+    }
+
+    /**
+     * Like {@link #nextCycleRequest(SearchPlanRecord, Collection, Map, SearchPlanCoverage.Caps, EvidenceGaps.Gaps)},
+     * and every theme in {@code extra} is planned too, with its line after its findings: a theme due for its further
+     * cycle for a primary source ({@link PrimarySources#missingLine}).
+     *
+     * @param onlyExtra the themes of {@code extra} alone: the plan would end for the others (a stall, the bound on
+     *                  deepening), but a due theme still gets its one further cycle
+     */
+    public static ConceptQueryPlan.Request nextCycleRequest(SearchPlanRecord record,
+                                                            Collection<SearchPlanEntry> entries,
+                                                            Map<String, SearchPlanCoverage.NodeCoverage> coverage,
+                                                            SearchPlanCoverage.Caps caps, EvidenceGaps.Gaps gaps,
+                                                            Map<String, String> extra, boolean onlyExtra) {
         EvidenceGaps.Gaps g = gaps == null ? EvidenceGaps.Gaps.NONE : gaps;
+        Map<String, String> lines = extra == null ? Collections.<String, String>emptyMap() : extra;
         List<ConceptQueryPlan.Node> uncovered = new ArrayList<ConceptQueryPlan.Node>();
         for (SearchPlanRecord.Node node : record.getNodes()) {
             if (!node.isActive()) {
@@ -96,7 +311,13 @@ public final class SearchPlanCycles {
             }
             SearchPlanCoverage.NodeCoverage nc = coverage.get(node.getId());
             List<String> evidence = g.getEvidenceByNode().get(node.getId());
-            if (SearchPlanCoverage.coveredAtBoundary(nc, g)) {
+            String line = lines.get(node.getId());
+            if (line != null) {
+                List<String> withLine = new ArrayList<String>(evidence == null
+                        ? Collections.<String>emptyList() : evidence);
+                withLine.add(line);
+                evidence = withLine;
+            } else if (onlyExtra || SearchPlanCoverage.coveredAtBoundary(nc, g)) {
                 continue; // it has its sources and the cycle check found nothing: not deepened for now
             }
             uncovered.add(planNode(node, nc, entries, caps, evidence, record.getCycle()));
@@ -115,7 +336,7 @@ public final class SearchPlanCycles {
         int perNode = Math.max(1, Math.min(MAX_QUERIES_PER_NODE_AND_CYCLE, caps.getQueriesPerNode()));
         return new ConceptQueryPlan.Request(record.getLanguage(), "", uncovered, new ArrayList<String>(run),
                 java.util.Collections.<String>emptyList(), perNode, record.getCycle() + 1)
-                .withNewTopics(g.getNewTopics());
+                .withNewTopics(onlyExtra ? Collections.<String>emptyList() : g.getNewTopics());
     }
 
     private static ConceptQueryPlan.Node planNode(SearchPlanRecord.Node node, SearchPlanCoverage.NodeCoverage nc,
@@ -216,9 +437,28 @@ public final class SearchPlanCycles {
                                ConceptQueryPlan.Request request, ConceptQueryPlan.Result answer,
                                List<String> blacklist, SearchPlanMerger.IdSource ids, long nowMillis,
                                SourcePreference preference) {
+        return apply(record, entries, request, answer, blacklist, ids, nowMillis, preference, PrimaryPlan.NONE);
+    }
+
+    /**
+     * Like {@link #apply(SearchPlanRecord, Collection, ConceptQueryPlan.Request, ConceptQueryPlan.Result, List,
+     * SearchPlanMerger.IdSource, long, SourcePreference)}, with the further cycle of the themes without a read
+     * primary source ({@link PrimaryPlan}): their first searches come before every variant, their variants are bounded
+     * by {@link PrimaryPlan#variantRoom}, and every entry of such a theme carries the aim
+     * {@link SearchPlanEntry#AIM_PRIMARY}. With first searches a cycle starts even when the planner gave no answer.
+     */
+    public static Result apply(SearchPlanRecord record, Collection<SearchPlanEntry> entries,
+                               ConceptQueryPlan.Request request, ConceptQueryPlan.Result answer,
+                               List<String> blacklist, SearchPlanMerger.IdSource ids, long nowMillis,
+                               SourcePreference preference, PrimaryPlan primary) {
         List<SearchPlanEntry> added = new ArrayList<SearchPlanEntry>();
         SourcePreference prefer = preference == null ? SourcePreference.NONE : preference;
-        if (answer == null && prefer.getTargets().isEmpty()) {
+        PrimaryPlan aims = primary == null ? PrimaryPlan.NONE : primary;
+        boolean anyFirst = false;
+        for (String nodeId : aims.getAimed()) {
+            anyFirst |= !aims.first(nodeId).isEmpty();
+        }
+        if (answer == null && prefer.getTargets().isEmpty() && !anyFirst) {
             return new Result(record, added);
         }
         List<String> requestedOrder = new ArrayList<String>();
@@ -234,6 +474,27 @@ public final class SearchPlanCycles {
             requested.add(node.getId());
         }
         int perNode = Math.max(1, request.getMaxVariantsPerNode());
+        // a due theme's first searches: its parked hits with a primary address, its held suggestions naming one
+        for (String nodeId : requestedOrder) {
+            SearchPlanRecord.Node node = record.node(nodeId);
+            if (node == null || !node.isActive()) {
+                continue;
+            }
+            for (String query : aims.first(nodeId)) {
+                SearchPlanEntry entry = checked(record, node, query, blacklist, earlier, ids, nowMillis,
+                        aimOf(aims, nodeId));
+                if (entry == null) {
+                    continue;
+                }
+                inOrder.add(entry.getId());
+                if (entry.getStatus() == SearchPlanEntry.Status.SKIPPED) {
+                    rejected.add(entry);
+                } else {
+                    added.add(entry);
+                    earlier.add(entry.getQuery());
+                }
+            }
+        }
         List<ConceptQueryPlan.NodePlan> plans = answer == null
                 ? java.util.Collections.<ConceptQueryPlan.NodePlan>emptyList() : answer.getNodes();
         for (ConceptQueryPlan.NodePlan plan : plans) {
@@ -245,11 +506,14 @@ public final class SearchPlanCycles {
                 continue;
             }
             int count = 0;
+            int room = aims.variantRoom(node.getId());
+            int limit = room < 0 ? perNode : Math.min(perNode, room);
             for (String variant : plan.getVariants()) {
-                if (count >= perNode) {
+                if (count >= limit) {
                     break;
                 }
-                SearchPlanEntry entry = checked(record, node, variant, blacklist, earlier, ids, nowMillis);
+                SearchPlanEntry entry = checked(record, node, variant, blacklist, earlier, ids, nowMillis,
+                        aimOf(aims, node.getId()));
                 if (entry == null) {
                     continue;
                 }
@@ -271,7 +535,8 @@ public final class SearchPlanCycles {
                 continue;
             }
             for (String query : prefer.queriesFor(node.getBaseQuery(), i, request.getCycle())) {
-                SearchPlanEntry entry = checked(record, node, query, blacklist, earlier, ids, nowMillis);
+                SearchPlanEntry entry = checked(record, node, query, blacklist, earlier, ids, nowMillis,
+                        aimOf(aims, node.getId()));
                 if (entry == null) {
                     continue;
                 }
@@ -295,6 +560,11 @@ public final class SearchPlanCycles {
         return new Result(record.nextCycle(inOrder), added, rejected);
     }
 
+    /** The aim of an entry of the node: {@link SearchPlanEntry#AIM_PRIMARY} for a due theme, else none. */
+    private static String aimOf(PrimaryPlan aims, String nodeId) {
+        return aims.getAimed().contains(nodeId) ? SearchPlanEntry.AIM_PRIMARY : "";
+    }
+
     /**
      * One proposed query of the node as a new CYCLE entry: pending when the search hygiene lets it through,
      * otherwise skipped with the hygiene's reason. {@code null} for a blank proposal (nothing was proposed). The
@@ -303,7 +573,7 @@ public final class SearchPlanCycles {
      */
     private static SearchPlanEntry checked(SearchPlanRecord record, SearchPlanRecord.Node node, String proposal,
                                            List<String> blacklist, List<String> earlier,
-                                           SearchPlanMerger.IdSource ids, long nowMillis) {
+                                           SearchPlanMerger.IdSource ids, long nowMillis, String aim) {
         if (proposal == null || proposal.trim().isEmpty()) {
             return null;
         }
@@ -318,7 +588,7 @@ public final class SearchPlanCycles {
             }
         }
         SearchPlanEntry entry = SearchPlanEntry.submit(ids.next(), record.getPhase(), node.getId(), node.getLabel(),
-                query, SearchPlanEntry.Origin.CYCLE, nowMillis);
+                query, SearchPlanEntry.Origin.CYCLE, nowMillis, aim);
         return verdict.isAdmitted() ? entry : entry.skipped(SearchPlanQueue.GATE_REJECTED + reason, nowMillis);
     }
 }

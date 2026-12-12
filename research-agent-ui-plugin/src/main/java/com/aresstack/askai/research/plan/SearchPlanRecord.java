@@ -9,7 +9,9 @@ import com.google.gson.JsonParser;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The plan record of plan PR 14 (D5): the concept revision the plan was built from, its working language, the
@@ -61,6 +63,7 @@ public final class SearchPlanRecord {
     private final List<String> priority;
     private final int cycle;
     private final int sourcedSinceCycle;
+    private final Map<String, Integer> primaryCycles;
 
     /** The first research cycle. */
     public SearchPlanRecord(String phase, int conceptRevision, String language, List<Node> nodes,
@@ -80,6 +83,26 @@ public final class SearchPlanRecord {
      */
     public SearchPlanRecord(String phase, int conceptRevision, String language, List<Node> nodes,
                             List<String> order, List<String> priority, int cycle, int sourcedSinceCycle) {
+        this(phase, conceptRevision, language, nodes, order, priority, cycle, sourcedSinceCycle,
+                Collections.<String, Integer>emptyMap());
+    }
+
+    /**
+     * @param primaryCycles per node id the cycle at whose boundary the node was granted its one further research
+     *                      cycle for a primary source ({@link #primaryCycleOf}); empty = none
+     */
+    public SearchPlanRecord(String phase, int conceptRevision, String language, List<Node> nodes,
+                            List<String> order, List<String> priority, int cycle, int sourcedSinceCycle,
+                            Map<String, Integer> primaryCycles) {
+        Map<String, Integer> grants = new LinkedHashMap<String, Integer>();
+        if (primaryCycles != null) {
+            for (Map.Entry<String, Integer> grant : primaryCycles.entrySet()) {
+                if (grant.getKey() != null && grant.getValue() != null && grant.getValue() > 0) {
+                    grants.put(grant.getKey(), grant.getValue());
+                }
+            }
+        }
+        this.primaryCycles = Collections.unmodifiableMap(grants);
         this.sourcedSinceCycle = Math.max(0, sourcedSinceCycle);
         this.cycle = Math.max(1, cycle);
         this.phase = phase == null ? "" : phase;
@@ -138,7 +161,8 @@ public final class SearchPlanRecord {
      * boundary, or since a boundary at which a node lacked them (one added or activated). The plan's further
      * research cycles since then ({@link #getCycle()} minus this) are bounded by the deepening setting
      * ({@link SearchPlanCoverage.Caps#getDeepeningCycles()}); the user's own searches add no cycle, so they never
-     * count.
+     * count, and a cycle that only searches for the primary sources of themes without one moves this on by one
+     * ({@link #getPrimaryCycles()}), so it counts as no deepening either.
      */
     public int getSourcedSinceCycle() {
         return sourcedSinceCycle;
@@ -146,12 +170,39 @@ public final class SearchPlanRecord {
 
     /** The same record with {@link #getSourcedSinceCycle()} set to {@code sinceCycle} (0 clears it). */
     public SearchPlanRecord withSourcedSinceCycle(int sinceCycle) {
-        return new SearchPlanRecord(phase, conceptRevision, language, nodes, order, priority, cycle, sinceCycle);
+        return new SearchPlanRecord(phase, conceptRevision, language, nodes, order, priority, cycle, sinceCycle,
+                primaryCycles);
     }
 
     public SearchPlanRecord withOrder(List<String> newOrder, List<String> newPriority) {
         return new SearchPlanRecord(phase, conceptRevision, language, nodes, newOrder, newPriority, cycle,
-                sourcedSinceCycle);
+                sourcedSinceCycle, primaryCycles);
+    }
+
+    /**
+     * Per node id the cycle at whose boundary the node, which had its sources but no read primary source, was granted
+     * its one further research cycle for one (that cycle is this value plus one). A node gets it once.
+     */
+    public Map<String, Integer> getPrimaryCycles() {
+        return primaryCycles;
+    }
+
+    /** The cycle at whose boundary the node was granted its further cycle for a primary source; 0 = none. */
+    public int primaryCycleOf(String nodeId) {
+        Integer cycleOf = nodeId == null ? null : primaryCycles.get(nodeId);
+        return cycleOf == null ? 0 : cycleOf.intValue();
+    }
+
+    /** The same record with the node's grant set to {@code atCycle} (0 removes it). */
+    public SearchPlanRecord withPrimaryCycle(String nodeId, int atCycle) {
+        Map<String, Integer> grants = new LinkedHashMap<String, Integer>(primaryCycles);
+        if (atCycle > 0) {
+            grants.put(nodeId, atCycle);
+        } else {
+            grants.remove(nodeId);
+        }
+        return new SearchPlanRecord(phase, conceptRevision, language, nodes, order, priority, cycle,
+                sourcedSinceCycle, grants);
     }
 
     /** The next research cycle with the entries it added appended to the order. */
@@ -159,7 +210,7 @@ public final class SearchPlanRecord {
         List<String> newOrder = new ArrayList<String>(order);
         newOrder.addAll(addedIds);
         return new SearchPlanRecord(phase, conceptRevision, language, nodes, newOrder, priority, cycle + 1,
-                sourcedSinceCycle);
+                sourcedSinceCycle, primaryCycles);
     }
 
     // ---- JSON ------------------------------------------------------------------------------------------
@@ -188,6 +239,13 @@ public final class SearchPlanRecord {
         if (sourcedSinceCycle > 0) {
             root.addProperty("sourcedSinceCycle", sourcedSinceCycle);
         }
+        if (!primaryCycles.isEmpty()) {
+            JsonObject grants = new JsonObject();
+            for (Map.Entry<String, Integer> grant : primaryCycles.entrySet()) {
+                grants.addProperty(grant.getKey(), grant.getValue());
+            }
+            root.add("primaryCycles", grants);
+        }
         return new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root) + "\n";
     }
 
@@ -206,7 +264,18 @@ public final class SearchPlanRecord {
         return new SearchPlanRecord(root.get("phase").getAsString(), root.get("conceptRevision").getAsInt(),
                 root.get("language").getAsString(), nodes, strings(root.getAsJsonArray("order")),
                 strings(root.getAsJsonArray("priority")), root.has("cycle") ? root.get("cycle").getAsInt() : 1,
-                root.has("sourcedSinceCycle") ? root.get("sourcedSinceCycle").getAsInt() : 0);
+                root.has("sourcedSinceCycle") ? root.get("sourcedSinceCycle").getAsInt() : 0,
+                grants(root));
+    }
+
+    private static Map<String, Integer> grants(JsonObject root) {
+        Map<String, Integer> grants = new LinkedHashMap<String, Integer>();
+        if (root.has("primaryCycles") && root.get("primaryCycles").isJsonObject()) {
+            for (Map.Entry<String, JsonElement> grant : root.getAsJsonObject("primaryCycles").entrySet()) {
+                grants.put(grant.getKey(), grant.getValue().getAsInt());
+            }
+        }
+        return grants;
     }
 
     private static JsonArray strings(List<String> values) {

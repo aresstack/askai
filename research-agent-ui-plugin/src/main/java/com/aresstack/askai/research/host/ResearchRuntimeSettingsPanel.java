@@ -103,6 +103,7 @@ public final class ResearchRuntimeSettingsPanel extends JPanel {
     private final JTextField planIdleCycles = ComicControls.textField(3);
     private final JTextField planDeepeningCycles = ComicControls.textField(3);
     private final JCheckBox planNearness = ComicControls.checkBox("Old similarity rule for queries", false);
+    private final JCheckBox planPrimarySource = ComicControls.checkBox("Primary source per theme", true);
     private final JTextField teamFollowLinks = ComicControls.textField(3);
     private final JTextField teamPageCharacters = ComicControls.textField(6);
     private final JTextField teamAnswerTokens = ComicControls.textField(5);
@@ -278,7 +279,7 @@ public final class ResearchRuntimeSettingsPanel extends JPanel {
                 com.aresstack.comiccontrols.control.ComicForm.titled("Research team");
         team.row("Sources phase", group(teamEnabled, labelled("Workers", teamWorkers)));
         team.row("Sources end", group(labelled("Idle cycles", planIdleCycles),
-                labelled("Thin cycles", planDeepeningCycles), planNearness));
+                labelled("Thin cycles", planDeepeningCycles), planPrimarySource, planNearness));
         team.row("Page worker", group(labelled("Links to follow", teamFollowLinks),
                 labelled("Page characters", teamPageCharacters), labelled("Answer tokens", teamAnswerTokens)));
         team.row("New searches", group(labelled("Per page", teamSearchesPerPage),
@@ -534,6 +535,17 @@ public final class ResearchRuntimeSettingsPanel extends JPanel {
                         + "gets at most this many further research cycles; then the search plan ends and names it, "
                         + "and /research-book-gaps can research it later. Your own searches never count. 0 = the plan "
                         + "ends as soon as every node has its sources.");
+        planPrimarySource.setSelected(ResearchRuntimeSettings.loadPlanPrimarySource(store));
+        planPrimarySource.setToolTipText("On: a concept node counts as covered only once one of its read sources "
+                + "comes from a primary publisher (a law or standards text, an authority, a scientific publisher, by "
+                + "the address). A node without one gets one further research cycle that searches for one; if that "
+                + "finds none, the search plan ends and names it. Off: a node is covered by its evidence alone.");
+        planPrimarySource.addActionListener(new ActionListener() {
+            public void actionPerformed(ActionEvent event) {
+                ResearchRuntimeSettings.savePlanPrimarySource(ResearchRuntimeSettingsPanel.this.store,
+                        planPrimarySource.isSelected());
+            }
+        });
         planNearness.setSelected(ResearchRuntimeSettings.loadPlanQueryNeedsConceptNearness(store));
         planNearness.setToolTipText("Every planned query passes the search hygiene: its form, a repeat of an "
                 + "earlier search, the blacklist. Its nearness to the mind map is only logged. On (comparisons "

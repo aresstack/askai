@@ -25,6 +25,14 @@ public interface SourceSearchPlan {
         return java.util.Collections.emptyList();
     }
 
+    /**
+     * The uncovered nodes that have their sources but of which no primary source (law text, authority, standards
+     * body or study) was read; a subset of {@link #uncovered()}.
+     */
+    default List<String> noPrimary() {
+        return java.util.Collections.emptyList();
+    }
+
     void run();
 
     void stop();

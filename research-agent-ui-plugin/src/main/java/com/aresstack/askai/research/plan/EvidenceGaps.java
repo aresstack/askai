@@ -41,6 +41,8 @@ public final class EvidenceGaps {
         final int domains;
         final List<String> keyTerms;
         final Map<String, Integer> passagesByDomain;
+        /** The node's sources with a primary address ({@link PrimarySources#isPrimaryAddress}); -1 = unknown. */
+        final int primarySources;
 
         public NodeEvidence(String nodeId, Status status, int passages, int distinctPassages, int sources,
                             List<String> keyTerms) {
@@ -59,6 +61,17 @@ public final class EvidenceGaps {
          */
         public NodeEvidence(String nodeId, Status status, int passages, int distinctPassages, int sources,
                             int domains, List<String> keyTerms, Map<String, Integer> passagesByDomain) {
+            this(nodeId, status, passages, distinctPassages, sources, domains, keyTerms, passagesByDomain, -1);
+        }
+
+        /**
+         * @param primarySources the sources of the node's passages whose address is primary
+         *                       ({@link PrimarySources#isPrimaryAddress}); {@code -1} when unknown
+         */
+        public NodeEvidence(String nodeId, Status status, int passages, int distinctPassages, int sources,
+                            int domains, List<String> keyTerms, Map<String, Integer> passagesByDomain,
+                            int primarySources) {
+            this.primarySources = Math.max(-1, primarySources);
             this.passagesByDomain = passagesByDomain == null ? Collections.<String, Integer>emptyMap()
                     : Collections.unmodifiableMap(new LinkedHashMap<String, Integer>(passagesByDomain));
             this.domains = Math.max(0, domains);
@@ -124,6 +137,8 @@ public final class EvidenceGaps {
         /** Per node: the sources and domains of the passages the analysis assigns to it, whatever search found them. */
         private final Map<String, Integer> sourcesByNode;
         private final Map<String, Integer> domainsByNode;
+        /** Per node: those of its sources with a primary address ({@link PrimarySources#isPrimaryAddress}). */
+        private final Map<String, Integer> primaryByNode;
 
         Gaps(String analysisId, Map<String, List<String>> evidenceByNode, List<String> newTopics,
              List<String> dropped, List<String> coveredNodes, List<String> weakNodes) {
@@ -142,6 +157,15 @@ public final class EvidenceGaps {
              List<String> dropped, List<String> coveredNodes, List<String> weakNodes,
              Map<String, Integer> distinctPassagesByNode, Map<String, Integer> sourcesByNode,
              Map<String, Integer> domainsByNode) {
+            this(analysisId, evidenceByNode, newTopics, dropped, coveredNodes, weakNodes, distinctPassagesByNode,
+                    sourcesByNode, domainsByNode, Collections.<String, Integer>emptyMap());
+        }
+
+        Gaps(String analysisId, Map<String, List<String>> evidenceByNode, List<String> newTopics,
+             List<String> dropped, List<String> coveredNodes, List<String> weakNodes,
+             Map<String, Integer> distinctPassagesByNode, Map<String, Integer> sourcesByNode,
+             Map<String, Integer> domainsByNode, Map<String, Integer> primaryByNode) {
+            this.primaryByNode = Collections.unmodifiableMap(new LinkedHashMap<String, Integer>(primaryByNode));
             this.sourcesByNode = Collections.unmodifiableMap(new LinkedHashMap<String, Integer>(sourcesByNode));
             this.domainsByNode = Collections.unmodifiableMap(new LinkedHashMap<String, Integer>(domainsByNode));
             this.distinctPassagesByNode = Collections.unmodifiableMap(
@@ -170,6 +194,7 @@ public final class EvidenceGaps {
             Map<String, Integer> distinct = new LinkedHashMap<String, Integer>(distinctPassagesByNode);
             Map<String, Integer> sources = new LinkedHashMap<String, Integer>(sourcesByNode);
             Map<String, Integer> domains = new LinkedHashMap<String, Integer>(domainsByNode);
+            Map<String, Integer> primary = new LinkedHashMap<String, Integer>(primaryByNode);
             List<String> covered = new ArrayList<String>(coveredNodes);
             List<String> weak = new ArrayList<String>(weakNodes);
             for (String id : nodeIds) {
@@ -177,24 +202,29 @@ public final class EvidenceGaps {
                 distinct.remove(id);
                 sources.remove(id);
                 domains.remove(id);
+                primary.remove(id);
                 covered.remove(id);
                 weak.remove(id);
             }
-            return new Gaps(analysisId, evidence, newTopics, dropped, covered, weak, distinct, sources, domains);
+            return new Gaps(analysisId, evidence, newTopics, dropped, covered, weak, distinct, sources, domains,
+                    primary);
         }
 
         /**
          * This verdict of the source counts carrying the nodes an earlier check covered (and that have no finding
          * here): a boundary without a settled analysis forgets no node a check found enough, and makes no finding of
-         * that check its own (it did not see this cycle's sources). {@code this} when nothing is carried.
+         * that check its own (it did not see this cycle's sources). It also carries every primary count of that check
+         * this verdict has none of ({@link #getPrimarySources}), whether the node is carried or not: sources only
+         * grow, so a primary source the check assigned a node stays read. {@code this} when nothing is carried.
          */
         public Gaps carryingCovered(Gaps earlier) {
-            if (earlier == null || earlier.coveredNodes.isEmpty()) {
+            if (earlier == null || earlier.coveredNodes.isEmpty() && earlier.primaryByNode.isEmpty()) {
                 return this;
             }
             List<String> covered = new ArrayList<String>(coveredNodes);
             Map<String, Integer> sources = new LinkedHashMap<String, Integer>(sourcesByNode);
             Map<String, Integer> domains = new LinkedHashMap<String, Integer>(domainsByNode);
+            Map<String, Integer> primary = new LinkedHashMap<String, Integer>(primaryByNode);
             for (String id : earlier.coveredNodes) {
                 if (!evidenceByNode.containsKey(id) && !covered.contains(id)) {
                     covered.add(id);
@@ -206,8 +236,14 @@ public final class EvidenceGaps {
                     }
                 }
             }
+            for (Map.Entry<String, Integer> count : earlier.primaryByNode.entrySet()) {
+                if (count.getValue() >= 0 && !primary.containsKey(count.getKey())) {
+                    primary.put(count.getKey(), count.getValue());
+                }
+            }
             return new Gaps(SOURCE_COUNTS, evidenceByNode, Collections.<String>emptyList(),
-                    Collections.<String>emptyList(), covered, weakNodes, distinctPassagesByNode, sources, domains);
+                    Collections.<String>emptyList(), covered, weakNodes, distinctPassagesByNode, sources, domains,
+                    primary);
         }
 
         /** Per gap node: the findings for the planner (status, what is there, what found nothing). */
@@ -263,6 +299,15 @@ public final class EvidenceGaps {
             return n == null ? -1 : n.intValue();
         }
 
+        /**
+         * Those sources ({@link #getSources}) whose address is primary ({@link PrimarySources#isPrimaryAddress});
+         * {@code -1} when unknown (a check written before it was counted, or the source counts alone).
+         */
+        public int getPrimarySources(String nodeId) {
+            Integer n = primaryByNode.get(nodeId);
+            return n == null ? -1 : n.intValue();
+        }
+
         public boolean isEmpty() {
             return evidenceByNode.isEmpty() && newTopics.isEmpty();
         }
@@ -283,6 +328,9 @@ public final class EvidenceGaps {
             root.add("distinctPassagesByNode", counts(distinctPassagesByNode));
             root.add("sourcesByNode", counts(sourcesByNode));
             root.add("domainsByNode", counts(domainsByNode));
+            if (!primaryByNode.isEmpty()) {
+                root.add("primarySourcesByNode", counts(primaryByNode));
+            }
             return new com.google.gson.GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root)
                     + "\n";
         }
@@ -299,7 +347,7 @@ public final class EvidenceGaps {
             }
             return new Gaps(id, findings, list(root, "newTopics"), list(root, "dropped"), list(root, "coveredNodes"),
                     list(root, "weakNodes"), map(root, "distinctPassagesByNode"), map(root, "sourcesByNode"),
-                    map(root, "domainsByNode"));
+                    map(root, "domainsByNode"), map(root, "primarySourcesByNode"));
         }
 
         private static com.google.gson.JsonArray strings(List<String> values) {
@@ -374,6 +422,7 @@ public final class EvidenceGaps {
         Map<String, Integer> distinct = new LinkedHashMap<String, Integer>();
         Map<String, Integer> sourceCounts = new LinkedHashMap<String, Integer>();
         Map<String, Integer> domainCounts = new LinkedHashMap<String, Integer>();
+        Map<String, Integer> primaryCounts = new LinkedHashMap<String, Integer>();
         for (NodeEvidence node : analysis.nodes()) {
             if (!activeNodes.contains(node.nodeId)) {
                 continue;
@@ -381,6 +430,9 @@ public final class EvidenceGaps {
             distinct.put(node.nodeId, node.distinctPassages);
             sourceCounts.put(node.nodeId, node.sources);
             domainCounts.put(node.nodeId, node.domains);
+            if (node.primarySources >= 0) {
+                primaryCounts.put(node.nodeId, node.primarySources);
+            }
             String weakness = null;
             if (node.status == Status.OK) {
                 weakness = bar.weakness(node.distinctPassages, node.passagesByDomain);
@@ -424,7 +476,8 @@ public final class EvidenceGaps {
                 kept.add(text);
             }
         }
-        return new Gaps(analysis.id(), byNode, kept, dropped, covered, weak, distinct, sourceCounts, domainCounts);
+        return new Gaps(analysis.id(), byNode, kept, dropped, covered, weak, distinct, sourceCounts, domainCounts,
+                primaryCounts);
     }
 
     /** The analysis id of gaps read from the source counts alone ({@link #ofSources}). */

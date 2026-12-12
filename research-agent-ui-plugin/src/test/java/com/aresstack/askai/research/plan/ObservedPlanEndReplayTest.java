@@ -29,6 +29,10 @@ import static org.junit.Assert.assertTrue;
  * (/research-book-gaps) ran on it, 5 searches with 14 sources, and the gate after /finish-sources still said in English
  * that the four themes had no covering sources and advised running the 82 searches, although the book cited 18 to 35
  * sources per chapter of them.</li>
+ * <li>The round-5 plan (Balkonkraftwerke, phase 2): every theme had its sources after its first cycle, but only the
+ * frame theme and the legal theme had read a source from a primary publisher; Technik und Komponenten,
+ * Wirtschaftlichkeit and Montage und Sicherheit had read guides, shops and forums only. Replayed with the hosts each
+ * theme read, under the primary source rule.</li>
  * </ul>
  */
 public class ObservedPlanEndReplayTest {
@@ -433,6 +437,228 @@ public class ObservedPlanEndReplayTest {
         assertEquals("9 distinct passages, threshold 16", SearchPlanQueue.thinDetail(thin, "b2", HANSE_BAR));
         assertEquals("9 verschiedene Passagen, Schwelle 16",
                 SearchPlanQueue.thinDetailGerman(thin, "b2", HANSE_BAR));
+    }
+
+    // ---- the round-5 plan ----------------------------------------------------------------------------
+
+    private static final String R5_FRAME = "Balkonkraftwerke: Technik, Recht und Wirtschaftlichkeit";
+    private static final String R5_TECH = "Technik und Komponenten";
+    private static final String R5_LAW = "Rechtliche Regeln und Anmeldung";
+    private static final String R5_ECON = "Wirtschaftlichkeit";
+    private static final String R5_MOUNT = "Montage und Sicherheit";
+
+    /** The themes of the round-5 plan in its order: id, label, base query. */
+    private static final String[][] R5_THEMES = {
+            {"r0", R5_FRAME, "Balkonkraftwerke: Technik, Recht und Wirtschaftlichkeit Balkonkraftwerke Technik"
+                    + " Praxisbuch"},
+            {"r1", R5_TECH, "Technik und Komponenten Balkonkraftwerke Recht Wirtschaftlichkeit"},
+            {"r2", R5_LAW, "Rechtliche Regeln und Anmeldung Balkonkraftwerke Technik Recht"},
+            {"r3", R5_ECON, "Wirtschaftlichkeit Balkonkraftwerke Technik Recht"},
+            {"r4", R5_MOUNT, "Montage und Sicherheit Balkonkraftwerke Technik Recht"}};
+
+    /**
+     * The host of every source each theme read in phase 2 of round 5, as measured (47 sources from 40 domains; a host
+     * twice is two sources). The frame theme read three primary sources (Bundesnetzagentur,
+     * Bundeswirtschaftsministerium, recht.nrw.de), the legal theme one (Bundesnetzagentur), the other three none;
+     * vde.com, an association, is none.
+     */
+    private static final String[][] R5_READ = {
+            {"www.vde.com", "www.vde-verlag.de", "www.dehn.de", "www.bundesnetzagentur.de", "mini-solar.com",
+                    "www.blueparc.de", "www.calculytic.com", "recht.nrw.de", "www.bundeswirtschaftsministerium.de",
+                    "energis.de"},
+            {"www.balkonkraftwerk-kompendium.de", "www.solku.de", "solarkasten.de", "balkonkraftwerk-abc.de",
+                    "www.infranken.de", "unser-balkonkraftwerk.de", "www.energie-experten.org", "gartenpanda.de",
+                    "www.futura-sciences.com", "www.antpedia.com", "www.vde-verlag.de"},
+            {"www.unternehmer-innovation.de", "stromversorgung.biz", "www.bundesnetzagentur.de", "www.infranken.de",
+                    "solaranbieter-vergleich.com", "ratgeber-balkonkraftwerk.de", "balkonpilot.de",
+                    "balkonkraftwerk-abc.de", "www.solaranlage-ratgeber.de"},
+            {"www.fachwerte.de", "www.fachwerte.de", "www.sunenergyxt.com", "sw-projektentwicklung.com",
+                    "www.ecoflow.com", "www.homeandsmart.de", "deutsche-rechner.de"},
+            {"www.photovoltaikforum.com", "www.photovoltaikforum.com", "kanzlei-herfurtner.de", "sonnigo.de",
+                    "bau-blog.com", "www.fachwerte.de", "photovoltaik-ratgeber.net", "www.fertighausexperte.com",
+                    "roder.com", "www.photovoltaik.info"}};
+
+    /** The primary sources among each theme's read sources, as measured. */
+    private static final int[] R5_PRIMARY = {3, 0, 1, 0, 0};
+
+    private static final String R5_DUE = R5_TECH + ", " + R5_ECON + ", " + R5_MOUNT;
+
+    /**
+     * The round-5 plan at the end of its first cycle: every theme's read sources come from its base query (the run
+     * reached them through four searches per theme), the frame theme's one parked hit with a primary address is on
+     * the Bundeswirtschaftsministerium, and the page workers' suggestions held for cycle 2 include, of the run's held
+     * list, two of Technik und Komponenten (one names a norm), one of Wirtschaftlichkeit (none of its 15 named a
+     * primary source) and two of Montage und Sicherheit (one names a norm). The analysis of every boundary finds each
+     * theme with enough evidence and counts the primary sources among its passages' sources as measured.
+     */
+    private void round5Plan() throws Exception {
+        List<com.aresstack.askai.research.domain.plan.ConceptQueryPlan.Node> nodes =
+                new ArrayList<com.aresstack.askai.research.domain.plan.ConceptQueryPlan.Node>();
+        for (String[] theme : R5_THEMES) {
+            nodes.add(PlanQueueHarness.node(theme[0], theme[1], theme[2]));
+        }
+        h.build(nodes, new LinkedHashMap<String, List<String>>());
+        for (int t = 0; t < R5_THEMES.length; t++) {
+            List<String> found = new ArrayList<String>();
+            for (int s = 0; s < R5_READ[t].length; s++) {
+                String id = R5_THEMES[t][0] + "-" + (s + 1);
+                found.add(id);
+                h.domains.put(id, R5_READ[t][s]);
+            }
+            h.found(R5_THEMES[t][2], found);
+        }
+        // plan-0001 is the frame theme's base query
+        h.parked.add(new SearchPlanQueue.ParkedHit("r0-parked",
+                "https://www.bundeswirtschaftsministerium.de/steckersolar.html", "Steckersolargeräte im Überblick",
+                "plan-0001", "", 0.8));
+        h.holdSuggestion("r1", R5_TECH, "Komponenten fürs Balkonkraftwerk im Überblick");
+        h.holdSuggestion("r1", R5_TECH, "DIN VDE V 0126-95 DIN VDE 0100-751");
+        h.holdSuggestion("r3", R5_ECON, "PVGIS Ertrag");
+        h.holdSuggestion("r4", R5_MOUNT, "Montagevorschriften Balkonkraftwerk Windlast");
+        h.holdSuggestion("r4", R5_MOUNT, "DIN EN 1991-1-4 Windlasten Berechnung");
+        for (int cycle = 1; cycle <= 2; cycle++) {
+            round5Boundary(cycle, 0);
+        }
+    }
+
+    /** What boundary {@code cycle}'s analysis says, with {@code techPrimary} primary sources of Technik's passages. */
+    private void round5Boundary(int cycle, int techPrimary) {
+        EvidenceGaps.NodeEvidence[] nodes = new EvidenceGaps.NodeEvidence[R5_THEMES.length];
+        for (int t = 0; t < R5_THEMES.length; t++) {
+            int primary = t == 1 ? Math.max(techPrimary, R5_PRIMARY[t]) : R5_PRIMARY[t];
+            int sources = R5_READ[t].length + (t == 1 ? techPrimary : 0);
+            nodes[t] = new EvidenceGaps.NodeEvidence(R5_THEMES[t][0], EvidenceGaps.Status.OK, 24, 20, sources,
+                    new java.util.HashSet<String>(Arrays.asList(R5_READ[t])).size() + (t == 1 ? techPrimary : 0),
+                    Collections.<String>emptyList(), Collections.<String, Integer>emptyMap(), primary);
+        }
+        h.analyses.put(cycle, PlanQueueHarness.analysis("analysis-r5-" + cycle, nodes));
+    }
+
+    /** The product's caps: three sources per theme, four searches per theme and cycle, the primary source rule on. */
+    private static SearchPlanCoverage.Caps round5Caps() {
+        SearchPlanCoverage.Caps caps = com.aresstack.askai.research.host.ResearchRuntimeSettings.loadSearchPlanCaps(
+                null);
+        assertTrue(caps.needsPrimarySource());
+        return caps;
+    }
+
+    @Test
+    public void round5PlanGetsOneFurtherCycleForThemesWithoutAReadPrimarySource() throws Exception {
+        round5Plan();
+        h.queue(round5Caps(), HANSE_BAR).run();
+        for (int i = 0; i < R5_THEMES.length; i++) {
+            h.complete();
+        }
+        // the boundary of cycle 1: the frame theme and the legal theme are covered, the other three get one cycle
+        assertEquals(1, h.cycleChecks.size());
+        SearchPlanQueue.CycleCheck check = h.cycleChecks.get(0);
+        assertEquals(2, check.getCovered());
+        Map<String, SearchPlanQueue.CycleCheck.Kind> open =
+                new LinkedHashMap<String, SearchPlanQueue.CycleCheck.Kind>();
+        open.put(R5_TECH, SearchPlanQueue.CycleCheck.Kind.NO_PRIMARY_SOURCE);
+        open.put(R5_ECON, SearchPlanQueue.CycleCheck.Kind.NO_PRIMARY_SOURCE);
+        open.put(R5_MOUNT, SearchPlanQueue.CycleCheck.Kind.NO_PRIMARY_SOURCE);
+        assertEquals(open, check.getOpen());
+        assertEquals("Zyklus 1 geprüft: 2 von 5 Themen abgedeckt. Der Suchplan forscht in Zyklus 2 weiter zu: Technik"
+                + " und Komponenten (keine Primärquelle gelesen), Wirtschaftlichkeit (keine Primärquelle gelesen),"
+                + " Montage und Sicherheit (keine Primärquelle gelesen). Diesen Themen fehlt eine gelesene Primärquelle"
+                + " (Gesetzestext, Behörde, Normungsgremium oder Studie); Zyklus 2 sucht einmal gezielt danach.",
+                SearchPlanQueue.cycleGoesOnLine(true, check));
+        SearchPlanRecord record = h.store.loadRecord();
+        assertEquals(2, record.getCycle());
+        assertEquals(0, record.primaryCycleOf("r0"));
+        assertEquals(1, record.primaryCycleOf("r1"));
+        assertEquals(0, record.primaryCycleOf("r2"));
+        assertEquals(1, record.primaryCycleOf("r3"));
+        assertEquals(1, record.primaryCycleOf("r4"));
+        assertEquals(1, h.plannerRequests.size());
+        assertEquals(Arrays.asList("r1", "r3", "r4"), nodesOf(h.plannerRequests.get(0)));
+        assertEquals(Collections.singletonList("NO PRIMARY SOURCE: none of the 7 sources read for this node comes from"
+                + " a law or standards text, an authority or a scientific publisher (domains read: deutsche-rechner.de,"
+                + " sw-projektentwicklung.com, www.ecoflow.com, www.fachwerte.de, www.homeandsmart.de). Aim the queries"
+                + " at the node's primary sources: the law or regulation and its paragraph, the competent authority,"
+                + " the standard and its number, a study."), h.plannerRequests.get(0).getNodes().get(1).getEvidence());
+
+        // cycle 2 reads no primary source: the plan ends and names the three themes
+        h.completeAll(30);
+        assertEquals("one further cycle, not three", 1, h.plannerRequests.size());
+        assertEquals(1, h.cycleChecks.size());
+        for (String query : h.searched) {
+            assertFalse("the frame theme's parked hit stays parked: " + query, query.contains("site:"));
+        }
+        List<String> cycle2 = new ArrayList<String>(h.searched.subList(R5_THEMES.length, h.searched.size()));
+        List<String> expected = new ArrayList<String>(Arrays.asList("DIN VDE V 0126-95 DIN VDE 0100-751",
+                "DIN EN 1991-1-4 Windlasten Berechnung"));
+        for (int t : new int[]{1, 3, 4}) {
+            for (int j = 1; j <= 3; j++) {
+                expected.add(PlanQueueHarness.cycleQuery(R5_THEMES[t][2], 2, j));
+            }
+        }
+        assertEquals("the held suggestions naming a norm first, then the planner's searches; four per theme at most",
+                expected, cycle2);
+        for (SearchPlanEntry entry : h.store.loadEntries().values()) {
+            if (entry.getOrigin() == SearchPlanEntry.Origin.CYCLE) {
+                assertTrue(entry.getQuery(), entry.aimsAtPrimary());
+            }
+        }
+        assertEquals(1, h.outcomes.size());
+        SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, outcome.getReason());
+        assertEquals(Arrays.asList(R5_TECH, R5_ECON, R5_MOUNT), outcome.getNoPrimary());
+        assertEquals(Arrays.asList(R5_TECH, R5_ECON, R5_MOUNT), outcome.getUncovered());
+        assertEquals("Suchplan beendet: Jedes Thema hat seine Quellen, aber zu 3 Themen wurde keine Primärquelle"
+                + " (Gesetzestext, Behörde, Normungsgremium oder Studie) gelesen, auch nicht im zusätzlichen Zyklus,"
+                + " der gezielt danach suchte: " + R5_DUE + " (47 Quellen aus 40 Domains, " + h.searched.size()
+                + " Suchen in 2 Zyklen). Füge selbst Suchen zu diesen Themen hinzu oder schließe die Quellenphase mit"
+                + " diesen vermerkten Lücken ab. 3 Suchen, die beim Lesen der Seiten vorgeschlagen wurden, blieben für"
+                + " einen weiteren Zyklus liegen und liefen nicht.", outcome.text(true));
+        assertTrue(outcome.report(), outcome.report().contains("- " + R5_FRAME + ": covered"));
+        assertTrue(outcome.report(), outcome.report().contains("- " + R5_LAW + ": covered"));
+        List<String> unsearched = outcome.getUnsearchedQueries();
+        assertTrue("the held suggestions naming no primary source wait: " + unsearched,
+                unsearched.contains("PVGIS Ertrag"));
+        assertFalse(unsearched.toString(), unsearched.contains("DIN EN 1991-1-4 Windlasten Berechnung"));
+        String gate = com.aresstack.askai.research.agent.ResearchAgentSessionGateAccess.gate(h.queue.outcome(),
+                h.pending(), 0, true);
+        assertTrue(gate, gate.contains("3 Themen haben ihre Quellen, aber zu ihnen wurde keine Primärquelle"
+                + " (Gesetzestext, Behörde, Normungsgremium oder Studie) gelesen: " + R5_DUE + ". "));
+        assertFalse(gate, gate.contains("keine deckenden Quellen"));
+        // a reopened session reads the same end from the record
+        assertEquals(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, h.queue(round5Caps(), HANSE_BAR).outcome()
+                .getReason());
+        assertEquals(Arrays.asList(R5_TECH, R5_ECON, R5_MOUNT), h.queue.outcome().getNoPrimary());
+    }
+
+    @Test
+    public void inRound5TheThemeThatReadsTheBundesnetzagenturInItsFurtherCycleIsCovered() throws Exception {
+        round5Plan();
+        String techFirst = PlanQueueHarness.cycleQuery(R5_THEMES[1][2], 2, 1);
+        h.found(techFirst, Collections.singletonList("r1-12"));
+        h.domains.put("r1-12", "www.bundesnetzagentur.de");
+        round5Boundary(2, 1);
+        h.queue(round5Caps(), HANSE_BAR).run();
+        h.completeAll(30);
+        assertEquals(1, h.plannerRequests.size());
+        assertTrue(h.searched.toString(), h.searched.contains(techFirst));
+        assertFalse("Technik's further searches stop once it read one", h.searched.contains(
+                PlanQueueHarness.cycleQuery(R5_THEMES[1][2], 2, 2)));
+        int found = 0;
+        for (SearchPlanEntry entry : h.store.loadEntries().values()) {
+            if (SearchPlanQueue.PRIMARY_FOUND.equals(entry.getNote())) {
+                assertEquals("r1", entry.getNodeId());
+                found++;
+            }
+        }
+        assertEquals(2, found);
+        assertEquals(1, h.outcomes.size());
+        SearchPlanQueue.Outcome outcome = h.outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, outcome.getReason());
+        assertEquals(Arrays.asList(R5_ECON, R5_MOUNT), outcome.getNoPrimary());
+        assertEquals(Arrays.asList(R5_ECON, R5_MOUNT), outcome.getUncovered());
+        assertTrue(outcome.report(), outcome.report().contains("- " + R5_TECH + ": covered"));
+        assertTrue(outcome.text(true), outcome.text(true).contains("zu 2 Themen wurde keine Primärquelle"));
+        assertTrue(outcome.text(true), outcome.text(true).contains(": " + R5_ECON + ", " + R5_MOUNT + " (48 Quellen"
+                + " aus 40 Domains, "));
     }
 
     // ---- helpers -------------------------------------------------------------------------------------

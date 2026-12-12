@@ -32,6 +32,13 @@ public final class SearchPlanEntry {
     private static final String NODE = "node=";
     private static final String ORIGIN = "origin=";
     private static final String LABEL = "label=";
+    /** What an entry aims at beyond its node's coverage ({@link #AIM_PRIMARY}); absent on most entries. */
+    private static final String AIM = "aim=";
+    /**
+     * The aim of the searches of a theme's one further research cycle for a primary source
+     * ({@link SearchPlanCoverage.Caps#needsPrimarySource()}): they stop once the theme has a read primary source.
+     */
+    static final String AIM_PRIMARY = "primary";
     private static final String REQUEST = "request";
     private static final String RANKING = "ranking";
     /** Plan T4: a page worker's message to the orchestrator about this query (one receipt per message). */
@@ -100,7 +107,17 @@ public final class SearchPlanEntry {
     /** A new pending entry. */
     static SearchPlanEntry submit(String entryId, String phase, String nodeId, String nodeLabel, String query,
                                   Origin origin, long atMillis) {
-        List<String> refs = Arrays.asList(NODE + clean(nodeId), ORIGIN + origin.token(), LABEL + clean(nodeLabel));
+        return submit(entryId, phase, nodeId, nodeLabel, query, origin, atMillis, "");
+    }
+
+    /** A new pending entry with an aim ({@link #AIM_PRIMARY}; {@code ""} = none). */
+    static SearchPlanEntry submit(String entryId, String phase, String nodeId, String nodeLabel, String query,
+                                  Origin origin, long atMillis, String aim) {
+        List<String> refs = new java.util.ArrayList<String>(Arrays.asList(NODE + clean(nodeId),
+                ORIGIN + origin.token(), LABEL + clean(nodeLabel)));
+        if (!clean(aim).isEmpty()) {
+            refs.add(AIM + clean(aim));
+        }
         return new SearchPlanEntry(ResearchTask.submit(entryId, phase, ROLE, Collections.<String>emptyList(),
                 new TaskInputs(clean(query), refs), "", 0, TaskBudget.unlimited(), RETRY_LIMIT, atMillis));
     }
@@ -124,6 +141,16 @@ public final class SearchPlanEntry {
 
     public String getNodeId() {
         return ref(NODE);
+    }
+
+    /** What the entry aims at beyond its node's coverage ({@link #AIM_PRIMARY}); {@code ""} for most entries. */
+    public String getAim() {
+        return ref(AIM);
+    }
+
+    /** Whether the entry searches for a primary source of its theme, in the theme's one further cycle for one. */
+    public boolean aimsAtPrimary() {
+        return AIM_PRIMARY.equals(getAim());
     }
 
     public String getNodeLabel() {
