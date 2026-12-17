@@ -107,6 +107,21 @@ public final class BookRunJob {
      * a section needs reads further in rounds ({@link EvidenceRounds#defaults()}).
      */
     static final int EVIDENCE_CALLS = 2;
+
+    /**
+     * The word target of one writer call in the app's run: half the writer's default of 450, so a section is written
+     * in about twice as many parts, each with fewer key points and passages of its own. The local books of round 6
+     * (12.12.2026) stayed under the length asked (5,281 and 5,584 of 6,000 to 9,000 words) because a call of
+     * gemma4:12b wrote about two thirds of its target and the writer was given 235 of 595 texts of direct evidence. A
+     * replay of that run's writing step (job B9, 17.12.2026, gemma-4-26b over OpenRouter at a context of 16,384,
+     * two runs each) printed 5,520 and 5,786 words with 450 words per call and 6,492 and 6,742 with 225 (this build,
+     * where one part of 48 was joined to the part before it, {@code SectionWriter.partStarts}); the writer was given
+     * 366 instead of 235 texts of direct evidence and cited 92 instead of 77 sources, covered sentences 83 to 87 % in
+     * both, at about 40 % more calls and time in the writing step. A top-up by key points (6,292 words) or a prompt
+     * asking 1.5 times the target (6,432, more repeats taken out) gained less; a top-up that may add evidence no call
+     * was given (7,079, with 225 words per call 7,371) covered fewer sentences and took longer.
+     */
+    static final int WORDS_PER_CALL = 225;
     /** The most calls at once the components of the run take ({@link PlanSectionWriter.Options}). */
     static final int MAX_CAPACITY = 16;
     /** Below this a context cannot size a bundle; the components then keep their own default. */
@@ -774,8 +789,8 @@ public final class BookRunJob {
     /**
      * The settings of the app's run: led by the mission, {@value #EVIDENCE_CALLS} calls of the evidence check per
      * question and then rounds for the questions still short ({@link EvidenceRounds#defaults()}), the capacity and the context of the research model, the length the workspace states (the target the
-     * plan works with and the range the mission asks for, which the report states). Top-ups of short sections are
-     * off, as in the stock runs the mode was measured with.
+     * plan works with and the range the mission asks for, which the report states), {@value #WORDS_PER_CALL} words
+     * per writer call. Top-ups of short sections are off, as in the stock runs the mode was measured with.
      */
     static BookRun.Settings settings(WorkspaceBasket basket, Models models) {
         StockQuestions.Options questions = StockQuestions.Options.defaults();
@@ -786,7 +801,8 @@ public final class BookRunJob {
         }
         return new BookRun.Settings(basket.getLanguage(), basket.getTargetWords(), 0, models.capacity,
                 SourceRater.Options.defaults(), questions, judge,
-                PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage()).withTopUp(false))
+                PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage()).withTopUp(false)
+                        .withWordsPerCall(WORDS_PER_CALL))
                 .withMissionLed(true).withEvidenceCalls(EVIDENCE_CALLS).withEvidenceRounds(EvidenceRounds.defaults())
                 .withRequestedWords(basket.getRequestedMinWords(), basket.getRequestedMaxWords());
     }
@@ -1237,6 +1253,43 @@ public final class BookRunJob {
     }
 
     /**
+     * How the writer was asked for the length (job B9): the word target and the passages of a call, the parts the
+     * sections were written in and those an even split had more that brought no direct evidence of their own (joined
+     * to the part before them), and whether a part that stayed short was topped up. Empty when no section was written.
+     */
+    static String writerReport(PlanSectionWriter.Options writer, List<WrittenSection> sections) {
+        int parts = 0;
+        int joined = 0;
+        int calls = 0;
+        boolean any = false;
+        for (WrittenSection section : sections) {
+            Map<String, Integer> counts = section.getCounts();
+            if (!counts.containsKey("schreibTeile")) {
+                continue;
+            }
+            any = true;
+            parts += counts.get("schreibTeile");
+            joined += counts.getOrDefault("teileOhneNeueBelege", 0);
+            calls += counts.getOrDefault("schreibAufrufe", 0);
+        }
+        if (!any) {
+            return "";
+        }
+        com.aresstack.askai.research.runtime.writer.TopUpCriteria topUp = writer.getTopUp();
+        return "\nSchreiber\n- Je Aufruf ein Ziel von " + writer.getWordsPerCall() + " Wörtern mit bis zu "
+                + writer.getPassagesPerCall() + " Passagen; ein Teil, der keine direkten Belege bringt, die noch "
+                + "kein Teil des Abschnitts bekam, wird dem Teil davor zugeschlagen (solange beide zusammen "
+                + "höchstens " + com.aresstack.askai.research.runtime.writer.SectionAssignment.MAX_KEY_POINTS_PER_PART
+                + " Kernpunkte haben). Teile geschrieben: " + parts
+                + (joined > 0 ? ", Teile ohne eigene direkte Belege dem Teil davor zugeschlagen: " + joined : "")
+                + "; Schreibaufrufe: " + calls + ".\n- Auffüllen eines zu kurzen Teils: "
+                + (writer.isTopUp() ? "an (unter " + Math.round(topUp.getMinShare() * 100) + " % des Ziels, bis zu "
+                + topUp.getMaxCalls() + " Aufrufe, nur solange direkte Belege des Teils unzitiert sind"
+                + (topUp.getNewPassages() > 0 ? " oder noch kein Aufruf sie bekam, je Aufruf bis zu "
+                + topUp.getNewPassages() + " neue" : "") + ")" : "aus") + ".\n";
+    }
+
+    /**
      * The counts of the writer's fit check ({@code PlanSectionWriter.putContextCuts}, the sentence rewrite's
      * {@code neuKontext…}), in the order of the line.
      */
@@ -1534,6 +1587,7 @@ public final class BookRunJob {
         report.append(duplicatesReport(result.getDuplicates()));
         report.append(unprintedReport(result.getSections()));
         report.append(packReport(result.getSections()));
+        report.append(writerReport(settings.getWriter(), result.getSections()));
         report.append(singleSourceReport(book.getFigureNotes(), book.getSingleSourceQuestions()));
         report.append(weaknessReport(result.getSections(), book.getWeaknesses()));
         return report.toString();

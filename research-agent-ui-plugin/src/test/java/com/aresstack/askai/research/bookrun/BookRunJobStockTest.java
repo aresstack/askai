@@ -34,6 +34,16 @@ import static org.junit.Assert.assertTrue;
  * alone, as before A17), {@code guteStufe} (empty keeps the app's stop rule; 1 lets the tier clause of the stop rule
  * of the evidence check be met only by a first-tier source, to measure that rule) and {@code api=openai} with
  * {@code apiUrl} / {@code apiKeyEnv} as in {@link BookRunStockTest}.
+ *
+ * <p>A replay of the writing step of a stored run (job B9): {@code belegModell} gives the identity of the model the
+ * app had bound to the research slot ({@code modellKennung} of {@code book-run/belegurteile.json}) and
+ * {@code forschungsName} the name the research model had in that run ({@code lauf.modell} of {@code ergebnis.json},
+ * such as {@code slot phase.research.evidence}); with both, the run keeps the stored outline, questions, verdicts and
+ * source profiles and only plans and writes anew. The writer's options of such a replay: {@code woerterJeAufruf}
+ * (the word target of a call), {@code passagenJeAufruf}, {@code antwortTokens}, {@code zielFaktor} (the factor the
+ * target is asked with in the prompt) and {@code auffuellen} ({@code aus}, {@code passagen} or {@code kernpunkte}:
+ * the top-up of a part that stayed short, with its focus) with {@code neuePassagen} (the direct evidence no call was
+ * given that one top-up may add); empty keeps the app's setting.</p>
  */
 public class BookRunJobStockTest {
 
@@ -66,8 +76,14 @@ public class BookRunJobStockTest {
                 System.getProperty(P + "einbettung", "bge-m3"), url, "/api/embed",
                 Integer.getInteger(P + "einbettungDimension", 1024), "none", "", timeout),
                 new UrlConnectionEmbeddingHttpTransport(timeout));
+        String researchName = System.getProperty(P + "forschungsName", "").trim();
+        if (!researchName.isEmpty()) {
+            research = named(research, researchName);
+        }
         BookRunJob.Models models = new BookRunJob.Models(research, writer, check, embeddings,
-                Integer.getInteger(P + "kapazitaet", 1), numCtx);
+                Integer.getInteger(P + "kapazitaet", 1), numCtx, System.getProperty(P + "belegModell", "").trim());
+        java.util.function.UnaryOperator<com.aresstack.askai.research.planwriter.PlanSectionWriter.Options> arm =
+                writerArm();
 
         ResearchProjectContext project = ResearchProjectContext.open(System.getProperty(P + "projekt", ""), folder);
         final CountDownLatch done = new CountDownLatch(1);
@@ -76,7 +92,8 @@ public class BookRunJobStockTest {
         String goodTier = System.getProperty(P + "guteStufe", "").trim();
         BookRunJob job = new BookRunJob(null, line -> say("log", line))
                 .tuning(settings -> {
-                    BookRun.Settings tuned = settings.withHostTiers(hostTiers);
+                    BookRun.Settings tuned = settings.withHostTiers(hostTiers).withWriter(arm);
+                    say("schreiber", describe(tuned.getWriter()));
                     return goodTier.isEmpty() ? tuned : tuned.withEvidenceRounds(new EvidenceRounds(
                             EvidenceRounds.DEFAULT_MAX_CALLS, EvidenceRounds.DEFAULT_MIN_DIRECT,
                             EvidenceRounds.DEFAULT_MIN_SOURCES, Integer.parseInt(goodTier)));
@@ -102,6 +119,86 @@ public class BookRunJobStockTest {
         assertNotNull("the finished run names its book", result.getBook());
         assertTrue("the book is in the workspace: " + result.getBook(), result.getBook().isFile());
         assertTrue("the book is not empty", result.getBook().length() > 2000);
+    }
+
+    /** The writer's options of the replay as the properties give them; an empty property keeps the app's. */
+    static java.util.function.UnaryOperator<com.aresstack.askai.research.planwriter.PlanSectionWriter.Options>
+            writerArm() {
+        String words = System.getProperty(P + "woerterJeAufruf", "").trim();
+        String passages = System.getProperty(P + "passagenJeAufruf", "").trim();
+        String tokens = System.getProperty(P + "antwortTokens", "").trim();
+        String factor = System.getProperty(P + "zielFaktor", "").trim();
+        String topUp = System.getProperty(P + "auffuellen", "").trim();
+        int newPassages = Integer.getInteger(P + "neuePassagen", 0);
+        return options -> {
+            com.aresstack.askai.research.planwriter.PlanSectionWriter.Options out = options;
+            if (!words.isEmpty()) {
+                out = out.withWordsPerCall(Integer.parseInt(words));
+            }
+            if (!passages.isEmpty()) {
+                out = out.withPassagesPerCall(Integer.parseInt(passages));
+            }
+            if (!tokens.isEmpty()) {
+                out = out.withAnswerTokens(Integer.parseInt(tokens));
+            }
+            if (!factor.isEmpty()) {
+                out = out.withAskFactor(Double.parseDouble(factor));
+            }
+            if (!topUp.isEmpty()) {
+                out = out.withTopUp("aus".equals(topUp)
+                        ? com.aresstack.askai.research.runtime.writer.TopUpCriteria.off()
+                        : new com.aresstack.askai.research.runtime.writer.TopUpCriteria(
+                        com.aresstack.askai.research.runtime.writer.TopUpCriteria.DEFAULT_MIN_SHARE,
+                        com.aresstack.askai.research.runtime.writer.TopUpCriteria.DEFAULT_MAX_CALLS,
+                        "kernpunkte".equals(topUp)
+                                ? com.aresstack.askai.research.runtime.writer.TopUpCriteria.Focus.KEY_POINTS
+                                : com.aresstack.askai.research.runtime.writer.TopUpCriteria.Focus.UNCITED_PASSAGES,
+                        newPassages));
+            }
+            return out;
+        };
+    }
+
+    static String describe(com.aresstack.askai.research.planwriter.PlanSectionWriter.Options o) {
+        com.aresstack.askai.research.runtime.writer.TopUpCriteria t = o.getTopUp();
+        return "words per call " + o.getWordsPerCall() + ", passages per call " + o.getPassagesPerCall()
+                + ", answer tokens " + o.getAnswerTokens() + ", ask factor " + o.getAskFactor() + ", top-up "
+                + (o.isTopUp() ? t.getFocus() + " below " + t.getMinShare() + " up to " + t.getMaxCalls() + ", "
+                + t.getNewPassages() + " new passages each" : "off");
+    }
+
+    /** The chat under the name the stored run gave its model, so a replay keeps that run's outline. */
+    private static MainModelChat named(MainModelChat chat, String name) {
+        return new MainModelChat() {
+            @Override
+            public com.aresstack.askai.research.runtime.team.MainModelChatResult complete(
+                    java.util.List<com.aresstack.askai.research.runtime.team.ChatMessage> messages, double temperature,
+                    int maxOutputTokens) {
+                return chat.complete(messages, temperature, maxOutputTokens);
+            }
+
+            @Override
+            public com.aresstack.askai.research.runtime.team.MainModelChatResult completeJson(
+                    java.util.List<com.aresstack.askai.research.runtime.team.ChatMessage> messages, double temperature,
+                    int maxOutputTokens, String schemaJson) {
+                return chat.completeJson(messages, temperature, maxOutputTokens, schemaJson);
+            }
+
+            @Override
+            public int contextTokens() {
+                return chat.contextTokens();
+            }
+
+            @Override
+            public String modelName() {
+                return name;
+            }
+
+            @Override
+            public void cancelInFlight() {
+                chat.cancelInFlight();
+            }
+        };
     }
 
     private static void say(String who, String line) {

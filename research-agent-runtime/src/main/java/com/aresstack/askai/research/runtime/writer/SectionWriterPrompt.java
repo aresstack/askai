@@ -374,7 +374,7 @@ public final class SectionWriterPrompt {
     }
 
     private static String wordTargetLine(SectionAssignment a) {
-        return "Word target: about " + a.getWordsPerCall() + " words.\n";
+        return "Word target: about " + a.getWordsAsked() + " words.\n";
     }
 
     /**

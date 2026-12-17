@@ -248,16 +248,17 @@ public final class PlanSectionWriter {
         private final boolean rewrite;
         private final int rewriteTokens;
         private final double underTarget;
-        private final boolean topUp;
+        private final TopUpCriteria topUp;
         private final boolean attributionTail;
         private final boolean checkBundled;
         private final PartContextCriteria partContext;
         private final boolean readingOrder;
+        private final double askFactor;
 
         private Options(String language, String legalSpace, int wordsPerCall, int answerTokens, int passagesPerCall,
                         int passageChars, int parallel, int checkParallel, boolean rewrite, int rewriteTokens,
-                        double underTarget, boolean topUp, boolean attributionTail, boolean checkBundled,
-                        PartContextCriteria partContext, boolean readingOrder) {
+                        double underTarget, TopUpCriteria topUp, boolean attributionTail, boolean checkBundled,
+                        PartContextCriteria partContext, boolean readingOrder, double askFactor) {
             String code = language == null ? "" : language.trim().toLowerCase(Locale.ROOT);
             String space = legalSpace == null ? "" : legalSpace.trim().toUpperCase(Locale.ROOT);
             if (code.isEmpty() || !Arrays.asList("DE", "AT", "CH").contains(space)
@@ -265,7 +266,8 @@ public final class PlanSectionWriter {
                     || answerTokens < 256 || answerTokens > 16384 || passagesPerCall < 0 || passagesPerCall > 50
                     || passageChars < 300 || passageChars > 20000 || parallel < 1 || parallel > 8
                     || checkParallel < 1 || checkParallel > 16 || rewriteTokens < 64 || rewriteTokens > 4096
-                    || !(underTarget >= 0 && underTarget <= 1)) {
+                    || !(underTarget >= 0 && underTarget <= 1)
+                    || !(askFactor >= 1 && askFactor <= SectionAssignment.MAX_ASK_FACTOR)) {
                 throw new IllegalArgumentException("invalid options of the writer");
             }
             this.language = code;
@@ -279,11 +281,12 @@ public final class PlanSectionWriter {
             this.rewrite = rewrite;
             this.rewriteTokens = rewriteTokens;
             this.underTarget = underTarget;
-            this.topUp = topUp;
+            this.topUp = topUp == null ? TopUpCriteria.off() : topUp;
             this.attributionTail = attributionTail;
             this.checkBundled = checkBundled;
             this.partContext = partContext == null ? PartContextCriteria.off() : partContext;
             this.readingOrder = readingOrder;
+            this.askFactor = askFactor;
         }
 
         /**
@@ -293,88 +296,108 @@ public final class PlanSectionWriter {
          * parts of a section know their section and the text so far up to {@link #PART_CONTEXT_CHARS} characters.
          */
         public static Options defaults() {
-            return new Options("de", "DE", 450, 1400, 10, 1500, 1, 2, true, 300, 0.6, true, true, false,
-                    new PartContextCriteria(true, PART_CONTEXT_CHARS), true);
+            return new Options("de", "DE", 450, 1400, 10, 1500, 1, 2, true, 300, 0.6, TopUpCriteria.defaults(), true,
+                    false, new PartContextCriteria(true, PART_CONTEXT_CHARS), true, 1.0);
         }
 
         /** The book's language as the plan's mission names it ({@code de}, {@code en}, ...). */
         public Options withLanguage(String value) {
             return new Options(value, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         /** The legal space the book is written for: DE, AT or CH. */
         public Options withLegalSpace(String value) {
             return new Options(language, value, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         public Options withWordsPerCall(int value) {
             return new Options(language, legalSpace, value, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         public Options withAnswerTokens(int value) {
             return new Options(language, legalSpace, wordsPerCall, value, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         /** Passages one call gets at most; 0 = all of its key points. */
         public Options withPassagesPerCall(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, value, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         public Options withPassageChars(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, value,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         /** Sections written at a time. */
         public Options withParallel(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     value, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         /** Pairs of sentence and passage one section checks at a time. */
         public Options withCheckParallel(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, value, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         /** Whether a sentence the check does not let pass goes back to the writer once. */
         public Options withRewrite(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, value, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         public Options withRewriteTokens(int value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, value, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         /** The share of the planned words below which the section reports a gap {@code UNTER_ZIEL}. */
         public Options withUnderTarget(double value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, value, topUp, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         /** Whether a call that stays short continues from the passages it has not cited ({@link TopUpCriteria}). */
         public Options withTopUp(boolean value) {
+            return withTopUp(value ? TopUpCriteria.defaults() : TopUpCriteria.off());
+        }
+
+        /** When a call that stays short gets a top-up and what it asks for; {@code null} is none. */
+        public Options withTopUp(TopUpCriteria value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, value, attributionTail, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
+        }
+
+        /**
+         * The factor the word target of a call is asked with in the writer's prompt (1 = the target itself, at most
+         * {@value SectionAssignment#MAX_ASK_FACTOR}); the part's own target, by which a top-up and a short section
+         * are measured, stays.
+         */
+        public Options withAskFactor(double value) {
+            return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
+                    parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
+                    partContext, readingOrder, value);
+        }
+
+        public double getAskFactor() {
+            return askFactor;
         }
 
         /**
@@ -384,14 +407,14 @@ public final class PlanSectionWriter {
         public Options withAttributionTail(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, value, checkBundled,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         /** Sentences that cite the same passage are checked in one call ({@link SentenceCheck.Options#withBundles}). */
         public Options withCheckBundled(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, value,
-                    partContext, readingOrder);
+                    partContext, readingOrder, askFactor);
         }
 
         public boolean isCheckBundled() {
@@ -409,7 +432,7 @@ public final class PlanSectionWriter {
         public Options withPartContext(PartContextCriteria value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    value, readingOrder);
+                    value, readingOrder, askFactor);
         }
 
         public PartContextCriteria getPartContext() {
@@ -424,7 +447,7 @@ public final class PlanSectionWriter {
         public Options withReadingOrder(boolean value) {
             return new Options(language, legalSpace, wordsPerCall, answerTokens, passagesPerCall, passageChars,
                     parallel, checkParallel, rewrite, rewriteTokens, underTarget, topUp, attributionTail, checkBundled,
-                    partContext, value);
+                    partContext, value, askFactor);
         }
 
         public boolean isReadingOrder() {
@@ -476,6 +499,10 @@ public final class PlanSectionWriter {
         }
 
         public boolean isTopUp() {
+            return topUp.getMaxCalls() > 0 && topUp.getMinShare() > 0;
+        }
+
+        public TopUpCriteria getTopUp() {
             return topUp;
         }
 
@@ -1048,10 +1075,12 @@ public final class PlanSectionWriter {
                 .wordsPerCall(options.wordsPerCall)
                 .answerTokens(options.answerTokens)
                 .passagesPerCall(options.passagesPerCall)
-                .topUp(options.topUp ? TopUpCriteria.defaults() : TopUpCriteria.off())
+                .topUp(options.topUp)
+                .askFactor(options.askFactor)
                 .keyPointPassages(binding)
                 .sourceNames(names)
                 .partContext(options.partContext)
+                .leads(leadNumbers(entries))
                 .build();
         if (options.readingOrder) {
             // the writer is given a cut of each key point's passages; before it is cut they stand in the order the
@@ -1298,6 +1327,17 @@ public final class PlanSectionWriter {
                 }
             }
             out.add(entry);
+        }
+        return out;
+    }
+
+    /** The numbers of the entries that are leads only, no direct evidence: a top-up adds none of them. */
+    private static List<Integer> leadNumbers(List<Entry> entries) {
+        List<Integer> out = new ArrayList<Integer>();
+        for (Entry entry : entries) {
+            if (!entry.direct) {
+                out.add(entry.number);
+            }
         }
         return out;
     }
@@ -1717,6 +1757,13 @@ public final class PlanSectionWriter {
             SectionDraft draft = new SectionWriter(writerChat, log).withContext(CONTEXT_TOKENS)
                     .withPointsBack(TextShape::pointsBackPlainly).write(prepared.assignment);
             counts.put("schreibAufrufe", draft.getCalls());
+            // the parts the section was written in, and those an even split had more that brought no direct
+            // evidence of their own and were joined to the part before them (job B9)
+            counts.put("schreibTeile", SectionWriter.writtenParts(prepared.assignment));
+            int joined = SectionWriter.joinedParts(prepared.assignment);
+            if (joined > 0) {
+                counts.put("teileOhneNeueBelege", joined);
+            }
             putContextCuts(counts, draft.getContextCuts());
             // a part whose answer cited no passage was written once more (A18 of the closing run); what still cites
             // none is marked sentence by sentence below and not printed

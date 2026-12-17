@@ -34,6 +34,7 @@ public final class TopUpCriteria {
     private final double minShare;
     private final int maxCalls;
     private final Focus focus;
+    private final int newPassages;
 
     /**
      * @param minShare share (0..1) of the word target a part must reach; 0 = never top up
@@ -45,12 +46,22 @@ public final class TopUpCriteria {
 
     /** As above, with what a top-up asks for ({@link Focus#UNCITED_PASSAGES} when {@code null}). */
     public TopUpCriteria(double minShare, int maxCalls, Focus focus) {
-        if (minShare < 0 || minShare > 1 || maxCalls < 0) {
-            throw new IllegalArgumentException("the share within 0..1 and max calls >= 0");
+        this(minShare, maxCalls, focus, 0);
+    }
+
+    /**
+     * As above, with the passages a top-up may add that no call of the section was given ({@link #getNewPassages()}).
+     *
+     * @param newPassages direct evidence of the part's key points one top-up may add (0 = only the part's own)
+     */
+    public TopUpCriteria(double minShare, int maxCalls, Focus focus, int newPassages) {
+        if (minShare < 0 || minShare > 1 || maxCalls < 0 || newPassages < 0) {
+            throw new IllegalArgumentException("the share within 0..1, max calls and new passages >= 0");
         }
         this.minShare = minShare;
         this.maxCalls = maxCalls;
         this.focus = focus == null ? Focus.UNCITED_PASSAGES : focus;
+        this.newPassages = newPassages;
     }
 
     public static TopUpCriteria defaults() {
@@ -72,6 +83,17 @@ public final class TopUpCriteria {
 
     public Focus getFocus() {
         return focus;
+    }
+
+    /**
+     * How many passages of direct evidence one top-up may add that no call of the section was given: passages bound
+     * to the part's key points beyond the cut of the part's pack ({@link SectionAssignment#getReserve()}), in the order
+     * of the binding. 0 (the default): a top-up offers only the part's own uncited passages. Job B9 of 17.12.2026: the
+     * local book run gave the writer 235 of 595 passages of direct evidence; a top-up that may only use the uncited
+     * rest of a pack of 10 has little to add.
+     */
+    public int getNewPassages() {
+        return newPassages;
     }
 
     /** The words a part of {@code target} words must reach before no top-up follows. */
