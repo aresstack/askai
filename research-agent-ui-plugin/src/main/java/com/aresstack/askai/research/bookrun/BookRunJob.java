@@ -1475,7 +1475,8 @@ public final class BookRunJob {
         return "- Rang begrenzt wegen Domain: " + count(tiers.getCapped(), "Quelle", "Quellen")
                 + (hosts.isEmpty() ? "" : " (" + String.join(", ", hosts) + ")")
                 + ". Als Gesetz, Norm oder Behörde bewertet, aber unter einer frei käuflichen Domain, die die Liste "
-                + "bekannter Domains nicht nennt: höchstens zweiter Rang.\n";
+                + "bekannter Domains nicht als Behörde, Normgeber, Wissenschaft oder Verband nennt: höchstens zweiter "
+                + "Rang.\n";
     }
 
     /** The figures of {@code ergebnis.json} on the tiers of the run: {@code belegeNachRangImLauf}. */
