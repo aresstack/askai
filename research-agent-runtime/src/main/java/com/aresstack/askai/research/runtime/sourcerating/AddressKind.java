@@ -91,27 +91,6 @@ public final class AddressKind {
     /** Second-level labels under a country code that only public bodies and universities get. */
     private static final List<String> PUBLIC_SECOND_LEVEL =
             Collections.unmodifiableList(java.util.Arrays.asList("gov", "gouv", "govt", "gv", "gob", "gc", "ac", "edu"));
-    /**
-     * Country codes sold worldwide as brand domains ({@code .io}, {@code .co}, ...): a name like a public body there
-     * says as little as under {@code .com}.
-     */
-    private static final List<String> BRAND_COUNTRY_CODES = Collections.unmodifiableList(
-            java.util.Arrays.asList("io", "co", "me", "tv", "cc", "ai", "ws", "to", "fm", "ly"));
-    /** Second levels under a country code that anyone can register a business under ({@code co.uk}, {@code com.au}). */
-    private static final List<String> COMMERCIAL_SECOND_LEVEL =
-            Collections.unmodifiableList(java.util.Arrays.asList("co", "com", "net"));
-    /**
-     * The generic top-level domain only treaty organisations get; {@code .gov}, {@code .edu} and {@code .mil} are
-     * public domains. Every other generic domain, {@code .org} too, anyone can buy.
-     */
-    private static final String TREATY_DOMAIN = "int";
-    /**
-     * Regional endings that state and city administrations use for themselves ({@code land.nrw},
-     * {@code schulministerium.nrw}, {@code verbraucherzentrale.nrw}): read like a country code.
-     */
-    private static final List<String> REGIONAL_ENDINGS = Collections.unmodifiableList(java.util.Arrays.asList(
-            "nrw", "bayern", "berlin", "hamburg", "saarland", "koeln", "cologne", "ruhr", "wien", "tirol", "swiss",
-            "brussels", "vlaanderen", "cat", "gal", "eus", "bzh", "scot", "wales", "cymru", "quebec"));
     /** Public domains that are not a top-level suffix but a public second level. */
     private static final List<String> PUBLIC_DOMAINS =
             Collections.unmodifiableList(java.util.Arrays.asList("bund.de", "europa.eu", "admin.ch"));
@@ -224,28 +203,16 @@ public final class AddressKind {
 
     /**
      * Whether the host lies under a domain anyone can buy for a business, so that a name like a public body says
-     * nothing: a generic domain other than {@code .int} ({@code .com}, {@code .net}, {@code .org}, {@code .info},
-     * {@code .shop}, ...), a country code sold as a brand ({@code .io}, {@code .co}, ...) or a commercial second level
-     * under a country code ({@code co.uk}, {@code com.au}). None are: a plain country domain ({@code .de},
-     * {@code .at}), a regional ending of an administration ({@code .nrw}), a non-Latin ending, in Unicode or in
-     * punycode ({@code xn--p1ai}; country codes and generic endings are not told apart there), and a host without a
-     * domain ending.
+     * nothing ({@link BuyableDomain}, the same rule as the book run's cap of a source rated an authority or a norm):
+     * a generic domain ({@code .com}, {@code .net}, {@code .org}, {@code .info}, {@code .shop}, ...), a country code
+     * sold as a brand ({@code .io}, {@code .co}, ...) or a commercial second level under a country code
+     * ({@code co.uk}, {@code com.au}). None are: a plain country domain ({@code .de}, {@code .at}), the public and
+     * treaty endings ({@code .gov}, {@code .edu}, {@code .mil}, {@code .int}), a regional ending of an administration
+     * ({@code .nrw}), a reserved or special-use name ({@code .example}, {@code .local}), a non-Latin ending, in
+     * Unicode or in punycode, and a host without a domain ending.
      */
     static boolean commercialDomain(String[] labels) {
-        if (labels.length < 2) {
-            return false;
-        }
-        String last = labels[labels.length - 1].toLowerCase(Locale.ROOT);
-        if (last.isEmpty() || last.startsWith("xn--") || !last.matches("[a-z0-9-]+")) {
-            return false;
-        }
-        if (last.length() != 2) {
-            return !TREATY_DOMAIN.equals(last) && !REGIONAL_ENDINGS.contains(last);
-        }
-        if (BRAND_COUNTRY_CODES.contains(last)) {
-            return true;
-        }
-        return labels.length >= 3 && COMMERCIAL_SECOND_LEVEL.contains(labels[labels.length - 2]);
+        return BuyableDomain.isBuyable(labels);
     }
 
     /**
@@ -253,19 +220,7 @@ public final class AddressKind {
      * bundesnetzagentur.de} of {@code bundesnetzagentur.de›de›vportal}, {@code bmf.gv.at} of {@code bmf.gv.at,}.
      */
     static String hostPart(String host) {
-        int end = 0;
-        while (end < host.length()) {
-            char c = host.charAt(end);
-            if (!(Character.isLetterOrDigit(c) || c == '.' || c == '-' || c == '_')) {
-                break;
-            }
-            end++;
-        }
-        String cut = host.substring(0, end);
-        while (cut.endsWith(".")) {
-            cut = cut.substring(0, cut.length() - 1);
-        }
-        return cut;
+        return BuyableDomain.hostPart(host);
     }
 
     /** The name a host is registered under, without hyphens: {@code verbraucherzentrale-bayern.de} -> its first label. */
