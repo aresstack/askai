@@ -14,6 +14,7 @@ import com.aresstack.askai.research.domain.scope.ResearchScopeDraft;
 import com.aresstack.askai.research.domain.scope.SynthesisPolicy;
 import com.aresstack.askai.research.evidence.EvidenceBundleJudge;
 import com.aresstack.askai.research.knowledge.EmbeddingPort;
+import com.aresstack.askai.research.planwriter.PlanSectionWriter;
 import com.aresstack.askai.research.planwriter.WrittenSection;
 import com.aresstack.askai.research.runtime.team.ChatMessage;
 import com.aresstack.askai.research.runtime.team.MainModelChat;
@@ -394,6 +395,38 @@ public class BookRunJobTest {
                 + "- Zusammen: direkte Belege 54 / 10, davon aus Gesetz, Behörde und Wissenschaft 6 / 2; Fragen mit "
                 + "Beleg 3 / 3\n", BookRunJob.packReport(Arrays.asList(held, empty)));
         assertEquals("", BookRunJob.packReport(Collections.singletonList(empty)));
+    }
+
+    /**
+     * Job B9: the report says how the writer was asked for the length, how many parts the sections were written in
+     * and how many parts of an even split were joined to the part before them for want of direct evidence of their
+     * own.
+     */
+    @Test
+    public void theReportSaysHowTheWriterWasAskedForTheLength() {
+        Map<String, Integer> counts = new java.util.LinkedHashMap<String, Integer>();
+        counts.put("schreibAufrufe", 5);
+        counts.put("schreibTeile", 3);
+        counts.put("teileOhneNeueBelege", 1);
+        WrittenSection written = new WrittenSection("abschnitt-1-1", "Schutzwesten", "Technik", 400,
+                WrittenSection.Status.OK, "", "Ein Satz [1].", 3, null, null, null, null, counts, "modell", "hash", 4,
+                0L, 0L);
+        WrittenSection empty = new WrittenSection("abschnitt-1-2", "Helme", "Technik", 400,
+                WrittenSection.Status.OHNE_STOFF, "", "", 0, null, null, null, null, null, "modell", "hash", 4, 0L,
+                0L);
+        PlanSectionWriter.Options writer = PlanSectionWriter.Options.defaults().withWordsPerCall(225)
+                .withTopUp(false);
+        assertEquals("\nSchreiber\n- Je Aufruf ein Ziel von 225 Wörtern mit bis zu 10 Passagen; ein Abschnitt "
+                + "bekommt einen weiteren Teil nur, solange dieser direkte Belege bringt, die noch kein Teil des "
+                + "Abschnitts bekam. Teile geschrieben: 3, Teile ohne eigene direkte Belege dem Teil davor "
+                + "zugeschlagen: 1; Schreibaufrufe: 5.\n- Auffüllen eines zu kurzen Teils: aus.\n",
+                BookRunJob.writerReport(writer, Arrays.asList(written, empty)));
+        String on = BookRunJob.writerReport(writer.withTopUp(new com.aresstack.askai.research.runtime.writer
+                .TopUpCriteria(0.85, 2, com.aresstack.askai.research.runtime.writer.TopUpCriteria.Focus.KEY_POINTS,
+                5)), Arrays.asList(written));
+        assertTrue(on, on.endsWith("an (unter 85 % des Ziels, bis zu 2 Aufrufe, nur solange direkte Belege des "
+                + "Teils unzitiert sind oder noch kein Aufruf sie bekam, je Aufruf bis zu 5 neue).\n"));
+        assertEquals("", BookRunJob.writerReport(writer, Collections.singletonList(empty)));
     }
 
     /**

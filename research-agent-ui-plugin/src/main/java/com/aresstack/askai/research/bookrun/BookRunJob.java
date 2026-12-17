@@ -1221,6 +1221,41 @@ public final class BookRunJob {
     }
 
     /**
+     * How the writer was asked for the length (job B9): the word target and the passages of a call, the parts the
+     * sections were written in and those an even split had more that brought no direct evidence of their own (joined
+     * to the part before them), and whether a part that stayed short was topped up. Empty when no section was written.
+     */
+    static String writerReport(PlanSectionWriter.Options writer, List<WrittenSection> sections) {
+        int parts = 0;
+        int joined = 0;
+        int calls = 0;
+        boolean any = false;
+        for (WrittenSection section : sections) {
+            Map<String, Integer> counts = section.getCounts();
+            if (!counts.containsKey("schreibTeile")) {
+                continue;
+            }
+            any = true;
+            parts += counts.get("schreibTeile");
+            joined += counts.getOrDefault("teileOhneNeueBelege", 0);
+            calls += counts.getOrDefault("schreibAufrufe", 0);
+        }
+        if (!any) {
+            return "";
+        }
+        com.aresstack.askai.research.runtime.writer.TopUpCriteria topUp = writer.getTopUp();
+        return "\nSchreiber\n- Je Aufruf ein Ziel von " + writer.getWordsPerCall() + " Wörtern mit bis zu "
+                + writer.getPassagesPerCall() + " Passagen; ein Abschnitt bekommt einen weiteren Teil nur, solange "
+                + "dieser direkte Belege bringt, die noch kein Teil des Abschnitts bekam. Teile geschrieben: " + parts
+                + (joined > 0 ? ", Teile ohne eigene direkte Belege dem Teil davor zugeschlagen: " + joined : "")
+                + "; Schreibaufrufe: " + calls + ".\n- Auffüllen eines zu kurzen Teils: "
+                + (writer.isTopUp() ? "an (unter " + Math.round(topUp.getMinShare() * 100) + " % des Ziels, bis zu "
+                + topUp.getMaxCalls() + " Aufrufe, nur solange direkte Belege des Teils unzitiert sind"
+                + (topUp.getNewPassages() > 0 ? " oder noch kein Aufruf sie bekam, je Aufruf bis zu "
+                + topUp.getNewPassages() + " neue" : "") + ")" : "aus") + ".\n";
+    }
+
+    /**
      * The counts of the writer's fit check ({@code PlanSectionWriter.putContextCuts}, the sentence rewrite's
      * {@code neuKontext…}), in the order of the line.
      */
@@ -1518,6 +1553,7 @@ public final class BookRunJob {
         report.append(duplicatesReport(result.getDuplicates()));
         report.append(unprintedReport(result.getSections()));
         report.append(packReport(result.getSections()));
+        report.append(writerReport(settings.getWriter(), result.getSections()));
         report.append(singleSourceReport(book.getFigureNotes(), book.getSingleSourceQuestions()));
         report.append(weaknessReport(result.getSections(), book.getWeaknesses()));
         return report.toString();

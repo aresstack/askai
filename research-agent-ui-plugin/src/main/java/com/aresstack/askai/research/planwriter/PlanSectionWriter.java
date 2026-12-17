@@ -1757,6 +1757,13 @@ public final class PlanSectionWriter {
             SectionDraft draft = new SectionWriter(writerChat, log).withContext(CONTEXT_TOKENS)
                     .withPointsBack(TextShape::pointsBackPlainly).write(prepared.assignment);
             counts.put("schreibAufrufe", draft.getCalls());
+            // the parts the section was written in, and those an even split had more that brought no direct
+            // evidence of their own and were joined to the part before them (job B9)
+            counts.put("schreibTeile", SectionWriter.writtenParts(prepared.assignment));
+            int joined = SectionWriter.joinedParts(prepared.assignment);
+            if (joined > 0) {
+                counts.put("teileOhneNeueBelege", joined);
+            }
             putContextCuts(counts, draft.getContextCuts());
             // a part whose answer cited no passage was written once more (A18 of the closing run); what still cites
             // none is marked sentence by sentence below and not printed

@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -115,6 +116,84 @@ public class SectionWriterNewEvidenceTest {
         // a part keeps the factor of its section
         SectionAssignment part = a.part(a.getKeyPoints(), 120, "");
         assertEquals(180, part.getWordsAsked());
+    }
+
+    /** Three key points, each of its own part (word target three calls), one passage each given per call. */
+    private static SectionAssignment threeParts(List<List<Integer>> binding, List<Integer> leads) {
+        return SectionAssignment.builder("s1").title("Rates").brief("b")
+                .keyPoints(Arrays.asList("growth", "decline", "outlook")).passages(SectionWriterTest.pack(6))
+                .bookLanguage("German").wordsPerCall(SectionAssignment.MIN_WORDS_PER_CALL)
+                .sectionWords(3 * SectionAssignment.MIN_WORDS_PER_CALL).passagesPerCall(1)
+                .keyPointPassages(binding).leads(leads).build();
+    }
+
+    @Test
+    public void aPartWithDirectEvidenceOfItsOwnIsWrittenByItself() {
+        SectionAssignment a = threeParts(Arrays.asList(Arrays.asList(1, 2), Arrays.asList(3), Arrays.asList(4, 5)),
+                Collections.<Integer>emptyList());
+        assertEquals(3, SectionWriter.parts(a).size());
+        assertEquals(3, SectionWriter.writtenParts(a));
+        assertEquals(0, SectionWriter.joinedParts(a));
+    }
+
+    @Test
+    public void aPartThatBringsOnlyALeadOrEvidenceAnEarlierPartHasJoinsThePartBeforeIt() {
+        // the second key point has only the lead 6, the third only passage 1, which the first part is given
+        SectionAssignment a = threeParts(Arrays.asList(Arrays.asList(1, 2), Arrays.asList(6), Arrays.asList(1)),
+                Collections.singletonList(6));
+        List<SectionAssignment> parts = SectionWriter.parts(a);
+        assertEquals("one call for the whole section", 1, parts.size());
+        assertEquals(Arrays.asList("growth", "decline", "outlook"), parts.get(0).getKeyPoints());
+        assertEquals(2, SectionWriter.joinedParts(a));
+        // the joined part still gives every key point its turn, and a call of three key points takes three passages
+        assertEquals(Arrays.asList(Arrays.asList(1, 2, 6)), SectionWriter.boundNumbers(a));
+        assertEquals("the word target is one call's", SectionAssignment.MIN_WORDS_PER_CALL,
+                parts.get(0).getWordsPerCall());
+    }
+
+    @Test
+    public void onlyThePartWithoutEvidenceOfItsOwnJoinsAndALaterPartKeepsItsCall() {
+        // the second key point brings passage 2 the first part is given anyway; the third brings 4 of its own
+        SectionAssignment a = threeParts(Arrays.asList(Arrays.asList(2), Arrays.asList(2), Arrays.asList(4)),
+                Collections.<Integer>emptyList());
+        List<SectionAssignment> parts = SectionWriter.parts(a);
+        assertEquals(2, parts.size());
+        assertEquals(Arrays.asList("growth", "decline"), parts.get(0).getKeyPoints());
+        assertEquals(Collections.singletonList("outlook"), parts.get(1).getKeyPoints());
+        assertEquals(Arrays.asList(Arrays.asList(2), Arrays.asList(4)), SectionWriter.boundNumbers(a));
+        assertArrayEquals(new int[]{1, 1, 1}, SectionWriter.boundReach(a));
+        // the calls the writer makes follow the joined parts
+        SectionWriterTest.ScriptedChat chat = new SectionWriterTest.ScriptedChat()
+                .answer("Die Rate stieg auf 15,5 % [1].").answer("Danach kam ein Rückgang [1].");
+        SectionDraft draft = new SectionWriter(chat, null).write(a);
+        assertEquals(2, chat.requests.size());
+        assertEquals(Arrays.asList(2, 4), new ArrayList<Integer>(draft.getCitations().keySet()));
+    }
+
+    @Test
+    public void aSectionThatIsNotBoundKeepsTheEvenSplit() {
+        SectionAssignment a = threeParts(Arrays.asList(Arrays.asList(1), Arrays.asList(1), Arrays.asList(1)),
+                Collections.<Integer>emptyList()).toBuilder().keyPointPassages(null).build();
+        assertFalse(a.isBound());
+        assertEquals(3, SectionWriter.writtenParts(a));
+        assertEquals(0, SectionWriter.joinedParts(a));
+    }
+
+    @Test
+    public void aJoinNeverPutsMoreKeyPointsInOneCallThanFit() {
+        int many = SectionAssignment.MAX_KEY_POINTS_PER_PART;
+        List<String> points = new ArrayList<String>();
+        List<List<Integer>> binding = new ArrayList<List<Integer>>();
+        for (int i = 0; i < 2 * many; i++) {
+            points.add("point " + i);
+            binding.add(Collections.singletonList(1));
+        }
+        SectionAssignment a = SectionAssignment.builder("s1").title("Rates").brief("b").keyPoints(points)
+                .passages(SectionWriterTest.pack(1)).bookLanguage("German").wordsPerCall(450).sectionWords(450)
+                .passagesPerCall(10).keyPointPassages(binding).build();
+        // two parts of eleven, the second brings nothing new, but together they would not fit one call
+        assertEquals(2, SectionWriter.writtenParts(a));
+        assertEquals(0, SectionWriter.joinedParts(a));
     }
 
     private static List<EvidencePassage> withLead(List<EvidencePassage> two) {

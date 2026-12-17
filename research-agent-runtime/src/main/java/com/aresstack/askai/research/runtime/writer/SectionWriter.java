@@ -178,8 +178,11 @@ public final class SectionWriter {
         int paragraphOffset = 0;
         String digest = assignment.getPreviousDigest();
         PartContextCriteria context = assignment.getPartContextCriteria();
+        int to = 0;
         for (int index = 0; index < parts.size(); index++) {
             SectionAssignment part = parts.get(index);
+            int from = to;
+            to = from + part.getKeyPoints().size();
             List<EvidencePassage> packed = part.getPassages();
             // the part's passages and behind them those its top-ups may add, as its calls number them
             List<EvidencePassage> given = new ArrayList<EvidencePassage>(packed);
@@ -196,7 +199,7 @@ public final class SectionWriter {
                         soFar(text.toString(), context.getSoFarChars())));
             }
             SectionDraft draft = writePart(call, written, book, new Scope(fit,
-                    firstPassages(assignment, index, parts.size(), packed),
+                    firstPassagesOf(assignment, from, to, packed),
                     parts.size() > 1 ? "part " + (index + 1) + " of " + parts.size() : "", given));
             calls += draft.getCalls();
             cuts.addAll(draft.getContextCuts());
@@ -244,10 +247,15 @@ public final class SectionWriter {
      * @param given   the part's passages in the order its calls number them
      */
     static Set<Integer> firstPassages(SectionAssignment section, int index, int count, List<EvidencePassage> given) {
+        int size = section.getKeyPoints().size();
+        return firstPassagesOf(section, index * size / Math.max(1, count), (index + 1) * size / Math.max(1, count),
+                given);
+    }
+
+    /** {@link #firstPassages} of the part that writes the key points {@code from} to {@code to} (exclusive). */
+    static Set<Integer> firstPassagesOf(SectionAssignment section, int from, int to, List<EvidencePassage> given) {
         Set<Integer> keep = new java.util.TreeSet<Integer>();
         List<String> points = section.getKeyPoints();
-        int from = index * points.size() / Math.max(1, count);
-        int to = (index + 1) * points.size() / Math.max(1, count);
         Map<Integer, Integer> callNumber = new java.util.HashMap<Integer, Integer>();
         for (int i = 0; i < given.size(); i++) {
             callNumber.put(given.get(i).getNumber(), i + 1);
@@ -919,7 +927,8 @@ public final class SectionWriter {
         List<SectionAssignment> parts = new ArrayList<SectionAssignment>();
         int per = a.getWordsPerCall();
         List<String> points = a.getKeyPoints();
-        int count = partsOf(a);
+        int[] starts = partStarts(a);
+        int count = starts.length - 1;
         int words = count == 1 ? Math.min(a.getSectionWords(), per)
                 : Math.min(per, (a.getSectionWords() + count - 1) / count);
         // a part rewrites at most its own word target of the old text (SectionAssignment raises it to the minimum)
@@ -927,8 +936,8 @@ public final class SectionWriter {
                 Math.max(SectionAssignment.MIN_WORDS_PER_CALL, words));
         if (a.isBound()) {
             for (int i = 0; i < count; i++) {
-                int from = i * points.size() / count;
-                int to = (i + 1) * points.size() / count;
+                int from = starts[i];
+                int to = starts[i + 1];
                 parts.add(a.part(new ArrayList<String>(points.subList(from, to)), boundPassages(a, from, to), words,
                         a.getPreviousDigest(), shares.get(i)));
             }
@@ -941,8 +950,8 @@ public final class SectionWriter {
         ClaimCarryCheck measure = new ClaimCarryCheck(a.getCarry());
         Set<Integer> taken = new HashSet<Integer>();
         for (int i = 0; i < count; i++) {
-            int from = i * points.size() / count;
-            int to = (i + 1) * points.size() / count;
+            int from = starts[i];
+            int to = starts[i + 1];
             List<String> partPoints = new ArrayList<String>(points.subList(from, to));
             parts.add(a.part(partPoints, passagesFor(a, partPoints, taken, measure), words, a.getPreviousDigest(),
                     shares.get(i)));
@@ -1050,9 +1059,73 @@ public final class SectionWriter {
         return chosen;
     }
 
-    /** The key-point parts a section is written in ({@link SectionAssignment#partCount}). */
+    /** The key-point parts a section is split in evenly ({@link SectionAssignment#partCount}), before any joins. */
     private static int partsOf(SectionAssignment a) {
         return SectionAssignment.partCount(a.getSectionWords(), a.getWordsPerCall(), a.getKeyPoints().size());
+    }
+
+    /**
+     * Where the key-point parts of a section begin ({@link #parts}): one index of a key point per part and the number
+     * of key points at the end. The key points are split evenly ({@link SectionAssignment#partCount}); in a bound
+     * section a part after the first then joins the part before it while the passages it is given bring no direct
+     * evidence that an earlier part is not given already (only leads, or direct passages an earlier part has): a
+     * section gets another call only for direct evidence no call of it was offered yet. The local books of round 6
+     * stayed under the length asked because each call wrote about two thirds of its target (job B9, 17.12.2026); more
+     * calls of fewer words close that gap only where they bring evidence of their own. A part joins only while the
+     * two hold at most {@link SectionAssignment#MAX_KEY_POINTS_PER_PART} key points together, so the call still fits
+     * the writer's context.
+     */
+    static int[] partStarts(SectionAssignment a) {
+        int count = partsOf(a);
+        int n = a.getKeyPoints().size();
+        List<Integer> starts = new ArrayList<Integer>();
+        for (int i = 0; i <= count; i++) {
+            starts.add(i * n / count);
+        }
+        boolean joined = a.isBound();
+        while (joined && starts.size() > 2) {
+            joined = false;
+            Set<Integer> offered = new HashSet<Integer>();
+            for (int i = 0; i + 1 < starts.size(); i++) {
+                Set<Integer> given = bound(a.getKeyPointPassages(), starts.get(i), starts.get(i + 1),
+                        a.getPassagesPerCall(), null);
+                if (i > 0 && !bringsDirect(given, offered, a.getLeads())
+                        && starts.get(i + 1) - starts.get(i - 1) <= SectionAssignment.MAX_KEY_POINTS_PER_PART) {
+                    starts.remove(i);
+                    joined = true;
+                    break;
+                }
+                offered.addAll(given);
+            }
+        }
+        int[] out = new int[starts.size()];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = starts.get(i);
+        }
+        return out;
+    }
+
+    /** Whether {@code given} holds a passage that is no lead and not in {@code offered}. */
+    private static boolean bringsDirect(Set<Integer> given, Set<Integer> offered, Set<Integer> leads) {
+        for (Integer n : given) {
+            if (!offered.contains(n) && !leads.contains(n)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * How many parts of an even split a bound section's writing joined to the part before them because they brought
+     * no direct evidence of their own ({@link #partStarts}); 0 for one that is not bound.
+     */
+    public static int joinedParts(SectionAssignment a) {
+        return partsOf(a) - writtenParts(a);
+    }
+
+    /** The key-point parts, one writer call each before any top-up, a section is written in ({@link #parts}). */
+    public static int writtenParts(SectionAssignment a) {
+        return partStarts(a).length - 1;
     }
 
     /**
@@ -1121,13 +1194,12 @@ public final class SectionWriter {
                 claimed.add(passage.getNumber());
             }
         }
-        int count = parts.size();
-        int n = a.getKeyPoints().size();
-        for (int i = 0; i < count; i++) {
+        int to = 0;
+        for (SectionAssignment part : parts) {
+            int from = to;
+            to = from + part.getKeyPoints().size();
             List<EvidencePassage> reserve = new ArrayList<EvidencePassage>();
             if (!none) {
-                int from = i * n / count;
-                int to = (i + 1) * n / count;
                 boolean more = true;
                 for (int round = 0; more && reserve.size() < cap; round++) {
                     more = false;
@@ -1159,10 +1231,9 @@ public final class SectionWriter {
         if (!a.isBound()) {
             return reach;
         }
-        int count = partsOf(a);
-        int n = a.getKeyPoints().size();
-        for (int i = 0; i < count; i++) {
-            bound(a.getKeyPointPassages(), i * n / count, (i + 1) * n / count, a.getPassagesPerCall(), reach);
+        int[] starts = partStarts(a);
+        for (int i = 0; i + 1 < starts.length; i++) {
+            bound(a.getKeyPointPassages(), starts[i], starts[i + 1], a.getPassagesPerCall(), reach);
         }
         return reach;
     }
@@ -1176,10 +1247,9 @@ public final class SectionWriter {
         if (!a.isBound()) {
             return out;
         }
-        int count = partsOf(a);
-        int n = a.getKeyPoints().size();
-        for (int i = 0; i < count; i++) {
-            out.add(new ArrayList<Integer>(bound(a.getKeyPointPassages(), i * n / count, (i + 1) * n / count,
+        int[] starts = partStarts(a);
+        for (int i = 0; i + 1 < starts.length; i++) {
+            out.add(new ArrayList<Integer>(bound(a.getKeyPointPassages(), starts[i], starts[i + 1],
                     a.getPassagesPerCall(), null)));
         }
         return out;
