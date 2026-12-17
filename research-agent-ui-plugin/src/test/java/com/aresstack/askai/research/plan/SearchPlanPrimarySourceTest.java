@@ -226,24 +226,26 @@ public class SearchPlanPrimarySourceTest {
         SearchPlanQueue.Outcome outcome = ended(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, two, two);
         assertEquals("Suchplan beendet: Jedes Thema hat seine Quellen, aber zu 2 Themen wurde keine Primärquelle"
                 + " (Gesetzestext, Behörde, Normungsgremium oder Studie) gelesen, auch nicht im zusätzlichen Zyklus,"
-                + " der gezielt danach suchte: Technik und Komponenten, Wirtschaftlichkeit (30 Quellen aus 18 Domains,"
-                + " 24 Suchen in 2 Zyklen). Füge selbst Suchen zu diesen Themen hinzu oder schließe die Quellenphase"
-                + " mit diesen vermerkten Lücken ab.", outcome.text(true));
+                + " der gezielt danach suchte: Technik und Komponenten, Wirtschaftlichkeit. Füge selbst Suchen zu diesen"
+                + " Themen hinzu oder schließe die Quellenphase mit diesen vermerkten Lücken ab. Der Suchplan"
+                + " insgesamt: 30 Quellen aus 18 Domains, 24 Suchen in 2 Zyklen.", outcome.text(true));
         assertEquals("Search plan finished: every node has its sources, but for 2 nodes no primary source (law text,"
                 + " authority, standards body or study) was read, also not in the one further research cycle that"
-                + " searched for one: Technik und Komponenten, Wirtschaftlichkeit (30 sources from 18 domains, 24"
-                + " queries run in 2 research cycles). Add queries for these nodes yourself, or finish Sources with"
-                + " these gaps on record.", outcome.text(false));
+                + " searched for one: Technik und Komponenten, Wirtschaftlichkeit. Add queries for these nodes yourself,"
+                + " or finish Sources with these gaps on record. The search plan in all: 30 sources from 18 domains, 24"
+                + " queries run in 2 research cycles.", outcome.text(false));
         String one = ended(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE, Collections.singletonList("Wirtschaftlichkeit"),
                 Collections.singletonList("Wirtschaftlichkeit")).text(true);
         assertTrue(one, one.contains("aber zu 1 Thema wurde keine Primärquelle"));
         assertTrue(one, one.endsWith(" Füge selbst Suchen zu diesem Thema hinzu oder schließe die Quellenphase mit"
-                + " dieser vermerkten Lücke ab."));
+                + " dieser vermerkten Lücke ab. Der Suchplan insgesamt: 30 Quellen aus 18 Domains, 24 Suchen in 2"
+                + " Zyklen."));
         String oneEnglish = ended(SearchPlanQueue.Reason.NO_PRIMARY_SOURCE,
                 Collections.singletonList("Wirtschaftlichkeit"), Collections.singletonList("Wirtschaftlichkeit"))
                 .text(false);
         assertTrue(oneEnglish, oneEnglish.endsWith(" Add queries for this node yourself, or finish Sources with this"
-                + " gap on record."));
+                + " gap on record. The search plan in all: 30 sources from 18 domains, 24 queries run in 2 research"
+                + " cycles."));
         for (String line : Arrays.asList(outcome.text(true), one)) {
             assertFalse(line, line.contains("\""));
             assertFalse(line, line.contains("NO_PRIMARY"));
@@ -457,13 +459,14 @@ public class SearchPlanPrimarySourceTest {
         assertTrue(outcome.getUnchecked().isEmpty());
         assertEquals("Search plan finished: every node has its sources, but for 1 node no primary source (law text,"
                 + " authority, standards body or study) was read, also not in the one further research cycle that"
-                + " searched for one: Alpha (4 sources from 4 domains, 5 queries run in 2 research cycles). Add queries"
-                + " for this node yourself, or finish Sources with this gap on record.", outcome.text());
+                + " searched for one: Alpha. Add queries for this node yourself, or finish Sources with this gap on"
+                + " record. The search plan in all: 4 sources from 4 domains, 5 queries run in 2 research cycles.",
+                outcome.text());
         assertEquals("Suchplan beendet: Jedes Thema hat seine Quellen, aber zu 1 Thema wurde keine Primärquelle"
                 + " (Gesetzestext, Behörde, Normungsgremium oder Studie) gelesen, auch nicht im zusätzlichen Zyklus,"
-                + " der gezielt danach suchte: Alpha (4 Quellen aus 4 Domains, 5 Suchen in 2 Zyklen). Füge selbst"
-                + " Suchen zu diesem Thema hinzu oder schließe die Quellenphase mit dieser vermerkten Lücke ab.",
-                outcome.text(true));
+                + " der gezielt danach suchte: Alpha. Füge selbst Suchen zu diesem Thema hinzu oder schließe die"
+                + " Quellenphase mit dieser vermerkten Lücke ab. Der Suchplan insgesamt: 4 Quellen aus 4 Domains, 5"
+                + " Suchen in 2 Zyklen.", outcome.text(true));
         // the assistant's Sources context speaks of the same rule as the gate
         String overview = h.queue.overview();
         assertTrue(overview, overview.contains("- Alpha: has its sources, but no primary source read (law text,"

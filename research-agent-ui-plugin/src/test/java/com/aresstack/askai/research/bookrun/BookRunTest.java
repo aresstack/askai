@@ -1252,6 +1252,94 @@ public class BookRunTest {
         JsonObject kindFigures = BookRunJob.runTierFigures(byKind);
         assertFalse(kindFigures.get("rangJeHost").getAsBoolean());
         assertEquals(0, kindFigures.get("wegenEigeninteresseZurueck").getAsInt());
+        // the hosts of the stock lie under .example, which no one can buy: nothing capped, and the report says so
+        assertEquals(0, figures.get("rangBegrenztWegenDomain").getAsInt());
+        assertEquals(0, figures.getAsJsonArray("rangBegrenztHosts").size());
+        assertTrue(BookRunJob.domainCapReport(byHost), BookRunJob.domainCapReport(byHost).startsWith(
+                "- Rang begrenzt wegen Domain: 0 Quellen. Als Gesetz, Norm oder Behörde bewertet"));
+    }
+
+    /**
+     * The cap for the domain in a whole run: the town utility, rated an authority, moved to a {@code .com} host that
+     * the list of known domains does not name. By host and by kind it stands in the second tier, the writer's lookup
+     * carries that tier in both, and the report and ergebnis.json name the host. The portals keep the third tier.
+     */
+    @Test
+    public void anAuthorityOnABuyableUnlistedDomainIsCappedInTheRunAndNamedInTheReport() throws Exception {
+        StringBuilder json = new StringBuilder();
+        try (Reader in = BasketStock.resource("korb-kontrolliert.json")) {
+            char[] buffer = new char[8192];
+            for (int read = in.read(buffer); read >= 0; read = in.read(buffer)) {
+                json.append(buffer, 0, read);
+            }
+        }
+        assertTrue(json.indexOf("stadtwerke-musterstadt.example") >= 0);
+        BasketStock stock = BasketStock.korb(new java.io.StringReader(json.toString()
+                .replace("stadtwerke-musterstadt.example", "stadtwerke-musterstadt.com")));
+        Faulty model = new Faulty((script, messages, schema) -> {
+            if (!messages.get(0).getContent().startsWith("Du beschreibst Quellen")) {
+                return null;
+            }
+            boolean utility = messages.get(messages.size() - 1).getContent().contains("stadtwerke-musterstadt");
+            JsonObject o = new JsonObject();
+            o.addProperty("anbieter", utility ? "Stadtwerke" : "Ratgeberportal");
+            o.addProperty("grund", "Erfundene Quelle des Tests.");
+            o.addProperty("quellenart", utility ? "BEHOERDE_UNFALLVERSICHERUNG" : "KANZLEI_BERATUNG");
+            o.addProperty("rechtsraum", "DE");
+            o.addProperty("eigeninteresse", utility ? "NEIN" : "JA");
+            o.addProperty("datum", "");
+            o.addProperty("gegenstand", "Wasser");
+            o.addProperty("zaun", "INNEN");
+            o.add("aussenTeile", new JsonArray());
+            return MainModelChatResult.ok(o.toString());
+        });
+        BookRun.Settings settings = new BookRun.Settings("de", 4000, 0, 1, null, null,
+                com.aresstack.askai.research.evidence.EvidenceBundleJudge.Options.defaults().withContextTokens(1024),
+                PlanSectionWriter.Options.defaults().withTopUp(false)).withMissionLed(true).withEvidenceCalls(1)
+                .withEvidenceRounds(new EvidenceRounds(3, 1, 1, 2));
+        List<String> log = new ArrayList<String>();
+
+        BookRun.Result byHost = new BookRun(model, model, model, new WordVectors(), settings, CLOCK, log::add)
+                .run(stock.fence, stock.basket, stock);
+        BookRun.Result byKind = new BookRun(model, model, model, new WordVectors(), settings.withHostTiers(false),
+                CLOCK, null).run(stock.fence, stock.basket, stock);
+
+        SourceTiers.RunTiers tiers = byHost.getRunTiers();
+        assertTrue(tiers.getCapped() > 0);
+        assertEquals(Arrays.asList("stadtwerke-musterstadt.com"), tiers.getCappedHosts());
+        assertEquals(tiers.getCapped(), byKind.getRunTiers().getCapped());
+        assertEquals("no source of the run stands in the first tier", 0, byHost.getEvidenceRunTiers().count(1));
+        int utility = 0;
+        for (com.aresstack.askai.research.planwriter.PassageLookup.Passage passage
+                : BookRun.writerPassages(byHost.getOpening(), tiers)) {
+            boolean capped = passage.getSourceUrl().contains("stadtwerke-musterstadt.com");
+            assertEquals(passage.getSourceUrl(), capped ? 2 : 3, passage.getTier());
+            assertEquals(capped, tiers.isCapped(passage.getSourceId()));
+            utility += capped ? 1 : 0;
+        }
+        assertTrue(utility > 0);
+        // by kind the lookup carries a tier only for the capped sources; the writer reads the others' kind
+        for (com.aresstack.askai.research.planwriter.PassageLookup.Passage passage
+                : BookRun.writerPassages(byKind.getOpening(), byKind.getRunTiers())) {
+            boolean capped = passage.getSourceUrl().contains("stadtwerke-musterstadt.com");
+            assertEquals(passage.getSourceUrl(), capped ? 2 : 0, passage.getTier());
+        }
+        List<String> tierLines = filtered(log, "book run: source tiers by host (");
+        assertEquals(1, tierLines.size());
+        assertTrue(tierLines.get(0), tierLines.get(0).endsWith("capped at the second tier for their domain "
+                + "[stadtwerke-musterstadt.com]"));
+
+        String expected = "- Rang begrenzt wegen Domain: " + tiers.getCapped()
+                + (tiers.getCapped() == 1 ? " Quelle" : " Quellen") + " (stadtwerke-musterstadt.com). Als Gesetz, "
+                + "Norm oder Behörde bewertet, aber unter einer frei käuflichen Domain, die die Liste bekannter "
+                + "Domains nicht als Behörde, Normgeber, Wissenschaft oder Verband nennt: höchstens zweiter Rang.\n";
+        assertEquals(expected, BookRunJob.domainCapReport(byHost));
+        assertEquals(expected, BookRunJob.domainCapReport(byKind));
+        JsonObject figures = BookRunJob.runTierFigures(byHost);
+        assertEquals(tiers.getCapped(), figures.get("rangBegrenztWegenDomain").getAsInt());
+        assertEquals(1, figures.getAsJsonArray("rangBegrenztHosts").size());
+        assertEquals("stadtwerke-musterstadt.com", figures.getAsJsonArray("rangBegrenztHosts").get(0).getAsString());
+        assertEquals("the cap is no move of the host", 0, figures.get("wegenHostZurueck").getAsInt());
     }
 
     private static String idOf(BookRun.Result result, String question) {

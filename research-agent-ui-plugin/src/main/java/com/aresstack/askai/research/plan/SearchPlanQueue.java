@@ -712,6 +712,15 @@ public final class SearchPlanQueue {
                     + " liegen und liefen nicht.");
         }
 
+        /**
+         * The sum of the whole plan as the last sentence of a line that names nodes before it ({@link
+         * Reason#STAYED_THIN}, {@link Reason#NO_PRIMARY_SOURCE}): in brackets behind a node's name it read as that
+         * node's sum ("X (105 Quellen aus 85 Domains, ...)" in round 6T, where X had 23 sources).
+         */
+        private String planTotal(String cost, boolean german) {
+            return german ? " Der Suchplan insgesamt: " + cost + "." : " The search plan in all: " + cost + ".";
+        }
+
         /** The thin nodes with what the last cycle check found, e.g. "X (15 distinct passages, threshold 16)". */
         private String thinNodes() {
             return thinNodes(false);
@@ -844,19 +853,19 @@ public final class SearchPlanQueue {
                             .append("threshold ").append(furtherCycles(deepeningCycles)).append(": ")
                             .append(thinNodes()).append('.').append(noPrimarySentence(false))
                             .append(" The book run lists its open questions; /research-book-gaps")
-                            .append(" researches them in a targeted way (").append(cost).append(").")
-                            .append(unsearchedSentence());
+                            .append(" researches them in a targeted way.").append(unsearchedSentence())
+                            .append(planTotal(cost, false));
                     return sb.toString();
                 case NO_PRIMARY_SOURCE:
                     sb.append("Search plan finished: every node has its sources, but for ").append(noPrimary.size())
                             .append(noPrimary.size() == 1 ? " node" : " nodes").append(" no primary source (")
                             .append(PRIMARY_KINDS).append(") was read, also not in the one further research cycle")
-                            .append(" that searched for one: ").append(String.join(", ", noPrimary)).append(" (")
-                            .append(cost).append(noPrimary.size() == 1
-                                    ? "). Add queries for this node yourself, or finish Sources with this gap on"
+                            .append(" that searched for one: ").append(String.join(", ", noPrimary))
+                            .append(noPrimary.size() == 1
+                                    ? ". Add queries for this node yourself, or finish Sources with this gap on"
                                     + " record."
-                                    : "). Add queries for these nodes yourself, or finish Sources with these gaps on"
-                                    + " record.").append(unsearchedSentence());
+                                    : ". Add queries for these nodes yourself, or finish Sources with these gaps on"
+                                    + " record.").append(unsearchedSentence()).append(planTotal(cost, false));
                     return sb.toString();
                 case PLANNER_UNAVAILABLE:
                     sb.append("Search plan stopped: the planner wrote no new queries for research cycle ")
@@ -979,19 +988,19 @@ public final class SearchPlanQueue {
                             .append(furtherCycles(deepeningCycles, true)).append(" zu dünn: ")
                             .append(thinNodes(true)).append('.').append(noPrimarySentence(true))
                             .append(" Der Buchlauf listet seine offenen Fragen auf;")
-                            .append(" /research-book-gaps recherchiert sie gezielt (").append(cost).append(").")
-                            .append(unsearchedSentence(true));
+                            .append(" /research-book-gaps recherchiert sie gezielt.").append(unsearchedSentence(true))
+                            .append(planTotal(cost, true));
                     return sb.toString();
                 case NO_PRIMARY_SOURCE:
                     sb.append("Suchplan beendet: Jedes Thema hat seine Quellen, aber zu ")
                             .append(count(noPrimary.size(), "Thema", "Themen")).append(" wurde keine Primärquelle (")
                             .append(PRIMARY_KINDS_GERMAN).append(") gelesen, auch nicht im zusätzlichen Zyklus, der")
-                            .append(" gezielt danach suchte: ").append(String.join(", ", noPrimary)).append(" (")
-                            .append(cost).append(noPrimary.size() == 1
-                                    ? "). Füge selbst Suchen zu diesem Thema hinzu oder schließe die Quellenphase mit"
+                            .append(" gezielt danach suchte: ").append(String.join(", ", noPrimary))
+                            .append(noPrimary.size() == 1
+                                    ? ". Füge selbst Suchen zu diesem Thema hinzu oder schließe die Quellenphase mit"
                                     + " dieser vermerkten Lücke ab."
-                                    : "). Füge selbst Suchen zu diesen Themen hinzu" + gaps)
-                            .append(unsearchedSentence(true));
+                                    : ". Füge selbst Suchen zu diesen Themen hinzu" + gaps)
+                            .append(unsearchedSentence(true)).append(planTotal(cost, true));
                     return sb.toString();
                 case PLANNER_UNAVAILABLE:
                     sb.append("Suchplan angehalten: Der Suchplaner hat für Zyklus ").append(cycles + 1)

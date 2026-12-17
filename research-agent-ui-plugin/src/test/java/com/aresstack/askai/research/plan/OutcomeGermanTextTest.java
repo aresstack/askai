@@ -281,15 +281,15 @@ public class OutcomeGermanTextTest {
         assertEquals("Suchplan beendet: Jedes Thema hat seine Quellen, aber bei 3 Themen blieben die Belege nach 3"
                 + " weiteren Zyklen zu dünn: Alpha (15 verschiedene Passagen, Schwelle 16), Beta (zu wenig aus den"
                 + " bevorzugten Quellen, 10 % (2 von 20 Passagen) statt mindestens 30 %: suche site:x.example), Gamma."
-                + " Der Buchlauf listet seine offenen Fragen auf; /research-book-gaps recherchiert sie gezielt (74"
-                + " Quellen aus 66 Domains, 22 Suchen in 4 Zyklen).", outcome.text(true));
+                + " Der Buchlauf listet seine offenen Fragen auf; /research-book-gaps recherchiert sie gezielt. Der"
+                + " Suchplan insgesamt: 74 Quellen aus 66 Domains, 22 Suchen in 4 Zyklen.", outcome.text(true));
         assertGerman(outcome.text(true));
         assertEquals("Search plan finished: every node has its sources, but 3 nodes stayed thin by the evidence"
                 + " threshold after 3 further research cycles: Alpha (15 distinct passages, threshold 16), Beta (WEAK:"
                 + " 2 of 20 passages (10 %) from the preferred sources, at least 30 % wanted: search site:x.example),"
                 + " Gamma (THIN: 4 distinct passages from 2 sources). The book run lists its open questions;"
-                + " /research-book-gaps researches them in a targeted way (74 sources from 66 domains, 22 queries run"
-                + " in 4 research cycles).", outcome.text());
+                + " /research-book-gaps researches them in a targeted way. The search plan in all: 74 sources from 66"
+                + " domains, 22 queries run in 4 research cycles.", outcome.text());
 
         Map<String, String> one = Collections.singletonMap("Alpha", "15 distinct passages, threshold 16");
         SearchPlanQueue.Outcome single = outcome(SearchPlanQueue.Reason.STAYED_THIN, 2,
@@ -298,9 +298,9 @@ public class OutcomeGermanTextTest {
                 .withUnsearched(Collections.singletonList("q1"));
         assertEquals("Suchplan beendet: Jedes Thema hat seine Quellen, aber bei 1 Thema blieben die Belege nach 1"
                 + " weiteren Zyklus zu dünn: Alpha (15 verschiedene Passagen, Schwelle 16). Der Buchlauf listet seine"
-                + " offenen Fragen auf; /research-book-gaps recherchiert sie gezielt (6 Quellen aus 4 Domains, 5"
-                + " Suchen in 2 Zyklen). 1 Suche, die beim Lesen der Seiten vorgeschlagen wurde, blieb für einen"
-                + " weiteren Zyklus liegen und lief nicht.", single.text(true));
+                + " offenen Fragen auf; /research-book-gaps recherchiert sie gezielt. 1 Suche, die beim Lesen der"
+                + " Seiten vorgeschlagen wurde, blieb für einen weiteren Zyklus liegen und lief nicht. Der Suchplan"
+                + " insgesamt: 6 Quellen aus 4 Domains, 5 Suchen in 2 Zyklen.", single.text(true));
         assertTrue(outcome(SearchPlanQueue.Reason.STAYED_THIN, 2, Collections.singletonList("Alpha"), 1, 2, 6, 4, "",
                 none()).withThin(one, one, 0).text(true).contains("blieben die Belege ohne weiteren Zyklus zu dünn"));
 
@@ -1014,7 +1014,8 @@ public class OutcomeGermanTextTest {
                 + " von 10 Passagen) statt mindestens 50 %: suche site:dguv.de)";
         assertTrue(outcome.text(true), outcome.text(true).startsWith("Suchplan beendet: Jedes Thema hat seine"
                 + " Quellen, aber bei 1 Thema blieben die Belege nach 1 weiteren Zyklus zu dünn: " + alpha + ". Der"
-                + " Buchlauf listet seine offenen Fragen auf; /research-book-gaps recherchiert sie gezielt ("));
+                + " Buchlauf listet seine offenen Fragen auf; /research-book-gaps recherchiert sie gezielt. Der"
+                + " Suchplan insgesamt: "));
         assertGerman(outcome.text(true).replace("site:dguv.de", ""));
         assertTrue(outcome.text(), outcome.text().contains(": Alpha (WEAK: only 15 distinct passages, the plan"
                 + " researches a node until 16; 0 of 10 passages (0 %) from the preferred sources, at least 50 %"

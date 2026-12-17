@@ -356,7 +356,17 @@ public final class ExclusionCards {
             "vernachlässigt", "vernachlaessigt", "vernachlässigen", "vernachlaessigen", "ignoriert", "ignorieren",
             "übergeht", "uebergeht", "übergehen", "uebergehen", "skip", "skips", "skipped", "omit", "omits",
             "omitted", "forget", "forgets", "forgotten", "neglect", "neglects", "ignore", "ignores", "overlook",
-            "overlooks"));
+            "overlooks",
+            // verbs of hiding or playing down: "Bitte keine Wartezeiten verschweigen", "no sugarcoating of X" keep X
+            "verschweigen", "verschweigt", "verharmlosen", "verharmlost", "kleinreden", "kleinredet", "beschönigen",
+            "beschoenigen", "beschönigt", "beschoenigt", "überspringen", "ueberspringen", "überspringt",
+            "ueberspringt", "verheimlichen", "verheimlicht", "herunterspielen", "totschweigen", "vertuschen",
+            "vertuscht", "unterschlagen", "unterschlägt", "unterschlaegt", "unerwähnt", "unerwaehnt", "ausblenden",
+            "ausblendet", "verstecken", "unterschätzen", "unterschaetzen", "unterschätzt", "unterschaetzt", "hide",
+            "hides", "hiding", "conceal", "conceals", "downplay", "downplays", "downplaying", "sugarcoat",
+            "sugarcoats", "sugarcoating", "whitewash", "whitewashing", "understate", "understates", "schönreden",
+            "schoenreden", "schönredet", "schoenredet", "schönfärben", "schoenfaerben", "bagatellisieren",
+            "bagatellisiert", "verniedlichen", "verniedlicht"));
 
     /** German forms of "sein" and "werden" before an agent: "sind von der Police nicht abgedeckt". */
     private static final Set<String> PASSIVE_WORDS = new HashSet<String>(Arrays.asList(
@@ -655,25 +665,30 @@ public final class ExclusionCards {
         boolean leavesAnythingOut;
         /** The words ending in "buch"/"book" that the mission's opening names the book by: "Ein veganes Kochbuch für". */
         final Set<String> bookNames = new HashSet<String>();
+        /** The nouns of the book ("Ratgeber", "guide", "Buch") in the mission's first sentence: "Ein Docker-Buch für". */
+        final Set<String> ownNouns = new HashSet<String>();
 
         /** Words ending in "buch"/"book" in the first sentence before its first linking word: the book's own noun. */
         private static Set<String> bookNames(String text) {
             Set<String> names = new HashSet<String>();
             String[] parts = text.split("[.!?\\n:]", 2);
-            for (String word : words(parts.length == 0 ? "" : parts[0])) {
+            List<String> opening = words(parts.length == 0 ? "" : parts[0]);
+            for (int j = 0; j < opening.size(); j++) {
+                String word = opening.get(j);
                 if (LINK_WORDS.contains(word) || "zum".equals(word) || "zur".equals(word) || "im".equals(word)
                         || "in".equals(word) || "of".equals(word) || "to".equals(word)) {
                     break;
                 }
-                if (word.length() > 4 && (word.endsWith("buch") || word.endsWith("book"))) {
+                if (word.length() > 4 && (word.endsWith("buch") || word.endsWith("book")) && headNoun(opening, j)) {
                     names.add(word);
                 }
             }
             List<String> all = words(text); // "Für Einsteiger soll ein Kochbuch entstehen", "as a cookbook"
             for (int j = 0; j < all.size(); j++) {
                 String word = all.get(j);
-                if (word.length() > 4 && (word.endsWith("buch") || word.endsWith("book"))
-                        && (INTRODUCERS.contains(at(all, j - 1)) || INTRODUCERS.contains(at(all, j - 2)))) {
+                if (word.length() > 4 && (word.endsWith("buch") || word.endsWith("book")) && headNoun(all, j)
+                        && (INTRODUCERS.contains(at(all, j - 1)) && !"such".equals(at(all, j - 2))
+                        || INTRODUCERS.contains(at(all, j - 2)))) {
                     names.add(word);
                 }
             }
@@ -687,17 +702,76 @@ public final class ExclusionCards {
             return names;
         }
 
+        /**
+         * Whether the word at {@code j} is the head of its noun phrase, not a modifier of the book's own noun: "ein
+         * Kochbuch für", but not "A Facebook guide", "Ein Grundbuch-Ratgeber", "this MacBook manual".
+         */
+        private static boolean headNoun(List<String> words, int j) {
+            String next = at(words, j + 1);
+            return next == null || !BOOK_WORDS.contains(next) && !BOOK_NOUNS.contains(next) && !GENRES.contains(next)
+                    && !BOOK_SYNONYMS.contains(next);
+        }
+
         /** Words that introduce the work being written: "ein Kochbuch", "als Praxisbuch", "a cookbook", "this handbook". */
         private static final Set<String> INTRODUCERS = new HashSet<String>(Arrays.asList(
                 "ein", "eine", "einen", "als", "a", "an", "as", "this", "dieses", "unser", "our", "my", "mein"));
 
+        /**
+         * Whether the clause ends in a verb that keeps what "nichts aus dem X" names: "Nichts aus dem Bereich Vorsorge
+         * streichen / kürzen / zitieren"; not a verb that puts X in the book ("Nichts aus dem Bereich X behandeln /
+         * aufnehmen / erwähnen") and not a noun ("Nichts aus dem Bereich Vorsorge, bitte", "... Vorsorge mehr").
+         */
+        private boolean keepingVerbAtEnd(List<String> w) {
+            int last = w.size() - 1;
+            while (last > 0 && CLAUSE_TAILS.contains(w.get(last))) {
+                last--;
+            }
+            String word = w.get(last);
+            if (!lowerWords.contains(word)) {
+                return false; // "Nichts aus dem Bereich Vorsorge."
+            }
+            if (!INCLUDING.contains(word) && !SCOPE_WORDS.contains(word) && !TEACH_VERBS.contains(word)) {
+                return true; // "streichen", "kürzen", "zitieren"
+            }
+            String before = at(w, last - 1); // "falsch darstellen", "vereinfacht darstellen": a manner, X stays
+            return before != null && lowerWords.contains(before) && !ARTICLES.contains(before)
+                    && !LINK_WORDS.contains(before) && !PREPOSITIONS.contains(before) && !FURTHER.contains(before)
+                    && !CLAUSE_TAILS.contains(before) && !MISSION_NEGATIONS.contains(before);
+        }
+
+        /** Words that may close a clause after its verb or noun: "Nichts aus dem Bereich Vorsorge mehr, bitte". */
+        private static final Set<String> CLAUSE_TAILS = new HashSet<String>(Arrays.asList(
+                "mehr", "bitte", "also", "insgesamt", "generell", "grundsätzlich", "grundsaetzlich", "überhaupt",
+                "ueberhaupt", "danke", "eben", "halt"));
+
+        /** Verbs that put a thing in the book: "Nichts aus dem Bereich X behandeln / aufnehmen / erwähnen". */
+        private static final Set<String> INCLUDING = new HashSet<String>(Arrays.asList(
+                "aufnehmen", "reinnehmen", "hineinnehmen", "einbauen", "einbringen", "bringen", "erwähnen",
+                "erwaehnen", "thematisieren", "ansprechen", "aufgreifen", "besprechen", "erläutern", "erlaeutern",
+                "erzählen", "erzaehlen", "schreiben", "darstellen", "vorstellen", "berücksichtigen",
+                "beruecksichtigen", "abdecken", "recherchieren", "vertiefen", "behandeln", "erklären", "erklaeren"));
+
         /** Package words the mission uses as a heading without a negation: "Included:", "Im Preis inbegriffen:". */
         final Set<String> positiveHeadings = new HashSet<String>();
+        /** Whether the clause that {@link #cues} reads is the last of its segment: no "..., das kommt in Kapitel 9" after it. */
+        private boolean lastClause;
+        /** The words the mission writes in lower case somewhere: verbs and adjectives, no German noun. */
+        final Set<String> lowerWords = new HashSet<String>();
+        private static final Pattern LOWER_WORD = Pattern.compile("(?<![\\p{L}\\p{N}-])[a-zäöüß][\\p{L}]*");
 
         static Reading of(String mission) {
             Reading reading = new Reading();
             String text = normalizeMission(mission == null ? "" : mission);
             reading.bookNames.addAll(bookNames(text));
+            for (String word : words(text.split("[.!?\\n:]", 2)[0])) {
+                if (BOOK_NOUNS.contains(word)) {
+                    reading.ownNouns.add(word);
+                }
+            }
+            Matcher lower = LOWER_WORD.matcher(text); // German nouns are capitalized: "streichen" in "Nichts aus X streichen" is a verb
+            while (!text.equals(text.toLowerCase(Locale.ROOT)) && lower.find()) { // not in a mission written all in lower case
+                reading.lowerWords.add(lower.group());
+            }
             Matcher positive = POSITIVE_HEADING.matcher(text);
             while (positive.find()) {
                 String word = positive.group(2).toLowerCase(Locale.ROOT);
@@ -890,6 +964,13 @@ public final class ExclusionCards {
             if (marks(all) != Boolean.TRUE) {
                 return false;
             }
+            boolean negated = false;
+            for (String word : all) {
+                negated |= MISSION_NEGATIONS.contains(word);
+                if (negated && (BOOK_WORDS.contains(word) || "this".equals(word) || word.startsWith("dies"))) {
+                    return false; // "2. Ausschlüsse (nicht im Buch):", "Exclusions (not in this book):"
+                }
+            }
             if (!holdsNoun(first.clauses)) { // "- Not covered" as a section, not "- Nicht im Buch", "- Out of scope"
                 for (String word : all) {
                     if (BOOK_WORDS.contains(word) || BOOK_VERBS.contains(word) || AUTHORS.contains(word)
@@ -919,15 +1000,67 @@ public final class ExclusionCards {
                         }
                         continue; // the items below a heading
                     }
-                } else if (depth > indent) {
-                    continue; // the sub-items of a sibling
+                } else if (depth > indent || (kind == 'n' || kind == 'a') && other == 'b' && depth == indent) {
+                    continue; // the sub-items of a sibling, also bullets flush under "2. Ausschlüsse:"
                 }
                 if (other != kind || depth != indent) {
                     return false;
                 }
-                return plainSection(content(trimmed, other), kind);
+                String text = content(trimmed, other);
+                if (qualityLine(text) && outlineList(lines, n, kind)) {
+                    continue; // "4. Kurz und knapp", "- Up to date" between sections: look at the next sibling
+                }
+                return plainSection(text, kind);
             }
             return false;
+        }
+
+        /**
+         * Whether the list of line {@code n} is made of headings or parts, or stands under a label that names an outline
+         * ("Gliederung:", "Aufbau:", "Outline:"); not a list of wishes ("Wünsche:", "- Locker geschrieben").
+         */
+        private static boolean outlineList(String[] lines, int n, char kind) {
+            if (kind == 'h' || kind == 'p') {
+                return true;
+            }
+            int indent = indentOf(lines[n]);
+            for (int j = n - 1; j >= 0; j--) {
+                String trimmed = lines[j].trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                char other = kind(trimmed);
+                int depth = indentOf(lines[j]);
+                if (other == kind && depth == indent || depth > indent
+                        || (kind == 'n' || kind == 'a') && other == 'b' && depth == indent) {
+                    continue; // the items of the list and their sub-items
+                }
+                for (String word : words(trimmed)) {
+                    if (OUTLINE_LABELS.contains(word)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            return false;
+        }
+
+        /** Labels that put an outline of the book below them: "Gliederung:", "Aufbau:", "Outline:". */
+        private static final Set<String> OUTLINE_LABELS = new HashSet<String>(Arrays.asList(
+                "gliederung", "aufbau", "inhaltsverzeichnis", "kapitel", "kapitelstruktur", "struktur", "outline",
+                "structure", "contents", "chapters", "toc"));
+
+        /** Whether a sibling line is one short item that only says how the book is written ("Kompakt", "Up to date"). */
+        private static boolean qualityLine(String text) {
+            if (text.contains(":")) {
+                return false;
+            }
+            List<List<Segment>> sentences = sentences(text);
+            if (sentences.size() != 1 || sentences.get(0).size() != 1 || sentences.get(0).get(0).clauses.size() != 1) {
+                return false;
+            }
+            Clause clause = sentences.get(0).get(0).clauses.get(0);
+            return clause.plainItem() && quality(clause.words);
         }
 
         /** A plain section name: short items, no label colon, no exclusion, no meta word, no sentence. */
@@ -940,7 +1073,8 @@ public final class ExclusionCards {
                 return false;
             }
             for (Clause clause : sentences.get(0).get(0).clauses) {
-                if (!clause.plainItem() || clause.has(PROFILE_WORDS) || LINK_WORDS.contains(clause.words.get(0))) {
+                if (!clause.plainItem() || clause.has(PROFILE_WORDS) || LINK_WORDS.contains(clause.words.get(0))
+                        || quality(clause.words)) {
                     return false;
                 }
                 for (String word : clause.words) {
@@ -951,6 +1085,54 @@ public final class ExclusionCards {
             }
             return true;
         }
+
+        /**
+         * Whether an item says how the book is written, not what it holds: a German adjective without ending that
+         * opens it ("Praxisnah mit Compose", "Aktuell", "Leicht verständlich") or only words of manner ("Beginner
+         * friendly", "Up to date", "Hands-on"); not "Simple claims", "Aktuelle Tarife", "Gesetzlich Versicherte".
+         */
+        private static boolean quality(List<String> words) {
+            boolean content = false;
+            boolean allManner = true;
+            for (int i = 0; i < words.size(); i++) {
+                String word = words.get(i);
+                if (LINK_WORDS.contains(word) || ARTICLES.contains(word) || ITEM_FUNCTION_WORDS.contains(word)
+                        || COORDINATORS.contains(word)) {
+                    continue;
+                }
+                boolean german = germanQuality(fold(word));
+                String next = at(words, i + 1);
+                if (german && !content && (next == null || LINK_WORDS.contains(next) || COORDINATORS.contains(next))) {
+                    return true; // "Praxisnah mit Compose", "Verständlich und kompakt"; not "Gesetzlich Versicherte"
+                }
+                content = true;
+                allManner &= german || ENGLISH_QUALITIES.contains(word);
+            }
+            return content && allManner;
+        }
+
+        private static boolean germanQuality(String folded) {
+            return GERMAN_QUALITIES.contains(folded) || folded.length() > 6 && folded.endsWith("nah");
+            // no "-lich"/"-isch" rule: "Gesetzlich", "Medizinisch", "Typisch" name an outline's aspects
+        }
+
+        /** German adjectives without ending, folded, that say how a book is written. */
+        private static final Set<String> GERMAN_QUALITIES = new HashSet<String>(Arrays.asList(
+                "aktuell", "einfach", "kompakt", "kurz", "knapp", "locker", "anschaulich", "humorvoll", "sachlich",
+                "leicht", "modern", "fundiert", "prazise", "unterhaltsam", "lebendig", "motivierend", "schnell",
+                "gunstig", "witzig", "lustig", "kurzweilig", "verstandlich", "ubersichtlich", "ausfuhrlich",
+                "praxisnah", "praxisorientiert", "bebildert", "illustriert", "einsteigerfreundlich", "geschrieben",
+                "praktisch", "pragmatisch", "anschaulich", "leserfreundlich", "alltagstauglich", "wissenschaftlich",
+                "personlich", "ehrlich", "empathisch", "realistisch", "verlasslich", "kompetent", "serios",
+                "spannend", "inspirierend", "ermutigend", "zeitgemass", "unkompliziert", "nachvollziehbar"));
+
+        /** English words of manner: an item made only of them says how the book is written. */
+        private static final Set<String> ENGLISH_QUALITIES = new HashSet<String>(Arrays.asList(
+                "friendly", "practical", "hands", "simple", "easy", "concise", "short", "clear", "current",
+                "accessible", "detailed", "illustrated", "fun", "casual", "formal", "engaging", "conversational",
+                "approachable", "actionable", "up", "date", "readable", "lighthearted", "humorous", "beginner",
+                "plain", "brief", "light", "warm", "witty", "read", "follow", "understand", "jargon", "free",
+                "written", "pragmatic", "upbeat"));
 
         /** Words of a brief's own sections, folded: "## Themen", "Kernthemen", "Constraints", "Must cover". */
         private static final Set<String> META = new HashSet<String>(Arrays.asList(
@@ -1312,6 +1494,7 @@ public final class ExclusionCards {
         private void cues(List<Clause> segment, int index) {
             Clause clause = segment.get(index);
             List<String> w = clause.words;
+            lastClause = index + 1 >= segment.size();
             if (packageTwin(w)) {
                 return;
             }
@@ -1319,7 +1502,7 @@ public final class ExclusionCards {
             boolean describes = index > 0 && RELATIVES.contains(w.get(0))
                     && marks(segment.get(index - 1).words) != null
                     && !refersToBook(segment.get(index - 1).words, w.get(0));
-            boolean hedged = hedged(w);
+            boolean hedged = hedged(w) || principledFact(segment, index);
             int afterAt = -1;
             for (int i = 0; i < w.size(); i++) {
                 String word = w.get(i);
@@ -1351,7 +1534,11 @@ public final class ExclusionCards {
                 }
                 if (("nichts".equals(word) || "nothing".equals(word)) && !LINK_WORDS.contains(next)
                         && !"zum".equals(next) && !"zur".equals(next) && !"von".equals(next)
-                        && !"vom".equals(next) && !"regarding".equals(next)) {
+                        && !"vom".equals(next) && !"regarding".equals(next)
+                        && !("aus".equals(next) && ARTICLES.contains(at(w, i + 2)) && nothingOn(w, i + 2)
+                        && !keepingVerbAtEnd(w))) {
+                    // not "Nichts aus dem Bereich X streichen / kürzen / zitieren": a verb ends the clause, X stays
+                    // "Nichts aus dem Bereich X"; not "Nichts aus der Praxis ist so teuer", "Nichts aus Angst verschweigen"
                     continue; // "Nothing ruins a trip faster than", "Nichts ist teurer als": no topic left out
                 }
                 if (next != null && NOT_LEAVING_OUT.contains(next)
@@ -1372,13 +1559,19 @@ public final class ExclusionCards {
                     if (otherAgent(w, i)) {
                         continue; // "Floods are not covered by most policies": a fact about the policy
                     }
-                    if (!hedged && !policyVerb(w, i)) {
+                    if (!hedged && !policyVerb(w, i) && !mannerBeforeScope(w, i, lastClause)) {
                         scope(segment, index, i);
                         return;
                     }
                 }
+                if (next != null && OWN.contains(next) && TREATMENT.contains(at(w, i + 2))
+                        && !laterExcludes(segment, index, i + 3)) {
+                    continue; // "Kein eigenes Kapitel zu X", "No separate chapter on X": X goes elsewhere in the book
+                }
                 if (next != null && (opens(w, i) && !imperative(w, i) || bookWordBefore(w, i) || wishes(w, i))
-                        && !(namesTreatment(w, i) && !opens(w, i) && continues(segment, index))) {
+                        && !(namesTreatment(w, i) && (!opens(w, i) && continues(segment, index)
+                        || pleads(w, i) && placedByReason(segment, index)))) {
+                    // "Please no section on X, because chapter 3 already covers them": X stays in the book
                     afterAt = afterAt < 0 ? i : afterAt;
                 }
             }
@@ -1443,9 +1636,18 @@ public final class ExclusionCards {
          * Whether "nichts zu" names topics from word {@code j} on: "Nichts zu Gewerbemiete oder Steuerrecht"; not a
          * degree before a link word, "Nichts zu Kompliziertes über X", "nichts zu lang zu X".
          */
+        /**
+         * Whether a word after "nichts zu" is an adjective used as a noun: "Scharfes", "Exotisches", "Kompliziertes";
+         * not a borrowed plural or name like "Cookies", "Updates", "Websites", "Diabetes", "Kubernetes", "Services".
+         */
+        private static boolean degreeNoun(String word) {
+            return word.length() > 4 && word.endsWith("es") && !word.endsWith("ies") && !word.endsWith("ates")
+                    && !word.endsWith("ites") && !word.endsWith("etes") && !word.endsWith("ces");
+        }
+
         private static boolean nothingOn(List<String> w, int j) {
-            if (j >= w.size()) {
-                return false;
+            if (j >= w.size() || j == w.size() - 1 && degreeNoun(w.get(j))) {
+                return false; // "Nichts zu Scharfes, X und Y": an adjective as a noun names a degree, no topic
             }
             for (int k = j; k < w.size(); k++) {
                 if (LINK_WORDS.contains(w.get(k)) || PREPOSITIONS.contains(w.get(k)) || WISH_STOPS.contains(w.get(k))
@@ -1456,6 +1658,67 @@ public final class ExclusionCards {
             return true;
         }
 
+        /**
+         * Whether a word of manner stands between "nicht" and the scope word after it: "der X nicht oberflächlich
+         * behandelt", "nicht als Randthema behandelt", "nicht am Rande behandelt" negate how X is treated, not X;
+         * not "nicht im Buch behandelt", "nicht weiter behandelt", "nicht explizit behandelt".
+         */
+        private static boolean mannerBeforeScope(List<String> w, int i, boolean additive) {
+            if (!"nicht".equals(w.get(i))) {
+                return false; // "kein Steuerrecht behandelt": the noun after "kein" is the topic
+            }
+            for (int j = i + 1; j <= Math.min(w.size() - 1, i + SCOPE_WINDOW); j++) {
+                String word = w.get(j);
+                if (SCOPE_WORDS.contains(word)) {
+                    return false;
+                }
+                if (BOOK_WORDS.contains(word) || BOOK_SYNONYMS.contains(word) || GENRES.contains(word)
+                        || BOOK_PARTS.contains(word) || DRAFT_WORDS.contains(word)
+                        || word.startsWith("dies") || word.startsWith("vorliegend")
+                        || "als".equals(word) && SCOPE_WORDS.contains(at(w, j + 1))) {
+                    return false; // "nicht im Buch behandelt", "nicht in diesem Band", "nicht als Thema vorgesehen"
+                }
+                if (!FILLER.contains(word) && !ARTICLES.contains(word) && !LINK_WORDS.contains(word)
+                        && !MISSION_NEGATIONS.contains(word) && !FURTHER.contains(word)
+                        && !(additive && ADDITIVE.contains(word)) // "nicht auch noch behandelt."; not "..., das steht in Kapitel 2"
+                        && !word.endsWith("gründen") && !word.endsWith("gruenden")) { // "nicht aus Platzgründen"
+                    for (int k = j + 1; k <= Math.min(w.size() - 1, i + SCOPE_WINDOW); k++) {
+                        if (SCOPE_WORDS.contains(w.get(k))) {
+                            return true; // a scope word after the manner word
+                        }
+                    }
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        /** The text of the book while it is written: "nicht im Manuskript enthalten", "nicht im Konzept". */
+        private static final Set<String> DRAFT_WORDS = new HashSet<String>(Arrays.asList(
+                "manuskript", "manuskripts", "konzept", "konzepts", "inhaltsverzeichnis", "text", "texts", "exposé",
+                "expose", "entwurf", "entwurfs"));
+
+        /**
+         * Words of addition between "nicht" and the scope word: "Steuerrecht wird nicht auch noch behandelt." leaves out,
+         * but only when no clause follows that may put X elsewhere ("..., die stehen schon in Kapitel 2").
+         */
+        private static final Set<String> ADDITIVE = new HashSet<String>(Arrays.asList(
+                "auch", "noch", "ebenfalls", "zudem", "außerdem", "ausserdem"));
+
+        /** Degree words between "nicht" and the scope word that still leave out: "nicht weiter behandelt". */
+        private static final Set<String> FURTHER = new HashSet<String>(Arrays.asList(
+                "weiter", "näher", "naeher", "genauer", "eigens", "extra", "gesondert", "ausführlich", "ausfuehrlich",
+                "detail", "details", "tiefe", "vertieft", "zusätzlich", "zusaetzlich",
+                // depth and detail like "näher": "nicht im Einzelnen / eingehend / detailliert behandelt"
+                "einzelnen", "eingehend", "eingehender", "vertiefend", "vertiefender", "tiefer", "tiefergehend",
+                "tiefgehend", "tiefgreifend", "detailliert", "detaillierter", "ausführlicher", "ausfuehrlicher",
+                "genau", "erschöpfend", "erschoepfend", "intensiv", "weitergehend", "speziell", "spezifisch",
+                "gezielt", "direkt", "wirklich", "eigentlich", "groß", "gross", "inhaltlich",
+                // the speaker as an object: "nicht von mir behandelt"
+                "mir", "mich",
+                // the speaker: "nicht unser Thema", "nicht von uns behandelt"
+                "uns", "unser", "unsere", "unseres", "mein", "meine", "meines"));
+
         /** Whether a hedge word stands in the clause: the exclusion is a fact about the subject. */
         private static boolean hedged(List<String> w) {
             for (int i = 0; i < w.size(); i++) {
@@ -1463,11 +1726,129 @@ public final class ExclusionCards {
                         || "regel".equals(w.get(i)) && ("der".equals(at(w, i - 1)) || "aller".equals(at(w, i - 1)))
                         && "in".equals(at(w, i - 2))) {
                     return !bookIsSubject(w, i) && !fromTheBook(w) // "The book generally excludes", "from this book"
-                            && !bookComplementAfter(w, i); // "grundsätzlich nicht Teil dieses Buchs", "not covered in this book"
+                            && !bookComplementAfter(w, i) // "grundsätzlich nicht Teil dieses Buchs", "not covered in this book"
+                            && !(PRINCIPLED.contains(w.get(i)) && textSpeaks(w, i)); // "werden grundsätzlich nicht behandelt"
                 }
             }
             return false;
         }
+
+        /**
+         * Whether a verb that only a text does stands beside the hedge at {@code i}, with no place in the world in
+         * the clause: "Wir behandeln grundsätzlich nicht X", "X werden grundsätzlich nicht behandelt", "sind
+         * grundsätzlich kein Thema" speak of the book; "Vorsatz ist grundsätzlich ausgeschlossen" and "werden im
+         * Ausland grundsätzlich nicht behandelt" of a policy or a doctor.
+         */
+        private static boolean textSpeaks(List<String> w, int i) {
+            for (int j = 0; j + 1 < w.size(); j++) {
+                if (PLACES_BEFORE.contains(w.get(j)) && placeOutsideBook(w, j + 1)) {
+                    return false; // "werden im Ausland grundsätzlich nicht behandelt": a doctor, not the book
+                }
+                if (("für".equals(w.get(j)) || "fuer".equals(w.get(j)) || "for".equals(w.get(j)))
+                        && !bookAgentPhrase(w, j + 1)) {
+                    return false; // "sind für Versicherer grundsätzlich kein Thema"; not "für dieses Buch"
+                }
+            }
+            boolean writer = false; // "Wir behandeln grundsätzlich nicht", "werden im Ratgeber grundsätzlich nicht behandelt"
+            for (int j = 0; j < w.size(); j++) {
+                String word = w.get(j);
+                if (("durch".equals(word) || "von".equals(word) || "vom".equals(word) || "by".equals(word))
+                        && bookAgentPhrase(w, j + 1)) {
+                    return true; // "werden durch diesen Ratgeber grundsätzlich nicht abgedeckt": the book leaves out
+                }
+                writer |= AUTHORS.contains(word) || BOOK_WORDS.contains(word) || DRAFT_WORDS.contains(word)
+                        || TEXT_DEGREES.contains(word) || "uns".equals(word) && j > 0 && ("von".equals(w.get(j - 1))
+                        || "durch".equals(w.get(j - 1)))
+                        || PLACES_BEFORE.contains(word) && bookAgentPhrase(w, j + 1) && !"uns".equals(at(w, j + 1));
+                // "von uns", not "bei uns" (a practice, a firm)
+                // "nicht näher behandelt", "nicht im Manuskript", "nicht von uns behandelt", "in diesem Band"
+            }
+            for (int j = Math.max(0, i - SCOPE_WINDOW); j <= Math.min(w.size() - 1, i + SCOPE_WINDOW); j++) {
+                if (TEXT_VERBS.contains(w.get(j)) && (writer || !TREATS.contains(w.get(j)))) {
+                    return true; // "behandelt" alone may be a doctor's: "Vorerkrankungen werden grundsätzlich nicht behandelt"
+                }
+            }
+            return false;
+        }
+
+        /** Degree words that only a text uses before its verb: "nicht näher behandelt", "nicht ausführlich". */
+        private static final Set<String> TEXT_DEGREES = new HashSet<String>(Arrays.asList(
+                "näher", "naeher", "ausführlich", "ausfuehrlich", "eingehend", "eingehender", "detailliert",
+                "vertieft", "vertiefend", "einzelnen"));
+
+        /**
+         * Whether "grundsätzlich kein Thema" without the book or its authors states a fact of the world, as "kein Thema"
+         * means "no issue": a time or a regret in the clause ("seit 2023 kein Thema mehr", "leider", "inzwischen") or a
+         * condition or a relative clause after it ("..., solange man ehrlich antwortet", "..., wenn man richtig spült",
+         * "..., über das Eltern sich schämen müssen"); not "sind grundsätzlich kein Thema, das wäre zu viel".
+         */
+        private static boolean principledFact(List<Clause> segment, int index) {
+            List<String> w = segment.get(index).words;
+            boolean principled = false;
+            boolean thema = false;
+            boolean time = false;
+            for (String word : w) {
+                if (AUTHORS.contains(word) || BOOK_WORDS.contains(word) || word.startsWith("dies")) {
+                    return false; // "für dieses Buch grundsätzlich kein Thema"
+                }
+                principled |= PRINCIPLED.contains(word);
+                thema |= "thema".equals(word) || "themen".equals(word);
+                time |= WORLD_TIMES.contains(word);
+            }
+            if (!principled || !thema) {
+                return false;
+            }
+            List<String> next = index + 1 < segment.size() ? segment.get(index + 1).words : null;
+            boolean frame = false;
+            boolean maker = false;
+            if (next != null) {
+                for (String word : next) {
+                    frame |= BOOK_WORDS.contains(word) || "platz".equals(word) || word.startsWith("dies");
+                    maker |= AUTHORS.contains(word) || SPEAKER_OBJECTS.contains(word) || MAKERS.contains(word);
+                }
+            }
+            if (frame) {
+                return false; // "..., dafür fehlt der Platz", "..., um das sich dieser Ratgeber kümmert"
+            }
+            if (time) {
+                return true; // "seit 2023 kein Thema mehr", "leider ..., das wollen wir ändern"
+            }
+            return next != null && !maker && (FACT_CONDITIONS.contains(next.get(0))
+                    || LINK_WORDS.contains(next.get(0)) && RELATIVES.contains(at(next, 1)));
+            // not "..., über das wir schreiben", "..., wenn es nach mir geht", "..., solange der Verlag nichts sagt"
+        }
+
+        /** The speaker as an object: "wenn es nach mir geht", "für uns". */
+        private static final Set<String> SPEAKER_OBJECTS = new HashSet<String>(Arrays.asList(
+                "mir", "mich", "uns", "unser", "unsere", "unseren", "unserem", "unserer"));
+
+        /** The people who make the book besides its authors: "solange der Verlag nichts anderes sagt". */
+        private static final Set<String> MAKERS = new HashSet<String>(Arrays.asList(
+                "verlag", "verlags", "lektorat", "lektor", "lektorin", "herausgeber", "herausgeberin"));
+
+        /** Words of time or regret that make "kein Thema" a state of the world: "kein Thema mehr", "seit 2023", "leider". */
+        private static final Set<String> WORLD_TIMES = new HashSet<String>(Arrays.asList(
+                "mehr", "seit", "seitdem", "inzwischen", "mittlerweile", "längst", "laengst", "heute", "heutzutage",
+                "leider", "glücklicherweise", "gluecklicherweise", "erfreulicherweise"));
+
+        /** Words that open a condition on a fact: "..., solange man ehrlich antwortet", "..., wenn man früh abschließt". */
+        private static final Set<String> FACT_CONDITIONS = new HashSet<String>(Arrays.asList(
+                "solange", "sofern", "wenn", "falls", "sobald", "seit", "seitdem", "nachdem", "soweit", "insofern"));
+
+        /** Text verbs that a doctor also uses: they speak of the book only beside the book or its authors. */
+        private static final Set<String> TREATS = new HashSet<String>(Arrays.asList(
+                "behandelt", "behandeln", "behandle"));
+
+        /** Scope words that only a text uses, not a policy, a fund or a doctor ("treated", "Teil", "part" are shared). */
+        private static final Set<String> TEXT_VERBS = new HashSet<String>(Arrays.asList(
+                "behandelt", "behandeln", "behandle", "besprochen", "eingegangen", "thema", "themen"));
+
+        /**
+         * The hedge that authors also use for their own choice ("Steuerrecht wird grundsätzlich nicht behandelt"); the
+         * others ("usually", "normalerweise", "standardmäßig") state a fact about the subject even beside a text verb.
+         */
+        private static final Set<String> PRINCIPLED = new HashSet<String>(Arrays.asList(
+                "grundsätzlich", "grundsaetzlich"));
 
         /**
          * Whether the book stands after word {@code i} as the frame of the scope word: after a preposition ("im Buch",
@@ -1610,7 +1991,7 @@ public final class ExclusionCards {
          * Whether "do" or "please" stands before word {@code i}: "Don't explain flood clauses in legal terms" and
          * "Don't be too formal" ask for a style; only a scope word ("Do not include") makes such a clause leave out.
          */
-        private static boolean imperative(List<String> w, int i) {
+        private boolean imperative(List<String> w, int i) {
             boolean please = false;
             for (int j = 0; j < i; j++) {
                 if ("do".equals(w.get(j))) {
@@ -1624,7 +2005,18 @@ public final class ExclusionCards {
                     if (treatment && mannerAfterTreatment(w.get(j))) {
                         return true; // "Bitte keine Kapitel zu X ohne Beispiele": a manner
                     }
-                    if (LINK_WORDS.contains(w.get(j))) {
+                    if ("because".equals(w.get(j)) && !"of".equals(at(w, j + 1))) {
+                        return placingReason(w.subList(j, w.size())); // "Please no crypto because it is too risky"
+                    }
+                    if (treatment && COORDINATORS.contains(w.get(j - 1))
+                            && (LINK_WORDS.contains(w.get(j)) || MANNER_LINKS.contains(w.get(j)))) {
+                        continue; // "Bitte keine Kapitel zum X oder zum Y": the second topic of the same chapters
+                    }
+                    if ((LINK_WORDS.contains(w.get(j)) || MANNER_LINKS.contains(w.get(j))) && !bookPlace(w, j)
+                            || "when".equals(w.get(j)) || "while".equals(w.get(j)) || "wenn".equals(w.get(j))
+                            || j > i + 1 && ("der".equals(w.get(j)) || "des".equals(w.get(j)))
+                            && !COORDINATORS.contains(w.get(j - 1)) && !LINK_WORDS.contains(w.get(j - 1))
+                            && !MANNER_LINKS.contains(w.get(j - 1)) && !WISH_STOPS.contains(w.get(j - 1))) { // "Auflistung der X"
                         if (!treatment && treatmentAfter(w, i, j - 1)) {
                             treatment = true; // "Bitte kein Kapitel über X": a part of the book names its topic
                             continue;
@@ -1635,6 +2027,73 @@ public final class ExclusionCards {
             }
             return false;
         }
+
+        /**
+         * Words after "Bitte keine X" or "Please no X" that tie X to a topic or a place like a link word: "Bitte keine
+         * Aufzählung von Wartezeiten", "kein Juristendeutsch im Kapitel Hochwasser", "Please no jargon in the flood
+         * chapter", "no legalese when explaining X" ask for a manner; a place in the book ("in diesem Buch") does not.
+         */
+        private static final Set<String> MANNER_LINKS = new HashSet<String>(Arrays.asList(
+                "in", "im", "von", "vom", "of", "zum", "zur", "beim", "ins", "within", "regarding",
+                "concerning", "around", "wegen", "due", "because"));
+
+        /**
+         * Whether a clause after {@code index} leaves something out: "Kein eigenes Kapitel zu X, beides gehört nicht
+         * ins Buch", "No separate chapter on X, that would be another book" leave X out after all.
+         */
+        private static boolean laterExcludes(List<Clause> segment, int index, int from) {
+            for (int k = index; k < segment.size(); k++) {
+                List<String> words = segment.get(k).words;
+                boolean negated = false;
+                boolean scoped = false;
+                String prev = null;
+                String prev2 = null;
+                List<String> part = k == index ? words.subList(Math.min(from, words.size()), words.size()) : words;
+                for (int p = 0; p < part.size(); p++) {
+                    String word = part.get(p);
+                    boolean otherPart = LATER_OUT.contains(word) && sectionWord(at(part, p + 1));
+                    if (PREDICATIVE.contains(word) || LATER_OUT.contains(word) && !otherPart) {
+                        return true; // not "da beides in den anderen Kapiteln vorkommt", "in other chapters"
+                    }
+                    if (FRAME_WORDS.contains(word) && "den".equals(prev) && !"in".equals(prev2)
+                            || ("weit".equals(word) || "far".equals(word)) && ("zu".equals(prev) || "too".equals(prev))
+                            && !MISSION_NEGATIONS.contains(prev2)) {
+                        return true; // "das sprengt den Rahmen", "das würde zu weit führen", "that would go too far";
+                        // not "im Rahmen von Kapitel 5", "passt in den Rahmen", "nicht zu weit weg"
+                    }
+                    prev2 = prev;
+                    prev = word;
+                    negated |= MISSION_NEGATIONS.contains(word);
+                    scoped |= SCOPE_WORDS.contains(word) || NEGATED.contains(word) || BOOK_WORDS.contains(word)
+                            || otherPart; // "auch nicht in anderen Kapiteln"
+                }
+                if (negated && scoped) {
+                    return true; // "beides gehört nicht ins Buch", "they are not covered at all"; not "das ist nicht nötig"
+                }
+            }
+            return false;
+        }
+
+        /** A part of the book in any case form: "Kapitel", "Kapiteln", "chapters", "Abschnitte", "sections". */
+        private static boolean sectionWord(String word) {
+            return word != null && (word.startsWith("kapitel") || word.startsWith("chapter")
+                    || word.startsWith("abschnitt") || word.startsWith("section"));
+        }
+
+        /** The book's frame in a reason after "kein eigenes Kapitel zu X": "das sprengt den Rahmen". */
+        private static final Set<String> FRAME_WORDS = new HashSet<String>(Arrays.asList(
+                "rahmen", "rahmens"));
+
+        /** Words after "no separate chapter on X" that send X out of the book: "another book", "out of scope". */
+        private static final Set<String> LATER_OUT = new HashSet<String>(Arrays.asList(
+                "excluded", "anderes", "anderen", "andere", "anderer", "another", "other", "scope", "außen", "aussen",
+                "beyond", "outside", "außerhalb", "ausserhalb"));
+
+        /** Words of a part of its own: "kein eigenes Kapitel", "no separate chapter" put X elsewhere in the book. */
+        private static final Set<String> OWN = new HashSet<String>(Arrays.asList(
+                "eigenes", "eigenen", "eigene", "eigener", "separates", "separaten", "separate", "gesondertes",
+                "gesonderten", "gesonderte", "extra", "standalone", "dedicated", "own", "distinct", "eigenständiges",
+                "eigenständigen", "eigenstaendiges", "eigenstaendigen"));
 
         /** Words after "no discussion of X" that make it a manner or a purpose: "that", "ohne", "too", "to scare". */
         private static boolean mannerAfterTreatment(String word) {
@@ -1667,7 +2126,8 @@ public final class ExclusionCards {
                 if (treatment && mannerAfterTreatment(w.get(j))) {
                     return false; // "a discussion of X that is too technical", "any mention of X to scare readers"
                 }
-                if ((LINK_WORDS.contains(w.get(j)) || WISH_STOPS.contains(w.get(j))) && !bookNext(w, j)) {
+                if ((LINK_WORDS.contains(w.get(j)) || WISH_STOPS.contains(w.get(j)))
+                        && !bookNext(w, j, WISH_STOPS.contains(w.get(j)))) { // "auf dem Notebook": not the book's name
                     if (treatmentAfter(w, i, j - 1)) { // "no discussion of X", "kein Kapitel über X"
                         treatment = true;
                         continue;
@@ -1732,20 +2192,356 @@ public final class ExclusionCards {
                 return false;
             }
             String first = segment.get(index + 1).words.get(0);
-            return RELATIVES.contains(first) || CLAUSE_OPENERS.contains(first) || "since".equals(first)
-                    || "as".equals(first) || "weil".equals(first) || "denn".equals(first);
+            if (CAUSES.contains(first)) { // "..., because chapter 3 already covers them" puts X elsewhere in the book
+                return placedByReason(segment, index);
+            } // "..., weil das den Rahmen sprengt", "..., since it is too speculative": a reason, X stays left out
+            return RELATIVES.contains(first) || CLAUSE_OPENERS.contains(first);
         }
 
+        /**
+         * Whether word {@code j} places the words before it in the book: "in my book", "in meinem Ratgeber", "in der
+         * Recherche" or "in the chapters" at the clause's end; not "in den Kapiteln Riester und Rürup".
+         */
+        private boolean bookPlace(List<String> w, int j) {
+            boolean inside = WISH_STOPS.contains(w.get(j)) || "ins".equals(w.get(j)) || "into".equals(w.get(j));
+            // a book's own -buch/-book name only after "in"/"im"/"ins" ("ins Kochbuch"), not "auf dem Notebook"
+            int k = j + 1;
+            while (k < w.size() && (ARTICLES.contains(w.get(k)) || POSSESSIVES.contains(w.get(k)))) {
+                k++;
+            }
+            if (k < w.size() && ownerOfPart(w, k)) {
+                return false; // "für den Ratgeber-Einstieg", "for the guide's intro chapter": a part, X comes later in the book
+            }
+            if (bookNext(w, j, inside)) {
+                return true;
+            }
+            if (k >= w.size()) {
+                return false;
+            }
+            String word = w.get(k);
+            return BOOK_WORDS.contains(word) || inside && bookNames.contains(word)
+                    || k == w.size() - 1 && (BOOK_SYNONYMS.contains(word) || BOOK_PARTS.contains(word)
+                    || GENRES.contains(word) || lastClause && textItem(word));
+            // "Bitte kein Fisch in den Rezepten", "in the examples"; not "in den Beispielen, das kommt in Kapitel 9"
+        }
+
+        /** Items that make up a book's text at a clause's end: "in den Kapiteln", "in den Rezepten", "in the examples". */
+        private static boolean textItem(String word) {
+            return TREATMENT.contains(word) || BOOK_PARTS.contains(word) || word.startsWith("kapitel")
+                    || word.startsWith("abschnitt") || word.endsWith("beispiel") || word.endsWith("beispiele")
+                    || word.endsWith("beispielen") || word.endsWith("example") || word.endsWith("examples")
+                    || word.startsWith("checklist") || word.endsWith("rezept") || word.endsWith("rezepten")
+                    || word.endsWith("rezepte") || "recipe".equals(word) || "recipes".equals(word);
+        }
+
+        /**
+         * Whether the word at {@code k} only owns or modifies a part of the book after it: "Ratgeber-Einstieg", "the
+         * guide's intro chapter" ({@link #words} spells the possessive "s" as "is"), "this primer's example plan".
+         */
+        private static boolean ownerOfPart(List<String> w, int k) {
+            String next = at(w, k + 1);
+            if (next == null) {
+                return false;
+            }
+            if ("is".equals(next)) {
+                next = at(w, k + 2); // "the guide's intro", not "the guide is not", "the book's chapters"
+            }
+            return next != null && PART_NOUNS.contains(next);
+        }
+
+        /**
+         * One place in a book's text after its name: "Ratgeber-Einstieg", "the guide's intro", "the book's opening
+         * chapter", "the guide's first pages", "this primer's example plan"; not the whole text: "the guide's chapters",
+         * "the book's recipes", "the book's examples", "the book's content".
+         */
+        private static final Set<String> PART_NOUNS = new HashSet<String>(Arrays.asList(
+                "einstieg", "einleitung", "intro", "introduction", "vorwort", "foreword", "preface", "prologue",
+                "prolog", "anfang", "beginning", "start", "opening", "first", "erste", "ersten", "erstes", "schluss",
+                "ende", "end", "fazit", "conclusion", "nachwort", "afterword", "epilog", "epilogue", "anhang",
+                "appendix", "glossar", "glossary", "beispiel", "example", "last", "final", "letzte", "letzten"));
+
+        /** Words before the book that name its authors or point at it: "in my book", "in unserem Ratgeber". */
+        private static final Set<String> POSSESSIVES = new HashSet<String>(Arrays.asList(
+                "my", "our", "the", "this", "mein", "meinem", "meinen", "meiner", "meine", "unser", "unserem",
+                "unseren", "unserer", "unsere", "diesem", "dieses", "diesen", "dieser", "diese"));
+
+        /**
+         * Whether the clause after {@code index} gives a reason that puts X elsewhere in the book: "..., because
+         * chapter 3 already covers them", "..., as it is explained under water damage", "da das im Anhang steht".
+         */
+        private static boolean placedByReason(List<Clause> segment, int index) {
+            if (index + 1 >= segment.size() || !CAUSES.contains(segment.get(index + 1).words.get(0))) {
+                return false;
+            }
+            Clause reason = segment.get(index + 1); // "da das im Anhang steht"; "weil die sich durch das ganze Buch ziehen"
+            return placingReason(reason.words) || !reason.has(MISSION_NEGATIONS) && placeInBook(reason.words);
+        }
+
+        /**
+         * Whether the words of a reason, from its opener on, put X elsewhere in this book: "da das im Anhang steht",
+         * "because chapter 3 already covers them"; not "da das in einen eigenen Band gehört", "because it is beyond
+         * the scope", "da das Thema zu groß ist", "as discussed", "so we have room to cover bonds".
+         */
+        private static boolean placingReason(List<String> r) {
+            if (r.size() < 2) {
+                return false;
+            }
+            boolean part = false;
+            boolean back = false;
+            boolean filed = false;
+            boolean already = false;
+            for (String word : r) {
+                part |= section(word) || BOOK_PLACES.contains(word);
+                back |= PRONOUNS.contains(word);
+                filed |= FILED_UNDER.contains(word);
+                already |= ALREADY.contains(word);
+            }
+            for (int k = 0; k < r.size(); k++) {
+                String word = r.get(k);
+                if (MISSION_NEGATIONS.contains(word) || PREDICATIVE.contains(word)
+                        || (OUTSIDE.contains(word) || LATER_OUT.contains(word)) && !section(at(r, k + 1))
+                        || word.endsWith("band") && !part || "sequel".equals(word)) {
+                    return false; // "in einen eigenen Band", "in another book"; not "in den anderen Kapiteln",
+                }                 // "im Kapitel zum Mieterverband"
+            }
+            if ((EXPLAINED.contains(r.get(1)) || SCOPE_WORDS.contains(r.get(1))) && !part && !filed
+                    || PURPOSES.contains(r.get(0)) && !back) {
+                return false; // "..., as discussed"; "..., so we have room to cover bonds"; not "as covered under risks"
+            }
+            boolean place = part || already; // "da das ohnehin überall vorkommt"; not "da das selten vorkommt"
+            for (String word : r) {
+                place |= PLACE_WORDS.contains(word);
+            }
+            for (String word : r) {
+                if (SCOPE_WORDS.contains(word) && !SCOPE_NOUNS.contains(word) || ACTIVE_SCOPE.contains(word)
+                        || EXPLAINED.contains(word) && !GENERIC_VERBS.contains(word)
+                        || (PLACING.contains(word) || GENERIC_VERBS.contains(word)) && place) {
+                    return true; // "da das selten vorkommt", "as both rarely come up" place nothing
+                }
+            }
+            return part; // "da das Thema zu groß ist": a noun of scope places nothing
+        }
+
+        /** Prepositions that file X under another topic of the book: "as covered under risks". */
+        private static final Set<String> FILED_UNDER = new HashSet<String>(Arrays.asList(
+                "under", "unter", "bei", "beim", "within", "innerhalb"));
+
+        /** Words that say X comes up in the book anyway: "da das ohnehin überall vorkommt", "it comes up anyway". */
+        private static final Set<String> ALREADY = new HashSet<String>(Arrays.asList(
+                "überall", "ueberall", "everywhere", "throughout", "ohnehin", "sowieso", "anyway", "anyhow",
+                "schon", "bereits", "already", "mehrfach", "repeatedly"));
+
+        /** Verbs of a reason that place X only beside a place: "kommt im Anhang vor", "falls under water damage". */
+        private static final Set<String> GENERIC_VERBS = new HashSet<String>(Arrays.asList(
+                "appears", "appear", "comes", "come", "vorkommt", "vorkommen", "steht", "stehen", "auftaucht",
+                "auftauchen", "handled", "handle", "handles", "dealt", "deals"));
+
+        /** Prepositions that name a place for X: "im Kapitel", "unter Leistungen", "under water damage". */
+        private static final Set<String> PLACE_WORDS = new HashSet<String>(Arrays.asList(
+                "in", "im", "ins", "unter", "under", "bei", "beim", "zu", "zum", "zur", "to", "within", "into"));
+
+        /** A part of the book in any case form: "Kapitel", "Kapiteln", "chapters", "Abschnitt", "section". */
+        private static boolean section(String word) {
+            return word != null && (word.startsWith("kapitel") || word.startsWith("abschnitt")
+                    || word.startsWith("chapter") || word.startsWith("section") || "teil".equals(word)
+                    || "teile".equals(word) || "teilen".equals(word) || "part".equals(word) || "parts".equals(word));
+        }
+
+        /** Openers of a purpose or a consequence: they place X only when they point back at it. */
+        private static final Set<String> PURPOSES = new HashSet<String>(Arrays.asList(
+                "damit", "um", "so", "dann", "then"));
+
+        /** Pronouns that point back at what the clause before names: "so the guide explains how to drop those". */
+        private static final Set<String> PRONOUNS = new HashSet<String>(Arrays.asList(
+                "it", "them", "they", "those", "these", "es", "sie", "ihn", "ihnen", "dies", "dazu", "darauf",
+                "darüber", "darueber", "davon"));
+
+        /** Places in the book besides its parts: "im Anhang", "in the appendix". */
+        private static final Set<String> BOOK_PLACES = new HashSet<String>(Arrays.asList(
+                "anhang", "appendix", "einleitung", "glossar", "glossary", "introduction"));
+
+        /** Scope words that are nouns: "das Thema ist zu groß" places nothing. */
+        private static final Set<String> SCOPE_NOUNS = new HashSet<String>(Arrays.asList(
+                "thema", "themen", "gegenstand", "scope"));
+
+
+        /**
+         * Whether a reason names a place inside the book: "weil die sich durch das ganze Buch ziehen", "because they
+         * come up throughout the book", "in allen Kapiteln", "in den Fallbeispielen", "into every example",
+         * "überall"; not "ein eigenes Buch", "a book of its own", "weil das Buch vegetarisch ist".
+         */
+        private static boolean placeInBook(List<String> w) {
+            boolean refers = false;
+            boolean um = false;
+            boolean geht = false;
+            boolean present = false;
+            for (int k = 0; k < w.size(); k++) {
+                String word = w.get(k);
+                String next = at(w, k + 1);
+                if (OUTSIDE.contains(word) || "too".equals(word) && next != null
+                        || "zu".equals(word) && next != null && !ARTICLES.contains(next) && !ALL_OF.contains(next)
+                        && !POSSESSIVES.contains(next) || WOULD.contains(word) || FOCUS.contains(word)
+                        || "out".equals(word) && "of".equals(next)) {
+                    return false; // "ein eigenes Buch", "im Buch zu weit führt", "würde den Rahmen sprengen", "out of place"
+                }
+                refers |= REASON_REFERENCES.contains(word);
+                present |= PRESENT.contains(word);
+                um |= "um".equals(word);
+                geht |= "geht".equals(word) || "gehen".equals(word);
+            }
+            if (um && geht) {
+                return false; // "da es in diesem Buch um Privatmieter geht"
+            }
+            for (int k = 0; k < w.size(); k++) {
+                String word = w.get(k);
+                if (EVERYWHERE.contains(word) && refers && (k == w.size() - 1 || present)) {
+                    return true; // "because they show up throughout", "da die überall mit drin sind"; not "weil die Regeln überall anders sind"
+                }
+                boolean item = bookItem(word);
+                if (!BOOK_WORDS.contains(word) && !item) {
+                    continue;
+                }
+                for (int j = k - 1; j >= Math.max(0, k - 4); j--) {
+                    String before = w.get(j);
+                    if (ALL_OF.contains(before) && !item) {
+                        break; // "in jedem Ratgeber", "in every guide": other books
+                    }
+                    if (item && ALL_OF.contains(before) && IN_PLACES.contains(at(w, j - 1))) {
+                        return true; // "bei jedem Rezept", "in allen Kapiteln", "in every example": spread over the book
+                    }
+                    if (refers && (IN_PLACES.contains(before) || ALL_OF.contains(before))) {
+                        return true; // "die sich durch das ganze Buch ziehen", "they are part of every case study"
+                    }
+                    if (!ARTICLES.contains(before) && !POSSESSIVES.contains(before) && !WHOLE.contains(before)) {
+                        break;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /** Words of a reason that point back at the things without a chapter: "weil die sich durch das Buch ziehen". */
+        private static final Set<String> REASON_REFERENCES = new HashSet<String>(Arrays.asList(
+                "die", "sie", "das", "diese", "dieses", "dies", "beide", "beides", "es", "ihnen", "darauf", "dazu",
+                "darüber", "darueber", "davon", "daran", "darin", "drin", "they", "them", "it", "both", "these",
+                "those", "that"));
+
+        /** Words that say a thing is there: "da die überall mit drin sind", "weil das überall dabei ist". */
+        private static final Set<String> PRESENT = new HashSet<String>(Arrays.asList(
+                "drin", "mitdrin", "dabei", "vorhanden", "präsent", "praesent", "present", "included"));
+
+        /** Words of a reason that only says what would happen: "weil das im Buch den Rahmen sprengen würde". */
+        private static final Set<String> WOULD = new HashSet<String>(Arrays.asList(
+                "würde", "würden", "wuerde", "wuerden", "wäre", "wären", "waere", "waeren", "könnte", "koennte",
+                "would", "could", "might"));
+
+        /** Words of a reason that says what the book is about instead: "weil wir uns im Buch auf Mieter konzentrieren". */
+        private static final Set<String> FOCUS = new HashSet<String>(Arrays.asList(
+                "konzentrieren", "konzentriert", "konzentriere", "beschränken", "beschränkt", "beschraenken",
+                "beschraenkt", "fokussieren", "fokussiert", "focus", "focuses", "focused", "focusing", "concentrate",
+                "concentrates", "stick", "sticks", "limit", "limited"));
+
+        /** Items of a book's text: "Kapiteln", "Rechenbeispielen", "examples", "Checklisten", "recipes". */
+        private static boolean bookItem(String word) {
+            return TREATMENT.contains(word) || BOOK_PARTS.contains(word) || word.startsWith("kapitel")
+                    || word.startsWith("abschnitt") || word.endsWith("beispiel") || word.endsWith("beispiele")
+                    || word.endsWith("beispielen") || word.endsWith("example") || word.endsWith("examples")
+                    || word.startsWith("checklist") || word.endsWith("rezept") || word.endsWith("rezepten")
+                    || word.endsWith("rezepte") || "recipe".equals(word) || "recipes".equals(word)
+                    || word.length() > 6 && word.endsWith("teil") && !NOT_PARTS.contains(word); // "im Praxisteil"
+        }
+
+        /** Words ending in "-teil" that name no part of a book: "im Urteil", "im Gegenteil", "im Vorteil". */
+        private static final Set<String> NOT_PARTS = new HashSet<String>(Arrays.asList(
+                "urteil", "gegenteil", "vorteil", "nachteil", "elternteil", "erbteil", "ersatzteil", "stadtteil",
+                "ortsteil", "landesteil", "erdteil", "vorurteil"));
+
+        /** Prepositions of a place inside the text: "durch das Buch", "throughout the book", "in den Beispielen". */
+        private static final Set<String> IN_PLACES = new HashSet<String>(Arrays.asList(
+                "in", "im", "ins", "into", "within", "inside", "throughout", "through", "durch", "across", "bei",
+                "beim"));
+
+        /** Words that spread a thing over all items of the text: "in jedem Kapitel", "every example". */
+        private static final Set<String> ALL_OF = new HashSet<String>(Arrays.asList(
+                "jedem", "jeder", "jedes", "allen", "alle", "every", "each", "all"));
+
+        private static final Set<String> WHOLE = new HashSet<String>(Arrays.asList(
+                "ganze", "ganzen", "gesamte", "gesamten", "whole", "entire", "claim", "case", "einzelnen",
+                "einzelne"));
+
+        /** Adverbs that spread a thing over the whole text: "überall", "everywhere", "throughout". */
+        private static final Set<String> EVERYWHERE = new HashSet<String>(Arrays.asList(
+                "überall", "ueberall", "everywhere", "throughout", "durchgehend", "durchweg", "durchgängig",
+                "durchgaengig"));
+
+        /** Whether "bitte" or "please" stands before word {@code i}: "Bitte kein Kapitel über X". */
+        private static boolean pleads(List<String> w, int i) {
+            for (int j = 0; j < i; j++) {
+                if ("bitte".equals(w.get(j)) || "please".equals(w.get(j))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Words of a reason that shows X elsewhere in the book: "since it is explained under", "da das im Anhang steht". */
+        private static final Set<String> EXPLAINED = new HashSet<String>(Arrays.asList(
+                "explained", "explain", "explains", "handled", "handle", "handles", "dealt", "deals", "appears",
+                "appear", "mentioned", "comes", "come", "erklärt", "erklaert", "erklären", "erklaeren", "erläutert",
+                "erlaeutert", "erläutern", "erlaeutern", "besprochen", "besprechen", "vorkommt", "vorkommen", "steht",
+                "stehen", "auftaucht", "auftauchen", "mitbehandelt", "erwähnt", "erwaehnt", "angesprochen",
+                "aufgegriffen", "anhang", "appendix", "einleitung", "glossar", "glossary"));
+
+        /** Words that open a reason or a purpose after "no chapter on X". */
+        private static final Set<String> CAUSES = new HashSet<String>(Arrays.asList(
+                "weil", "da", "denn", "damit", "um", "so", "dann", "because", "since", "as", "then"));
+
         /** Whether the book or "it" follows word {@code j}, an article between: "in it", "im Buch", "in the book". */
-        private boolean bookNext(List<String> w, int j) {
+        private boolean bookNext(List<String> w, int j, boolean inside) {
             String next = at(w, j + 1);
+            int n = j + 1;
+            boolean within = INSIDE.contains(w.get(j)); // "in"/"im"/"ins"/"into", not "from", "of", "vom"
+            boolean owned = false;
             if (next != null && (ARTICLES.contains(next) || "the".equals(next) || "this".equals(next)
                     || "diesem".equals(next) || "dieses".equals(next))) {
-                next = at(w, j + 2);
+                next = at(w, ++n);
+            } else if (within && next != null && POSSESSIVES.contains(next)) {
+                next = at(w, ++n); // "in unserem Ratgeber", "in our cookbook"
+                owned = true;
             }
-            return next != null && (BOOK_WORDS.contains(next) || "it".equals(next) || "es".equals(next)
-                    || "ihm".equals(next) || "here".equals(next) || "hier".equals(next) || bookNames.contains(next));
-            // "in here", "in this cookbook" and "im Kochbuch" when the mission calls the book so, not "im Grundbuch"
+            if (next != null && (BOOK_WORDS.contains(next) || "it".equals(next) || "es".equals(next)
+                    || "ihm".equals(next) || "here".equals(next) || "hier".equals(next)
+                    || inside && bookNames.contains(next) && (!owned || phraseEnds(w, n + 1)))) {
+                return true; // not "in my notebook portfolio"
+            }
+            // "im gedruckten Ratgeber", "im Facebook-Ratgeber", "in the Docker book": inside the book, up to two
+            // modifiers before the noun the mission's opening calls the book by; not "in the land register book" of
+            // "A guide for buyers", "from the old guide", "in einem anderen Ratgeber"
+            for (int m = n + 1; within && next != null && m <= Math.min(n + 2, w.size() - 1); m++) {
+                String before = w.get(m - 1);
+                if (LINK_WORDS.contains(before) || MANNER_LINKS.contains(before) || COORDINATORS.contains(before)
+                        || MISSION_NEGATIONS.contains(before) || WISH_STOPS.contains(before)
+                        || OUTSIDE.contains(before)) {
+                    break;
+                }
+                if ((ownNouns.contains(w.get(m)) || inside && bookNames.contains(w.get(m))) && phraseEnds(w, m + 1)) {
+                    return true;
+                }
+            }
+            return false;
+            // "in here", "in this cookbook" and "im Kochbuch" when the mission calls the book so, not "im Grundbuch";
+            // a name only after "in"/"im": "on Facebook", "auf dem Notebook" speak of the subject, as old read them
+        }
+
+        /** Words that put a thing inside a book: "in", "im", "ins", "into", "within". */
+        private static final Set<String> INSIDE = new HashSet<String>(Arrays.asList(
+                "in", "im", "ins", "into", "within", "inside", "innerhalb"));
+
+        /** Whether a noun phrase ends before word {@code m}: the clause ends or a link word follows. */
+        private static boolean phraseEnds(List<String> w, int m) {
+            String after = at(w, m);
+            return after == null || LINK_WORDS.contains(after) || MANNER_LINKS.contains(after)
+                    || COORDINATORS.contains(after);
         }
 
         /** A scope statement at word {@code i}: its clause, and the list items before it or after it. */
@@ -1756,6 +2552,13 @@ public final class ExclusionCards {
             clause.leaveOut(0);
             clause.handled = true;
             clause.scoped = true;
+            int topic = partSpeaks(clause.words, i) ? sourceTopic(clause.words, i) : -1;
+            if (topic > 0) { // "Research should not include blogs on flood": the kind of source, not its topic
+                for (int k = topic; k < clause.out.length; k++) {
+                    clause.out[k] = false;
+                }
+                return;
+            }
             if (opens(clause.words, i) || authorsSpeak(clause.words, i) && objectAfter(clause.words, i)) {
                 carryForward(segment, index, false); // "Das Buch behandelt nicht A, B oder C"
                 return;
@@ -1779,10 +2582,71 @@ public final class ExclusionCards {
             }
         }
 
+        /**
+         * Where the topic of a kind of source starts after the negation at {@code i}: "keine Foren zu Hochwasser",
+         * "not include press releases about flood", "no blogs on X" leave out the source, not X; -1 when no source
+         * word follows the negation before a link word.
+         */
+        /**
+         * Whether a part of the work, not the book or its authors, is the subject before word {@code i}: "The
+         * research should not include", "Die Recherche umfasst keine"; not "The book does not cover ads on X".
+         */
+        private static boolean partSpeaks(List<String> w, int i) {
+            boolean part = false;
+            for (int j = 0; j < i; j++) {
+                String word = w.get(j);
+                if (BOOK_WORDS.contains(word) || SPEAKERS.contains(word) || AUTHORS.contains(word)) {
+                    return false;
+                }
+                part |= BOOK_PARTS.contains(word);
+            }
+            return part;
+        }
+
+        private static int sourceTopic(List<String> w, int i) {
+            boolean source = false;
+            for (int j = i + 1; j < Math.min(w.size(), i + 6); j++) {
+                String word = w.get(j);
+                if (SOURCE_KINDS.contains(word) || GENERIC_SOURCES.contains(word) && (j > i + 1
+                        && !ARTICLES.contains(w.get(j - 1)) && !FILLER.contains(w.get(j - 1))
+                        && !SCOPE_WORDS.contains(w.get(j - 1)) && !ACTIVE_SCOPE.contains(w.get(j - 1))
+                        && !NOT_MODIFIERS.contains(w.get(j - 1)) || AGE_WORDS.contains(at(w, j + 1)))) {
+                    source = true; // "keine Blogs zu X", "keine englischen Quellen zu X", "no sources older than"
+                } else if (source && (LINK_WORDS.contains(word) || "of".equals(word) || "von".equals(word))) {
+                    return j;
+                }
+            }
+            return -1;
+        }
+
+        /** Words for sources in general: a kind only with a word before them or an age after them. */
+        private static final Set<String> GENERIC_SOURCES = new HashSet<String>(Arrays.asList(
+                "quellen", "sources", "literatur", "literature", "studien", "studies", "artikel", "articles",
+                "material", "materialien", "materials"));
+
+        /** Words before a source that name no kind of it: "any sources", "keine weiteren Quellen", "contain sources". */
+        private static final Set<String> NOT_MODIFIERS = new HashSet<String>(Arrays.asList(
+                "any", "irgendwelche", "weitere", "weiteren", "further", "additional", "other", "andere", "anderen",
+                "zusätzliche", "zusätzlichen", "zusaetzliche", "zusaetzlichen", "contain", "contains", "use", "uses",
+                "consider", "cite", "enthalten", "nutzen", "verwenden", "berücksichtigen", "beruecksichtigen"));
+
+        /** Words of age after a source: "Quellen älter als 2015", "sources older than five years". */
+        private static final Set<String> AGE_WORDS = new HashSet<String>(Arrays.asList(
+                "älter", "aelter", "older", "newer", "neuer", "before", "vor", "prior"));
+
+        /** Kinds of sources a research leaves out: "keine Blogs", "no press releases", "keine Werbung". */
+        private static final Set<String> SOURCE_KINDS = new HashSet<String>(Arrays.asList(
+                "blogs", "blog", "foren", "forum", "forums", "posts",
+                "beiträge", "beitraege", "werbung", "werbematerial", "marketing", "pressemitteilungen", "releases",
+                "broschüren", "broschueren", "brochures", "websites", "webseiten", "videos", "zitate", "quotes",
+                "quotations", "werbebroschüren", "advertising", "ads",
+                "podcasts", "kommentare", "comments", "bewertungen", "reviews", "erfahrungsberichte", "testimonials",
+                "anekdoten", "anecdotes", "zeitungsartikel", "presseartikel", "news", "newspaper"));
+
         /** "ohne", "außer" or a negation opening a clause at word {@code i}: the words after it and list items. */
         private void after(List<Clause> segment, int index, int i) {
             Clause clause = segment.get(index);
-            if (chapterOn(clause.words, i) && index + 1 < segment.size()
+            if ((chapterOn(clause.words, i) || namesTreatment(clause.words, i)) && index + 1 < segment.size()
                     && BACK_REFERENCES.contains(segment.get(index + 1).words.get(0))
                     && !hasCue(segment.get(index + 1)) && placedElsewhere(segment.get(index + 1).words)) {
                 clause.handled = true; // "Kein Kapitel zu Schimmel, das gehört zu Leitungswasser": X stays in the book
@@ -1792,6 +2656,21 @@ public final class ExclusionCards {
             clause.leaveOut(i);
             clause.handled = true;
             clause.weak = !chapterOn(clause.words, i);
+            for (int k = i + 1; k < clause.words.size(); k++) {
+                if ("because".equals(clause.words.get(k)) && !"of".equals(at(clause.words, k + 1))) {
+                    for (int m = k; m < clause.out.length; m++) {
+                        clause.out[m] = false; // "No crypto because flood ...": the reason is not left out
+                    }
+                    break;
+                }
+            }
+            int topic = partSpeaks(clause.words, i) ? sourceTopic(clause.words, i) : -1;
+            if (topic > 0) { // "Research should exclude blogs on flood": the kind of source, not its topic
+                for (int k = topic; k < clause.out.length; k++) {
+                    clause.out[k] = false;
+                }
+                return;
+            }
             boolean closed = false;
             for (int j = i + 1; j < clause.words.size(); j++) {
                 closed |= COORDINATORS.contains(clause.words.get(j));
@@ -1800,7 +2679,9 @@ public final class ExclusionCards {
             for (int j = 0; j < i; j++) {
                 asked |= "please".equals(clause.words.get(j)) || "bitte".equals(clause.words.get(j));
             }
-            if (!closed && !asked) {
+            boolean source = "nichts".equals(clause.words.get(i)) && "aus".equals(at(clause.words, i + 1));
+            if (!closed && !asked && (!source || orList(segment, index))) {
+                // "Nichts aus der Dose, frisches Gemüse und Obst": only "A, B oder C" continues "Nichts aus dem A"
                 carryForward(segment, index, true);
             }
         }
@@ -1821,6 +2702,35 @@ public final class ExclusionCards {
                 }
             }
             return true;
+        }
+
+        /**
+         * Whether the short items after clause {@code index} end in "oder"/"or" with one noun after it: "Nichts aus
+         * dem Steuerrecht, Erbrecht oder dem Familienrecht"; not "Nichts aus der Dose, Gemüse und Obst frisch",
+         * "..., frisches Gemüse und Obst".
+         */
+        private static boolean orList(List<Clause> segment, int index) {
+            for (int k = index + 1; k < segment.size(); k++) {
+                Clause item = segment.get(k);
+                if (item.handled || !item.listItem() || hasCue(item) || item.has(FINITE)
+                        || CONTRAST.contains(item.words.get(0))) {
+                    return false;
+                }
+                int c = -1;
+                for (int j = 0; j < item.words.size(); j++) {
+                    c = COORDINATORS.contains(item.words.get(j)) ? j : c;
+                }
+                if (c >= 0) {
+                    String coordinator = item.words.get(c);
+                    int tail = 0;
+                    for (int j = c + 1; j < item.words.size(); j++) {
+                        String word = item.words.get(j);
+                        tail += ARTICLES.contains(word) || "bitte".equals(word) || "please".equals(word) ? 0 : 1;
+                    }
+                    return ("oder".equals(coordinator) || "or".equals(coordinator)) && tail == 1;
+                }
+            }
+            return false;
         }
 
         /** Carry what a clause leaves out over the list items after it, up to the item joined by "und". */
@@ -2032,7 +2942,8 @@ public final class ExclusionCards {
                 }
                 if (j == w.size() - 1 && (CANCELLED.contains(w.get(j)) || MISSING.contains(w.get(j)))
                         || "left".equals(w.get(j)) && "out".equals(at(w, j + 1)) && j + 1 == w.size() - 1
-                        || MISSING.contains(w.get(j)) && j == w.size() - 2 && MODALS.contains(w.get(j + 1))) {
+                        || MISSING.contains(w.get(j)) && j == w.size() - 2 && MODALS.contains(w.get(j + 1))
+                        || CANCELLED.contains(w.get(j)) && j == w.size() - 2 && "lassen".equals(w.get(j + 1))) {
                     return true;
                 }
             }
@@ -2058,7 +2969,8 @@ public final class ExclusionCards {
         private static final Set<String> OUTSIDE = new HashSet<String>(Arrays.asList(
                 "anderen", "anderes", "andere", "anderer", "eigenen", "eigenes", "eigene", "eigener", "separaten",
                 "separates", "separate", "another", "other", "own", "band", "volume", "reihe", "series", "nicht",
-                "not", "kein", "keine", "keinen", "nirgends", "nowhere"));
+                "not", "kein", "keine", "keinen", "nirgends", "nowhere", "sequel", "fortsetzung", "beyond", "outside",
+                "außerhalb", "ausserhalb", "jenseits"));
 
         /** Whether a back reference puts the thing under another part of the book: "das gehört zu Leitungswasser". */
         private static boolean placedElsewhere(List<String> words) {
@@ -2069,10 +2981,12 @@ public final class ExclusionCards {
             if (!placing) {
                 return false;
             }
-            for (String word : words) {
-                if (OUTSIDE.contains(word) || BOOK_WORDS.contains(word) || BOOK_NOUNS.contains(word)
-                        || word.endsWith("buch") || word.endsWith("book")) {
-                    return false;
+            for (int k = 0; k < words.size(); k++) {
+                String word = words.get(k);
+                if (OUTSIDE.contains(word) && !(sectionWord(at(words, k + 1)) && !MISSION_NEGATIONS.contains(word))
+                        || BOOK_WORDS.contains(word) || BOOK_NOUNS.contains(word) || word.endsWith("buch")
+                        || word.endsWith("book") || word.endsWith("band")) {
+                    return false; // not "das gehört in die anderen Kapitel", "it belongs in another chapter"
                 }
             }
             return true;
@@ -2080,7 +2994,8 @@ public final class ExclusionCards {
 
         /** Words that open a clause pointing back at the thing before: "das gehört zu", "it belongs under". */
         private static final Set<String> BACK_REFERENCES = new HashSet<String>(Arrays.asList(
-                "das", "dies", "es", "der", "die", "it", "this", "that", "which"));
+                "das", "dies", "es", "der", "die", "it", "this", "that", "which", "sie", "beides", "beide", "they",
+                "those", "these", "both"));
 
         /**
          * Whether a scope or exclusion word at or near {@code i} names someone other than the book or its authors
@@ -2231,14 +3146,12 @@ public final class ExclusionCards {
          * e-book"); a linking word ends the phrase ("by policies described in this book" is no book).
          */
         private static boolean bookAgentPhrase(List<String> w, int j) {
-            String first = agent(w, j);
             int k = j;
-            while (k < w.size() && (ARTICLES.contains(w.get(k)) || AGENT_DETERMINERS.contains(w.get(k)))) {
-                k++;
+            while (k < w.size() && (ARTICLES.contains(w.get(k)) || AGENT_DETERMINERS.contains(w.get(k))
+                    || "diesen".equals(w.get(k)) || "unseren".equals(w.get(k)))) {
+                k++; // "durch diesen kurzen Ratgeber", "von unseren Autoren"
             }
-            if (bookAgent(first) || BOOK_SYNONYMS.contains(first) && agentEnds(w, k + 1)) {
-                return true;
-            }
+            String first = at(w, k);
             boolean pointed = first != null && (first.startsWith("vorliegend") || "present".equals(first)
                     || "e".equals(first)); // "vom vorliegenden Ratgeber", "the present book", "the e-book"
             for (int d = j; d < k; d++) {
@@ -2246,17 +3159,41 @@ public final class ExclusionCards {
                 pointed |= det.startsWith("dies") || det.startsWith("unser") || "this".equals(det)
                         || "these".equals(det) || "our".equals(det); // not "the index guide", "the warranty guide"
             }
+            if (bookAgent(first) || (BOOK_SYNONYMS.contains(first) || pointed && BOOK_GENRES.contains(first)
+                    && !SHARED_GENRES.contains(first)) && agentEnds(w, k + 1) && !ownerOfPart(w, k)) {
+                return true; // "this primer", "diesen Band"; not "durch diese Auflage", "by this edition" of a policy
+            }
+            if (pointed && "is".equals(at(w, k + 1)) && BOOK_NOUNS.contains(at(w, k + 2))) {
+                return true; // "this beginner's guide": words() spells the possessive as "is"; not "this fund's overview"
+            }
             String second = at(w, k + 1);
             return pointed && second != null && !LINK_WORDS.contains(first) && !FILLER.contains(first)
-                    && (BOOK_NOUNS.contains(second) || BOOK_SYNONYMS.contains(second) && agentEnds(w, k + 2));
+                    && (BOOK_NOUNS.contains(second) || (BOOK_SYNONYMS.contains(second) || BOOK_GENRES.contains(second))
+                    && agentEnds(w, k + 2));
         }
+
+        /**
+         * Genres that a rule, a policy or a fund shares: "diese Auflage" of an office, "diese Einführung" of a tariff,
+         * "this edition" of a policy. They name the book only after a modifier: "this first edition", "diese kurze
+         * Einführung".
+         */
+        private static final Set<String> SHARED_GENRES = new HashSet<String>(Arrays.asList(
+                "introduction", "einführung", "einfuehrung", "overview", "überblick", "ueberblick", "edition",
+                "ausgabe", "auflage"));
+
+        /** Kinds of book that a mission may call its own work after "this"/"diese": "this primer", "this first edition". */
+        private static final Set<String> BOOK_GENRES = new HashSet<String>(Arrays.asList(
+                "introduction", "einführung", "einfuehrung", "overview", "überblick", "ueberblick", "primer",
+                "handbook", "handbuch", "tutorial", "ebook", "edition", "ausgabe", "auflage", "volume", "band",
+                "kompendium", "compendium", "sachbuch", "lehrbuch", "textbook", "workbook", "arbeitsbuch"));
 
         /** Whether the agent phrase ends before word {@code m}: no "fee", "I of the policy" or "der Bedingungen" after the noun. */
         private static boolean agentEnds(List<String> w, int m) {
             String word = at(w, m);
             return word == null || MISSION_NEGATIONS.contains(word) || SCOPE_WORDS.contains(word)
                     || NEGATED.contains(word) || PREDICATIVE.contains(word) || PASSIVE_WORDS.contains(word)
-                    || BE_WORDS.contains(word) || COORDINATORS.contains(word) || "excluded".equals(word);
+                    || BE_WORDS.contains(word) || COORDINATORS.contains(word) || "excluded".equals(word)
+                    || HEDGES.contains(word); // "für diesen Band grundsätzlich kein Thema"
         }
 
         /**

@@ -17,11 +17,17 @@ public class PrimarySourcesTest {
     public void aPrimaryAddressIsALawAuthorityOrScienceHostAPublicDomainOrAPublicBodyName() {
         for (String primary : Arrays.asList("bundesnetzagentur.de", "https://www.bundesnetzagentur.de/x.html",
                 "bundeswirtschaftsministerium.de", "www.gesetze-im-internet.de", "recht.nrw.de", "bmwk.bund.de",
-                "eur-lex.europa.eu", "www.energy.gov", "link.springer.com", "www.marktstammdatenregister.de")) {
+                "eur-lex.europa.eu", "www.energy.gov", "link.springer.com", "www.marktstammdatenregister.de",
+                // standards bodies, norm publishers and approval bodies of the shipped list (round 6T)
+                "www.din.de", "www.dke.de", "www.vde-verlag.de", "www.dinmedia.de", "www.beuth.de", "www.dibt.de",
+                "www.bam.de", "www.ptb.de", "www.bauministerkonferenz.de", "www.iec.ch", "www.afnor.org",
+                "knowledge.bsigroup.com", "www.ansi.org", "www.who.int")) {
             assertTrue(primary, PrimarySources.isPrimaryAddress(primary));
         }
         for (String other : Arrays.asList("verbraucherzentrale.de", "www.vde.com", "de.wikipedia.org", "heise.de",
-                "a1.example", "www.bundesverband-solar.de", "www.bundesstelle-verbraucherschutz.com", "", "  ")) {
+                "a1.example", "www.bundesverband-solar.de", "www.bundesstelle-verbraucherschutz.com", "", "  ",
+                // a standards body's certification and training pages and an opinion blog under a listed body
+                "www.bsigroup.com", "blog.ansi.org", "blogs.worldbank.org")) {
             assertFalse(other, PrimarySources.isPrimaryAddress(other));
         }
         assertFalse(PrimarySources.isPrimaryAddress(null));

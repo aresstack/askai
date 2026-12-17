@@ -553,8 +553,8 @@ public class SearchPlanCycleEndTest {
         assertEquals(3, outcome.getDeepeningCycles());
         assertEquals("Search plan finished: every node has its sources, but 1 node stayed thin by the evidence"
                 + " threshold after 3 further research cycles: Alpha (15 distinct passages, threshold 16). The book run"
-                + " lists its open questions; /research-book-gaps researches them in a targeted way (4 sources from 4"
-                + " domains, 11 queries run in 4 research cycles).", outcome.text());
+                + " lists its open questions; /research-book-gaps researches them in a targeted way. The search plan in"
+                + " all: 4 sources from 4 domains, 11 queries run in 4 research cycles.", outcome.text());
         assertTrue(outcome.report(), outcome.report().contains("Reason: stayed_thin"));
         assertEquals(4, h.store.loadRecord().getCycle());
         assertEquals(1, h.store.loadRecord().getSourcedSinceCycle());
@@ -579,8 +579,8 @@ public class SearchPlanCycleEndTest {
         assertEquals(SearchPlanQueue.Reason.STAYED_THIN, h.outcomes.get(0).getReason());
         assertEquals("Search plan finished: every node has its sources, but 1 node stayed thin by the evidence"
                 + " threshold with no further research cycle: Alpha (15 distinct passages, threshold 16). The book run"
-                + " lists its open questions; /research-book-gaps researches them in a targeted way (4 sources from 4"
-                + " domains, 2 queries run in 1 research cycle).", h.outcomes.get(0).text());
+                + " lists its open questions; /research-book-gaps researches them in a targeted way. The search plan in"
+                + " all: 4 sources from 4 domains, 2 queries run in 1 research cycle.", h.outcomes.get(0).text());
     }
 
     @Test
