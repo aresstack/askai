@@ -41,6 +41,8 @@ public class SearchPlanQueueTest {
     private final List<SearchPlanQueue.Outcome> outcomes = new ArrayList<SearchPlanQueue.Outcome>();
     private Map<String, String> rejections = new HashMap<String, String>();
     private final List<SearchPlanEntry> ended = new ArrayList<SearchPlanEntry>();
+    /** Every "all nodes covered" notice: nodes, sources. */
+    private final List<List<Integer>> coveredNotices = new ArrayList<List<Integer>>();
     private long now = 1_000L;
     private int ids;
 
@@ -89,6 +91,11 @@ public class SearchPlanQueueTest {
             @Override
             public void queriesRejected(Map<String, String> rejected) {
                 rejections.putAll(rejected);
+            }
+
+            @Override
+            public void allNodesCovered(int nodes, int sources) {
+                coveredNotices.add(Arrays.asList(nodes, sources));
             }
         }, direct, new SearchPlanQueue.Clock() {
             public long now() {
@@ -752,6 +759,7 @@ public class SearchPlanQueueTest {
         assertEquals(Collections.singletonList("Exoskeletons: lifting"), request.getNewTopics());
 
         replanner.deliver();
+        assertTrue("every node has its sources, but the analysis left A open", coveredNotices.isEmpty());
         SearchPlanEntry planned = null;
         for (SearchPlanEntry entry : queue.entriesInOrder()) {
             if (entry.getOrigin() == SearchPlanEntry.Origin.CYCLE) {
@@ -1011,6 +1019,168 @@ public class SearchPlanQueueTest {
         assertEquals("the planner's cycle did not start", 1, store.loadRecord().getCycle());
     }
 
+    /**
+     * A16: the planner answered, but its calls failed for every node (here: the request did not fit the model's
+     * context). The plan ends naming that cause and its remedy, not "no admissible new query".
+     */
+    @Test
+    public void plannerCallsThatFailedForEveryNodeAreNamedAsTheCause() throws Exception {
+        build(Collections.singletonList(node("a", "A", "Alpha Query")), Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        String note = "request too large for the model's context, nothing sent, base query only: prompt about 16800 "
+                + "tokens + answer 256 + margin 1024 exceed the model's context of 16384 tokens";
+        replanner.answer = new ConceptQueryPlan.Result(Collections.singletonList(new ConceptQueryPlan.NodePlan("a",
+                "Alpha Query", Collections.<String>emptyList(), note, ConceptQueryPlan.FAILURE_CONTEXT)));
+        SearchPlanQueue queue = queue(caps(3, 4, 60, 3), replanner);
+        queue.run();
+        port.complete(false);
+        replanner.deliver();
+        assertFalse(queue.isRunning());
+        SearchPlanQueue.Outcome outcome = outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().startsWith("Search plan stopped: the planner wrote no new queries "
+                + "for research cycle 2 because the planner's request did not fit the model's context for 1 of 1 node "
+                + "(first: " + note + "); 0 of 1 nodes covered"));
+        assertFalse(outcome.text(), outcome.text().contains("no admissible new query"));
+        assertTrue(outcome.text(), outcome.text().endsWith("A model with a larger context for the search planner "
+                + "helps; otherwise add queries for these nodes yourself, or finish Sources with these gaps on record."));
+
+        // a failed model call: the cause is named and a retry is the remedy
+        outcomes.clear();
+        replanner.answer = new ConceptQueryPlan.Result(Collections.singletonList(new ConceptQueryPlan.NodePlan("a",
+                "Alpha Query", Collections.<String>emptyList(), "model call failed (MODEL_UNAVAILABLE), base query "
+                + "only: connection refused", ConceptQueryPlan.FAILURE_CALL)));
+        queue.run();
+        replanner.deliver();
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcomes.get(0).getReason());
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains("because the planner's calls failed for 1 "
+                + "of 1 node (first: model call failed (MODEL_UNAVAILABLE), base query only: connection refused)"));
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains(" Run the search plan again to retry"));
+    }
+
+    /**
+     * A16: the planner answered one node with a query already searched and its call failed for the other: nothing new
+     * came out, so the end stays "no admissible new query", and the line adds how many planner calls failed and why.
+     * An answer that only repeats searched queries is no failure.
+     */
+    @Test
+    public void plannerCallsThatFailedForSomeNodesAreNamedBesideTheExhaustedOnes() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("a", "Alpha Query", Collections.singletonList("alpha query"), ""),
+                new ConceptQueryPlan.NodePlan("b", "Beta Query", Collections.<String>emptyList(),
+                        "model call failed (MODEL_UNAVAILABLE), base query only: connection refused",
+                        ConceptQueryPlan.FAILURE_CALL)));
+        SearchPlanQueue queue = queue(caps(3, 4, 60, 3), replanner);
+        queue.run();
+        port.complete(false);
+        port.complete(false);
+        assertTrue(queue.isReplanning());
+        replanner.deliver();
+        assertFalse(queue.isRunning());
+        SearchPlanQueue.Outcome outcome = outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.NO_NEW_QUERIES, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().startsWith("Search plan finished: no admissible new query is left "
+                + "(every new query was already searched or lies outside the scope or on the blacklist); the "
+                + "planner's calls failed for 1 of 2 nodes (first: model call failed (MODEL_UNAVAILABLE), base query "
+                + "only: connection refused); 0 of 2 nodes covered ("));
+        assertEquals("repeats the search \"Alpha Query\"", rejections.get("alpha query"));
+
+        // a node answered with nothing new and one that did not fit: still the exhausted end, the cause named
+        outcomes.clear();
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("a", "Alpha Query", Collections.<String>emptyList(),
+                        "no new query from the planner, base query only: no usable new query; refused: \"Alpha "
+                                + "Query\" (already searched)"),
+                new ConceptQueryPlan.NodePlan("b", "Beta Query", Collections.<String>emptyList(),
+                        "request too large for the model's context, nothing sent", ConceptQueryPlan.FAILURE_CONTEXT)));
+        queue.run();
+        replanner.deliver();
+        assertEquals(SearchPlanQueue.Reason.NO_NEW_QUERIES, outcomes.get(0).getReason());
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains("; the planner's request did not fit the "
+                + "model's context for 1 of 2 nodes (first: request too large for the model's context, nothing sent); "));
+
+        SearchPlanQueue.PlannerFailures none = SearchPlanQueue.PlannerFailures.of(null);
+        assertEquals("", none.detail());
+        assertFalse(none.all());
+        assertFalse(SearchPlanQueue.PlannerFailures.of(new ConceptQueryPlan.Result(null)).all());
+        assertEquals("", SearchPlanQueue.PlannerFailures.of(answer("a", "Alpha Two")).detail());
+    }
+
+    /**
+     * A16: the planner's calls failed for every node for different reasons: the line names both, and the remedy
+     * names a larger context for the request that did not fit and a retry for the other.
+     */
+    @Test
+    public void mixedPlannerFailuresNameEachCauseAndBothRemedies() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("a", "Alpha Query", Collections.<String>emptyList(),
+                        "invalid planner answer, base query only: the answer is not valid JSON",
+                        ConceptQueryPlan.FAILURE_INVALID),
+                new ConceptQueryPlan.NodePlan("b", "Beta Query", Collections.<String>emptyList(),
+                        "request too large for the model's context, nothing sent", ConceptQueryPlan.FAILURE_CONTEXT)));
+        SearchPlanQueue queue = queue(caps(3, 4, 60, 3), replanner);
+        queue.run();
+        port.complete(false);
+        port.complete(false);
+        replanner.deliver();
+        SearchPlanQueue.Outcome outcome = outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().contains("because the planner's calls failed (1 of them did not "
+                + "fit the model's context) for 2 of 2 nodes (first: invalid planner answer, base query only: the "
+                + "answer is not valid JSON); 0 of 2 nodes covered"));
+        assertTrue(outcome.text(), outcome.text().endsWith(" A model with a larger context for the search planner "
+                + "helps where its request did not fit; run the search plan again to retry the others, add queries "
+                + "for these nodes yourself, or finish Sources with these gaps on record."));
+    }
+
+    /**
+     * A16: the run was stopped while the planner worked: the node whose call was cut and the nodes never asked count
+     * as stopped, so the plan names the stop and a retry, not "no admissible new query".
+     */
+    @Test
+    public void aPlannerRunStoppedForEveryNodeNamesTheStop() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("a", "Alpha Query", Collections.<String>emptyList(),
+                        "model call failed (CANCELLED), base query only: stopped", ConceptQueryPlan.FAILURE_STOPPED),
+                new ConceptQueryPlan.NodePlan("b", "Beta Query", Collections.<String>emptyList(),
+                        "planning stopped, base query only", ConceptQueryPlan.FAILURE_STOPPED)));
+        SearchPlanQueue queue = queue(caps(3, 4, 60, 3), replanner);
+        queue.run();
+        port.complete(false);
+        port.complete(false);
+        replanner.deliver();
+        SearchPlanQueue.Outcome outcome = outcomes.get(0);
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcome.getReason());
+        assertTrue(outcome.text(), outcome.text().contains("because planning was stopped for 2 of 2 nodes (first: "
+                + "model call failed (CANCELLED), base query only: stopped); 0 of 2 nodes covered"));
+        assertFalse(outcome.text(), outcome.text().contains("no admissible new query"));
+        assertTrue(outcome.text(), outcome.text().contains(" Run the search plan again to retry"));
+
+        // one node answered with nothing new before the stop cut the other: the stop is still the cause
+        outcomes.clear();
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("a", "Alpha Query", Collections.<String>emptyList(),
+                        "no new query from the planner, base query only: no usable new query"),
+                new ConceptQueryPlan.NodePlan("b", "Beta Query", Collections.<String>emptyList(),
+                        "planning stopped, base query only", ConceptQueryPlan.FAILURE_STOPPED)));
+        queue.run();
+        replanner.deliver();
+        assertEquals(SearchPlanQueue.Reason.PLANNER_FAILED, outcomes.get(0).getReason());
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains("because planning was stopped for 1 of 2 "
+                + "nodes (first: planning stopped, base query only); "));
+        assertFalse(outcomes.get(0).text(), outcomes.get(0).text().contains("no admissible new query"));
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains(" Run the search plan again to retry"));
+    }
+
     @Test
     public void stopWhilePlanningTheNextCycleDropsTheLateAnswer() throws Exception {
         build(Collections.singletonList(node("a", "A", "Alpha Query")), Collections.<String, List<String>>emptyMap());
@@ -1183,9 +1353,16 @@ public class SearchPlanQueueTest {
         queue.onTeamQuery("req-1", "Classloader Metaspace Leck", "");
         queue.onTeamQuery("req-1", "Kaffeemaschine kaufen", "the page was not useful");
         queue.onTeamQuery("req-1", "leck classloader", ""); // the planned "Classloader Leck" in other words
+        List<String> order = new ArrayList<String>();
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            if (entry.getStatus() == SearchPlanEntry.Status.PENDING) {
+                order.add(entry.getQuery());
+            }
+        }
+        // after the base query of the other node, before the planned variant behind it
+        assertTrue(order.toString(), order.indexOf("Classloader Metaspace Leck") > order.indexOf("JPMS Java"));
+        assertTrue(order.toString(), order.indexOf("Classloader Metaspace Leck") < order.indexOf("JPMS Layer"));
         port.completeRequest("req-1");
-        assertEquals("the worker's query runs next, before the planned ones", "Classloader Metaspace Leck",
-                port.searched.get(1));
         SearchPlanEntry first = null;
         SearchPlanEntry worker = null;
         Map<String, String> dropped = new LinkedHashMap<String, String>();
@@ -1218,20 +1395,1037 @@ public class SearchPlanQueueTest {
     }
 
     @Test
-    public void aWorkerQueryIsNeverDroppedForTheNodesQueryBudget() throws Exception {
+    public void aWorkerQueryOverTheNodesQueryBudgetWaitsForTheNextCycle() throws Exception {
         fourQueriesOverTwoNodes();
         SearchPlanQueue queue = queue(caps(3, 2, 60));
         queue.setTeam(team(4));
         queue.run();
+        // node a's base query runs and its variant waits: the two searches of its budget in this cycle
         queue.onTeamQuery("req-1", "Classloader Metaspace", "");
-        SearchPlanEntry first = null;
+        assertEquals("search \"Classloader Metaspace\" held for the next research cycle: the node's 2 searches up to"
+                + " research cycle 1 ran or are planned", entryOf("Classloader Java").getTeamNotes().get(0));
+        SearchPlanEntry held = lastInOrder(queue);
+        assertEquals("Classloader Metaspace", held.getQuery());
+        assertEquals(SearchPlanEntry.Origin.WORKER, held.getOrigin());
+        assertEquals(SearchPlanEntry.Status.SKIPPED, held.getStatus());
+        assertTrue(held.getNote(), held.getNote().startsWith(SearchPlanQueue.WORKER_HELD));
+        assertEquals(1, queue.workerSearchesHeld());
+        // the same question in other words is held once
+        queue.onTeamQuery("req-1", "Metaspace Classloader", "");
+        assertEquals(1, queue.workerSearchesHeld());
+        assertEquals(1, queue.workerRepeatsDropped());
+        assertEquals("Rejected: asks the same as the held search \"Classloader Metaspace\"",
+                lastInOrder(queue).getNote());
+        SearchPlanProgress progress = SearchPlanProgress.of(store.loadRecord(), store.loadEntries(), caps(3, 2, 60),
+                0, false, null);
+        assertTrue(progress.counters(), progress.counters().endsWith(" · 1 suggestion held for the next cycle"));
+        assertEquals(1, progress.getHeld());
+    }
+
+    @Test
+    public void aWorkerQueryUnderTheNodesQueryBudgetRunsInThisCycle() throws Exception {
+        fourQueriesOverTwoNodes();
+        // the slot of the mission's publisher query is no worker's: four searches a node in the first cycle
+        SearchPlanQueue queue = queue(caps(3, 4, 60).withPreferenceQueries(1));
+        queue.setTeam(team(4));
+        queue.run();
+        // node a: its base query runs, its variant waits; two more searches fit its budget of four
+        queue.onTeamQuery("req-1", "Classloader Metaspace", "");
+        queue.onTeamQuery("req-1", "Classloader Isolation Plugin", "");
+        queue.onTeamQuery("req-1", "Classloader Delegation Parent", "");
+        List<String> notes = entryOf("Classloader Java").getTeamNotes();
+        assertTrue(notes.toString(), notes.get(0).startsWith("search \"Classloader Metaspace\" added"));
+        assertTrue(notes.toString(), notes.get(1).startsWith("search \"Classloader Isolation Plugin\" added"));
+        assertTrue(notes.toString(), notes.get(2).startsWith("search \"Classloader Delegation Parent\" held"));
+        assertEquals(1, queue.workerSearchesHeld());
+        int guard = 0;
+        while (queue.isRunning() && guard++ < 10) {
+            port.complete(false);
+        }
+        assertTrue(port.searched.toString(), port.searched.containsAll(Arrays.asList("Classloader Metaspace",
+                "Classloader Isolation Plugin")));
+        assertFalse(port.searched.toString(), port.searched.contains("Classloader Delegation Parent"));
+    }
+
+    @Test
+    public void aPlanSavedWithWorkerSearchesOverTheBudgetHoldsThemWhenTheirTurnComes() throws Exception {
+        // a plan of an earlier version: the root's base query ran and seven worker searches wait
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        // the slot of the mission's publisher query is no worker's at dispatch either
+        SearchPlanQueue queue = queue(caps(3, 4, 60, 2).withPreferenceQueries(1), replanner);
+        queue.run();
+        String[] waiting = {"Alpha Kosten", "Alpha Normen", "Alpha Studie", "Alpha Pruefung", "Alpha Montage",
+                "Alpha Wartung", "Alpha Recht"};
+        SearchPlanRecord record = store.loadRecord();
+        List<String> order = new ArrayList<String>(record.getOrder());
+        for (int i = 0; i < waiting.length; i++) {
+            SearchPlanEntry entry = SearchPlanEntry.submit("old-" + i, "research", "a", "A", waiting[i],
+                    SearchPlanEntry.Origin.WORKER, 100L + i);
+            store.save(entry);
+            order.add(entry.getId());
+        }
+        store.saveRecord(record.withOrder(order, record.getPriority()));
+        for (int i = 0; i < 5; i++) {
+            port.complete(false);
+        }
+        // node a: its base query and three worker searches; node b its base query; the rest waits for cycle 2
+        assertEquals(Arrays.asList("Alpha Query", "Beta Query", "Alpha Kosten", "Alpha Normen", "Alpha Studie"),
+                port.searched);
+        assertEquals(4, queue.workerSearchesHeld());
+        assertEquals(SearchPlanQueue.WORKER_HELD + "2: the node's query budget of research cycle 1 is spent",
+                store.loadEntries().get("old-3").getNote());
+        // held when its turn came, it still reaches the next cycle's planner
+        assertEquals(1, replanner.requests.size());
+        List<String> notes = replanner.requests.get(0).getNodes().get(0).getWorkerNotes();
+        assertEquals(notes.toString(), "search \"Alpha Pruefung\" held for the next research cycle: the node's query"
+                + " budget of research cycle 1 is spent", notes.get(0));
+        assertEquals(notes.toString(), 4, notes.size());
+    }
+
+    @Test
+    public void everyHeldSuggestionOfANodeReachesTheNextPlannerUpToItsBoundAndTheRestIsCounted() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 2, 0, 3), replanner);
+        queue.setTeam(team(4));
+        queue.run();
+        String[] words = {"Kosten", "Normen", "Studie", "Pruefung", "Montage", "Wartung", "Recht", "Ertrag",
+                "Speicher", "Zaehler", "Kabel", "Brand", "Wind", "Versicherung", "Steuer"};
+        for (String word : words) {
+            queue.onTeamQuery("req-1", "Alpha " + word, "");
+        }
+        assertEquals("the base query and one worker's search are node a's budget of two", 14,
+                queue.workerSearchesHeld());
+        for (int i = 0; i < 3; i++) {
+            port.complete(false);
+        }
+        assertEquals(1, replanner.requests.size());
+        List<String> notes = replanner.requests.get(0).getNodes().get(0).getWorkerNotes();
+        int held = 0;
+        for (String note : notes) {
+            held += note.startsWith("search \"Alpha ") && note.contains("\" held for the next research cycle") ? 1 : 0;
+        }
+        // more than the team notes' bound of 2 x 2: each held search is its own note, up to 3 x "Queries per node"
+        assertEquals(notes.toString(), 6, held);
+        assertTrue(notes.toString(), notes.contains("search \"Alpha Normen\" held for the next research cycle: the"
+                + " node's 2 searches up to research cycle 1 ran or are planned"));
+        assertEquals("8 more searches the page workers suggested also wait for this cycle",
+                notes.get(notes.size() - 1));
+        replanner.answer = answer("a", "Alpha Normen");
+        replanner.deliver();
+        assertEquals("handed to the planner of cycle 2", 0, queue.workerSearchesHeld());
+        assertEquals("Alpha Normen", port.searched.get(3));
+    }
+
+    @Test
+    public void aNodeThatSearchedLittleBeforeTakesNoMoreThanItsQueriesInOneCycle() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 4, 0, 3), replanner);
+        queue.setTeam(team(4));
+        queue.run();
+        port.complete(false);
+        port.complete(false); // cycle 1: one search per node, nobody suggested more
+        replanner.answer = answer("a", "Alpha Eins");
+        replanner.deliver();
+        assertEquals("Alpha Eins", port.searched.get(2));
+        String[] suggested = {"Alpha Kosten", "Alpha Normen", "Alpha Montage", "Alpha Wartung", "Alpha Recht"};
+        for (String query : suggested) {
+            queue.onTeamQuery("req-3", query, "");
+        }
+        // node a's budget up to cycle 2 would allow six more (8 - 2), its cycle allows three beside "Alpha Eins"
+        List<String> notes = entryOf("Alpha Eins").getTeamNotes();
+        assertTrue(notes.toString(), notes.get(2).startsWith("search \"Alpha Montage\" added"));
+        assertEquals(notes.toString(), "search \"Alpha Wartung\" held for the next research cycle: the node's 4"
+                + " searches of research cycle 2 ran or are planned", notes.get(3));
+        assertEquals(2, queue.workerSearchesHeld());
+    }
+
+    @Test
+    public void aHeldQuestionOfOneNodeDoesNotDropTheSameQuestionOfAnotherAndTheEndNamesThem() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 1, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        queue.onTeamQuery("req-1", "Kosten Vergleich Netzbetreiber", ""); // node a has its one search running
+        port.complete(false);
+        queue.onTeamQuery("req-2", "Netzbetreiber Kosten Vergleich", ""); // node b: the same words, its own question
+        assertEquals(2, queue.workerSearchesHeld());
+        queue.onTeamQuery("req-2", "Vergleich Netzbetreiber Kosten", ""); // node b again: held once
+        assertEquals(2, queue.workerSearchesHeld());
+        assertEquals(1, queue.workerRepeatsDropped());
+        port.complete(false);
+        // one research cycle only: the plan ends and names the held searches that never ran
+        assertEquals(1, outcomes.size());
+        assertEquals(2, outcomes.get(0).getUnsearched());
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains(" 2 searches the page workers suggested"
+                + " were kept for another research cycle and not run."));
+    }
+
+    @Test
+    public void thePlanEndingCoveredAndAFollowUpSearchAfterItSayNothingOfAPlanThatGoesOn() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        sources.next = Arrays.asList("s1", "s2", "s3");
+        port.complete(false);
+        sources.next = Arrays.asList("s4", "s5", "s6");
+        port.complete(false); // the last search brings the last node its sources: the plan ends covered
+        sources.next = Collections.<String>emptyList();
+        assertEquals(1, outcomes.size());
+        assertEquals(SearchPlanQueue.Reason.COVERED, outcomes.get(0).getReason());
+        assertTrue(coveredNotices.isEmpty());
+        // a writer's gap search afterwards belongs to no node: it runs, and the plan's end line stays the last word
+        queue.addPriority("gap-sec-1-abc", "draft", "Funkortung Helm Baustelle", "Section: Ortung");
+        queue.run();
+        assertEquals("Funkortung Helm Baustelle", port.searched.get(2));
+        port.complete(false);
+        assertTrue(coveredNotices.isEmpty());
+    }
+
+    /**
+     * The live run of 11 Dec: at the finish the app named all five nodes uncovered, the root too, which had 54
+     * sources; 77 of its searches still waited. A node with its sources is covered whatever still waits.
+     */
+    @Test
+    public void aStoppedPlansNodeWithItsSourcesIsNotReportedUncoveredForItsWaitingSearches() throws Exception {
+        Map<String, List<String>> queries = new HashMap<String, List<String>>();
+        queries.put("a", Arrays.asList("Alpha Query", "Alpha Normen", "Alpha Kosten"));
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")), queries);
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        sources.next = Arrays.asList("s1", "s2", "s3");
+        port.complete(false); // A's base query brings three sources from three domains; its variants wait
+        sources.next = Collections.<String>emptyList();
+        queue.stop();
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertEquals(Collections.singletonList("B"), outcome.getUncovered());
+        assertTrue(outcome.report(), outcome.report().contains("- A: covered (3 sources from 3 domains, "));
+    }
+
+    @Test
+    public void aSearchOfANodeAfterThePlanEndedCoveredSaysNothingOfAPlanThatGoesOn() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        sources.next = Arrays.asList("s1", "s2", "s3");
+        port.complete(false);
+        sources.next = Arrays.asList("s4", "s5", "s6");
+        port.complete(false);
+        sources.next = Collections.<String>emptyList();
+        assertEquals(SearchPlanQueue.Reason.COVERED, outcomes.get(0).getReason());
+        // the user searches node a's base query again; a worker of that search suggests one more for node a
+        assertNotNull(queue.rerun(entryOf("Alpha Query").getId()));
+        queue.run();
+        assertEquals("Alpha Query", port.searched.get(2));
+        queue.onTeamQuery("req-3", "Alpha Kosten Vergleich", "");
+        port.complete(false);
+        assertEquals("the worker's search of node a runs", "Alpha Kosten Vergleich", port.searched.get(3));
+        assertTrue("the plan already ended covered and said so", coveredNotices.isEmpty());
+    }
+
+    @Test
+    public void aUsersOrAFollowUpSearchInAReopenedCoveredPlanSaysNothingOfAPlanThatGoesOn() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue first = queue(caps(3, 4, 60));
+        first.run();
+        sources.next = Arrays.asList("s1", "s2", "s3");
+        port.complete(false);
+        sources.next = Arrays.asList("s4", "s5", "s6");
+        port.complete(false);
+        sources.next = Collections.<String>emptyList();
+        assertEquals(SearchPlanQueue.Reason.COVERED, outcomes.get(0).getReason());
+        // the app is opened again: a new queue on the stored plan, every node has its sources
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.add("a", "Alpha Normen Pruefung");
+        queue.run();
+        assertEquals("Alpha Normen Pruefung", port.searched.get(2));
+        assertTrue("a user's search is no sign that the plan goes on", coveredNotices.isEmpty());
+        port.complete(false);
+        queue.addPriority("gap-sec-1-abc", "draft", "Funkortung Helm Baustelle", "Section: Ortung");
+        queue.run();
+        assertEquals("Funkortung Helm Baustelle", port.searched.get(3));
+        assertTrue("nor is a follow-up search of no node", coveredNotices.isEmpty());
+    }
+
+    @Test
+    public void aNodeAddedAfterTheNoticeIsToldAgainOnceItHasItsSources() throws Exception {
+        Map<String, List<String>> queries = new HashMap<String, List<String>>();
+        queries.put("a", Arrays.asList("Alpha Query", "Alpha Normen", "Alpha Kosten", "Alpha Studie"));
+        queries.put("b", Arrays.asList("Beta Query", "Beta Normen", "Beta Kosten", "Beta Studie"));
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")), queries);
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        int guard = 0;
+        while (coveredNotices.isEmpty() && guard++ < 8) {
+            String request = port.requests.get(port.requests.size() - 1);
+            sources.next = Arrays.asList(request + "-s1", request + "-s2", request + "-s3");
+            port.complete(false);
+        }
+        assertEquals(1, coveredNotices.size());
+        assertEquals(2, coveredNotices.get(0).get(0).intValue());
+        // the concept gains a node while the plan runs: told again only once that node has its sources too
+        Map<String, List<String>> added = new HashMap<String, List<String>>();
+        added.put("c", Arrays.asList("Gamma Query", "Gamma Normen", "Gamma Kosten"));
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query"),
+                node("c", "C", "Gamma Query")), added);
+        sources.next = Collections.<String>emptyList();
+        port.complete(false);
+        assertTrue(queue.isRunning());
+        assertEquals(1, coveredNotices.size());
+        guard = 0;
+        while (coveredNotices.size() < 2 && queue.isRunning() && guard++ < 12) {
+            String request = port.requests.get(port.requests.size() - 1);
+            String node = entryOf(port.searched.get(port.searched.size() - 1)).getNodeId();
+            sources.next = node.equals("c") ? Arrays.asList(request + "-s1", request + "-s2", request + "-s3")
+                    : Collections.<String>emptyList();
+            port.complete(false);
+        }
+        assertEquals(2, coveredNotices.size());
+        assertEquals(3, coveredNotices.get(1).get(0).intValue());
+    }
+
+    /**
+     * A plan saved by an earlier version may hold more worker searches of a node than its cycle allows: a node that
+     * searched little before takes no more than its queries in one cycle all the same.
+     */
+    @Test
+    public void aCycleRunsNoMoreSavedWorkerSearchesOfANodeThanItsQueriesAndTheNextCyclePlansOnlyTheNewHeld()
+            throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 4, 0, 3), replanner);
+        queue.setTeam(team(4));
+        queue.run();
+        port.complete(false); // node a: its base query only
+        assertEquals("Beta Query", port.searched.get(1));
+        String[] first = {"Beta Kosten", "Beta Normen", "Beta Montage", "Beta Wartung", "Beta Recht"};
+        for (String query : first) {
+            queue.onTeamQuery("req-2", query, "");
+        }
+        assertEquals("node b's base query and three worker searches fill its cycle", 2, queue.workerSearchesHeld());
+        int guard = 0;
+        while (replanner.requests.isEmpty() && guard++ < 10) {
+            port.complete(false);
+        }
+        assertEquals(5, port.searched.size());
+        replanner.answer = answer("a", "Alpha Eins");
+        replanner.deliver();
+        assertEquals("Alpha Eins", port.searched.get(5));
+        assertEquals("handed to the planner of cycle 2", 0, queue.workerSearchesHeld());
+        // six worker searches of node a saved in cycle 2, beside "Alpha Eins": its budget up to cycle 2 would take
+        // them all (8 - 2), its cycle takes three
+        SearchPlanRecord record = store.loadRecord();
+        List<String> order = new ArrayList<String>(record.getOrder());
+        String[] saved = {"Alpha Steuer", "Alpha Brand", "Alpha Kabel", "Alpha Zaehler", "Alpha Wind", "Alpha Ertrag"};
+        for (int i = 0; i < saved.length; i++) {
+            SearchPlanEntry entry = SearchPlanEntry.submit("saved-" + i, "research", "a", "A", saved[i],
+                    SearchPlanEntry.Origin.WORKER, ++now);
+            store.save(entry);
+            order.add(entry.getId());
+        }
+        store.saveRecord(record.withOrder(order, record.getPriority()));
+        guard = 0;
+        while (replanner.requests.size() < 2 && guard++ < 10) {
+            port.complete(false);
+        }
+        assertEquals(Arrays.asList("Alpha Eins", "Alpha Steuer", "Alpha Brand", "Alpha Kabel"),
+                port.searched.subList(5, port.searched.size()));
+        assertEquals(SearchPlanQueue.WORKER_HELD + "3: the node's query budget of research cycle 2 is spent",
+                store.loadEntries().get("saved-3").getNote());
+        assertEquals(3, queue.workerSearchesHeld());
+        // the third cycle's planner hears the searches held in cycle 2, not those cycle 2's planner had
+        ConceptQueryPlan.Request third = replanner.requests.get(1);
+        assertEquals("a", third.getNodes().get(0).getId());
+        List<String> notes = third.getNodes().get(0).getWorkerNotes();
+        int held = 0;
+        for (String note : notes) {
+            held += note.contains("\" held for the next research cycle") ? 1 : 0;
+        }
+        assertEquals(notes.toString(), 3, held);
+        assertTrue(notes.toString(), notes.contains("search \"Alpha Zaehler\" held for the next research cycle: the"
+                + " node's query budget of research cycle 2 is spent"));
+        assertEquals("b", third.getNodes().get(1).getId());
+        for (String note : third.getNodes().get(1).getWorkerNotes()) {
+            assertFalse(note, note.contains("\" held for the next research cycle"));
+        }
+    }
+
+    /** A node the planner gave no query in a cycle starts that cycle with the plan, not with its last own query. */
+    @Test
+    public void aNodeThePlannerLeftOutOfACycleStillTakesItsQueriesInIt() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 4, 0, 3), replanner);
+        queue.setTeam(team(4));
+        queue.run();
+        for (String query : new String[]{"Alpha Kosten", "Alpha Normen", "Alpha Montage"}) {
+            queue.onTeamQuery("req-1", query, "");
+        }
+        int guard = 0;
+        while (replanner.requests.isEmpty() && guard++ < 10) {
+            port.complete(false);
+        }
+        assertEquals("node a's cycle: its base query and three worker searches", 5, port.searched.size());
+        replanner.answer = answer("b", "Beta Eins");
+        replanner.deliver();
+        assertEquals("Beta Eins", port.searched.get(5));
+        // five worker searches of node a saved in cycle 2: up to cycle 2 its budget is 8, in cycle 2 it is 4
+        SearchPlanRecord record = store.loadRecord();
+        List<String> order = new ArrayList<String>(record.getOrder());
+        String[] saved = {"Alpha Steuer", "Alpha Brand", "Alpha Kabel", "Alpha Zaehler", "Alpha Wind"};
+        for (int i = 0; i < saved.length; i++) {
+            SearchPlanEntry entry = SearchPlanEntry.submit("saved-" + i, "research", "a", "A", saved[i],
+                    SearchPlanEntry.Origin.WORKER, ++now);
+            store.save(entry);
+            order.add(entry.getId());
+        }
+        store.saveRecord(record.withOrder(order, record.getPriority()));
+        guard = 0;
+        while (replanner.requests.size() < 2 && guard++ < 10) {
+            port.complete(false);
+        }
+        assertEquals(Arrays.asList("Beta Eins", "Alpha Steuer", "Alpha Brand", "Alpha Kabel", "Alpha Zaehler"),
+                port.searched.subList(5, port.searched.size()));
+        assertEquals(1, queue.workerSearchesHeld());
+    }
+
+    /** A search re-queued once its retries are spent keeps the cycle's start where it was. */
+    @Test
+    public void aPlannedSearchStoppedMoreOftenThanItsRetriesDoesNotOpenTheCycleAgain() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 4, 0, 3), replanner);
+        queue.setTeam(team(4));
+        queue.run();
+        port.complete(false);
+        port.complete(false);
+        replanner.answer = answer("a", "Alpha Eins");
+        replanner.deliver();
+        assertEquals("Alpha Eins", port.searched.get(2));
+        for (String query : new String[]{"Alpha Kosten", "Alpha Normen", "Alpha Montage"}) {
+            queue.onTeamQuery("req-3", query, "");
+        }
+        assertEquals("Alpha Eins and three worker searches fill node a's cycle", 0, queue.workerSearchesHeld());
+        // the user stops and resumes the plan while "Alpha Eins" runs, until its retries are spent
+        for (int i = 0; i <= SearchPlanEntry.RETRY_LIMIT; i++) {
+            String running = port.requests.get(port.requests.size() - 1);
+            assertEquals("Alpha Eins", port.searched.get(port.searched.size() - 1));
+            queue.stop();
+            current().onSearchEvent(running, "failed", "CANCELLED", false);
+            queue.run();
+        }
+        assertEquals("Alpha Eins", port.searched.get(port.searched.size() - 1));
+        int copies = 0;
         for (SearchPlanEntry entry : store.loadEntries().values()) {
-            if (entry.getQuery().equals("Classloader Java")) {
-                first = entry;
+            copies += entry.getQuery().equals("Alpha Eins") ? 1 : 0;
+        }
+        assertEquals("the stopped search and the copy that took its place", 2, copies);
+        queue.onTeamQuery(port.requests.get(port.requests.size() - 1), "Alpha Wartung", "");
+        assertEquals("the cycle's fourth worker search waits", 1, queue.workerSearchesHeld());
+    }
+
+    @Test
+    public void aCycleWithoutANewQueryKeepsTheHeldSearchesAndTheEndNamesThem() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 1, 0, 3), replanner);
+        queue.setTeam(team(4));
+        queue.run();
+        queue.onTeamQuery("req-1", "Alpha Kosten Vergleich", "");
+        queue.onTeamQuery("req-1", "Alpha Normen Pruefung", "");
+        assertEquals(2, queue.workerSearchesHeld());
+        port.complete(false);
+        port.complete(false);
+        assertEquals(1, replanner.requests.size());
+        // the planner only repeats what ran: nothing is added, the plan ends
+        replanner.answer = answer("a", "Alpha Query");
+        replanner.deliver();
+        assertEquals(1, outcomes.size());
+        assertEquals(2, queue.workerSearchesHeld());
+        assertEquals(2, outcomes.get(0).getUnsearched());
+        assertEquals(2, queue.outcome().getUnsearched());
+    }
+
+    @Test
+    public void aSuggestionDroppedForAskingWhatAHeldOneAsksIsNoSearchThatRan() throws Exception {
+        fourQueriesOverTwoNodes();
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 2, 0, 2), replanner);
+        queue.setTeam(team(4));
+        queue.run();
+        queue.onTeamQuery("req-1", "Classloader Metaspace", "");
+        queue.onTeamQuery("req-1", "Metaspace Classloader", "");
+        assertEquals(1, queue.workerRepeatsDropped());
+        int guard = 0;
+        while (replanner.requests.isEmpty() && guard++ < 10) {
+            port.complete(false);
+        }
+        List<String> run = replanner.requests.get(0).getQueriesRun();
+        assertTrue(run.toString(), run.contains("Classloader Java"));
+        assertFalse(run.toString(), run.contains("Classloader Metaspace"));
+        assertFalse(run.toString(), run.contains("Metaspace Classloader"));
+        // a new node of the concept: the plan builder's planner hears the same
+        final List<ConceptQueryPlan.Request> built = new ArrayList<ConceptQueryPlan.Request>();
+        SearchPlanBuilder.build(store, new SearchPlanBuilder.Input("research", 2, "de", "Buch", Arrays.asList(
+                node("a", "Classloader", "Classloader Java"), node("b", "JPMS", "JPMS Java"),
+                node("c", "OSGi", "OSGi Bundles")), Collections.<String>emptyList()),
+                new SearchPlanBuilder.VariantPlanner() {
+                    public ConceptQueryPlan.Result plan(ConceptQueryPlan.Request request) {
+                        built.add(request);
+                        return null;
+                    }
+                }, 4, ++now);
+        assertEquals(1, built.size());
+        List<String> searched = built.get(0).getQueriesRun();
+        assertTrue(searched.toString(), searched.contains("Classloader Java"));
+        assertFalse(searched.toString(), searched.contains("Classloader Metaspace"));
+        assertFalse(searched.toString(), searched.contains("Metaspace Classloader"));
+    }
+
+    /**
+     * Runs the plan until the second base query, the one that gives every node its sources, is running; only base
+     * queries bring sources. Returns the base query that ended first.
+     */
+    private String runUntilTheLastNodesSourcesAreComing(SearchPlanQueue queue) throws Exception {
+        String first = null;
+        int guard = 0;
+        while (guard++ < 12) {
+            String running = port.searched.get(port.searched.size() - 1);
+            boolean base = running.equals("Alpha Query") || running.equals("Beta Query");
+            if (base && first != null) {
+                return first;
+            }
+            sources.next = base ? Arrays.asList(running + "-s1", running + "-s2", running + "-s3")
+                    : Collections.<String>emptyList();
+            port.complete(false);
+            sources.next = Collections.<String>emptyList();
+            first = base ? running : first;
+        }
+        throw new AssertionError("no second base query: " + port.searched);
+    }
+
+    private void twoNodesWithThreeVariantsEach() throws Exception {
+        Map<String, List<String>> queries = new HashMap<String, List<String>>();
+        queries.put("a", Arrays.asList("Alpha Query", "Alpha Normen", "Alpha Kosten", "Alpha Studie"));
+        queries.put("b", Arrays.asList("Beta Query", "Beta Normen", "Beta Kosten", "Beta Studie"));
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")), queries);
+    }
+
+    @Test
+    public void aFollowUpSearchThatStartsWhenEveryNodeHasItsSourcesIsNoSignThatThePlanGoesOn() throws Exception {
+        twoNodesWithThreeVariantsEach();
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        runUntilTheLastNodesSourcesAreComing(queue);
+        queue.addPriority("research", "Funkortung Helm Baustelle");
+        sources.next = Arrays.asList("last-s1", "last-s2", "last-s3");
+        port.complete(false); // every node has its sources; the follow-up search goes first
+        sources.next = Collections.<String>emptyList();
+        assertEquals("Funkortung Helm Baustelle", port.searched.get(port.searched.size() - 1));
+        assertTrue(coveredNotices.isEmpty());
+        port.complete(false); // a node's search starts: now the plan goes on
+        assertEquals(1, coveredNotices.size());
+    }
+
+    @Test
+    public void aUsersSearchThatStartsWhenEveryNodeHasItsSourcesIsNoSignThatThePlanGoesOn() throws Exception {
+        twoNodesWithThreeVariantsEach();
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.run();
+        String first = runUntilTheLastNodesSourcesAreComing(queue);
+        assertNotNull(queue.rerun(entryOf(first).getId())); // right after the base query, ahead of the variants
+        sources.next = Arrays.asList("last-s1", "last-s2", "last-s3");
+        port.complete(false);
+        sources.next = Collections.<String>emptyList();
+        assertEquals(first, port.searched.get(port.searched.size() - 1));
+        assertTrue(coveredNotices.isEmpty());
+        port.complete(false);
+        assertEquals(1, coveredNotices.size());
+    }
+
+    @Test
+    public void aReopenedPlanThatEndedCoveredDoesNotTellItAgain() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        queue(caps(3, 4, 60)).run();
+        sources.next = Arrays.asList("s1", "s2", "s3");
+        port.complete(false);
+        sources.next = Arrays.asList("s4", "s5", "s6");
+        port.complete(false);
+        sources.next = Collections.<String>emptyList();
+        assertEquals(SearchPlanQueue.Reason.COVERED, outcomes.get(0).getReason());
+        // the app is opened again; the user searches node a's base query again, a worker of it suggests more
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.setTeam(team(4));
+        assertNotNull(queue.rerun(entryOf("Alpha Query").getId()));
+        queue.run();
+        queue.onTeamQuery("req-3", "Alpha Kosten Vergleich", "");
+        port.complete(false);
+        assertEquals("Alpha Kosten Vergleich", port.searched.get(3));
+        assertTrue("the plan's end line already said it", coveredNotices.isEmpty());
+    }
+
+    @Test
+    public void theUsersOwnSearchesOfANodeAreNoPageWorkersBudget() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 2, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        queue.add("a", "Alpha Nutzer Eins");
+        queue.add("a", "Alpha Nutzer Zwei");
+        queue.onTeamQuery("req-1", "Alpha Kosten Vergleich", "");
+        assertTrue(entryOf("Alpha Query").getTeamNotes().toString(),
+                entryOf("Alpha Query").getTeamNotes().get(0).startsWith("search \"Alpha Kosten Vergleich\" added"));
+        int guard = 0;
+        while (queue.isRunning() && guard++ < 10) {
+            port.complete(false);
+        }
+        assertTrue("the user's searches ran first or not, the worker's runs: " + port.searched,
+                port.searched.containsAll(Arrays.asList("Alpha Nutzer Eins", "Alpha Nutzer Zwei",
+                        "Alpha Kosten Vergleich")));
+        assertEquals(0, queue.workerSearchesHeld());
+    }
+
+    @Test
+    public void aWorkerOfTheUsersSearchTakesTheNodesBudgetAsIfTheUserHadNotSearched() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 2, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        port.complete(false);
+        queue.add("a", "Alpha Nutzer Frage");
+        port.complete(false);
+        assertEquals("Alpha Nutzer Frage", port.searched.get(2));
+        queue.onTeamQuery("req-3", "Alpha Kosten Vergleich", "");
+        assertTrue(entryOf("Alpha Nutzer Frage").getTeamNotes().toString(), entryOf("Alpha Nutzer Frage")
+                .getTeamNotes().get(0).startsWith("search \"Alpha Kosten Vergleich\" added"));
+        port.complete(false);
+        assertEquals("Alpha Kosten Vergleich", port.searched.get(3));
+    }
+
+    @Test
+    public void aQuestionHeldTwiceOrQueuedAgainIsNamedOnceOrNotAtAll() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 1, 0, 3), replanner);
+        queue.setTeam(team(4));
+        queue.run();
+        queue.onTeamQuery("req-1", "Alpha Kosten Vergleich", "");
+        port.complete(false);
+        port.complete(false);
+        replanner.answer = answer("a", "Alpha Eins");
+        replanner.deliver();
+        assertEquals("Alpha Eins", port.searched.get(2));
+        // cycle 2: the planner did not take the held question up; a worker suggests it again and it is held again
+        queue.onTeamQuery("req-3", "Alpha Kosten Vergleich", "");
+        assertEquals(1, queue.workerSearchesHeld());
+        SearchPlanQueue.Outcome outcome = queue.outcome();
+        assertEquals(Collections.singletonList("Alpha Kosten Vergleich"), outcome.getUnsearchedQueries());
+        // "Search everything again" queues it: it waits to run and is no unrun suggestion any more
+        queue.stop();
+        current().onSearchEvent("req-3", "failed", "CANCELLED", false);
+        queue.searchAgain();
+        assertEquals(0, queue.outcome().getUnsearched());
+        assertEquals(0, queue.workerSearchesHeld());
+    }
+
+    @Test
+    public void theHeldSearchesOfARemovedNodeWaitForNothing() throws Exception {
+        build(Arrays.asList(node("a", "A", "Alpha Query"), node("b", "B", "Beta Query")),
+                Collections.<String, List<String>>emptyMap());
+        SearchPlanQueue queue = queue(caps(3, 1, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        port.complete(false);
+        queue.onTeamQuery("req-2", "Beta Kosten Vergleich", "");
+        assertEquals(1, queue.workerSearchesHeld());
+        // the concept drops node b
+        build(Collections.singletonList(node("a", "A", "Alpha Query")), Collections.<String, List<String>>emptyMap());
+        assertEquals(0, queue.workerSearchesHeld());
+        assertEquals(0, queue.outcome().getUnsearched());
+    }
+
+    private static SearchPlanEntry lastInOrder(SearchPlanQueue queue) throws Exception {
+        List<SearchPlanEntry> all = queue.entriesInOrder();
+        return all.get(all.size() - 1);
+    }
+
+    // ---- the live plan of 11 Dec: every theme's base query first, no repeats in other words, spread out ----------
+
+    /** One entry of the live plan as it was submitted: origin, node index (0 = root), query. */
+    private static final class LiveEntry {
+        final String origin;
+        final int node;
+        final String query;
+
+        LiveEntry(String origin, int node, String query) {
+            this.origin = origin;
+            this.node = node;
+            this.query = query;
+        }
+    }
+
+    private static List<LiveEntry> livePlan() throws Exception {
+        java.io.InputStream in = SearchPlanQueueTest.class.getResourceAsStream("live-plan-2026-12-11.tsv");
+        assertNotNull(in);
+        List<LiveEntry> out = new ArrayList<LiveEntry>();
+        java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+        try {
+            for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                String[] cells = line.split("\t");
+                out.add(new LiveEntry(cells[1], Integer.parseInt(cells[2]), cells[3]));
+            }
+        } finally {
+            reader.close();
+        }
+        return out;
+    }
+
+    private static final String[] LIVE_LABELS = {"Balkonkraftwerke", "Technik und Komponenten",
+            "Rechtliche Regeln und Anmeldung", "Wirtschaftlichkeit und Förderung", "Montage, Sicherheit und Fehler"};
+
+    /** The five nodes of the live plan with their base queries; returns the base queries by node index. */
+    private String[] buildLivePlan(List<LiveEntry> live) throws Exception {
+        String[] bases = new String[LIVE_LABELS.length];
+        for (LiveEntry entry : live) {
+            if (entry.origin.equals("base")) {
+                bases[entry.node] = entry.query;
             }
         }
-        assertTrue(first.getTeamNotes().toString(),
-                first.getTeamNotes().get(0).startsWith("search \"Classloader Metaspace\" added"));
+        List<ConceptQueryPlan.Node> nodes = new ArrayList<ConceptQueryPlan.Node>();
+        for (int i = 0; i < bases.length; i++) {
+            nodes.add(node("n" + i, LIVE_LABELS[i], bases[i]));
+        }
+        build(nodes, Collections.<String, List<String>>emptyMap());
+        return bases;
+    }
+
+    @Test
+    public void inTheLivePlanEveryThemesBaseQueryRunsBeforeTheWorkersSearchesAndRepeatsInOtherWordsAreDropped()
+            throws Exception {
+        List<LiveEntry> live = livePlan();
+        assertEquals(70, live.size());
+        String[] bases = buildLivePlan(live);
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        assertEquals(bases[0], port.searched.get(0));
+        // the worst case: the workers reading the root's first hits suggest all 65 searches of the live run at once
+        for (LiveEntry entry : live) {
+            if (entry.origin.equals("worker")) {
+                queue.onTeamQuery("req-1", entry.query, "");
+            }
+        }
+        Map<String, String> dropped = new LinkedHashMap<String, String>();
+        List<String> admitted = new ArrayList<String>();
+        int held = 0;
+        int sameWords = 0;
+        int sameAsPlanned = 0;
+        int sameAsHeld = 0;
+        for (SearchPlanEntry entry : queue.entriesInOrder()) {
+            if (entry.getOrigin() == SearchPlanEntry.Origin.WORKER) {
+                if (entry.getStatus() != SearchPlanEntry.Status.SKIPPED) {
+                    admitted.add(entry.getQuery());
+                } else if (entry.getNote().startsWith(SearchPlanQueue.WORKER_HELD)) {
+                    held++;
+                } else {
+                    dropped.put(entry.getQuery(), entry.getNote());
+                    sameWords += entry.getNote().startsWith("Rejected: repeats the search") ? 1 : 0;
+                    sameAsPlanned += entry.getNote().startsWith("Rejected: asks the same as the search ") ? 1 : 0;
+                    sameAsHeld += entry.getNote().startsWith("Rejected: asks the same as the held search ") ? 1 : 0;
+                }
+            }
+        }
+        // the root's budget of the first cycle: its base query and three worker searches; the other new questions
+        // wait for the next cycle, each once; a repeat of a search, planned or held, is dropped
+        assertEquals(admitted.toString(), Arrays.asList("Marktstammdatenregister Anmeldung Balkonkraftwerk"
+                + " VDE-AR-N 4105 Balkonkraftwerk", "Solarpaket 1 Umsetzung Details", "VDE-AR-N 4105:2024-07 Erläuterung"),
+                admitted);
+        assertEquals(LIVE_HELD, held);
+        assertEquals(LIVE_HELD, queue.workerSearchesHeld());
+        assertEquals(dropped.toString(), LIVE_DROPPED, queue.workerRepeatsDropped());
+        // a repeat in the same words of a held search is no search that ran or waits to run: it asks the same as the
+        // held one
+        assertEquals(dropped.toString(), 0, sameWords);
+        assertEquals(dropped.toString(), 17, sameAsPlanned);
+        assertEquals(dropped.toString(), 20, sameAsHeld);
+        assertEquals("Rejected: asks the same as the search \"VDE-AR-N 4105:2024-07 Erläuterung\"",
+                dropped.get("VDE-AR-N 4105:2026-03"));
+        assertEquals("Rejected: asks the same as the search \"Solarpaket 1 Umsetzung Details\"",
+                dropped.get("Solarpaket I Details"));
+        assertFalse(dropped.containsKey("VDE-AR-N 4105 800 VA Grenze"));
+        // the four themes' base queries run next, before any search a worker added
+        for (int i = 1; i <= 4; i++) {
+            port.completeRequest("req-" + i);
+            assertEquals(bases[i], port.searched.get(i));
+        }
+        port.completeRequest("req-5");
+        assertEquals(SearchPlanEntry.Origin.WORKER, entryOf(port.searched.get(5)).getOrigin());
+    }
+
+    /** How many of the 65 suggestions of the live run ask what an earlier search asks, planned or held. */
+    private static final int LIVE_DROPPED = 37;
+    /** How many of them ask something new and wait for the root's next cycle. */
+    private static final int LIVE_HELD = 25;
+
+    /** Five searches a page worker of each theme suggests while the theme's base query runs. */
+    private static final String[][] THEME_SUGGESTIONS = {
+            {},
+            {"Wechselrichter Wirkungsgrad Schwachlicht", "Modulneigung Ertrag Sueden", "Speicher Nachruestung Kapazitaet",
+                    "Einspeisesteckdose Schuko Vergleich", "Mikrowechselrichter Zertifikat Pruefung"},
+            {"Mietrecht Zustimmung Vermieter", "Eigentuemerversammlung Beschluss Steckersolar",
+                    "Netzbetreiber Meldung Frist", "Zaehlertausch Ruecklaufsperre Pflicht",
+                    "Denkmalschutz Fassade Genehmigung"},
+            {"Amortisationszeit Eigenverbrauch Rechnung", "Foerderprogramm Kommune Zuschuss",
+                    "Nullsteuersatz Photovoltaik Anlage", "Strompreis Ersparnis Haushalt",
+                    "Einspeiseverguetung Kleinanlage Anspruch"},
+            {"Brandschutz Dachboden Kabelquerschnitt", "Sturmsicherung Halterung Gelaender",
+                    "Hausratversicherung Schaden Deckung", "Verschattung Hotspot Modul",
+                    "Kabelfuehrung Fenster Flachbandkabel"}};
+
+    /**
+     * The live plan with the root's 65 worker suggestions at its first search and five suggestions of a worker of
+     * each theme while the theme's base query runs; {@code found[i]} are the sources node i's base query accepts.
+     * Returns the base queries.
+     */
+    private String[] runTheLivePlansBaseQueries(SearchPlanQueue queue, List<LiveEntry> live, String[][] found)
+            throws Exception {
+        String[] bases = buildLivePlan(live);
+        queue.setTeam(team(4));
+        queue.run();
+        for (LiveEntry entry : live) {
+            if (entry.origin.equals("worker")) {
+                queue.onTeamQuery("req-1", entry.query, "");
+            }
+        }
+        for (int i = 0; i < bases.length; i++) {
+            assertEquals(bases[i], port.searched.get(i));
+            for (String suggestion : THEME_SUGGESTIONS[i]) {
+                queue.onTeamQuery("req-" + (i + 1), suggestion, "");
+            }
+            sources.next = Arrays.asList(found[i]);
+            port.completeRequest("req-" + (i + 1));
+            sources.next = Collections.<String>emptyList();
+        }
+        return bases;
+    }
+
+    /**
+     * The Architekt's bound of a cycle (11 Dec): the workers' searches count against their node's budget, so the
+     * first cycle of the live plan runs at most four searches per node (20 with four themes and the root), ends,
+     * and the second cycle plans only the themes still open, with the held suggestions as the workers' notes.
+     */
+    @Test
+    public void inTheLivePlanTheFirstCycleRunsItsBudgetEndsAndTheSecondPlansOnlyTheOpenThemes() throws Exception {
+        List<LiveEntry> live = livePlan();
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 4, 0, 3), replanner);
+        // the root and the first theme find three sources each, the other themes one
+        String[][] found = {{"r1", "r2", "r3"}, {"t1a", "t1b", "t1c"}, {"t2"}, {"t3"}, {"t4"}};
+        runTheLivePlansBaseQueries(queue, live, found);
+        assertEquals(LIVE_HELD + 4 * 2, queue.workerSearchesHeld());
+        int guard = 0;
+        while (replanner.requests.isEmpty() && guard++ < 40) {
+            port.complete(false);
+        }
+        // cycle one: five base queries and three worker searches per node, then the boundary
+        assertEquals(port.searched.toString(), 20, port.searched.size());
+        Map<String, Integer> perNode = new HashMap<String, Integer>();
+        for (String query : port.searched) {
+            String node = entryOf(query).getNodeId();
+            perNode.put(node, perNode.containsKey(node) ? perNode.get(node) + 1 : 1);
+        }
+        assertEquals(perNode.toString(), 5, perNode.size());
+        for (Integer searches : perNode.values()) {
+            assertEquals(perNode.toString(), 4, searches.intValue());
+        }
+        assertEquals(1, replanner.requests.size());
+        ConceptQueryPlan.Request second = replanner.requests.get(0);
+        assertEquals(2, second.getCycle());
+        List<String> requested = new ArrayList<String>();
+        for (ConceptQueryPlan.Node node : second.getNodes()) {
+            requested.add(node.getId());
+        }
+        assertEquals("the root and the first theme have their sources", Arrays.asList("n2", "n3", "n4"), requested);
+        // a held suggestion reaches the planner as the workers' note and is not listed as searched
+        String heldQuery = THEME_SUGGESTIONS[2][3];
+        boolean noted = false;
+        for (String note : second.getNodes().get(0).getWorkerNotes()) {
+            noted |= note.startsWith("search \"" + heldQuery + "\" held for the next research cycle");
+        }
+        assertTrue(second.getNodes().get(0).getWorkerNotes().toString(), noted);
+        assertFalse(second.getQueriesRun().contains(heldQuery));
+        assertTrue(second.getQueriesRun().contains(THEME_SUGGESTIONS[2][0]));
+        assertTrue("not every node has its sources", coveredNotices.isEmpty());
+        // the second cycle runs only the open themes' new searches; what was held before is the last cycle's
+        replanner.answer = new ConceptQueryPlan.Result(Arrays.asList(
+                new ConceptQueryPlan.NodePlan("n2", "", Arrays.asList(heldQuery, "Anmeldung Netzbetreiber Formular"),
+                        ""),
+                new ConceptQueryPlan.NodePlan("n0", "", Collections.singletonList("Root nochmal Suche"), "")));
+        replanner.deliver();
+        assertEquals(0, queue.workerSearchesHeld());
+        assertEquals(heldQuery, port.searched.get(20));
+        port.complete(false);
+        assertEquals("Anmeldung Netzbetreiber Formular", port.searched.get(21));
+        assertFalse(port.searched.contains("Root nochmal Suche"));
+    }
+
+    /**
+     * Once every node has its sources while the plan goes on, the user hears it once; when the plan then ends
+     * covered, its own end line follows and the notice is not repeated.
+     */
+    @Test
+    public void whenEveryThemeHasItsSourcesTheUserHearsItOnceWhileThePlanGoesOn() throws Exception {
+        List<LiveEntry> live = livePlan();
+        FakeReplanner replanner = new FakeReplanner();
+        SearchPlanQueue queue = queue(caps(3, 4, 0, 3), replanner);
+        String[][] found = {{"r1", "r2", "r3"}, {"a1", "a2", "a3"}, {"b1", "b2", "b3"}, {"c1", "c2", "c3"},
+                {"d1", "d2", "d3"}};
+        runTheLivePlansBaseQueries(queue, live, found);
+        // the fifth base query brought the last node its sources; a worker's search starts: the plan goes on
+        assertEquals(6, port.searched.size());
+        assertEquals(Collections.singletonList(Arrays.asList(5, 15)), coveredNotices);
+        int guard = 0;
+        while (queue.isRunning() && guard++ < 40) {
+            port.complete(false);
+        }
+        assertEquals(20, port.searched.size());
+        assertTrue(replanner.requests.isEmpty());
+        assertEquals(1, outcomes.size());
+        assertEquals(SearchPlanQueue.Reason.COVERED, outcomes.get(0).getReason());
+        assertEquals(1, coveredNotices.size());
+        assertEquals(LIVE_HELD + 4 * 2, outcomes.get(0).getUnsearched());
+        assertTrue(outcomes.get(0).text(), outcomes.get(0).text().contains(" " + (LIVE_HELD + 4 * 2)
+                + " searches the page workers suggested were kept for another research cycle and not run."));
+        // the Sources phase is finished under a stopped plan only: the line names the stop first; it claims no
+        // coverage, the evidence is checked at the end of the cycle
+        assertEquals("Alle 5 Themen haben Quellen, 15 Quellen gelesen. Ob die Belege je Thema reichen, prüft der"
+                + " Suchplan am Ende dieses Zyklus; danach sucht er nur zu Themen mit zu dünnen Belegen weiter oder"
+                + " endet. Wer jetzt abschließen will: /stop-search-plan, dann /finish-sources.",
+                SearchPlanQueue.allCoveredLine(true, 5, 15));
+        assertEquals("The theme has sources, 1 source read. Whether the evidence is enough, the search plan checks at"
+                + " the end of this research cycle; then it searches on only if the evidence is thin, or ends. To"
+                + " finish now: /stop-search-plan, then /finish-sources.", SearchPlanQueue.allCoveredLine(false, 1, 1));
+    }
+
+    private SearchPlanEntry entryOf(String query) throws Exception {
+        for (SearchPlanEntry entry : store.loadEntries().values()) {
+            if (entry.getQuery().equals(query) && entry.getStatus() != SearchPlanEntry.Status.SKIPPED) {
+                return entry;
+            }
+        }
+        throw new AssertionError("no entry for " + query);
+    }
+
+    @Test
+    public void inTheLivePlanTheWorkersSearchesAreSharedOutAmongTheThemes() throws Exception {
+        List<LiveEntry> live = livePlan();
+        String[] bases = buildLivePlan(live);
+        SearchPlanQueue queue = queue(caps(3, 4, 60));
+        queue.setTeam(team(4));
+        queue.run();
+        for (LiveEntry entry : live) {
+            if (entry.origin.equals("worker")) {
+                queue.onTeamQuery("req-1", entry.query, "");
+            }
+        }
+        // while each theme's base query runs, a worker reading its hits suggests one search for that theme
+        String[] themeSearches = {"", "Wechselrichter Wirkungsgrad Schwachlicht", "Mietrecht Zustimmung Vermieter",
+                "Amortisationszeit Eigenverbrauch Rechnung", "Brandschutz Dachboden Kabelquerschnitt"};
+        for (int i = 1; i <= 4; i++) {
+            port.completeRequest("req-" + i);
+            assertEquals(bases[i], port.searched.get(i));
+            queue.onTeamQuery("req-" + (i + 1), themeSearches[i], "");
+        }
+        port.completeRequest("req-5");
+        // the next five searches: one for every node, none for the root's queue of worker searches alone
+        for (int k = 6; k <= 9; k++) {
+            port.completeRequest("req-" + k);
+        }
+        List<String> next = port.searched.subList(5, 10);
+        Map<String, Integer> perNode = new HashMap<String, Integer>();
+        for (String query : next) {
+            String node = entryOf(query).getNodeId();
+            perNode.put(node, perNode.containsKey(node) ? perNode.get(node) + 1 : 1);
+        }
+        assertEquals(next.toString(), 5, perNode.size());
+        for (int i = 1; i <= 4; i++) {
+            assertTrue(next.toString(), next.contains(themeSearches[i]));
+        }
+    }
+
+    @Test
+    public void aNodeThatHadManySearchesWaitsForANodeThatHadNoneSinceItsBaseQuery() throws Exception {
+        SearchPlanEntry rootBase = SearchPlanEntry.submit("b0", "research", "n0", "Root", "Root Thema",
+                SearchPlanEntry.Origin.BASE, 1L).started("r0", 2L).done(3L);
+        SearchPlanEntry themeBase = SearchPlanEntry.submit("b1", "research", "n1", "Theme", "Theme Thema",
+                SearchPlanEntry.Origin.BASE, 1L).started("r1", 4L).done(5L);
+        Map<String, SearchPlanEntry> entries = new LinkedHashMap<String, SearchPlanEntry>();
+        entries.put("b0", rootBase);
+        entries.put("b1", themeBase);
+        List<String> order = new ArrayList<String>(Arrays.asList("b0", "b1"));
+        for (int i = 0; i < 3; i++) { // the root has had three worker searches since its base query
+            SearchPlanEntry ran = SearchPlanEntry.submit("ran" + i, "research", "n0", "Root", "Root ran " + i,
+                    SearchPlanEntry.Origin.WORKER, 6L + i).started("rr" + i, 10L + i).done(20L + i);
+            entries.put(ran.getId(), ran);
+            order.add(ran.getId());
+        }
+        for (int i = 0; i < 3; i++) { // and three more waiting
+            SearchPlanEntry waiting = SearchPlanEntry.submit("wait" + i, "research", "n0", "Root",
+                    "Root waits " + i, SearchPlanEntry.Origin.WORKER, 30L + i);
+            entries.put(waiting.getId(), waiting);
+            order.add(waiting.getId());
+        }
+        SearchPlanEntry variant = SearchPlanEntry.submit("v1", "research", "n1", "Theme", "Theme planned",
+                SearchPlanEntry.Origin.VARIANT, 1L);
+        entries.put("v1", variant);
+        order.add("v1");
+        SearchPlanEntry user = SearchPlanEntry.submit("u1", "research", "n0", "Root", "Mine",
+                SearchPlanEntry.Origin.USER, 40L);
+        entries.put("u1", user);
+        order.add(4, "u1");
+        SearchPlanEntry found = SearchPlanEntry.submit("t1", "research", "n1", "Theme", "Theme found",
+                SearchPlanEntry.Origin.WORKER, 50L);
+        List<String> out = SearchPlanQueue.withWorkerEntry(order, entries, found);
+        // the theme's worker search, then its planned one, both before the root's fourth; the user's stays put
+        assertEquals(Arrays.asList("b0", "b1", "ran0", "ran1", "u1", "ran2", "t1", "v1", "wait0", "wait1", "wait2"),
+                out);
+    }
+
+    @Test
+    public void aWorkersSearchWaitsBehindEveryPendingBaseQuery() throws Exception {
+        Map<String, SearchPlanEntry> entries = new LinkedHashMap<String, SearchPlanEntry>();
+        entries.put("b0", SearchPlanEntry.submit("b0", "research", "n0", "Root", "Root Thema",
+                SearchPlanEntry.Origin.BASE, 1L).started("r0", 2L));
+        entries.put("b1", SearchPlanEntry.submit("b1", "research", "n1", "A", "A Thema", SearchPlanEntry.Origin.BASE,
+                1L));
+        entries.put("b2", SearchPlanEntry.submit("b2", "research", "n2", "B", "B Thema", SearchPlanEntry.Origin.BASE,
+                1L));
+        SearchPlanEntry found = SearchPlanEntry.submit("w0", "research", "n0", "Root", "Root found",
+                SearchPlanEntry.Origin.WORKER, 5L);
+        assertEquals(Arrays.asList("b0", "b1", "b2", "w0"),
+                SearchPlanQueue.withWorkerEntry(Arrays.asList("b0", "b1", "b2"), entries, found));
     }
 
     // ---- the plan ends by itself: coverage, exhaustion, a stall; every query passes the fence ------------

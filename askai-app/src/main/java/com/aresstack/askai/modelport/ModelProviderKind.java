@@ -35,7 +35,11 @@ public enum ModelProviderKind {
         return label;
     }
 
-    /** The kind of a settings value; blank or unknown values are Ollama, the default. */
+    /**
+     * The kind of a settings value; blank values are Ollama, the default. An unknown value is Ollama here too, but the
+     * settings carry it ({@link ModelProviderSettings#getUnknownProvider}): it is reported and no research call runs
+     * on it ({@link #isKnown}).
+     */
     public static ModelProviderKind fromKey(String value) {
         String wanted = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
         for (ModelProviderKind kind : values()) {
@@ -44,6 +48,29 @@ public enum ModelProviderKind {
             }
         }
         return OLLAMA;
+    }
+
+    /** True for a blank value (the default, Ollama) and for the key of a kind this build knows. */
+    public static boolean isKnown(String value) {
+        String wanted = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+        if (wanted.isEmpty()) {
+            return true;
+        }
+        for (ModelProviderKind kind : values()) {
+            if (kind.key.equals(wanted)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The keys this build knows, for messages: "ollama, openai-compatible". */
+    public static String knownKeys() {
+        StringBuilder keys = new StringBuilder();
+        for (ModelProviderKind kind : values()) {
+            keys.append(keys.length() == 0 ? "" : ", ").append(kind.key);
+        }
+        return keys.toString();
     }
 
     @Override

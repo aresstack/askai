@@ -10,7 +10,9 @@ import com.aresstack.askai.agent.model.port.ModelSlot;
  * <p>Each research phase has its own slot ({@code phase.<phase id>}), shown as Concept, Sources, Outline and
  * Document; role sub-slots ({@code phase.research.planner}, {@code phase.draft.writer}, ...) inherit the model
  * and the thinking mode of their phase. The helper slots {@link #SCOPE}, {@link #JUDGE} and
- * {@link #LAYOUT_REPAIR} stay app-wide. The plugin passes slot ids only, never model names.</p>
+ * {@link #LAYOUT_REPAIR} keep app-wide names and their own thinking mode; without a model of their own they take the
+ * model of the phase they serve (scope: Concept; judge and SERP repair: Sources), then the default slot's. The plugin
+ * passes slot ids only, never model names.</p>
  */
 public final class ResearchModelSlots {
 
@@ -129,11 +131,11 @@ public final class ResearchModelSlots {
         return ModelSlot.of(phase(phaseId).getName() + ".summary");
     }
 
-    /** The scope sweep: probe generator and advice chooser. */
+    /** The scope sweep: probe generator and advice chooser. Without a model of its own: the Concept model. */
     public static final ModelSlot SCOPE = ModelSlot.of("scope");
-    /** The page readiness judge of the acquisition runner. */
+    /** The page readiness judge of the acquisition runner. Without a model of its own: the Sources model. */
     public static final ModelSlot JUDGE = ModelSlot.of("judge");
-    /** The model-backed SERP layout repair. */
+    /** The model-backed SERP layout repair. Without a model of its own: the Sources model. */
     public static final ModelSlot LAYOUT_REPAIR = ModelSlot.of("layout-repair");
     /** The research orchestrator: plans, evaluates and re-plans an orchestrated run (ADR 0001, 4.2). */
     public static final ModelSlot ORCHESTRATOR = ModelSlot.of("orchestrator");

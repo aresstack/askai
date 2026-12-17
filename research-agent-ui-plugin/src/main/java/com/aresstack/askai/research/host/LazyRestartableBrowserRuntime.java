@@ -119,6 +119,12 @@ public final class LazyRestartableBrowserRuntime implements BrowserRuntimePort {
     private volatile boolean closed;
     /** Dedupe for control-plane failure logging (polled ~1/s — never flood stderr). */
     private volatile String lastControlFailureLine;
+    /**
+     * Held while a foreign thread takes the current generation and terminates it ({@link #terminateCurrent}): a
+     * second terminator (the close beside a timed-out call) waits for a termination already under way instead of
+     * finding no generation and returning before it is done.
+     */
+    private final Object terminating = new Object();
 
     /**
      * Production runtime over the in-process Playwright browser.
@@ -445,18 +451,28 @@ public final class LazyRestartableBrowserRuntime implements BrowserRuntimePort {
 
     // ------------------------------------------------------------------ foreign-thread emergency paths
 
-    /** Drop the current generation and terminate it WITHOUT the owner thread (which is the stuck one). */
+    /**
+     * Drop the current generation and terminate it WITHOUT the owner thread (which is the stuck one). Taking the
+     * generation and terminating it is one step for the foreign threads: a stuck call's own timeout and the close
+     * beside it can both get here, and the one that comes second returns only once the first one's termination is
+     * done (under load the close's bound used to run out while the call's thread was still inside the termination,
+     * and the close returned with the browser not yet terminated). The wait is never longer than the termination
+     * the close would otherwise run itself.
+     */
     private void terminateCurrent(String reason) {
-        Sidecar hung = current;
-        current = null;
-        state = State.FAILED;
-        long gen = generation;
-        System.err.println("[browser] terminating generation " + gen + ": " + reason);
-        if (hung != null) {
-            try {
-                hung.terminate();
-            } catch (RuntimeException ignored) {
-                // best effort — the generation is gone for this runtime either way
+        long gen;
+        synchronized (terminating) {
+            Sidecar hung = current;
+            current = null;
+            state = State.FAILED;
+            gen = generation;
+            System.err.println("[browser] terminating generation " + gen + ": " + reason);
+            if (hung != null) {
+                try {
+                    hung.terminate();
+                } catch (RuntimeException ignored) {
+                    // best effort — the generation is gone for this runtime either way
+                }
             }
         }
         listener.onFailed(gen, reason);

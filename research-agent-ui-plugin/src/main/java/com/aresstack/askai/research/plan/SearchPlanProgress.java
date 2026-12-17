@@ -28,10 +28,11 @@ public final class SearchPlanProgress {
     private final int cycles;
     private final boolean replanning;
     private final List<String> activity;
+    private final int held;
 
     private SearchPlanProgress(int done, int total, List<String> running, int sources, int openPages,
                                int coveredNodes, int nodes, int cycle, int cycles, boolean replanning,
-                               List<String> activity) {
+                               List<String> activity, int held) {
         this.done = done;
         this.total = total;
         this.running = Collections.unmodifiableList(new ArrayList<String>(running));
@@ -43,6 +44,139 @@ public final class SearchPlanProgress {
         this.cycles = cycles;
         this.replanning = replanning;
         this.activity = Collections.unmodifiableList(new ArrayList<String>(activity));
+        this.held = held;
+    }
+
+    /** Whether the entry is a page worker's search held for a later research cycle ({@link SearchPlanQueue#heldNote}). */
+    public static boolean isHeld(SearchPlanEntry entry) {
+        return entry.getOrigin() == SearchPlanEntry.Origin.WORKER
+                && entry.getStatus() == SearchPlanEntry.Status.SKIPPED
+                && entry.getNote() != null && entry.getNote().startsWith(SearchPlanQueue.WORKER_HELD);
+    }
+
+    /** The research cycle a held entry waits for (its note says it), 0 when unreadable. */
+    static int heldFor(SearchPlanEntry entry) {
+        String note = entry.getNote();
+        int colon = note.indexOf(':', SearchPlanQueue.WORKER_HELD.length());
+        try {
+            return Integer.parseInt(note.substring(SearchPlanQueue.WORKER_HELD.length(), colon < 0 ? note.length()
+                    : colon).trim());
+        } catch (RuntimeException unreadable) {
+            return 0;
+        }
+    }
+
+    /** Why a held entry waits: its note without the cycle it waits for. */
+    static String heldWhy(SearchPlanEntry entry) {
+        String note = entry.getNote();
+        int colon = note.indexOf(": ", SearchPlanQueue.WORKER_HELD.length());
+        return colon < 0 ? note : note.substring(colon + 2);
+    }
+
+    /**
+     * Whether the entry is a page worker's suggestion that never ran: held, or dropped for asking what a held one
+     * asks. Never "already searched" for a planner.
+     */
+    static boolean neverRanSuggestion(SearchPlanEntry entry) {
+        return isHeld(entry) || (entry.getOrigin() == SearchPlanEntry.Origin.WORKER
+                && entry.getStatus() == SearchPlanEntry.Status.SKIPPED && entry.getNote() != null
+                && entry.getNote().startsWith(SearchPlanQueue.GATE_REJECTED + SearchPlanQueue.ASKS_THE_SAME_HELD));
+    }
+
+    /**
+     * The queries that ran, run or wait to run, in a form that compares two spellings of one query: a held search
+     * whose query a planner took up or "Search everything again" queued waits no more and is no unrun search.
+     */
+    static Set<String> ranQueries(java.util.Collection<SearchPlanEntry> entries) {
+        Set<String> ran = new HashSet<String>();
+        for (SearchPlanEntry entry : entries) {
+            SearchPlanEntry.Status status = entry.getStatus();
+            if (status == SearchPlanEntry.Status.RUNNING || status == SearchPlanEntry.Status.DONE
+                    || status == SearchPlanEntry.Status.FAILED || status == SearchPlanEntry.Status.PENDING) {
+                ran.add(key(entry.getQuery()));
+            }
+        }
+        return ran;
+    }
+
+    /** Whether the entry's node is still part of the plan (a removed node's held searches wait for nothing). */
+    private static boolean activeNode(SearchPlanRecord record, SearchPlanEntry entry) {
+        SearchPlanRecord.Node node = record == null ? null : record.node(entry.getNodeId());
+        return node != null && node.isActive();
+    }
+
+    static String key(String query) {
+        return query == null ? "" : query.replaceAll("\\s+", " ").trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * Whether the held entry waits for a cycle the plan has not reached ({@code cycle} is the plan's): once the plan
+     * moved on, that cycle's planner had it. One whose query ran or is queued meanwhile (the planner took it up,
+     * "Search everything again") waits no more.
+     */
+    static boolean waits(SearchPlanEntry entry, int cycle, Set<String> ran) {
+        return isHeld(entry) && heldFor(entry) > cycle && !ran.contains(key(entry.getQuery()));
+    }
+
+    /** The page worker searches that wait for the next research cycle, each question once. */
+    static int held(SearchPlanRecord record, java.util.Collection<SearchPlanEntry> entries) {
+        if (record == null || entries == null) {
+            return 0;
+        }
+        Set<String> ran = ranQueries(entries);
+        Set<String> waiting = new HashSet<String>();
+        for (SearchPlanEntry entry : entries) {
+            if (waits(entry, record.getCycle(), ran) && activeNode(record, entry)) {
+                waiting.add(entry.getNodeId() + "\u0000" + key(entry.getQuery()));
+            }
+        }
+        return waiting.size();
+    }
+
+    /**
+     * The page worker searches that were held and never ran nor wait to run, in whatever cycle, each question once,
+     * oldest first: the plan's end and the gate name them, also those of a node the next cycle left alone because it
+     * was covered.
+     */
+    static List<String> unsearched(SearchPlanRecord record, java.util.Collection<SearchPlanEntry> entries) {
+        if (record == null || entries == null) {
+            return Collections.emptyList();
+        }
+        Set<String> ran = ranQueries(entries);
+        List<SearchPlanEntry> held = new ArrayList<SearchPlanEntry>();
+        for (SearchPlanEntry entry : entries) {
+            if (isHeld(entry) && activeNode(record, entry) && !ran.contains(key(entry.getQuery()))) {
+                held.add(entry);
+            }
+        }
+        Collections.sort(held, new java.util.Comparator<SearchPlanEntry>() {
+            public int compare(SearchPlanEntry a, SearchPlanEntry b) {
+                return Long.compare(a.getCreatedAtMillis(), b.getCreatedAtMillis());
+            }
+        });
+        Map<String, String> queries = new LinkedHashMap<String, String>();
+        for (SearchPlanEntry entry : held) {
+            String question = entry.getNodeId() + "\u0000" + key(entry.getQuery());
+            if (!queries.containsKey(question)) {
+                queries.put(question, entry.getQuery());
+            }
+        }
+        return new ArrayList<String>(queries.values());
+    }
+
+    /**
+     * When the plan's latest research cycle was planned: the newest creation time of a CYCLE entry (a cycle's
+     * planned queries share one), {@link Long#MIN_VALUE} before the first re-plan. Only a lower bound for a node's
+     * cycle start ({@link SearchPlanQueue#searchesThisCycle}).
+     */
+    static long latestCycleAt(java.util.Collection<SearchPlanEntry> entries) {
+        long at = Long.MIN_VALUE;
+        for (SearchPlanEntry entry : entries) {
+            if (entry.getOrigin() == SearchPlanEntry.Origin.CYCLE) {
+                at = Math.max(at, entry.getCreatedAtMillis());
+            }
+        }
+        return at;
     }
 
     /**
@@ -103,7 +237,8 @@ public final class SearchPlanProgress {
         return new SearchPlanProgress(doneCount, totalCount, runningQueries, accepted.size(), Math.max(0, openPages),
                 covered, nodeCount, record == null ? 0 : Math.max(1, record.getCycle()),
                 caps == null ? 0 : caps.getCycles(), replanning,
-                activity == null ? Collections.<String>emptyList() : activity);
+                activity == null ? Collections.<String>emptyList() : activity,
+                record == null || entries == null ? 0 : held(record, entries.values()));
     }
 
     /** The bubble title: what runs right now. */
@@ -120,7 +255,10 @@ public final class SearchPlanProgress {
         return "Searching " + running.size() + " queries in parallel";
     }
 
-    /** The counter line, e.g. "3/12 queries · 17 sources · 4 pages open · 2/5 nodes covered · cycle 1/3". */
+    /**
+     * The counter line, e.g. "3/12 queries · 17 sources · 4 pages open · 2/5 nodes covered · cycle 1/3", and the
+     * page worker searches held for the next cycle when there are any.
+     */
     public String counters() {
         StringBuilder line = new StringBuilder();
         line.append(done).append('/').append(total).append(" queries");
@@ -133,6 +271,10 @@ public final class SearchPlanProgress {
         }
         if (cycles > 0) {
             line.append(" · cycle ").append(Math.min(cycle, cycles)).append('/').append(cycles);
+        }
+        if (held > 0) {
+            line.append(" · ").append(held).append(held == 1 ? " suggestion" : " suggestions")
+                    .append(" held for the next cycle");
         }
         return line.toString();
     }
@@ -177,5 +319,10 @@ public final class SearchPlanProgress {
 
     public List<String> getRunning() {
         return running;
+    }
+
+    /** The page worker searches of this research cycle that wait for the next one. */
+    public int getHeld() {
+        return held;
     }
 }

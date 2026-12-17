@@ -271,7 +271,21 @@ public final class ResearchRunWire {
      */
     public static String manualSearchCompleted(String requestId, int results, String status,
                                                boolean keywordFallback) {
-        return manualSearchCompleted(requestId, results, status) + (keywordFallback ? " ranked_by=keywords" : "");
+        return manualSearchCompleted(requestId, results, status, keywordFallback, 0);
+    }
+
+    /**
+     * As {@link #manualSearchCompleted(String, int, String, boolean)}; {@code challengePagesGivenUpForTime} is how
+     * many pages with a security check the search gave up because its time ran out while they waited on the check
+     * ({@code challenge_pages_given_up=n}). It is written only when above 0, so the line of an ordinary search is
+     * unchanged and a host that does not know the field reads 0.
+     */
+    public static String manualSearchCompleted(String requestId, int results, String status,
+                                               boolean keywordFallback, int challengePagesGivenUpForTime) {
+        return manualSearchCompleted(requestId, results, status)
+                + (challengePagesGivenUpForTime > 0
+                        ? " challenge_pages_given_up=" + challengePagesGivenUpForTime : "")
+                + (keywordFallback ? " ranked_by=keywords" : "");
     }
 
     public static String manualSearchCompleted(String requestId, int results, String status) {

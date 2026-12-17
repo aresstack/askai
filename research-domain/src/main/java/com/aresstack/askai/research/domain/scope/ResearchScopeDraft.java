@@ -528,6 +528,11 @@ public final class ResearchScopeDraft {
             return this;
         }
 
+        /** The deliverable this builder holds now (the draft's, until a patch replaces it). */
+        ResearchDeliverable currentDeliverable() {
+            return deliverable;
+        }
+
         public ResearchScopeDraft build() {
             return new ResearchScopeDraft(this);
         }

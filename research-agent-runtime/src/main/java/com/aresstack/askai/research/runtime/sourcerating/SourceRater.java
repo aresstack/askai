@@ -14,7 +14,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -155,6 +159,55 @@ public final class SourceRater {
         this.fence = fence;
     }
 
+    /**
+     * The whole request of one source's rating as {@link #rate} first sends it: the system prompt, the prompt (address,
+     * host, title, the start of the text, with a fence the fence and the source's headings), the answer schema, the
+     * answer budget and the temperature. The same request asks the model the same: a book run that takes the last
+     * run's profiles takes the profile of a source whose request is unchanged and asks only for the others.
+     */
+    public String request(SourceSample sample) {
+        KnownDomains.Entry suggestion = known.suggest(sample.getHost().isEmpty() ? sample.getAddress()
+                : sample.getHost());
+        boolean withFence = fence != null;
+        return (german ? SYSTEM_DE : SYSTEM_EN) + "\n\n" + prompt(sample, suggestion, options.getPassageChars(), german,
+                fence) + "\n\n" + schema(withFence) + "\n\n" + (ANSWER_TOKENS + (withFence ? FENCE_ANSWER_TOKENS : 0))
+                + " " + TEMPERATURE;
+    }
+
+    /**
+     * The fixed rules of a rating with a fence in a language, what no source and no fence changes: the system prompt,
+     * the instructions of the prompt (the kinds of source, legal space, self-interest, date and the fence verdict, as
+     * the prompt of a source without any address, text or heading under an empty fence gives them), the answer
+     * schema, the answer budget and the temperature, the turn that asks again after an invalid answer, the number of
+     * attempts, the default length of the text start and the limits of title and mission, and the version of how an
+     * answer becomes a profile ({@link #ANSWER_HANDLING}). A new version of the program that changes any of them
+     * changes this text.
+     */
+    public static String rules(String language) {
+        boolean german = !"en".equalsIgnoreCase(language == null ? "" : language.trim());
+        return (german ? SYSTEM_DE : SYSTEM_EN) + "\n\n" + prompt(BLANK, null, 0, german, ResearchFence.of(""))
+                + "\n\n" + schema(true) + "\n\n" + (ANSWER_TOKENS + FENCE_ANSWER_TOKENS) + " " + TEMPERATURE
+                + "\n\n" + again("", german) + "\n\n" + ATTEMPTS + " " + Options.DEFAULT_PASSAGE_CHARS + " "
+                + TITLE_CHARS + " " + MISSION_CHARS + " " + ANSWER_HANDLING;
+    }
+
+    /**
+     * The version of how an answer becomes a profile ({@link #parse}: the fields it requires, what it cuts and how
+     * it reads the date); part of {@link #rules}, so profiles kept from a run before a change of it are drawn anew.
+     * Raise it with every such change.
+     */
+    static final int ANSWER_HANDLING = 1;
+
+    /** The turn that asks the model again after an invalid answer, naming its {@code problem}. */
+    static String again(String problem, boolean german) {
+        return (german ? "Deine Antwort war ungültig: " : "Your answer was invalid: ") + problem
+                + (german ? "\nAntworte noch einmal, nur mit dem JSON-Objekt." : "\nAnswer again with the JSON object only.");
+    }
+
+    /** A source without address, title, text or headings: its prompt is the bare instructions ({@link #rules}). */
+    private static final SourceSample BLANK = new SourceSample("", "", "", "", "",
+            Collections.<String>emptyList());
+
     /** One source: at most {@link #ATTEMPTS} calls. */
     public SourceRating rate(SourceSample sample) {
         KnownDomains.Entry suggestion = known.suggest(sample.getHost().isEmpty() ? sample.getAddress()
@@ -184,17 +237,15 @@ public final class SourceRater {
             answers.add(text);
             Parsed parsed = parse(text, withFence);
             if (parsed.problem.isEmpty()) {
-                String date = parsed.date.isEmpty() ? dateOf(sample.getAddress()) : parsed.date;
+                String time = now();
                 return new SourceRating(sample.getSourceId(), sample.getAddress(), sample.getHost(), sample.getTitle(),
-                        parsed.kind, parsed.jurisdiction, date, parsed.selfInterest, parsed.publisher,
-                        parsed.reason, suggestion, chat.modelName(), now(), SourceRating.Status.OK, "",
-                        sample.getSourceId(), answers, parsed.fit);
+                        parsed.kind, parsed.jurisdiction, sourceDate(parsed.date, sample.getAddress(), time),
+                        parsed.selfInterest, parsed.publisher, parsed.reason, suggestion, chat.modelName(), time,
+                        SourceRating.Status.OK, "", sample.getSourceId(), answers, parsed.fit);
             }
             problem = "invalid answer: " + parsed.problem;
             messages.add(ChatMessage.assistant(text));
-            messages.add(ChatMessage.user((german ? "Deine Antwort war ungültig: " : "Your answer was invalid: ")
-                    + parsed.problem + (german ? "\nAntworte noch einmal, nur mit dem JSON-Objekt."
-                    : "\nAnswer again with the JSON object only.")));
+            messages.add(ChatMessage.user(again(parsed.problem, german)));
         }
         log("source rating failed for " + sample.getHost() + ": " + problem);
         return failed(sample, suggestion, problem, answers);
@@ -272,7 +323,7 @@ public final class SourceRater {
             String group = groupOf(source);
             SourceRating rating = byGroup.get(group);
             SourceRating own = rating.getSourceId().equals(source.getSourceId()) ? rating
-                    : rating.forSource(source, dateOf(source.getAddress()));
+                    : rating.forSource(source, sourceDate("", source.getAddress(), rating.getTime()));
             out.add(own);
             if (!own.isOk()) {
                 failed++;
@@ -373,7 +424,8 @@ public final class SourceRater {
                     + "geht; NEIN bei Behörden, Unfallversicherungen, Hochschulen, Nachschlagewerken und unabhängiger "
                     + "Presse; UNKLAR, wenn es sich nicht erkennen lässt.\n"
                     + "Datum: das Erscheinungs- oder Stand-Datum, wenn es in Text, Titel oder Adresse steht, als JJJJ, "
-                    + "JJJJ-MM oder JJJJ-MM-TT; sonst leer.\n\n"
+                    + "JJJJ-MM oder JJJJ-MM-TT; sonst leer. Nicht das Datum eines Ereignisses oder Zeitraums, von dem "
+                    + "der Text handelt.\n\n"
                     + "Schreibe zuerst den Herausgeber und in einem Satz den Grund, dann die Einordnung. Antworte als "
                     + "JSON mit den Feldern \"anbieter\", \"grund\", \"quellenart\", \"rechtsraum\", "
                     + "\"eigeninteresse\" und \"datum\"");
@@ -424,7 +476,8 @@ public final class SourceRater {
                 + "about; NEIN for authorities, accident insurers, universities, reference works and independent "
                 + "press; UNKLAR when it cannot be seen.\n"
                 + "Date (datum): the date of publication or of the state of the text when text, title or address "
-                + "show it, as YYYY, YYYY-MM or YYYY-MM-DD; else empty.\n\n"
+                + "show it, as YYYY, YYYY-MM or YYYY-MM-DD; else empty. Not the date of an event or period the text "
+                + "is about.\n\n"
                 + "First write the publisher and the reason in one sentence, then the classification. Answer as JSON "
                 + "with the fields \"anbieter\", \"grund\", \"quellenart\", \"rechtsraum\", \"eigeninteresse\" and "
                 + "\"datum\"");
@@ -612,6 +665,57 @@ public final class SourceRater {
             }
         }
         return null;
+    }
+
+    /**
+     * The first year a date of a source may have: before it a date names what the text is about, not when it was
+     * written (the Hanse book of 11.12.2026 listed a calendar page as "19.11.1367" and a page on customs books as
+     * "1371"). A print date before it is lost and the list says "o. J.": no false statement.
+     */
+    static final int FIRST_YEAR = 1900;
+
+    /**
+     * The date a rating gives its source: the model's date where it is {@link #plausible}, else the date the address
+     * shows where that is, else {@code ""}.
+     *
+     * @param said    the model's date, {@code ""} when it gave none
+     * @param address the address of the source
+     * @param ratedAt the time of the rating ({@link SourceRating#getTime}); today where it is none
+     */
+    static String sourceDate(String said, String address, String ratedAt) {
+        String own = plausible(said, ratedAt);
+        return !own.isEmpty() ? own : plausible(dateOf(address), ratedAt);
+    }
+
+    /**
+     * The date if it can be the date of a source: a real {@code JJJJ}, {@code JJJJ-MM} or {@code JJJJ-MM-TT} not
+     * before {@link #FIRST_YEAR} and not after the day of the rating (one day later still is: the page may count in a
+     * time zone ahead); else {@code ""}.
+     */
+    static String plausible(String date, String ratedAt) {
+        if (date == null || !date.matches("\\d{4}(-\\d{2}(-\\d{2})?)?")
+                || Integer.parseInt(date.substring(0, 4)) < FIRST_YEAR) {
+            return "";
+        }
+        try {
+            if (date.length() == 10) {
+                LocalDate.parse(date);
+            } else if (date.length() == 7) {
+                YearMonth.parse(date);
+            }
+        } catch (DateTimeException notADay) {
+            return "";
+        }
+        String last = dayOf(ratedAt).plusDays(1).toString();
+        return date.compareTo(last.substring(0, date.length())) > 0 ? "" : date;
+    }
+
+    private static LocalDate dayOf(String time) {
+        try {
+            return Instant.parse(time).atOffset(ZoneOffset.UTC).toLocalDate();
+        } catch (RuntimeException none) {
+            return LocalDate.now(ZoneOffset.UTC);
+        }
     }
 
     private static final Pattern DAY_IN_ADDRESS = Pattern.compile(

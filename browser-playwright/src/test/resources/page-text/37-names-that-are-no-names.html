@@ -1,0 +1,24 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Keine Listennamen</title>
+<style>.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+.slider{overflow:hidden;width:600px}.track{display:flex;transform:translateX(-200%)}.slide{position:relative;flex:0 0 600px;height:120px}
+.slide h2{position:absolute;left:10px;bottom:10px;margin:0}</style></head><body>
+<div class="seite">
+<h1>Bürgerservice der Gemeinde</h1>
+<p>Ein neuer Personalausweis kostet für Erwachsene 37 Euro<a class="sr" href="#fn1">Fußnote 1</a> und ist zehn Jahre gültig.</p>
+<p>Wer umzieht, meldet sich innerhalb von zwei Wochen beim Bürgeramt um und bringt den Mietvertrag oder eine Bestätigung des Vermieters mit.</p>
+<div class="slider"><div class="track">
+ <div class="slide"><h2>Grundsteuer bleibt bei 450 Prozent</h2></div>
+ <div class="slide"><h2>Freibad öffnet am ersten Mai</h2></div>
+ <div class="slide"><h2>Neue Buslinie ab Herbst</h2></div>
+</div></div>
+<div class="kasten"><h3>Öffnungszeiten</h3><p>Di–So 10–17 Uhr</p><ul><li><a href="/a">Anfahrt</a></li><li><a href="/b">Parken</a></li><li><a href="/c">Barrierefrei</a></li></ul></div>
+<div class="kasten"><h3>Gültigkeit</h3><div class="regel">Bescheinigung gilt unbegrenzt</div><ul><li><a href="/d">Formulare</a></li><li><a href="/e">Gebühren</a></li><li><a href="/f">Termine</a></li></ul></div>
+<ul class="foerder"><li>Für den Heizungstausch gibt es einen Zuschuss von <strong>Bis Zu Siebzig Prozent</strong><ul><li><a href="/g">Antrag</a></li><li><a href="/h">Merkblatt</a></li><li><a href="/i">Rechner</a></li></ul></li></ul>
+<div class="fragen">
+ <h3 role="button" aria-expanded="false" aria-controls="p1">Voraussetzungen</h3><div id="p1" style="display:none"><p>Hauptwohnsitz in der Gemeinde.</p></div>
+ <h3 role="button" aria-expanded="false" aria-controls="p2">Gültigkeit Des Ausweises</h3><div id="p2" style="display:none"><p>Ein Jahr ab Ausstellung.</p></div>
+ <ul><li><a href="/j">Kontakt</a></li><li><a href="/k">Hilfe</a></li><li><a href="/l">Presse</a></li></ul>
+</div>
+</div>
+<script type="application/json" id="expect">{"contains":["37 Euro und ist zehn Jahre gültig.","Grundsteuer bleibt bei 450 Prozent","Freibad öffnet am ersten Mai","Di–So 10–17 Uhr","Bescheinigung gilt unbegrenzt","Zuschuss von Bis Zu Siebzig Prozent","Gültigkeit Des Ausweises\nEin Jahr ab Ausstellung."],"absent":["Fußnote 1","Anfahrt","Formulare","Merkblatt","Presse"],"folds":2,"drops":5}</script>
+</body></html>

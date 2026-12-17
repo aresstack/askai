@@ -10,4 +10,14 @@ package com.aresstack.askai.browser.search.inference;
 public interface StructuredInferencePort {
 
     StructuredInferenceResult execute(StructuredInferenceRequest request);
+
+    /**
+     * The context in tokens of the model that serves this port's calls (the bound model's context),
+     * so the caller can fit a request before it sends it: prompt, answer budget and a margin must not
+     * exceed it. 0 when it is not known; the caller then sends its request unchanged. A port that
+     * wraps another one returns the wrapped port's value.
+     */
+    default int contextTokens() {
+        return 0;
+    }
 }

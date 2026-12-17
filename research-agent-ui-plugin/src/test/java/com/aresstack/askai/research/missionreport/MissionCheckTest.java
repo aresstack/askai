@@ -394,13 +394,103 @@ public class MissionCheckTest {
                     "ausreichend", "genügt"}) {
                 assertFalse(claim + " in\n" + text, lower.contains(claim));
             }
-            assertFalse("no sentence of the text in the report", text.contains("Lotsen gesichert"));
+            assertFalse("no sentence of the text in the report but those it lists as claims stated as a fact",
+                    text.contains("Lotsen gesichert"));
             String json = report.toJson().toString();
             for (String passage : new String[]{P1, P2, P4, P5, P6}) {
                 assertFalse("no passage text in the JSON", json.contains(passage.substring(0, 30)));
             }
             assertFalse("no sentence in the JSON", json.contains("Lieferwagen halten"));
         }
+    }
+
+    /**
+     * B4 of 11.12.2026: the report counted the sentences that state a claim of a maker, trader or association as a
+     * fact and named none of them. It lists each sentence it counts, as the sentence check judged it, with the source
+     * of the claim and, where a book was made of the text, where the book holds it. Its JSON still holds no sentence.
+     */
+    @Test
+    public void everySentenceCountedAsAClaimStatedAsAFactIsListedWithItsSource() throws Exception {
+        BookSection.Citation association = new BookSection.Citation(1, "p2", "s-verband", P2);
+        SentenceLookup plain = lookup();
+        SentenceLookup lookup = (sentence, cited) -> SentenceVerdict.plain(sentence).equals(SentenceVerdict.plain(S5))
+                ? new SentenceLookup.State(Verdict.GEDECKT, true, false, Collections.singletonList(association))
+                : plain.of(sentence, cited);
+        Map<String, MissionCheck.SourceInfo> sources = sources();
+        sources.put("s-verband", new MissionCheck.SourceInfo("VERBAND", "DE", "https://verband.example/radwege"));
+        MissionReport report = new MissionCheck(memory()).sections(sections()).sentences(lookup)
+                .placements(placements()).contradictions(contradictions()).sources(sources).requested(6000, 9000)
+                .report(TIME);
+
+        assertEquals(1, report.getStatedAsFact());
+        assertEquals("one line for each sentence counted", report.getStatedAsFact(),
+                report.getStatedAsFactLines().size());
+        MissionReport.FactLine line = report.getStatedAsFactLines().get(0);
+        assertEquals("s2", line.getSectionId());
+        assertEquals("Radwege", line.getSectionTitle());
+        assertEquals("as the check judged it, markers and all", S5, line.getSentence());
+        assertEquals(Verdict.GEDECKT, line.getVerdict());
+        assertEquals(1, line.getSources().size());
+        MissionReport.FactSource source = line.getSources().get(0);
+        assertEquals(Arrays.asList("1", "p2", "s-verband", "https://verband.example/radwege", "VERBAND"),
+                Arrays.asList(String.valueOf(source.getMarker()), source.getPassageId(), source.getSourceId(),
+                        source.getAddress(), source.getKind()));
+
+        String text = report.text(ZoneId.of("Europe/Berlin"));
+        assertTrue(text, text.contains("wo sie gelten: 1.\n  Die als Tatsache wiedergegebenen Sätze (wie geprüft):\n"
+                + "  - „Radwege“: Geschützte Radwege trennen Rad- und Autoverkehr.\n"
+                + "    Quelle: https://verband.example/radwege (VERBAND)\n\nThemen des Konzepts (3)\n"));
+        String printed = report.text(ZoneId.of("Europe/Berlin"), places(MissionReport.BookPlace.printed(
+                "2.1 „Radwege“", "Geschützte Radwege trennen Rad- und Autoverkehr [4].")));
+        assertTrue(printed, printed.contains("wo sie gelten: 1.\n  Die als Tatsache wiedergegebenen Sätze (wie "
+                + "geprüft; Fundstelle im Buch):\n"
+                + "  - „Radwege“: Geschützte Radwege trennen Rad- und Autoverkehr.\n"
+                + "    Quelle: [4] https://verband.example/radwege (VERBAND)\n"
+                + "    im Buch 2.1 „Radwege“: Geschützte Radwege trennen Rad- und Autoverkehr [4].\n\n"
+                + "Themen des Konzepts (3)\n"));
+        String left = report.text(ZoneId.of("Europe/Berlin"), places(MissionReport.BookPlace.notPrinted(
+                "2.1 „Radwege“")));
+        assertTrue(left, left.contains("(VERBAND)\n    nicht im Buch gedruckt (nicht gedeckt oder mit einem nicht "
+                + "gedeckten Satz entfernt)\n\n"));
+        String unfound = report.text(ZoneId.of("Europe/Berlin"), places(MissionReport.BookPlace.notFound(
+                "2.1 „Radwege“")));
+        assertTrue(unfound, unfound.contains("(VERBAND)\n    im Buch nicht wörtlich gefunden (Abschnitt 2.1 "
+                + "„Radwege“)\n\n"));
+        for (String each : new String[]{text, printed, left, unfound}) {
+            for (MissionReport.QuestionLine question : report.getQuestions()) {
+                each = each.replace(question.getQuestion().getText(), "");
+            }
+            for (String claim : new String[]{"erfüllt", "vollständig", "abgedeckt", "beantwortet", "alle ", "fertig",
+                    "ausreichend", "genügt"}) {
+                assertFalse(claim + " in\n" + each, each.toLowerCase(Locale.GERMANY).contains(claim));
+            }
+        }
+        assertFalse("no sentence in the JSON", report.toJson().toString().contains("Geschützte Radwege trennen Rad-"));
+
+        // a finding that does not say which passages the claim comes from: the sentence is listed all the same
+        MissionReport bare = report();
+        assertEquals(bare.getStatedAsFact(), bare.getStatedAsFactLines().size());
+        assertTrue(bare.getStatedAsFactLines().get(0).getSources().isEmpty());
+        assertTrue(bare.text(ZoneId.of("UTC")).contains("Autoverkehr.\n    Quelle: nicht angegeben\n"));
+        // none counted, none listed
+        MissionReport none = new MissionCheck(memory()).sections(sections()).report(TIME);
+        assertTrue(none.getStatedAsFactLines().isEmpty());
+        assertFalse(none.text(ZoneId.of("UTC")).contains("als Tatsache wiedergegebenen Sätze"));
+    }
+
+    /** A book that holds every sentence at one place and gives the source of the association the number 4. */
+    private static MissionReport.BookPlaces places(MissionReport.BookPlace place) {
+        return new MissionReport.BookPlaces() {
+            @Override
+            public MissionReport.BookPlace placeOf(String sectionId, String sentence) {
+                return place;
+            }
+
+            @Override
+            public int numberOf(String sourceId) {
+                return "s-verband".equals(sourceId) ? 4 : 0;
+            }
+        };
     }
 
     /** Component 11's stored verdicts: per cited passage, combined as the sentence check combines them. */
@@ -427,6 +517,9 @@ public class MissionCheckTest {
         SentenceLookup.State both = lookup.of(sentence, Arrays.asList(first, second));
         assertEquals("other markers and spaces: the same sentence", Verdict.GEDECKT, both.getVerdict());
         assertTrue(both.isStatedAsFact());
+        assertEquals("the passage whose verdict says so", Collections.singletonList(first),
+                both.getStatedAsFactBy());
+        assertTrue(half.getStatedAsFactBy().isEmpty());
         assertEquals(Verdict.NICHT_GEDECKT, lookup.of(sentence, Collections.singletonList(second)).getVerdict());
         assertNull("another passage text is another check", lookup.of(sentence, Collections.singletonList(
                 new BookSection.Citation(1, "p4", "s-kanzlei", P4 + " Neu."))).getVerdict());
@@ -454,6 +547,284 @@ public class MissionCheckTest {
         assertNull(section.citation(3));
         assertEquals(12, MissionCheck.words("Ein Satz [1], noch einer [2; 3] – und 25 Prozent .. ! mehr Wörter z. B. "
                 + "hier"));
+    }
+
+    // ------------------------------------------------------------------------------- the report of a book run
+
+    static final String B1 = "In solchen Fällen können Beschleunigungssensoren eine Schutzwirkung erzielen, indem sie "
+            + "einen am Rücken getragenen Airbag auslösen [1].";
+    static final String B2 = "Zudem können durch diese Sensoren sofortige Benachrichtigungen an eine externe Stelle "
+            + "ausgelöst werden, was die Rettungskette in Gang setzen kann [1].";
+    static final String B3 = "Durch die Erfassung von Lageveränderungen können diese Geräte feststellen, ob eine "
+            + "Person gestürzt ist [1].";
+    static final String B4 = "Intelligente Schutzhelme können Stürze oder starke Aufpralle erkennen und automatisch "
+            + "Warnmeldungen auslösen [2].";
+    static final String FALL = "Wearables erkennen an der Lageveränderung, ob eine Person gestürzt ist. "
+            + "Beschleunigungssensoren lösen einen am Rücken getragenen Airbag aus und benachrichtigen eine externe "
+            + "Stelle.";
+    static final String HELMET = "Intelligente Schutzhelme erkennen Stürze und starke Aufpralle und lösen automatisch "
+            + "Warnmeldungen aus.";
+
+    /**
+     * A book run as the first real one (9.12.2026): an outline of chapters and sections, no concept, sentences and
+     * questions of its sections 1.3 and 2.1. One passage on falls is direct evidence for a question of each section.
+     */
+    static MissionCheck bookRun() throws Exception {
+        ResearchMemory memory = new ResearchMemory();
+        for (String[] topic : new String[][]{{"teil-1", "Technologien und Sensortypen"},
+                {"teil-2", "Arbeitsschutz-Gefährdungen und Wirksamkeit"},
+                {"thema-1-3", "Positions- und Bewegungserfassung"}, {"thema-2-1", "Prävention von Sturzunfällen"},
+                {"thema-4-1", "Kosten-Nutzen-Analyse"}}) {
+            memory.addTopic(ResearchTopic.found(topic[0], topic[1], "", null, "m", TIME)
+                    .withFence(ResearchTopic.Fence.INNEN, "", "m", TIME));
+        }
+        memory.addQuestion(ResearchQuestion.open("F006", "Welche Daten liefern Beschleunigungssensoren zur "
+                + "Sturzerkennung?", "thema-1-3", ResearchQuestion.Origin.BESTAND, TIME));
+        memory.addQuestion(ResearchQuestion.open("F011", "Inwiefern können Wearables die Reaktionszeit bei Stürzen "
+                + "aus der Höhe verkürzen?", "thema-2-1", ResearchQuestion.Origin.BESTAND, TIME));
+        memory.addQuestion(ResearchQuestion.open("F032", "Wie lässt sich der Return on Investment durch vermiedene "
+                + "Unfallkosten berechnen?", "thema-4-1", ResearchQuestion.Origin.BESTAND, TIME));
+        for (String question : new String[]{"F006", "F011"}) {
+            memory.record(EvidenceVerdict.judged(question, "p-sturz", "s-fachpresse", "https://presse.example/sturz",
+                    FALL, EvidenceVerdict.Kind.BELEGT, "lösen einen am Rücken getragenen Airbag aus", "nennt es",
+                    "m", 1, TIME));
+        }
+        memory.record(EvidenceVerdict.judged("F011", "p-helm", "s-hersteller", "https://helm.example", HELMET,
+                EvidenceVerdict.Kind.BELEGT, "lösen automatisch Warnmeldungen aus", "nennt es", "m", 1, TIME));
+        memory.record(EvidenceVerdict.failed("F032", "p-kosten", "s-kosten", "https://kosten.example",
+                "Die Anschaffung kostet je Gerät.", "Zeitüberschreitung", "m", 1, TIME));
+        memory.record(EvidenceVerdict.failed("F032", "p-kosten-2", "s-kosten", "https://kosten.example",
+                "Unfälle kosten Ausfalltage.", "Zeitüberschreitung", "m", 1, TIME));
+        List<BookSection> book = Arrays.asList(
+                new BookSection("abschnitt-thema-1-3", "Positions- und Bewegungserfassung", 474, B1 + " " + B2,
+                        Collections.singletonList(new BookSection.Citation(1, "p-sturz", "s-fachpresse", FALL))),
+                new BookSection("abschnitt-thema-2-1", "Prävention von Sturzunfällen", 474, B3 + " " + B4,
+                        Arrays.asList(new BookSection.Citation(1, "p-sturz", "s-fachpresse", FALL),
+                                new BookSection.Citation(2, "p-helm", "s-hersteller", HELMET))));
+        Map<String, String> sectionOfQuestion = new HashMap<String, String>();
+        sectionOfQuestion.put("F006", "abschnitt-thema-1-3");
+        sectionOfQuestion.put("F011", "abschnitt-thema-2-1");
+        return new MissionCheck(memory).sections(book)
+                .sentences((sentence, cited) -> new SentenceLookup.State(Verdict.GEDECKT, false, false))
+                .placements(Arrays.asList(
+                        Placement.notTaken("teil-1", "Kapitel der Gliederung: Überschrift über seinen Abschnitten"),
+                        Placement.notTaken("teil-2", "Kapitel der Gliederung: Überschrift über seinen Abschnitten"),
+                        Placement.ownSection("thema-1-3", "abschnitt-thema-1-3", null),
+                        Placement.ownSection("thema-2-1", "abschnitt-thema-2-1", null),
+                        Placement.notTaken("thema-4-1", "Kein Beleg gefunden")))
+                .questionSections(sectionOfQuestion);
+    }
+
+    /**
+     * What the report of the first real book said and what was not so: "Verlangt: keine Länge angegeben" (the run
+     * had 9,000 words as its target), "Themen des Konzepts (0)" (it had no concept), every chapter as a topic
+     * "nicht behandelt ... noch keine Frage zu diesem Thema gestellt" (a chapter is the heading over its sections)
+     * and "Fehler bei 2 Passagen, sie werden erneut geprüft" (nothing is checked again after the book).
+     */
+    @Test
+    public void theReportOfABookRunSaysNothingOfAConceptOfARoundToComeOrOfChaptersWithoutQuestions()
+            throws Exception {
+        MissionReport report = bookRun().requested(9000, 9000).headings(Arrays.asList("teil-1", "teil-2"))
+                .withoutConcept(true).lastRound(true).report(TIME);
+        String text = report.text(ZoneId.of("Europe/Berlin"));
+
+        assertTrue(text, text.contains("\nLänge\n  Verlangt: 9.000 Wörter. Geschrieben: "));
+        assertFalse(text, text.contains("keine Länge angegeben"));
+        assertFalse(text, text.contains("Themen des Konzepts"));
+        assertTrue(text, text.contains("\nThemen (3)\n  Kapitel der Gliederung (2): „Technologien und Sensortypen“, "
+                + "„Arbeitsschutz-Gefährdungen und Wirksamkeit“. Sie sind Überschriften über ihren Abschnitten und "
+                + "keine eigenen Themen.\n"));
+        assertFalse(text, text.contains("Neu gefundene Themen"));
+        assertFalse("no chapter is listed as a topic that is not treated",
+                text.contains("  Technologien und Sensortypen: ") || text.contains("noch keine Frage zu diesem Thema"));
+        assertEquals(Arrays.asList("Technologien und Sensortypen", "Arbeitsschutz-Gefährdungen und Wirksamkeit"),
+                report.getHeadings());
+        assertNull(topic(report.getFoundTopics(), "teil-1"));
+        assertEquals(3, report.getFoundTopics().size());
+        assertTrue(text, text.contains("Fehler bei 2 Passagen: Die Belegprüfung gab für sie kein Urteil.\n"));
+        assertFalse(text, text.contains("erneut geprüft"));
+        JsonObject json = report.toJson();
+        assertEquals(9000, json.getAsJsonObject("laenge").get("verlangtMin").getAsInt());
+        assertEquals(2, json.getAsJsonArray("kapitelDerGliederung").size());
+        assertEquals(0, json.getAsJsonArray("konzeptThemen").size());
+
+        // the same data read as a research round reads them: every line as it always was
+        String round = new MissionCheck(bookRunMemory()).report(TIME).text(ZoneId.of("Europe/Berlin"));
+        assertTrue(round, round.contains("  Verlangt: keine Länge angegeben. "));
+        assertTrue(round, round.contains("\nThemen des Konzepts (0)\n\nNeu gefundene Themen (5)\n"));
+        assertTrue(round, round.contains("Fehler bei 2 Passagen, sie werden erneut geprüft.\n"));
+    }
+
+    private static ResearchMemory bookRunMemory() throws Exception {
+        ResearchMemory memory = new ResearchMemory();
+        for (String id : new String[]{"teil-1", "teil-2", "thema-1-3", "thema-2-1", "thema-4-1"}) {
+            memory.addTopic(ResearchTopic.found(id, id, "", null, "m", TIME));
+        }
+        memory.addQuestion(ResearchQuestion.open("F032", "Wie lässt sich der Return on Investment durch vermiedene "
+                + "Unfallkosten berechnen?", "thema-4-1", ResearchQuestion.Origin.BESTAND, TIME));
+        memory.record(EvidenceVerdict.failed("F032", "p-kosten", "s-kosten", "", "a", "Zeit", "m", 1, TIME));
+        memory.record(EvidenceVerdict.failed("F032", "p-kosten-2", "s-kosten", "", "b", "Zeit", "m", 1, TIME));
+        return memory;
+    }
+
+    /**
+     * The passage on falls is direct evidence for a question of 1.3 and for one of 2.1, and both sections cite it.
+     * Counted through the whole text, each question was credited with the sentences of the other section as well.
+     */
+    @Test
+    public void aQuestionOfABookRunCountsTheSentencesOfItsOwnSection() throws Exception {
+        MissionReport report = bookRun().report(TIME);
+        assertTrue(report.isCountedBySections());
+        MissionReport.QuestionLine sensors = question(report, "F006");
+        assertEquals("B1 and B2 in 1.3; B3 in 2.1 cites the passage too and is not its sentence", 2,
+                sensors.getCitedSentences());
+        assertEquals("abschnitt-thema-1-3", sensors.getSectionId());
+        MissionReport.QuestionLine falls = question(report, "F011");
+        assertEquals("B3 and B4 in 2.1", 2, falls.getCitedSentences());
+        assertEquals(2, falls.getCoveredSentences());
+        assertEquals("a topic with a section counts the sentences of that section", 2,
+                topic(report.getFoundTopics(), "thema-1-3").getCounts().getCovered());
+        MissionReport.QuestionLine cost = question(report, "F032");
+        assertEquals("", cost.getSectionId());
+        String text = report.text(ZoneId.of("Europe/Berlin"));
+        assertTrue(text, text.contains("Gezählt wird je Frage und je Thema im eigenen Abschnitt: Zitiert ein anderer "
+                + "Abschnitt dieselbe Passage, zählt das dort, nicht hier.\n"));
+        assertTrue(text, text.contains("  F006 Welche Daten liefern Beschleunigungssensoren zur Sturzerkennung? "
+                + "[Positions- und Bewegungserfassung]: Belegt: 1 (1 Quelle) · Weiterführender Hinweis: 0. Im "
+                + "Abschnitt „Positions- und Bewegungserfassung“ zitiert: 2 Sätze, davon 2 gedeckt.\n"));
+        assertTrue(text, text.contains(". Ohne Abschnitt im Plan; im Text zitiert: 0 Sätze. Fehler bei 2 Passagen, "));
+        assertEquals("abschnitt-thema-2-1", report.toJson().getAsJsonArray("fragen").get(1).getAsJsonObject()
+                .get("abschnitt").getAsString());
+
+        // without the sections of the questions the whole text counts, as in a research round
+        MissionReport whole = new MissionCheck(bookRunWhole()).sections(bookRunSections())
+                .sentences((sentence, cited) -> new SentenceLookup.State(Verdict.GEDECKT, false, false)).report(TIME);
+        assertFalse(whole.isCountedBySections());
+        assertEquals("B1, B2 and B3", 3, question(whole, "F006").getCitedSentences());
+        assertFalse(whole.toJson().getAsJsonArray("fragen").get(0).getAsJsonObject().has("abschnitt"));
+    }
+
+    private static ResearchMemory bookRunWhole() throws Exception {
+        ResearchMemory memory = new ResearchMemory();
+        memory.addTopic(ResearchTopic.found("thema-1-3", "Positions- und Bewegungserfassung", "", null, "m", TIME));
+        memory.addQuestion(ResearchQuestion.open("F006", "Welche Daten liefern Beschleunigungssensoren zur "
+                + "Sturzerkennung?", "thema-1-3", ResearchQuestion.Origin.BESTAND, TIME));
+        memory.record(EvidenceVerdict.judged("F006", "p-sturz", "s-fachpresse", "https://presse.example/sturz", FALL,
+                EvidenceVerdict.Kind.BELEGT, "lösen einen am Rücken getragenen Airbag aus", "nennt es", "m", 1,
+                TIME));
+        return memory;
+    }
+
+    private static List<BookSection> bookRunSections() {
+        return Arrays.asList(
+                new BookSection("abschnitt-thema-1-3", "Positions- und Bewegungserfassung", 474, B1 + " " + B2,
+                        Collections.singletonList(new BookSection.Citation(1, "p-sturz", "s-fachpresse", FALL))),
+                new BookSection("abschnitt-thema-2-1", "Prävention von Sturzunfällen", 474, B3 + " " + B4,
+                        Arrays.asList(new BookSection.Citation(1, "p-sturz", "s-fachpresse", FALL),
+                                new BookSection.Citation(2, "p-helm", "s-hersteller", HELMET))));
+    }
+
+    /**
+     * A section of the outline whose questions only have leads is not planned (the review of the second real book,
+     * 10.12.2026). Its lead is direct evidence of another section and cited there: counted through the whole text
+     * its line read "behandelt, 1 gedeckter Satz ... Nicht aufgenommen". Counted by sections a topic without a
+     * section has no sentence of its own.
+     */
+    @Test
+    public void aTopicWithoutASectionCountsNoSentenceOfAnotherSectionThatCitesItsLead() throws Exception {
+        ResearchMemory memory = new ResearchMemory();
+        for (String[] topic : new String[][]{{"thema-2-1", "Prävention von Sturzunfällen"},
+                {"thema-3-4", "Dokumentationspflichten"}}) {
+            memory.addTopic(ResearchTopic.found(topic[0], topic[1], "", null, "m", TIME)
+                    .withFence(ResearchTopic.Fence.INNEN, "", "m", TIME));
+        }
+        memory.addQuestion(ResearchQuestion.open("F011", "Inwiefern können Wearables die Reaktionszeit bei Stürzen "
+                + "aus der Höhe verkürzen?", "thema-2-1", ResearchQuestion.Origin.BESTAND, TIME));
+        memory.addQuestion(ResearchQuestion.open("F028", "Wie müssen die Protokolle der Wearables zur "
+                + "Beweissicherung im Schadensfall gestaltet sein?", "thema-3-4", ResearchQuestion.Origin.BESTAND,
+                TIME));
+        memory.record(EvidenceVerdict.judged("F011", "p-helm", "s-hersteller", "https://helm.example", HELMET,
+                EvidenceVerdict.Kind.BELEGT, "lösen automatisch Warnmeldungen aus", "nennt es", "m", 1, TIME));
+        memory.record(EvidenceVerdict.judged("F028", "p-helm", "s-hersteller", "https://helm.example", HELMET,
+                EvidenceVerdict.Kind.HINWEIS, "", "berührt die Frage nur am Rand", "m", 1, TIME));
+        List<BookSection> book = Collections.singletonList(new BookSection("abschnitt-thema-2-1",
+                "Prävention von Sturzunfällen", 474, B4.replace("[2]", "[1]"),
+                Collections.singletonList(new BookSection.Citation(1, "p-helm", "s-hersteller", HELMET))));
+        List<Placement> placements = Arrays.asList(Placement.ownSection("thema-2-1", "abschnitt-thema-2-1", null),
+                Placement.notTaken("thema-3-4", "keine direkten Belege, nur weiterführende Hinweise"));
+        SentenceLookup covered = (sentence, cited) -> new SentenceLookup.State(Verdict.GEDECKT, false, false);
+
+        MissionReport report = new MissionCheck(memory).sections(book).sentences(covered).placements(placements)
+                .questionSections(Collections.singletonMap("F011", "abschnitt-thema-2-1")).withoutConcept(true)
+                .lastRound(true).report(TIME);
+
+        assertTrue(topic(report.getFoundTopics(), "thema-2-1").isTreated());
+        MissionReport.TopicLine left = topic(report.getFoundTopics(), "thema-3-4");
+        assertFalse("its lead is told in another section and counts there", left.isTreated());
+        assertEquals(0, left.getCounts().getCovered());
+        String text = report.text(ZoneId.of("Europe/Berlin"));
+        assertTrue(text, text.contains("  Dokumentationspflichten: nicht behandelt, kein gedeckter Satz (0 teilweise, "
+                + "0 nicht gedeckt, 0 nicht geprüft). Nicht aufgenommen: keine direkten Belege, nur weiterführende "
+                + "Hinweise. Zaun: innen. Fundstellen: 0. 1 Frage; Belegt: 0 · Weiterführender Hinweis: 1.\n"));
+        assertTrue("the question's line still says where its lead is cited, and that it has no section",
+                text.contains(": Belegt: 0 · Weiterführender Hinweis: 1. Ohne Abschnitt im Plan; im Text zitiert: "
+                        + "1 Satz, davon 1 gedeckt"));
+
+        // read as a research round reads the text, through the whole of it, the line is as it always was
+        MissionReport whole = new MissionCheck(memory).sections(book).sentences(covered).placements(placements)
+                .report(TIME);
+        assertTrue(topic(whole.getFoundTopics(), "thema-3-4").isTreated());
+    }
+
+    /**
+     * The plan splits a long section by its questions; the placement of the topic names the first part. Counted by
+     * sections the topic lost every sentence of its further parts: with the first part not written its line read
+     * "nicht behandelt, kein gedeckter Satz" beside a question of the same topic that was answered in the second.
+     */
+    @Test
+    public void aTopicWhoseSectionThePlanSplitCountsTheSentencesOfEveryPart() throws Exception {
+        ResearchMemory memory = new ResearchMemory();
+        for (String[] topic : new String[][]{{"thema-2-1", "Prävention von Sturzunfällen"},
+                {"thema-2-2", "Schutzhelme"}}) {
+            memory.addTopic(ResearchTopic.found(topic[0], topic[1], "", null, "m", TIME)
+                    .withFence(ResearchTopic.Fence.INNEN, "", "m", TIME));
+        }
+        memory.addQuestion(ResearchQuestion.open("F011", "Inwiefern können Wearables die Reaktionszeit bei Stürzen "
+                + "aus der Höhe verkürzen?", "thema-2-1", ResearchQuestion.Origin.BESTAND, TIME));
+        String second = "Welche Warnmeldungen lösen intelligente Schutzhelme aus?";
+        memory.addQuestion(ResearchQuestion.open("F012", second, "thema-2-1", ResearchQuestion.Origin.BESTAND, TIME));
+        memory.addQuestion(ResearchQuestion.open("F013", "Wie erkennen Schutzhelme einen Aufprall?", "thema-2-2",
+                ResearchQuestion.Origin.BESTAND, TIME));
+        memory.record(EvidenceVerdict.judged("F011", "p-sturz", "s-fachpresse", "https://presse.example/sturz", FALL,
+                EvidenceVerdict.Kind.BELEGT, "lösen einen am Rücken getragenen Airbag aus", "nennt es", "m", 1, TIME));
+        for (String question : new String[]{"F012", "F013"}) {
+            memory.record(EvidenceVerdict.judged(question, "p-helm", "s-hersteller", "https://helm.example", HELMET,
+                    EvidenceVerdict.Kind.BELEGT, "lösen automatisch Warnmeldungen aus", "nennt es", "m", 1, TIME));
+        }
+        // the first part was not written; the second one holds the covered sentence on the helmets
+        List<BookSection> book = Collections.singletonList(new BookSection("abschnitt-thema-2-1-teil-2", second, 474,
+                B4.replace("[2]", "[1]"), Collections.singletonList(new BookSection.Citation(1, "p-helm",
+                "s-hersteller", HELMET))));
+        Map<String, String> sectionOfQuestion = new HashMap<String, String>();
+        sectionOfQuestion.put("F011", "abschnitt-thema-2-1");
+        sectionOfQuestion.put("F012", "abschnitt-thema-2-1-teil-2");
+        sectionOfQuestion.put("F013", "abschnitt-thema-2-1");
+
+        MissionReport report = new MissionCheck(memory).sections(book)
+                .sentences((sentence, cited) -> new SentenceLookup.State(Verdict.GEDECKT, false, false))
+                .placements(Arrays.asList(Placement.ownSection("thema-2-1", "abschnitt-thema-2-1", null),
+                        Placement.mergedInto("thema-2-2", "abschnitt-thema-2-1", "zu wenig Stoff", null)))
+                .questionSections(sectionOfQuestion).withoutConcept(true).lastRound(true).report(TIME);
+
+        MissionReport.TopicLine split = topic(report.getFoundTopics(), "thema-2-1");
+        assertTrue("the sentence of the second part is the topic's", split.isTreated());
+        assertEquals(1, split.getCounts().getCovered());
+        String text = report.text(ZoneId.of("Europe/Berlin"));
+        assertTrue(text, text.contains("  Prävention von Sturzunfällen: behandelt, 1 gedeckter Satz "));
+        // a topic that went into that section sits in its first part: the sentence of the second is not its own
+        MissionReport.TopicLine hosted = topic(report.getFoundTopics(), "thema-2-2");
+        assertFalse(hosted.isTreated());
+        assertEquals(0, hosted.getCounts().getCovered());
     }
 
     @Test

@@ -51,7 +51,8 @@ public final class SearchPlanEntry {
         PRIORITY,
         /**
          * Plan T4: a query a page worker found while reading a hit of an earlier search, inside the Weidezaun; runs
-         * before every planned entry, so the searches build on what was read.
+         * after every node's base query and before the other planned entries, so the searches build on what was read
+         * without one node taking the plan before the others were searched once.
          */
         WORKER;
 

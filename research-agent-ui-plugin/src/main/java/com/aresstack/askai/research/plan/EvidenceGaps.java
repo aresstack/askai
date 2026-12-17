@@ -120,9 +120,19 @@ public final class EvidenceGaps {
         private final List<String> dropped;
         private final List<String> coveredNodes;
         private final List<String> weakNodes;
+        private final Map<String, Integer> distinctPassagesByNode;
 
         Gaps(String analysisId, Map<String, List<String>> evidenceByNode, List<String> newTopics,
              List<String> dropped, List<String> coveredNodes, List<String> weakNodes) {
+            this(analysisId, evidenceByNode, newTopics, dropped, coveredNodes, weakNodes,
+                    Collections.<String, Integer>emptyMap());
+        }
+
+        Gaps(String analysisId, Map<String, List<String>> evidenceByNode, List<String> newTopics,
+             List<String> dropped, List<String> coveredNodes, List<String> weakNodes,
+             Map<String, Integer> distinctPassagesByNode) {
+            this.distinctPassagesByNode = Collections.unmodifiableMap(
+                    new LinkedHashMap<String, Integer>(distinctPassagesByNode));
             this.coveredNodes = Collections.unmodifiableList(new ArrayList<String>(coveredNodes));
             this.weakNodes = Collections.unmodifiableList(new ArrayList<String>(weakNodes));
             this.analysisId = analysisId;
@@ -164,6 +174,15 @@ public final class EvidenceGaps {
             return weakNodes;
         }
 
+        /**
+         * The node's distinct passages in the analysis ({@link NodeEvidence}), {@code -1} when unknown: a node the
+         * analysis does not list, or gaps read from the source counts alone ({@link #ofSources}).
+         */
+        public int getDistinctPassages(String nodeId) {
+            Integer distinct = distinctPassagesByNode.get(nodeId);
+            return distinct == null ? -1 : distinct.intValue();
+        }
+
         public boolean isEmpty() {
             return evidenceByNode.isEmpty() && newTopics.isEmpty();
         }
@@ -199,10 +218,12 @@ public final class EvidenceGaps {
         Map<String, List<String>> byNode = new LinkedHashMap<String, List<String>>();
         List<String> covered = new ArrayList<String>();
         List<String> weak = new ArrayList<String>();
+        Map<String, Integer> distinct = new LinkedHashMap<String, Integer>();
         for (NodeEvidence node : analysis.nodes()) {
             if (!activeNodes.contains(node.nodeId)) {
                 continue;
             }
+            distinct.put(node.nodeId, node.distinctPassages);
             String weakness = null;
             if (node.status == Status.OK) {
                 weakness = bar.weakness(node.distinctPassages, node.passagesByDomain);
@@ -246,7 +267,7 @@ public final class EvidenceGaps {
                 kept.add(text);
             }
         }
-        return new Gaps(analysis.id(), byNode, kept, dropped, covered, weak);
+        return new Gaps(analysis.id(), byNode, kept, dropped, covered, weak, distinct);
     }
 
     /** The analysis id of gaps read from the source counts alone ({@link #ofSources}). */

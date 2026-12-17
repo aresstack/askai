@@ -1,0 +1,14 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Steuer</title></head><body>
+<table><tr><td><a href="/">Start</a><br><a href="/r">Rathaus</a></td><td>
+<h1>Tiersteuer</h1>
+<p>Wer in der Gemeinde ein Tier hält, muss es innerhalb von zwei Wochen anmelden.</p>
+<h3><button aria-expanded="false" aria-controls="q1">Wie hoch ist die Steuer?</button></h3><div id="q1" hidden><p>Für das erste Tier 96 Euro im Jahr, für jedes weitere 120 Euro.</p></div>
+<h3><button aria-expanded="false" aria-controls="q2">Gibt es Befreiungen?</button></h3><div id="q2" hidden><p>Assistenztiere sind steuerfrei.</p></div>
+<p>Ansprechpartner: Steueramt, Zimmer 12.</p>
+<table><thead><tr><th>Leistung</th><th>Gebühr</th></tr></thead><tbody>
+<tr><td>Verlängerung <button aria-expanded="false" aria-controls="x5">Hinweis</button><div id="x5" hidden>Die Verlängerung geht nur vor dem Ablauf der Frist.</div></td><td>22,80 €</td></tr>
+<tr><td>Ersatz</td><td>37,00 €</td></tr></tbody></table>
+</td></tr></table>
+<ul><li>Sie brauchen eine <button aria-expanded="false" aria-controls="g1">Bestätigung</button><span id="g1" hidden>Ein Schreiben des Vermieters über den Einzug.</span> und einen gültigen Ausweis.</li></ul>
+<script type="application/json" id="expect">{"contains":["Wie hoch ist die Steuer?\nFür das erste Tier 96 Euro im Jahr","Gibt es Befreiungen?\nAssistenztiere sind steuerfrei.","Verlängerung Hinweis\t22,80 €","Die Verlängerung geht nur vor dem Ablauf der Frist.","Sie brauchen eine Bestätigung und einen gültigen Ausweis.\nEin Schreiben des Vermieters über den Einzug."],"folds":4}</script>
+</body></html>

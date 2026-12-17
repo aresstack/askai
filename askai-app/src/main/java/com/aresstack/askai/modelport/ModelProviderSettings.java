@@ -47,6 +47,13 @@ public final class ModelProviderSettings {
     private final int retries;
     private final String keePassEntry;
     private final Map<String, String> apiRoleModels;
+    /**
+     * The provider value of the settings file when this build does not know it ("" otherwise), e.g.
+     * {@code openrouter} on a build without that provider. It is never read as Ollama: no research slot resolves to a
+     * model ({@link #resolveModel}), every research call names it ({@link #unknownProviderMessage}), and a save keeps
+     * it until the user picks a provider. Set only by {@link #withUnknownProvider}; carried by the other copies.
+     */
+    private String unknownProvider = "";
 
     /** The chat window's model on the API (not a research slot). */
     public static final String ROLE_CHAT = "chat";
@@ -136,6 +143,35 @@ public final class ModelProviderSettings {
         return provider;
     }
 
+    /** The provider value this build does not know, or "" (see {@link #unknownProvider}). */
+    public String getUnknownProvider() {
+        return unknownProvider;
+    }
+
+    public boolean hasUnknownProvider() {
+        return !unknownProvider.isEmpty();
+    }
+
+    /** A copy that carries {@code value} as the settings file's provider this build does not know. */
+    public ModelProviderSettings withUnknownProvider(String value) {
+        ModelProviderSettings copy = new ModelProviderSettings(provider, apiBaseUrl, encryptedApiKey, apiCapacity,
+                apiSlotModels, apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds,
+                retries, keePassEntry, apiRoleModels);
+        copy.unknownProvider = value == null || ModelProviderKind.isKnown(value) ? "" : value.trim();
+        return copy;
+    }
+
+    /**
+     * "The model provider "openrouter" in model-provider.properties is not known to this AskAI build (known: ollama,
+     * openai-compatible). No research model runs until a provider is chosen under Settings -> AI models -> Model
+     * provider."
+     */
+    public String unknownProviderMessage() {
+        return "The model provider \"" + unknownProvider + "\" in " + ModelProviderSettingsRepository.FILE_NAME
+                + " is not known to this AskAI build (known: " + ModelProviderKind.knownKeys() + "). No research "
+                + "model runs until a provider is chosen under Settings -> AI models -> Model provider.";
+    }
+
     /** True when the OpenAI-compatible API fills the model slots. */
     public boolean usesApi() {
         return provider == ModelProviderKind.OPENAI_COMPATIBLE;
@@ -170,12 +206,13 @@ public final class ModelProviderSettings {
 
     /**
      * The API model a slot resolves to: its own, else its parent's (the last {@code .segment} stripped,
-     * repeatedly), else the {@code default} slot's; "" when none of them is set. Nothing is shipped.
+     * repeatedly), for a helper slot else the model of the phase it serves, else the {@code default} slot's; "" when
+     * none of them is set. Nothing is shipped. The same order as {@link ModelPortSettings#resolveModel}.
      */
     public String resolveApiModel(String slot) {
-        for (String name : ModelPortSettings.chain(slot)) {
+        for (String name : ModelPortSettings.modelChain(slot)) {
             String value = apiSlotModels.get(name);
-            if (value != null) {
+            if (value != null && !ModelPortSettings.passedOver(slot, name, value)) {
                 return value;
             }
         }
@@ -187,6 +224,9 @@ public final class ModelProviderSettings {
      * otherwise the Ollama slot models of the model-port settings (with their shipped defaults).
      */
     public String resolveModel(String slot, ModelPortSettings portSettings) {
+        if (hasUnknownProvider()) {
+            return ""; // never read as Ollama: the call fails with unknownProviderMessage()
+        }
         if (usesApi()) {
             return resolveApiModel(slot);
         }
@@ -219,7 +259,7 @@ public final class ModelProviderSettings {
         return retries;
     }
 
-    /** A copy with another provider. */
+    /** A copy with another provider: the user's choice, so an unknown provider value is gone. */
     public ModelProviderSettings withProvider(ModelProviderKind kind) {
         return new ModelProviderSettings(kind, apiBaseUrl, encryptedApiKey, apiCapacity, apiSlotModels,
                 apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, keePassEntry, apiRoleModels);
@@ -237,8 +277,9 @@ public final class ModelProviderSettings {
         } else {
             models.put(ModelPortSettings.DEFAULT_SLOT, model);
         }
-        return new ModelProviderSettings(provider, baseUrl, encryptedApiKey, apiCapacity, models, apiContextTokens,
-                apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, keePassEntry, apiRoleModels);
+        return carry(new ModelProviderSettings(provider, baseUrl, encryptedApiKey, apiCapacity, models,
+                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries,
+                keePassEntry, apiRoleModels));
     }
 
     /** The KeePass entry whose password is the API key; "" when the key is stored here (or in the environment). */
@@ -252,8 +293,9 @@ public final class ModelProviderSettings {
 
     /** A copy that reads the API key from the KeePass entry {@code entry} ("" = the key stored here). */
     public ModelProviderSettings withKeePassEntry(String entry) {
-        return new ModelProviderSettings(provider, apiBaseUrl, encryptedApiKey, apiCapacity, apiSlotModels,
-                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, entry, apiRoleModels);
+        return carry(new ModelProviderSettings(provider, apiBaseUrl, encryptedApiKey, apiCapacity, apiSlotModels,
+                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, entry,
+                apiRoleModels));
     }
 
     /** The roles' models as configured (a missing role uses the preference, {@link #apiRoleModel}). */
@@ -275,20 +317,28 @@ public final class ModelProviderSettings {
         } else {
             roles.put(role, model.trim());
         }
-        return new ModelProviderSettings(provider, apiBaseUrl, encryptedApiKey, apiCapacity, apiSlotModels,
+        return carry(new ModelProviderSettings(provider, apiBaseUrl, encryptedApiKey, apiCapacity, apiSlotModels,
                 apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries,
-                keePassEntry, roles);
+                keePassEntry, roles));
     }
 
     /** A copy with another stored key ("" removes it). */
     public ModelProviderSettings withEncryptedApiKey(String encrypted) {
-        return new ModelProviderSettings(provider, apiBaseUrl, encrypted, apiCapacity, apiSlotModels,
-                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries, keePassEntry, apiRoleModels);
+        return carry(new ModelProviderSettings(provider, apiBaseUrl, encrypted, apiCapacity, apiSlotModels,
+                apiContextTokens, apiModelContextTokens, connectTimeoutSeconds, readTimeoutSeconds, retries,
+                keePassEntry, apiRoleModels));
+    }
+
+    /** {@code copy} with this unknown provider value, for the copies that change something else. */
+    private ModelProviderSettings carry(ModelProviderSettings copy) {
+        copy.unknownProvider = unknownProvider;
+        return copy;
     }
 
     @Override
     public String toString() {
-        return "ModelProviderSettings{provider=" + provider.key() + ", apiBaseUrl=" + apiBaseUrl
+        return "ModelProviderSettings{provider=" + (hasUnknownProvider() ? "unknown:" + unknownProvider
+                : provider.key()) + ", apiBaseUrl=" + apiBaseUrl
                 + ", apiKey=" + (usesKeePass() ? "keepass:" + keePassEntry : hasStoredApiKey() ? "stored" : "none") + ", apiCapacity=" + apiCapacity
                 + ", apiSlotModels=" + apiSlotModels + "}";
     }

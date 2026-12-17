@@ -237,7 +237,7 @@ public final class SystemTrustSslSocketFactory {
     /**
      * Accepts a certificate chain when <em>any</em> of the delegate trust managers accepts it.
      */
-    private static final class CompositeX509TrustManager implements X509TrustManager {
+    static final class CompositeX509TrustManager implements X509TrustManager {
 
         private final List<X509TrustManager> delegates;
 
@@ -246,31 +246,47 @@ public final class SystemTrustSslSocketFactory {
         }
 
         public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-            CertificateException last = null;
+            List<CertificateException> refusals = new ArrayList<CertificateException>();
             for (X509TrustManager delegate : delegates) {
                 try {
                     delegate.checkClientTrusted(chain, authType);
                     return;
                 } catch (CertificateException ex) {
-                    last = ex;
+                    refusals.add(ex);
                 }
             }
-            throw last != null ? last
-                    : new CertificateException("No trust manager accepted the client certificate chain.");
+            throw refusal(refusals, "No trust manager accepted the client certificate chain.");
         }
 
         public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-            CertificateException last = null;
+            List<CertificateException> refusals = new ArrayList<CertificateException>();
             for (X509TrustManager delegate : delegates) {
                 try {
                     delegate.checkServerTrusted(chain, authType);
                     return;
                 } catch (CertificateException ex) {
-                    last = ex;
+                    refusals.add(ex);
                 }
             }
-            throw last != null ? last
-                    : new CertificateException("No trust manager accepted the server certificate chain.");
+            throw refusal(refusals, "No trust manager accepted the server certificate chain.");
+        }
+
+        /**
+         * The last store's refusal, carrying every earlier store's refusal as suppressed: a store that knows the
+         * issuer and refuses for another reason (expired, weak algorithm) must not be hidden behind a later store
+         * that only lacks the root.
+         */
+        static CertificateException refusal(List<CertificateException> refusals, String none) {
+            if (refusals.isEmpty()) {
+                return new CertificateException(none);
+            }
+            CertificateException last = refusals.get(refusals.size() - 1);
+            for (int i = 0; i < refusals.size() - 1; i++) {
+                if (refusals.get(i) != last) {
+                    last.addSuppressed(refusals.get(i));
+                }
+            }
+            return last;
         }
 
         public X509Certificate[] getAcceptedIssuers() {

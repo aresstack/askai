@@ -1,0 +1,13 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Widget-Akkordeon</title></head><body>
+<main>
+<h1>Hinweise zum Betrieb</h1>
+<div class="widget-accordion" role="tablist">
+ <h3 role="tab" id="w-1" aria-controls="w-2" aria-selected="false" aria-expanded="false" tabindex="0">Darf das Gerät an jede Steckdose?</h3>
+ <div role="tabpanel" id="w-2" aria-labelledby="w-1" aria-hidden="true" style="display:none"><p>Die Steckdose sollte einen eigenen Stromkreis haben und nicht über eine Mehrfachleiste laufen.</p></div>
+ <h3 role="tab" id="w-3" aria-controls="w-4" aria-selected="false" aria-expanded="false" tabindex="-1">Was passiert bei Stromausfall?</h3>
+ <div role="tabpanel" id="w-4" aria-labelledby="w-3" aria-hidden="true" style="display:none"><p>Der Wechselrichter schaltet sich ab, sobald das Netz keine Spannung mehr führt.</p></div>
+</div>
+<div class="tabs"><span>Technik</span><div role="tabpanel" style="display:none"><p>Ein Wechselrichter wandelt den Gleichstrom der Module in Wechselstrom um.</p></div></div>
+</main>
+<script type="application/json" id="expect">{"contains":["Darf das Gerät an jede Steckdose?\nDie Steckdose sollte einen eigenen Stromkreis haben und nicht über eine Mehrfachleiste laufen.","Was passiert bei Stromausfall?\nDer Wechselrichter schaltet sich ab, sobald das Netz keine Spannung mehr führt.","Ein Wechselrichter wandelt den Gleichstrom der Module in Wechselstrom um."],"folds":3,"drops":0}</script>
+</body></html>

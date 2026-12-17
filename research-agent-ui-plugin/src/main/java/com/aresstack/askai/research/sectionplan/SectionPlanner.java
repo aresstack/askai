@@ -62,9 +62,23 @@ import java.util.function.Function;
  * stays unplanned, and a note gives the chapter's planned words and the shortfall. The chapter keeps its words
  * ({@link SectionPlan.Chapter#getShortfall()}).
  * <p>
+ * <b>Chapters of an outline given from outside</b> ({@link #outlineChapters}; the review of the first two books,
+ * 9.12.2026). The outline is the mission's own structure, so the plan keeps it: every topic under such a chapter is
+ * a section of its own, in the order of the outline; none goes into the section of another, none is split by its
+ * questions, and no question becomes a title. Such chapters share their words by their number of sections, not by
+ * the amount of evidence the stock happens to hold for them. A section stays bound by its material as every other: a
+ * thin one is short, not padded. A topic there whose questions only have leads is not planned (the review of the
+ * second real book, 10.12.2026: leads are no content, and a section written from them alone said nothing on its
+ * subject): it stays out with the reason of every topic without direct evidence, its questions stay open, and the
+ * room the outline gave it stays with its chapter, whose other sections take the words as far as their material
+ * holds them. One without any evidence stays out as well.
+ * <p>
  * Each section lists the direct evidence of its topics' questions (one entry per text, with the questions it answers),
  * the leads apart, every question with "Belegt", "Weiterführender Hinweis" or "Kein Beleg gefunden", and the open
- * contradictions (component 17) of its questions and topics.
+ * contradictions (component 17) of its questions and topics. A text that is direct evidence in one planned section
+ * is no lead of another: it is told where it answers a question, not first where it only points further (same
+ * review: one passage written out in three sections, twice from a lead). Such a text does not count as material of
+ * the section it is left out of.
  */
 public final class SectionPlanner {
 
@@ -81,6 +95,8 @@ public final class SectionPlanner {
     public static final int FOUND_CHAPTER_WORDS = 2 * SECTION_FLOOR;
     public static final String COLLECTION_ID = "kapitel-weitere-themen";
     public static final String COLLECTION_TITLE = "Weitere Themen aus der Recherche";
+    /** Why the chapter of a given outline has no section of its own: it is the heading over its sections. */
+    public static final String OUTLINE_HEADING = "Kapitel der Gliederung: Überschrift über seinen Abschnitten";
 
     /** Words that say nothing about a topic's matter when names are compared. */
     private static final Set<String> STOP_WORDS = new HashSet<String>(Arrays.asList("oder", "sowie", "durch",
@@ -93,6 +109,8 @@ public final class SectionPlanner {
     private int wordsPerPassage = WORDS_PER_PASSAGE;
     private Function<String, String> parentOf = id -> "";
     private HostChooser chooser;
+    private boolean givenOrder;
+    private final Set<String> outlineChapters = new LinkedHashSet<String>();
     private final List<MissionCheck.ContradictionRecord> contradictions =
             new ArrayList<MissionCheck.ContradictionRecord>();
 
@@ -124,7 +142,40 @@ public final class SectionPlanner {
         return this;
     }
 
-    /** The model that names a section for a topic without shared evidence; {@code null} for none. */
+    /**
+     * The sections of a chapter in the order the topics were added to the memory, not the heaviest first: for a plan
+     * whose topics already come in the order of an outline. Which topics get a section of their own stays a matter of
+     * weight, except in the chapters of {@link #outlineChapters}, where every topic has one.
+     */
+    public SectionPlanner givenOrder(boolean value) {
+        this.givenOrder = value;
+        return this;
+    }
+
+    /**
+     * Found topics that are the chapters of an outline given from outside (the outline the book run drafts from the
+     * mission): each one with material under it is a chapter, in the order of the memory, whether or not it has
+     * questions of its own. It is no card of the concept and has no share. Every topic under it is a section of its
+     * own in the order of the memory: none is folded into another section and none is split by its questions. These
+     * chapters share the words their evidence earns together by their number of sections (in a plan of outline
+     * chapters alone: the whole book), so a chapter the stock holds little for is not planned away. A topic under such
+     * a chapter whose questions only have leads has no section, as everywhere else; it still counts as a section of
+     * the outline when the chapters share their words, so its words stay with the other sections of its chapter.
+     */
+    public SectionPlanner outlineChapters(java.util.Collection<String> topicIds) {
+        outlineChapters.clear();
+        if (topicIds != null) {
+            outlineChapters.addAll(topicIds);
+        }
+        return this;
+    }
+
+    /** A topic that heads a chapter whatever its weight: a card of the concept or a chapter of a given outline. */
+    private boolean headsChapter(Node node) {
+        return node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT || outlineChapters.contains(node.id());
+    }
+
+
     public SectionPlanner hostChooser(HostChooser value) {
         this.chooser = value;
         return this;
@@ -157,6 +208,8 @@ public final class SectionPlanner {
         Family family;
         /** A found topic without a chapter of its own that joined the chapter of the topic it fits. */
         boolean joined;
+        /** Inside the fence, with questions, without direct evidence, but with leads. */
+        boolean leadsOnly;
 
         Node(ResearchTopic topic, int order, TopicEvidence evidence) {
             this.topic = topic;
@@ -188,6 +241,8 @@ public final class SectionPlanner {
         final List<Node> own = new ArrayList<Node>();
         /** The sections its words hold (step 5a): words / 450, at least one. */
         int slots;
+        /** In a chapter of a given outline: its topics left out because their questions only have leads. */
+        int leadsOnly;
 
         Family(String id, String title, SectionPlan.ChapterKind kind, Node root) {
             this.id = id;
@@ -217,6 +272,12 @@ public final class SectionPlanner {
             decideFate(node);
             nodes.put(topic.getId(), node);
         }
+        Map<String, String> cardByAnchor = new HashMap<String, String>();
+        for (Node node : nodes.values()) {
+            if (node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT && !node.topic.getCardAnchorId().isEmpty()) {
+                cardByAnchor.put(node.topic.getCardAnchorId(), node.id());
+            }
+        }
         List<Node> candidates = new ArrayList<Node>();
         for (Node node : nodes.values()) {
             if (node.candidate) {
@@ -235,19 +296,15 @@ public final class SectionPlanner {
         }
 
         // Families: a card with the found topics under it, or a found topic with its subtopics.
-        Map<String, String> cardByAnchor = new HashMap<String, String>();
-        for (Node node : nodes.values()) {
-            if (node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT && !node.topic.getCardAnchorId().isEmpty()) {
-                cardByAnchor.put(node.topic.getCardAnchorId(), node.id());
-            }
-        }
         Map<String, Family> families = new LinkedHashMap<String, Family>();
         for (Node node : candidates) {
             node.root = rootOf(node, nodes, cardByAnchor);
         }
         for (Node node : nodes.values()) {
-            if (node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT && hasMembers(node.id(), candidates)) {
-                Family family = new Family("kapitel-" + node.id(), node.name(), SectionPlan.ChapterKind.KARTE, node);
+            if (headsChapter(node) && hasMembers(node.id(), candidates)) {
+                Family family = new Family("kapitel-" + node.id(), node.name(),
+                        node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT ? SectionPlan.ChapterKind.KARTE
+                                : SectionPlan.ChapterKind.GLIEDERUNG, node);
                 if (node.topic.getWeight() > 0) {
                     family.share = node.topic.getWeight();
                 }
@@ -263,6 +320,16 @@ public final class SectionPlanner {
             }
             family.add(node);
         }
+        // A section of a given outline with leads alone is not planned: leads are no content. The outline gave it
+        // room all the same, and that room stays with its chapter (see budget).
+        for (Node node : nodes.values()) {
+            if (node.leadsOnly && !outlineChapters.isEmpty()) {
+                Family family = families.get(rootOf(node, nodes, cardByAnchor));
+                if (family != null && family.kind == SectionPlan.ChapterKind.GLIEDERUNG) {
+                    family.leadsOnly++;
+                }
+            }
+        }
         for (Node node : nodes.values()) {
             if (node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT && node.topic.getWeight() > 0
                     && !families.containsKey(node.id())) {
@@ -276,7 +343,7 @@ public final class SectionPlanner {
         List<Family> chapters = new ArrayList<Family>();
         List<Family> found = new ArrayList<Family>();
         for (Family family : families.values()) {
-            if (family.kind == SectionPlan.ChapterKind.KARTE) {
+            if (family.kind == SectionPlan.ChapterKind.KARTE || family.kind == SectionPlan.ChapterKind.GLIEDERUNG) {
                 chapters.add(family);
             } else {
                 found.add(family);
@@ -366,9 +433,14 @@ public final class SectionPlanner {
             if (family.root != null && family.root.candidate && ranked.remove(family.root)) {
                 ranked.add(0, family.root);
             }
-            family.slots = Math.max(1, family.words / SECTION_WORDS);
+            // A chapter of a given outline keeps every section of the outline, in its order: no fold, no split.
+            boolean outline = family.kind == SectionPlan.ChapterKind.GLIEDERUNG;
+            family.slots = outline ? ranked.size() : Math.max(1, family.words / SECTION_WORDS);
             int n = Math.min(ranked.size(), family.slots);
             family.own.addAll(ranked.subList(0, n));
+            if (givenOrder || outline) {
+                Collections.sort(family.own, (x, y) -> Integer.compare(x.order, y.order));
+            }
             for (Node own : family.own) {
                 own.host = null;
                 own.hostReason = "";
@@ -392,7 +464,12 @@ public final class SectionPlanner {
         return room >= (double) SECTION_FLOOR * chapters;
     }
 
-    /** The words of each chapter: its share of the book, or its part of the words the shares leave. */
+    /**
+     * The words of each chapter: its share of the book, or its part of the words the shares leave. The chapters of a
+     * given outline without a share then split what they got together by their number of sections: the outline says
+     * how much room a theme has, not the amount of evidence the stock holds for it. A section of the outline that is
+     * not planned because its questions only have leads counts here as well: its words stay in its chapter.
+     */
     private static int[] budget(List<Family> chapters, int total) {
         long[] weights = new long[chapters.size()];
         double[] shares = new double[chapters.size()];
@@ -400,7 +477,27 @@ public final class SectionPlanner {
             weights[i] = chapters.get(i).weight;
             shares[i] = chapters.get(i).share;
         }
-        return WordBudget.spread(total, weights, shares, SECTION_FLOOR);
+        int[] words = WordBudget.spread(total, weights, shares, SECTION_FLOOR);
+        List<Integer> outline = new ArrayList<Integer>();
+        long together = 0;
+        for (int i = 0; i < chapters.size(); i++) {
+            if (chapters.get(i).kind == SectionPlan.ChapterKind.GLIEDERUNG && !WordBudget.hasShare(shares, i)) {
+                outline.add(i);
+                together += words[i];
+            }
+        }
+        if (outline.size() > 1) {
+            long[] sections = new long[outline.size()];
+            for (int k = 0; k < sections.length; k++) {
+                Family family = chapters.get(outline.get(k));
+                sections[k] = family.members.size() + family.leadsOnly;
+            }
+            int[] bySections = WordBudget.withFloor(together, sections, 0);
+            for (int k = 0; k < sections.length; k++) {
+                words[outline.get(k)] = bySections[k];
+            }
+        }
+        return words;
     }
 
     /**
@@ -448,7 +545,9 @@ public final class SectionPlanner {
                 break;
         }
         if (node.questionIds.isEmpty()) {
-            node.reasonOut = "noch keine Frage zu diesem Thema gestellt";
+            // the chapter of a given outline is a heading over its sections, not a topic waiting for a question
+            node.reasonOut = outlineChapters.contains(node.id()) ? OUTLINE_HEADING
+                    : "noch keine Frage zu diesem Thema gestellt";
             return;
         }
         int leads = 0;
@@ -463,6 +562,7 @@ public final class SectionPlanner {
             }
         }
         if (node.direct == 0) {
+            node.leadsOnly = leads > 0;
             node.reasonOut = leads > 0 ? "keine direkten Belege, nur weiterführende Hinweise"
                     : QuestionEvidence.LABEL_NONE;
             return;
@@ -474,7 +574,7 @@ public final class SectionPlanner {
     // ------------------------------------------------------------------------------------------------- families
 
     private String rootOf(Node node, Map<String, Node> nodes, Map<String, String> cardByAnchor) {
-        if (node.topic.getOrigin() == ResearchTopic.Origin.KONZEPT) {
+        if (headsChapter(node)) {
             return node.id();
         }
         String best = node.id();
@@ -491,7 +591,7 @@ public final class SectionPlanner {
             if (next == null || !seen.add(next.id())) {
                 return best;
             }
-            if (next.topic.getOrigin() == ResearchTopic.Origin.KONZEPT) {
+            if (headsChapter(next)) {
                 return next.id();
             }
             if (next.candidate) {
@@ -705,10 +805,15 @@ public final class SectionPlanner {
         for (Map.Entry<Node, Node> entry : sectionOwner.entrySet()) {
             sectionOfTopic.put(entry.getKey().id(), sectionId(entry.getValue()));
         }
+        // The texts that are direct evidence in a planned section: none of them is a lead of another section.
+        Set<String> plannedDirect = new HashSet<String>();
+        for (Node placed : sectionOwner.keySet()) {
+            plannedDirect.addAll(placed.keys);
+        }
         Map<String, String> sectionOfQuestion = new HashMap<String, String>();
         List<List<Part>> parts = new ArrayList<List<Part>>();
         for (Family family : chapters) {
-            parts.add(parts(family, nodes, sectionOwner, sectionOfQuestion, notes));
+            parts.add(parts(family, nodes, sectionOwner, sectionOfQuestion, plannedDirect, notes));
         }
         Map<String, List<SectionPlan.Contradiction>> open = openContradictions(sectionOfTopic, sectionOfQuestion,
                 notes);
@@ -729,7 +834,7 @@ public final class SectionPlanner {
             Family family = chapters.get(c);
             List<SectionPlan.Section> sections = new ArrayList<SectionPlan.Section>();
             for (Part part : parts.get(c)) {
-                sections.add(section(part, open.get(part.id), passagesOfTopic));
+                sections.add(section(part, open.get(part.id), passagesOfTopic, plannedDirect));
             }
             built.add(new SectionPlan.Chapter(family.id, family.title, family.kind,
                     family.root == null ? "" : family.root.id(), family.share, family.words, sections));
@@ -763,14 +868,15 @@ public final class SectionPlanner {
 
     /**
      * The sections of a chapter: one per topic with a section of its own, the chapter's words spread by weight. When
-     * the words hold more sections than the chapter has topics, the section with the most words per part gets one part
+     * the words hold more sections than the chapter has topics (never in a chapter of a given outline, whose sections
+     * are the outline's), the section with the most words per part gets one part
      * more, as long as it has a question with direct evidence for it and every part keeps {@link #SECTION_WORDS}
      * words. A split section's first part keeps the topic's name, its questions without direct evidence and the topics
      * gone into it; every other part carries the text of its heaviest question. The parts share the section's words by
      * the direct texts and sources of their questions.
      */
     private List<Part> parts(Family family, Map<String, Node> nodes, Map<Node, Node> sectionOwner,
-                             Map<String, String> sectionOfQuestion, List<String> notes) {
+                             Map<String, String> sectionOfQuestion, Set<String> plannedDirect, List<String> notes) {
         int k = family.own.size();
         List<List<Node>> members = new ArrayList<List<Node>>();
         long[] weights = new long[k];
@@ -789,11 +895,18 @@ public final class SectionPlanner {
                 weights[i] += node.weight;
             }
         }
-        int[] words = WordBudget.withFloor(family.words, weights, SECTION_FLOOR);
+        int floor = SECTION_FLOOR;
+        if (family.kind == SectionPlan.ChapterKind.GLIEDERUNG && k > 0 && family.words < (long) SECTION_FLOOR * k) {
+            // An outline keeps every section, so its chapter may hold less than the floor for each. Without any floor
+            // the words would go by evidence alone and a thin section would get a few dozen while its material holds
+            // more: every section gets half the average first, the rest goes by weight.
+            floor = (int) (family.words / k / 2);
+        }
+        int[] words = WordBudget.withFloor(family.words, weights, floor);
         // The material bound comes before the floor and the split: words a section cannot hold go to the others.
         int[] bounds = new int[k];
         for (int i = 0; i < k; i++) {
-            bounds[i] = bound(members.get(i), family.own.get(i), null);
+            bounds[i] = bound(members.get(i), family.own.get(i), null, plannedDirect);
         }
         words = WordBudget.capped(words, bounds, weights);
         int held = 0;
@@ -860,7 +973,7 @@ public final class SectionPlanner {
             pieces.add(new Part(sectionId(own), own.name(), own, inSection, first, firstWeight));
             for (int g = 1; g < groups.size(); g++) {
                 List<String> group = groups.get(g);
-                String id = sectionId(own) + "-teil-" + (g + 1);
+                String id = sectionId(own) + Placement.FURTHER_PART + (g + 1);
                 pieces.add(new Part(id, memory.evidenceOf(group.get(0)).getQuestion().getText(), own,
                         Collections.singletonList(own), new LinkedHashSet<String>(group), sum(group, questionWeight)));
                 for (String questionId : group) {
@@ -884,7 +997,7 @@ public final class SectionPlanner {
         for (int p = 0; p < parts.size(); p++) {
             Part part = parts.get(p);
             partWords[p] = part.words;
-            partBounds[p] = bound(part.topics, part.own, part.ownQuestions);
+            partBounds[p] = bound(part.topics, part.own, part.ownQuestions, plannedDirect);
             partWeights[p] = part.weight;
         }
         partWords = WordBudget.capped(partWords, partBounds, partWeights);
@@ -903,9 +1016,16 @@ public final class SectionPlanner {
 
     /**
      * The most words a section of {@code topics} may plan: {@link #wordsPerPassage} per passage of its material, its
-     * direct evidence and its leads, one per text, as {@link #section} lists them; no bound when none is set.
+     * direct evidence and its leads, one per text, as {@link #section} lists them; no bound when none is set. A lead
+     * whose text is direct evidence of a planned section ({@code plannedDirect}) is no material: it is this
+     * section's own direct evidence, counted already, or it is told in the other section. Nor are the leads of a
+     * question without direct evidence: the writer of the plan does not get them
+     * ({@code PlanSectionWriter.prepare} leaves them out of a section that has an answered question, and only such
+     * sections are planned), so words planned for them would be asked of passages that are never handed over (the
+     * second real book held 186 leads against 77 direct passages). A lead such a question shares with an answered
+     * one counts through the answered one.
      */
-    private int bound(List<Node> topics, Node own, Set<String> ownQuestions) {
+    private int bound(List<Node> topics, Node own, Set<String> ownQuestions, Set<String> plannedDirect) {
         if (wordsPerPassage <= 0) {
             return Integer.MAX_VALUE;
         }
@@ -922,8 +1042,13 @@ public final class SectionPlanner {
                 for (EvidenceVerdict verdict : evidence.getDirect()) {
                     texts.add(verdict.getTextKey());
                 }
+                if (evidence.getDirectCount() == 0) {
+                    continue;
+                }
                 for (EvidenceVerdict verdict : evidence.getLeads()) {
-                    texts.add(verdict.getTextKey());
+                    if (!plannedDirect.contains(verdict.getTextKey())) {
+                        texts.add(verdict.getTextKey());
+                    }
                 }
             }
         }
@@ -978,8 +1103,12 @@ public final class SectionPlanner {
         return sum;
     }
 
+    /**
+     * @param plannedDirect the texts that are direct evidence in a planned section, this one included: none of them
+     *                      is listed as a lead here
+     */
     private SectionPlan.Section section(Part part, List<SectionPlan.Contradiction> open,
-                                        Map<String, List<String>> passagesOfTopic) {
+                                        Map<String, List<String>> passagesOfTopic, Set<String> plannedDirect) {
         Map<String, Builder> direct = new LinkedHashMap<String, Builder>();
         Map<String, Builder> further = new LinkedHashMap<String, Builder>();
         List<SectionPlan.Question> questions = new ArrayList<SectionPlan.Question>();
@@ -1007,6 +1136,7 @@ public final class SectionPlanner {
             }
         }
         further.keySet().removeAll(direct.keySet());
+        further.keySet().removeAll(plannedDirect);
         List<SectionPlan.Evidence> evidence = new ArrayList<SectionPlan.Evidence>();
         for (Builder builder : direct.values()) {
             SectionPlan.Evidence entry = builder.build();

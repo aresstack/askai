@@ -107,6 +107,90 @@ public class ScopingBriefApprovalTest {
      * PR 07 reverses the old no-content gate for exactly two structural cases: a concept without
      * first-level cards and an empty mission. The submit-scope tag shows the reason while disabled.
      */
+    /**
+     * No silent model choice: the session's first message begins Concept, the technical log names each role's
+     * model, and the chat says once, in the session's language, that the roles switch between two models.
+     */
+    @Test
+    public void theConceptStartNamesEachRolesModelAndSaysOnceThatTheRolesSwitchModels() throws Exception {
+        Fx fx = new Fx(portWith(binding("default", "gemma4:e2b"), binding("phase.scoping", "gemma4:e2b"),
+                binding("phase.scoping.questions", "gemma4:12b")));
+        fx.session.dispatch(ResearchCommandType.START, null);
+        assertTrue(fx.resources.transitions().awaitEffects(5000));
+
+        assertTrue("technical: " + fx.sink.technical, fx.sink.technical.contains("[phase-models] Concept: "
+                + "phase.scoping=gemma4:e2b, phase.scoping.questions=gemma4:12b, scope=gemma4:e2b, "
+                + "judge=gemma4:e2b, layout-repair=gemma4:e2b"));
+        assertEquals("infos: " + fx.sink.infos, 1, countContaining(fx.sink.infos,
+                "Concept switches between gemma4:e2b and gemma4:12b, which costs load time."));
+    }
+
+    @Test
+    public void rolesOnOneModelAreLoggedWithoutAChatLine() throws Exception {
+        Fx fx = new Fx(portWith(binding("default", "gemma4:12b")));
+        fx.session.dispatch(ResearchCommandType.START, null);
+        assertTrue(fx.resources.transitions().awaitEffects(5000));
+
+        assertTrue("technical: " + fx.sink.technical, fx.sink.technical.contains("[phase-models] Concept: "
+                + "phase.scoping=gemma4:12b, phase.scoping.questions=gemma4:12b, scope=gemma4:12b, "
+                + "judge=gemma4:12b, layout-repair=gemma4:12b"));
+        assertEquals("infos: " + fx.sink.infos, 0, countContaining(fx.sink.infos, "switches between"));
+    }
+
+    private static int countContaining(List<String> lines, String text) {
+        int count = 0;
+        for (String line : lines) {
+            if (line != null && line.contains(text)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static com.aresstack.askai.agent.model.port.resource.SlotBinding binding(String slot, String model) {
+        return new com.aresstack.askai.agent.model.port.resource.SlotBinding(
+                com.aresstack.askai.agent.model.port.ModelSlot.of(slot), "ollama",
+                com.aresstack.askai.agent.model.port.resource.ModelHandle.of("ollama-" + model.replace(':', '-')),
+                16384, model);
+    }
+
+    /** A port that only answers the resource view; any call or warm-up would be a test error. */
+    private static com.aresstack.askai.agent.model.port.ModelPort portWith(
+            final com.aresstack.askai.agent.model.port.resource.SlotBinding... bindings) {
+        return new com.aresstack.askai.agent.model.port.ModelPort() {
+            public java.util.concurrent.CompletableFuture<com.aresstack.askai.agent.model.port.resource.SlotReservation>
+                    reserve(com.aresstack.askai.agent.model.port.resource.SlotRequest request) {
+                throw new AssertionError("no model call expected");
+            }
+
+            public com.aresstack.askai.agent.model.port.ModelCall chat(
+                    com.aresstack.askai.agent.model.port.resource.SlotReservation reservation,
+                    com.aresstack.askai.agent.model.port.ChatRequest request,
+                    com.aresstack.askai.agent.model.port.ChatListener listener) {
+                throw new AssertionError("no model call expected");
+            }
+
+            public com.aresstack.askai.agent.model.port.ModelCall chat(
+                    com.aresstack.askai.agent.model.port.ChatRequest request,
+                    com.aresstack.askai.agent.model.port.ChatListener listener) {
+                throw new AssertionError("no model call expected");
+            }
+
+            public java.util.concurrent.CompletableFuture<Void> warm(
+                    com.aresstack.askai.agent.model.port.ModelSlot slot) {
+                return java.util.concurrent.CompletableFuture.completedFuture(null);
+            }
+
+            public com.aresstack.askai.agent.model.port.resource.ResourceSnapshot resources() {
+                return new com.aresstack.askai.agent.model.port.resource.ResourceSnapshot(java.time.Instant.now(),
+                        java.util.Collections.singletonList(new com.aresstack.askai.agent.model.port.resource
+                                .ModelEndpoint("ollama", "Ollama",
+                                com.aresstack.askai.agent.model.port.resource.ModelEndpoint.Kind.LOCAL, -1, true)),
+                        java.util.Arrays.asList(bindings), null, null, true);
+            }
+        };
+    }
+
     @Test
     public void submitOnAnEmptyConceptOrAnEmptyMissionIsRefusedWithAReason() {
         Fx fx = new Fx();
@@ -461,6 +545,10 @@ public class ScopingBriefApprovalTest {
         final ResearchAgentSession session;
 
         Fx() {
+            this(null);
+        }
+
+        Fx(com.aresstack.askai.agent.model.port.ModelPort port) {
             final ProductiveResearchSessionResources[] holder = new ProductiveResearchSessionResources[1];
             ResearchControlEndpoint control = new ResearchControlEndpoint(registry, "s1", 7L,
                     new ResearchControlContext() {
@@ -494,7 +582,7 @@ public class ScopingBriefApprovalTest {
             resources = new ProductiveResearchSessionResources("s1", new OoResearchStateMachine("s1"),
                     null, null, null, tempProjectContext(), control, null, null, null);
             holder[0] = resources;
-            session = new ResearchAgentSession(backend, null, new PlainHost(sink), "s1", "p1", resources);
+            session = new ResearchAgentSession(backend, null, new PlainHost(sink, port), "s1", "p1", resources);
             session.activate();
         }
     }
@@ -597,9 +685,16 @@ public class ScopingBriefApprovalTest {
 
     private static final class PlainHost implements AgentHostContext {
         private final AgentConversationSink sink;
+        private final com.aresstack.askai.agent.model.port.ModelPort port;
 
-        PlainHost(AgentConversationSink sink) {
+        PlainHost(AgentConversationSink sink, com.aresstack.askai.agent.model.port.ModelPort port) {
             this.sink = sink;
+            this.port = port;
+        }
+
+        @Override
+        public <T> T getService(Class<T> type) {
+            return type == com.aresstack.askai.agent.model.port.ModelPort.class ? type.cast(port) : null;
         }
 
         public UiExecutor getUiExecutor() {
@@ -646,10 +741,16 @@ public class ScopingBriefApprovalTest {
     private static final class RecordingSink implements AgentConversationSink {
         final List<String> problems = new ArrayList<String>();
         final List<String> infos = new ArrayList<String>();
+        final List<String> technical = new ArrayList<String>();
 
         @Override
         public void appendInfoMessage(String messageId, String markdown) {
             infos.add(markdown);
+        }
+
+        @Override
+        public void appendTechnicalLog(String line) {
+            technical.add(line);
         }
 
         public void appendUserMessage(String messageId, String markdown) {

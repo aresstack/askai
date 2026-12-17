@@ -138,6 +138,13 @@ public final class ScopePatchOperations {
             }
 
             public void applyTo(ResearchScopeDraft.Builder builder) {
+                // A deliverable without a length changes the synthesis policy, never wipes a length already stated.
+                ResearchDeliverable current = builder.currentDeliverable();
+                if (!deliverable.hasTargetLength() && current != null && current.hasTargetLength()) {
+                    builder.deliverable(new ResearchDeliverable(current.getTargetLengthMin(),
+                            current.getTargetLengthMax(), current.getLengthUnit(), deliverable.getSynthesisPolicy()));
+                    return;
+                }
                 builder.deliverable(deliverable);
             }
 

@@ -86,6 +86,7 @@ public class QueryPlannerTest {
         assertEquals(Arrays.asList("Java Classloader Plugins", "Classloader Hierarchie Plugins",
                 "Plugin Isolation Classloader Leck"), first.queries());
         assertEquals("", first.getNote());
+        assertFalse("an answered node is no failure", first.isFailed());
         assertEquals(Arrays.asList("Java Modulsystem", "JPMS Module Layer Plugins"),
                 result.getNodes().get(1).queries());
         assertEquals(Arrays.asList(256, 256), chat.budgets);
@@ -99,9 +100,47 @@ public class QueryPlannerTest {
 
         ConceptQueryPlan.NodePlan plan = result.getNodes().get(0);
         assertEquals(Collections.singletonList("Java Classloader Plugins"), plan.queries());
-        assertTrue(plan.getNote(), plan.getNote().contains("blacklisted"));
+        // the repaired answer is well formed, but its only query is blacklisted: nothing new, no planner failure
+        assertEquals("no new query from the planner, base query only: no usable new query; refused: \"Spring "
+                + "Plugins\" (blacklisted term \"Spring\")", plan.getNote());
+        assertEquals("", plan.getFailure());
+        assertFalse(plan.isFailed());
         assertEquals(2, chat.calls.size());
         assertTrue(chat.calls.get(1).get(3).getContent().startsWith("Your answer was rejected"));
+    }
+
+    /**
+     * A16: an answer that only proposes queries already searched, blacklisted or repeated means the node has nothing
+     * new, which is no failure; a malformed proposal (too short or too long) or an empty list stays a failure.
+     */
+    @Test
+    public void onlyKnownQueriesAreNothingNewButMalformedOnesStayAFailure() {
+        ScriptedChat known = new ScriptedChat()
+                .answer("{\"queries\":[\"Java Classloader Plugins\",\"java classloader\"]}")
+                .answer("{\"queries\":[\"Java Classloader Plugins\",\"Java Classloader Plugins\"]}");
+        ConceptQueryPlan.NodePlan exhausted = QueryPlanner.planConcept(known, request("de", 3,
+                node("n1", "Classloader", "Java Classloader Plugins"))).getNodes().get(0);
+        assertEquals(Collections.singletonList("Java Classloader Plugins"), exhausted.queries());
+        assertFalse(exhausted.getNote(), exhausted.isFailed());
+        assertTrue(exhausted.getNote(), exhausted.getNote().startsWith("no new query from the planner, base query "
+                + "only: no usable new query; refused: \"Java Classloader Plugins\" (already searched)"));
+        assertEquals(2, known.calls.size());
+
+        String tooLong = new String(new char[QueryPlanner.MAX_QUERY_LENGTH + 1]).replace('\0', 'x');
+        ScriptedChat malformed = new ScriptedChat()
+                .answer("{\"queries\":[\"java classloader\",\"" + tooLong + "\"]}")
+                .answer("{\"queries\":[\"ab\"]}");
+        ConceptQueryPlan.NodePlan invalid = QueryPlanner.planConcept(malformed, request("de", 3,
+                node("n1", "Classloader", "Java Classloader Plugins"))).getNodes().get(0);
+        assertEquals(ConceptQueryPlan.FAILURE_INVALID, invalid.getFailure());
+        assertTrue(invalid.getNote(), invalid.getNote().startsWith("invalid planner answer, base query only: no "
+                + "usable new query; refused: \"ab\" (length)"));
+
+        ScriptedChat empty = new ScriptedChat().answer("{\"queries\":[]}").answer("{\"queries\":[]}");
+        ConceptQueryPlan.NodePlan none = QueryPlanner.planConcept(empty, request("de", 3,
+                node("n1", "Classloader", "Java Classloader Plugins"))).getNodes().get(0);
+        assertEquals(ConceptQueryPlan.FAILURE_INVALID, none.getFailure());
+        assertEquals("invalid planner answer, base query only: no usable new query", none.getNote());
     }
 
     @Test
@@ -114,8 +153,10 @@ public class QueryPlannerTest {
 
         assertEquals(Collections.singletonList("java class loading"), result.getNodes().get(0).queries());
         assertTrue(result.getNodes().get(0).getNote().contains("offline"));
+        assertEquals(ConceptQueryPlan.FAILURE_CALL, result.getNodes().get(0).getFailure());
         assertEquals(Collections.singletonList("java module system"), result.getNodes().get(1).queries());
         assertTrue(result.getNodes().get(1).getNote().contains("planner failed"));
+        assertEquals(ConceptQueryPlan.FAILURE_ERROR, result.getNodes().get(1).getFailure());
     }
 
     @Test
@@ -140,6 +181,25 @@ public class QueryPlannerTest {
         assertEquals(1, chat.calls.size());
         assertEquals(Collections.singletonList("Java Modulsystem"), result.getNodes().get(1).queries());
         assertTrue(result.getNodes().get(1).getNote().contains("stopped"));
+        assertEquals("a node never asked because of the stop says so", ConceptQueryPlan.FAILURE_STOPPED,
+                result.getNodes().get(1).getFailure());
+        assertFalse("the node answered before the stop is no failure", result.getNodes().get(0).isFailed());
+    }
+
+    /** A16: a call that ends without an answer while the run is being stopped counts as stopped, not as failed. */
+    @Test
+    public void aCallCutByTheStopCountsAsStopped() {
+        final ScriptedChat chat = new ScriptedChat()
+                .answer(MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE, "cancelled"));
+        ConceptQueryPlan.Result result = QueryPlanner.planConcept(chat, request("de", 2,
+                        node("n1", "Classloader", "Java Classloader Plugins"),
+                        node("n2", "Modulsystem", "Java Modulsystem")),
+                () -> !chat.calls.isEmpty());
+        assertEquals(1, chat.calls.size());
+        assertEquals(ConceptQueryPlan.FAILURE_STOPPED, result.getNodes().get(0).getFailure());
+        assertEquals("model call failed (PROVIDER_FAILURE), base query only: cancelled",
+                result.getNodes().get(0).getNote());
+        assertEquals(ConceptQueryPlan.FAILURE_STOPPED, result.getNodes().get(1).getFailure());
     }
 
     @Test

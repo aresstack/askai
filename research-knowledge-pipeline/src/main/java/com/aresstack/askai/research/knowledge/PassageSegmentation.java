@@ -59,6 +59,20 @@ public final class PassageSegmentation {
         STRUCTURE_ONLY
     }
 
+    /**
+     * Package D (11 Dec 2026): a paragraph block that says nothing ({@link StatementlessText}: navigation, a heading
+     * or question on its own, a table of contents, the page frame) becomes no passage; its sentences are still
+     * recorded. The WHOLE block is judged once, with its line breaks, before it is cut: a question keeps the answer
+     * on its next line, and every piece of one block shares its verdict. The neighbour rules
+     * ({@link StatementlessText#keptByNeighbours}, the same the book run applies to stored passages) keep a block with a
+     * single question and its short answer, and the blocks a paragraph ending in a colon announces. The system
+     * property
+     * {@value #KEEP_STATEMENTLESS_PROPERTY}{@code =true} turns this off. The segmentation version stays: stored
+     * passages are not cut again (that would embed every workspace anew); the book run sets such stored passages
+     * aside by the same rules.
+     */
+    public static final String KEEP_STATEMENTLESS_PROPERTY = "askai.passages.keepStatementless";
+    private final boolean dropsStatementless = !Boolean.getBoolean(KEEP_STATEMENTLESS_PROPERTY);
     private final SentenceSegmentationPort sentenceSegmentation;
     private final EmbeddingPort embeddings;
     private final String segmentationVersion;
@@ -130,7 +144,11 @@ public final class PassageSegmentation {
         Map<String, EmbeddingPort.EmbeddingVector> passageVectors =
                 new LinkedHashMap<String, EmbeddingPort.EmbeddingVector>();
         int ordinal = 0;
+        boolean[] statementless = dropsStatementless ? statementlessBlocks(capture.getBlocks())
+                : new boolean[capture.getBlocks().size()];
+        int blockIndex = 0;
         for (SourceCapture.StructuralBlock block : capture.getBlocks()) {
+            boolean saysNothing = statementless[blockIndex++];
             List<Sentence> blockSentences = new ArrayList<Sentence>();
             for (String text : sentencesOf(block)) {
                 int sentenceOrdinal = ordinal++;
@@ -141,6 +159,9 @@ public final class PassageSegmentation {
             allSentences.addAll(blockSentences);
             if (blockSentences.isEmpty() || block.getKind() == SourceCapture.BlockKind.HEADING) {
                 continue; // headings structure the heading path; they are no passage content
+            }
+            if (saysNothing) {
+                continue; // package D: navigation, a lone heading or question, contents: no passage
             }
             for (List<Sentence> semantic : splitSemantically(blockSentences, block)) {
                 for (Piece piece : fitToBudget(semantic)) {
@@ -163,6 +184,30 @@ public final class PassageSegmentation {
             }
         }
         return new Result(allSentences, allPassages, passageVectors);
+    }
+
+    /**
+     * Which blocks say nothing (package D): a paragraph block of any kind but {@link StatementlessText.Kind#STATEMENT},
+     * except what the neighbour rules keep ({@link StatementlessText#keptByNeighbours}: a single question with its
+     * short answer, the blocks a paragraph ending in a colon announces).
+     */
+    public static boolean[] statementlessBlocks(List<SourceCapture.StructuralBlock> blocks) {
+        int n = blocks.size();
+        StatementlessText.Kind[] kind = new StatementlessText.Kind[n];
+        boolean[] paragraph = new boolean[n];
+        List<String> texts = new ArrayList<String>(n);
+        for (int i = 0; i < n; i++) {
+            SourceCapture.StructuralBlock block = blocks.get(i);
+            paragraph[i] = block.getKind() == SourceCapture.BlockKind.PARAGRAPH;
+            kind[i] = paragraph[i] ? StatementlessText.classify(block.getText()) : StatementlessText.Kind.STATEMENT;
+            texts.add(block.getText());
+        }
+        boolean[] kept = StatementlessText.keptByNeighbours(texts, kind, paragraph);
+        boolean[] drop = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            drop[i] = kind[i] != StatementlessText.Kind.STATEMENT && !kept[i];
+        }
+        return drop;
     }
 
     /** One embedding input: whole sentences, or one piece of a sentence longer than the budget. */

@@ -11,6 +11,7 @@ import com.aresstack.askai.research.runtime.writer.CitationValidator;
 import com.aresstack.askai.research.sentencecheck.SentenceVerdict.Verdict;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -119,14 +120,21 @@ public final class MissionCheck {
     public static final class SourceInfo {
         private final String kind;
         private final String jurisdiction;
+        private final String address;
 
         /**
          * @param kind         the kind of source ({@code BEHOERDE_UNFALLVERSICHERUNG}, {@code HERSTELLER_HANDEL}, ...)
          * @param jurisdiction its legal space ({@code DE}, {@code AT}, {@code EU}, ...), empty when unknown
          */
         public SourceInfo(String kind, String jurisdiction) {
+            this(kind, jurisdiction, "");
+        }
+
+        /** @param address the address of the source as the rating read it; empty when unknown */
+        public SourceInfo(String kind, String jurisdiction, String address) {
             this.kind = upper(kind).isEmpty() ? UNRATED : upper(kind);
             this.jurisdiction = upper(jurisdiction);
+            this.address = BookSection.clean(address);
         }
 
         public String getKind() {
@@ -136,16 +144,28 @@ public final class MissionCheck {
         public String getJurisdiction() {
             return jurisdiction;
         }
+
+        /** The address of the source, empty when the rating gave none. */
+        public String getAddress() {
+            return address;
+        }
     }
 
-    /** A cited sentence of the text: its verdict and the keys of the passages it cites. */
+    /** A cited sentence of the text: its section, its verdict and the keys of the passages it cites. */
     private static final class CitedSentence {
+        private final String sectionId;
         private final Verdict verdict;
         private final Set<String> keys;
 
-        CitedSentence(Verdict verdict, Set<String> keys) {
+        CitedSentence(String sectionId, Verdict verdict, Set<String> keys) {
+            this.sectionId = sectionId;
             this.verdict = verdict;
             this.keys = keys;
+        }
+
+        /** Whether the sentence counts for something whose section is the given one ({@code null}: any section). */
+        boolean in(String section) {
+            return section == null || section.equals(sectionId);
         }
     }
 
@@ -157,6 +177,10 @@ public final class MissionCheck {
     private final Map<String, SourceInfo> sources = new HashMap<String, SourceInfo>();
     private int requestedMinWords;
     private int requestedMaxWords;
+    private final Set<String> headings = new LinkedHashSet<String>();
+    private Map<String, String> sectionOfQuestion;
+    private boolean withoutConcept;
+    private boolean lastRound;
 
     public MissionCheck(ResearchMemory memory) {
         if (memory == null) {
@@ -202,6 +226,48 @@ public final class MissionCheck {
         return this;
     }
 
+    /**
+     * Topics that are no topics of their own but the headings over others (the chapters of an outline given from
+     * outside): they have no question and no section by design, so the report names them in one line instead of
+     * listing each as a topic that is not treated.
+     */
+    public MissionCheck headings(Collection<String> topicIds) {
+        headings.addAll(topicIds);
+        return this;
+    }
+
+    /**
+     * The section the plan gave each question (question id to section id). With it the report counts for a question,
+     * and for a topic with a place in the plan, the sentences of that section only; for a topic with a section of
+     * its own also those of the further parts the plan split that section into ({@link Placement#FURTHER_PART}).
+     * Without it every sentence of the text that cites one of their passages counts, which is right while a passage
+     * belongs to one question, and
+     * wrong when the same passage is evidence for questions of several sections: each of them would be credited with
+     * the sentences of all the others. A topic the plan gave no section then counts no sentence: it has no section
+     * of its own, and the sentences that cite its passages (a lead of it that is direct evidence of another topic)
+     * stand in the sections of other topics and count there. Its line would else read "behandelt" beside "nicht
+     * aufgenommen". A question without a section still counts through the whole text, and its line says so.
+     */
+    public MissionCheck questionSections(Map<String, String> sectionByQuestionId) {
+        sectionOfQuestion = new HashMap<String, String>(sectionByQuestionId);
+        return this;
+    }
+
+    /** The text was written without a concept: the report has no list of the concept's topics, not an empty one. */
+    public MissionCheck withoutConcept(boolean value) {
+        withoutConcept = value;
+        return this;
+    }
+
+    /**
+     * No later round follows this report (a run that writes the book in one go): a passage the evidence check gave
+     * no verdict on is reported as that, not as one that will be checked again.
+     */
+    public MissionCheck lastRound(boolean value) {
+        lastRound = value;
+        return this;
+    }
+
     /** The report as the stored data stand now. */
     public MissionReport report(long timeMillis) {
         MissionReport.Counts all = new MissionReport.Counts();
@@ -213,6 +279,7 @@ public final class MissionCheck {
         Map<String, String> titles = new HashMap<String, String>();
         int written = 0;
         int statedAsFact = 0;
+        List<MissionReport.FactLine> factLines = new ArrayList<MissionReport.FactLine>();
         int foreignRuleUnmarked = 0;
         int unknownMarkers = 0;
         int citations = 0;
@@ -242,6 +309,10 @@ public final class MissionCheck {
                 counts.add(state.getVerdict(), true);
                 all.add(state.getVerdict(), true);
                 statedAsFact += state.isStatedAsFact() ? 1 : 0;
+                if (state.isStatedAsFact()) {
+                    // listed where it is counted, so the list is as long as the count
+                    factLines.add(factLine(section, sentence.getText(), state));
+                }
                 foreignRuleUnmarked += state.isForeignRuleUnmarked() ? 1 : 0;
                 Set<String> keys = new HashSet<String>();
                 Set<String> counted = new HashSet<String>();
@@ -262,7 +333,7 @@ public final class MissionCheck {
                         citedSources.add(citation.getSourceId());
                     }
                 }
-                cited.add(new CitedSentence(state.getVerdict(), keys));
+                cited.add(new CitedSentence(section.getSectionId(), state.getVerdict(), keys));
             }
             int words = words(section.getText());
             written += words;
@@ -293,7 +364,12 @@ public final class MissionCheck {
 
         List<MissionReport.TopicLine> conceptTopics = new ArrayList<MissionReport.TopicLine>();
         List<MissionReport.TopicLine> foundTopics = new ArrayList<MissionReport.TopicLine>();
+        List<String> headingNames = new ArrayList<String>();
         for (ResearchTopic topic : memory.topics()) {
+            if (headings.contains(topic.getId())) {
+                headingNames.add(topic.getName());
+                continue;
+            }
             TopicEvidence evidence = memory.evidenceOfTopic(topic.getId());
             Set<String> keys = new HashSet<String>();
             for (String questionId : evidence.getQuestionIds()) {
@@ -313,13 +389,23 @@ public final class MissionCheck {
             for (String id : fromPlan == null ? Collections.<String>emptySet() : fromPlan) {
                 keys.addAll(keysOf(id, ""));
             }
+            Placement placement = placementOf.get(topic.getId());
+            String own = sectionOfQuestion == null || placement == null || placement.getSectionId().isEmpty() ? null
+                    : placement.getSectionId();
+            // counted by sections, a topic without a section has no sentence of its own
+            boolean nowhere = sectionOfQuestion != null && own == null;
+            // a section the plan split by its questions: the further parts are the topic's as the first one is.
+            // A topic that went into another one's section sits in the first part only
+            String furtherParts = own == null || placement.getFate() != Placement.Fate.EIGENER_ABSCHNITT ? null
+                    : own + Placement.FURTHER_PART;
             MissionReport.Counts counts = new MissionReport.Counts();
             for (CitedSentence sentence : cited) {
-                if (!Collections.disjoint(sentence.keys, keys)) {
+                if (!nowhere && (sentence.in(own) || (furtherParts != null
+                        && sentence.sectionId.startsWith(furtherParts)))
+                        && !Collections.disjoint(sentence.keys, keys)) {
                     counts.add(sentence.verdict, true);
                 }
             }
-            Placement placement = placementOf.get(topic.getId());
             String sectionTitle = "";
             if (placement != null && !placement.getSectionId().isEmpty()) {
                 String title = titles.get(placement.getSectionId());
@@ -335,17 +421,19 @@ public final class MissionCheck {
         List<MissionReport.QuestionLine> questions = new ArrayList<MissionReport.QuestionLine>();
         for (QuestionEvidence evidence : memory.all()) {
             Set<String> keys = evidenceKeys(evidence);
+            String own = sectionOfQuestion == null ? null : sectionOfQuestion.get(evidence.getQuestion().getId());
             int citing = 0;
             int covered = 0;
             for (CitedSentence sentence : cited) {
-                if (!Collections.disjoint(sentence.keys, keys)) {
+                if (sentence.in(own) && !Collections.disjoint(sentence.keys, keys)) {
                     citing++;
                     covered += sentence.verdict == Verdict.GEDECKT ? 1 : 0;
                 }
             }
             ResearchTopic topic = memory.currentTopic(evidence.getQuestion().getTopicId());
+            String ownTitle = own == null ? "" : titles.containsKey(own) ? titles.get(own) : own + ", nicht im Text";
             questions.add(new MissionReport.QuestionLine(evidence, topic == null ? "" : topic.getName(), citing,
-                    covered));
+                    covered, own == null ? "" : own, ownTitle));
         }
 
         List<MissionReport.ContradictionLine> open = new ArrayList<MissionReport.ContradictionLine>();
@@ -362,7 +450,25 @@ public final class MissionCheck {
         return new MissionReport(timeMillis, requestedMinWords, requestedMaxWords, written, sectionLines, all,
                 statedAsFact, foreignRuleUnmarked, unknownMarkers, conceptTopics, foundTopics, unknownPlacements,
                 questions, open, states, contradictions != null, citations, byCount(byKind),
-                byCount(byJurisdiction), citedSources.size());
+                byCount(byJurisdiction), citedSources.size(),
+                new MissionReport.Reading(headingNames, sectionOfQuestion != null, withoutConcept, lastRound),
+                factLines);
+    }
+
+    /**
+     * A sentence the sentence check found to state a claim of a maker, trader or association as a fact, as it judged
+     * it, with the passages the claim comes from and what the source rating says of their sources.
+     */
+    private MissionReport.FactLine factLine(BookSection section, String sentence, SentenceLookup.State state) {
+        List<MissionReport.FactSource> from = new ArrayList<MissionReport.FactSource>();
+        for (BookSection.Citation citation : state.getStatedAsFactBy()) {
+            SourceInfo info = sources.get(citation.getSourceId());
+            from.add(new MissionReport.FactSource(citation.getMarker(), citation.getPassageId(),
+                    citation.getSourceId(), info == null ? "" : info.getAddress(),
+                    info == null ? UNRATED : info.getKind()));
+        }
+        return new MissionReport.FactLine(section.getSectionId(), section.getTitle().isEmpty()
+                ? section.getSectionId() : section.getTitle(), sentence, state.getVerdict(), from);
     }
 
     /** The order of found topics in the report: placed, merged, left out, outside the fence, unclear, no fate. */

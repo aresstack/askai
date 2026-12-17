@@ -90,15 +90,21 @@ final class SetupModelProvider {
 
     /**
      * Stores the provider choice, the base URL and the {@code default} slot's model; a typed key (not empty) is
-     * stored encrypted, an empty one keeps the stored key. Other tasks' models and the API's other settings stay.
-     * Clears {@code typedKey}.
+     * stored encrypted, an empty one keeps the stored key. Other tasks' models and the API's other settings stay, and
+     * so does a provider value this build does not know unless the API is chosen. Clears {@code typedKey}.
      */
     void save(SetupDraft draft, char[] typedKey) throws IOException {
         try {
             ModelProviderSettings stored = repository.load();
-            repository.save(stored.withProvider(draft.useApi() ? ModelProviderKind.OPENAI_COMPATIBLE
+            ModelProviderSettings chosen = stored.withProvider(draft.useApi() ? ModelProviderKind.OPENAI_COMPATIBLE
                     : ModelProviderKind.OLLAMA).withApi(draft.apiBaseUrl(), draft.apiDefaultModel())
-                    .withKeePassEntry(draft.apiKeePassEntry()));
+                    .withKeePassEntry(draft.apiKeePassEntry());
+            if (stored.hasUnknownProvider() && !draft.useApi()) {
+                // the wizard showed Ollama only because it cannot show the unknown value: no silent rewrite, the
+                // value stays (and every research call names it) until a provider is picked in the settings
+                chosen = chosen.withUnknownProvider(stored.getUnknownProvider());
+            }
+            repository.save(chosen);
             if (draft.apiKeePassEntry().isEmpty() && typedKey != null && !new String(typedKey).trim().isEmpty()) {
                 char[] trimmed = new String(typedKey).trim().toCharArray();
                 try {

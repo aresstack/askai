@@ -343,9 +343,13 @@ final class PlaywrightBrowserSession implements BrowserSession, EngineGroupSessi
         List<BrowserLink> linksBefore = currentLinks;
         boolean hadPage = hasPage;
         searchTabsUsed = false;
+        // result pages (also opened by URL, a pager or a consent re-read) keep the plain innerText: the page-text
+        // capture is for READ pages only
+        driver.readSearchResults(true);
         try {
             return navigateAndCapture(query, consumer);
         } finally {
+            driver.readSearchResults(false);
             searchTabs = null;
             driver.closeSearchTabs(); // a parked challenge tab stays open; the session returns to its own page
             if (searchTabsUsed) {
@@ -810,13 +814,25 @@ final class PlaywrightBrowserSession implements BrowserSession, EngineGroupSessi
     public BrowserPageReadiness probe(String url) throws BrowserException {
         checkPolicy(url);
         currentDocument = null; // superseded by this navigation, whatever it brings
-        return readinessFrom(checkedSnapshot(readDocument(driver.open(url))));
+        // readiness needs the length and an excerpt only: the page-text capture runs once, for the read (a page with
+        // little visible text takes it in the probe too, see PlaywrightDriver.readForProbe)
+        driver.readForProbe(true);
+        try {
+            return readinessFrom(checkedSnapshot(readDocument(driver.open(url))));
+        } finally {
+            driver.readForProbe(false);
+        }
     }
 
     @Override
     public BrowserPageReadiness probeCurrent() throws BrowserException {
         requirePage();
-        return readinessFrom(checkedSnapshot(current()));
+        driver.readForProbe(true);
+        try {
+            return readinessFrom(checkedSnapshot(current()));
+        } finally {
+            driver.readForProbe(false);
+        }
     }
 
     @Override
@@ -1011,13 +1027,38 @@ final class PlaywrightBrowserSession implements BrowserSession, EngineGroupSessi
         }
     }
 
+    /**
+     * A document (a PDF) may hold this many times the text of a page (package D, 11 Dec 2026): a law or a guideline
+     * of 30 pages runs to 80,000 characters and more, and the cut at the page limit kept only the first third to
+     * half of each (its table of contents included), while no web page of the workspaces reached the page limit.
+     */
+    static final int DOCUMENT_TEXT_FACTOR = 5;
+
+    /** The most text a snapshot keeps: the page limit, or {@value #DOCUMENT_TEXT_FACTOR} times it for a document. */
+    static int textCap(BrowserLimits limits, boolean document) {
+        return textCap(limits, document, 0);
+    }
+
+    /**
+     * The most text a snapshot keeps. A page whose capture added {@code foldChars} of fold-out answers keeps the page
+     * limit for its visible text plus those answers, up to {@value #DOCUMENT_TEXT_FACTOR} times the limit in all
+     * (package D): the answers must never push visible text that plain innerText kept past the cut.
+     */
+    static int textCap(BrowserLimits limits, boolean document, int foldChars) {
+        long page = limits.getMaxTextChars();
+        long cap = document ? page * DOCUMENT_TEXT_FACTOR
+                : page + Math.min(Math.max(0, foldChars), page * (DOCUMENT_TEXT_FACTOR - 1));
+        return (int) Math.min(Integer.MAX_VALUE, cap);
+    }
+
     /** The post-redirect gate: the FINAL url must pass the policy or the page is abandoned. */
     private BrowserPageSnapshot checkedSnapshot(PlaywrightPageState state) throws BrowserException {
         requireAllowedFinalUrl(state.url);
         String text = state.text;
         boolean truncated = false;
-        if (text.length() > limits.getMaxTextChars()) {
-            text = text.substring(0, limits.getMaxTextChars());
+        int cap = textCap(limits, state.isDocument(), state.foldChars);
+        if (text.length() > cap) {
+            text = text.substring(0, cap);
             truncated = true;
         }
         List<BrowserLink> links = new ArrayList<BrowserLink>();
@@ -1058,10 +1099,13 @@ final class PlaywrightBrowserSession implements BrowserSession, EngineGroupSessi
         currentLinks = Collections.emptyList();
         hasPage = false;
         currentDocument = null;
+        driver.readForProbe(true); // the page it returns to is not read: no page-text capture
         try {
             driver.back();
         } catch (BrowserException ignored) {
             // No history to fall back to — the session simply has no current page anymore.
+        } finally {
+            driver.readForProbe(false);
         }
     }
 

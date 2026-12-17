@@ -1,0 +1,12 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Knöpfe im Reiter</title></head><body>
+<main><h1>Technik und Anschluss</h1>
+<div role="tablist"><button role="tab" aria-selected="true" aria-controls="t1">Allgemein</button><button role="tab" aria-selected="false" aria-controls="t2">Technik</button></div>
+<div role="tabpanel" id="t1"><p>Allgemeine Hinweise stehen in diesem Reiter.</p></div>
+<div role="tabpanel" id="t2" hidden>
+<h3><button aria-expanded="false" aria-controls="a1">Darf ich das Gerät selbst anschließen?</button></h3><div id="a1" hidden><p>Ja, an einer gewöhnlichen Steckdose ab dem nächsten Jahr.</p></div>
+<h3><button aria-expanded="false" aria-controls="a2">Brauche ich einen neuen Zähler?</button></h3><div id="a2" hidden><p>Nein, nicht sofort, der Tausch folgt später.</p></div>
+</div>
+<details><summary>Weitere Technik</summary><h3><button>Muss der Netzbetreiber zustimmen?</button></h3><div hidden>Nein, eine Meldung im Register genügt.</div></details>
+</main>
+<script type="application/json" id="expect">{"contains":["Darf ich das Gerät selbst anschließen?\nJa, an einer gewöhnlichen Steckdose ab dem nächsten Jahr.","Brauche ich einen neuen Zähler?\nNein, nicht sofort, der Tausch folgt später.","Muss der Netzbetreiber zustimmen?\nNein, eine Meldung im Register genügt."]}</script>
+</body></html>

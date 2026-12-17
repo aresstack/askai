@@ -62,6 +62,38 @@ public class SectionWriterBindingTest {
     }
 
     @Test
+    public void aPartWithMoreKeyPointsThanTheCapGivesEachOfThemOnePassage() {
+        SectionAssignment a = bound(8, Arrays.asList("a", "b", "c", "d"), Arrays.asList(Arrays.asList(1, 2),
+                Arrays.asList(3, 4), Arrays.asList(5, 6), Arrays.asList(7, 8))).passagesPerCall(2).build();
+        assertEquals("no key point is asked about with nothing to say it from", Arrays.asList(1, 3, 5, 7),
+                numbers(SectionWriter.boundPassages(a, 0, 4)));
+        assertEquals(Arrays.asList(1, 2), numbers(SectionWriter.boundPassages(a, 0, 1)));
+    }
+
+    @Test
+    public void theReachOfAKeyPointIsHowManyOfItsPassagesItsPartIsGiven() {
+        SectionAssignment one = bound(9, Arrays.asList("a", "b"), Arrays.asList(Arrays.asList(1, 2, 3, 4, 5, 6),
+                Arrays.asList(7, 8))).passagesPerCall(6).build();
+        assertEquals("one part: 2 turns of both, then 2 more of the first", "[4, 2]",
+                Arrays.toString(SectionWriter.boundReach(one)));
+        assertEquals(Collections.singletonList(Arrays.asList(1, 2, 3, 4, 7, 8)), SectionWriter.boundNumbers(one));
+        SectionAssignment two = one.toBuilder().sectionWords(900).build();
+        assertEquals("two parts, one key point each", "[6, 2]", Arrays.toString(SectionWriter.boundReach(two)));
+        assertEquals(Arrays.asList(Arrays.asList(1, 2, 3, 4, 5, 6), Arrays.asList(7, 8)),
+                SectionWriter.boundNumbers(two));
+        List<List<Integer>> parts = new ArrayList<List<Integer>>();
+        for (SectionAssignment part : SectionWriter.parts(two)) {
+            parts.add(numbers(part.getPassages()));
+        }
+        assertEquals("what the parts are handed", SectionWriter.boundNumbers(two), parts);
+        SectionAssignment loose = SectionAssignment.builder("s1").title("Tempo 30").keyPoints(Arrays.asList("a"))
+                .passages(SectionWriterTest.pack(3)).bookLanguage("German").wordsPerCall(450).answerTokens(1200)
+                .build();
+        assertEquals("[0]", Arrays.toString(SectionWriter.boundReach(loose)));
+        assertTrue(SectionWriter.boundNumbers(loose).isEmpty());
+    }
+
+    @Test
     public void aBoundSectionInOnePartSeesOnlyItsPassagesAndCitesThePacksNumbers() {
         SectionWriterTest.ScriptedChat chat = new SectionWriterTest.ScriptedChat()
                 .answer("Die Rate stieg auf 15,5 % im Jahr 2020 weiter [1]. Danach kam ein Rückgang [2].");

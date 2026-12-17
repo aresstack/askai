@@ -94,6 +94,14 @@ public final class CitationValidator {
     /** The closing punctuation of a sentence, with its quotes and brackets: no part of what it says. */
     private static final Pattern SENTENCE_CLOSE = Pattern.compile("[\\s.!?…\"'“”»«’)]+$");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    /**
+     * A host name in lowercase that opens a sentence after a full stop: "n-tv.de gibt an, …", "balkonkraftwerk.blog
+     * empfiehlt …". It starts a sentence of its own (B6 of 12.12.2026: the local book's report counted 269 sentences
+     * where the book prints 272, three of them opening with "n-tv.de"). A lowercase word after an abbreviation ("z. B.
+     * heise.de") still goes on ({@link #continues}); "z.B." or "d.h." are no host.
+     */
+    private static final Pattern HOST_OPENING = Pattern.compile("\\p{Ll}[\\p{L}\\d-]*(?:\\.[\\p{L}\\d-]+)*\\.\\p{Ll}{2,}"
+            + "(?![\\p{L}\\d-]|\\.[\\p{L}\\d])");
 
     /** One sentence with the passage numbers it cites. */
     public static final class Sentence {
@@ -308,6 +316,10 @@ public final class CitationValidator {
      */
     public Result validate(String answer, int passageCount, Set<String> written, RepeatCheck.Memory earlier) {
         RepeatCheck.Memory near = (earlier == null ? RepeatCheck.none() : earlier).copy();
+        // a sentence with a citation is a repeat only of one with a citation: one without is not printed in a book
+        // that prints only evidence (A18), so the cited sentence that says the same must stay (the second review of
+        // B5, 12.12.2026); an uncited sentence is a repeat of any
+        RepeatCheck.Memory nearCited = near.copy();
         List<String> stripped = new ArrayList<String>();
         List<String> gapLines = new ArrayList<String>();
         List<String> questionPoints = new ArrayList<String>();
@@ -347,6 +359,7 @@ public final class CitationValidator {
             current.append(line);
         }
         Set<String> seen = new HashSet<String>(written == null ? Collections.<String>emptySet() : written);
+        Set<String> seenCited = new HashSet<String>(seen);
         Set<String> prose = new HashSet<String>(seen); // what the text says: no open point
         Set<String> openPoints = new HashSet<String>();
         for (String point : gapLines) {
@@ -364,14 +377,26 @@ public final class CitationValidator {
             List<Sentence> kept = new ArrayList<Sentence>();
             // the paragraph's sentences join the memory only when it stays prose (not an uncited question block)
             RepeatCheck.Memory paragraph = near.copy();
+            RepeatCheck.Memory paragraphCited = nearCited.copy();
             for (Sentence sentence : sentences(text)) {
                 String plain = sentence.plainText();
                 String key = key(plain);
-                if (!key.isEmpty() && (!seen.add(key) || paragraph.repeats(plain))) {
+                boolean cites = !sentence.getCited().isEmpty();
+                if (!key.isEmpty() && (cites ? seenCited.contains(key) || paragraphCited.repeats(plain)
+                        : seen.contains(key) || paragraph.repeats(plain))) {
                     repeated.add(sentence.getText());
                     continue;
                 }
+                if (!key.isEmpty()) {
+                    seen.add(key);
+                    if (cites) {
+                        seenCited.add(key);
+                    }
+                }
                 paragraph.remember(plain);
+                if (cites) {
+                    paragraphCited.remember(plain);
+                }
                 kept.add(sentence);
             }
             if (kept.isEmpty()) {
@@ -391,6 +416,7 @@ public final class CitationValidator {
                 prose.add(key(sentence.plainText()));
             }
             near = paragraph;
+            nearCited = paragraphCited;
             paragraphs.add(new Paragraph(kept));
         }
         List<String> gaps = new ArrayList<String>();
@@ -524,7 +550,7 @@ public final class CitationValidator {
         return AFTER_SENTENCE_END.matcher(before).find()
                 && !continues(before, next)
                 && (after.isEmpty() || Character.isWhitespace(after.charAt(0)))
-                && (next.isEmpty() || !startsLowercase(next));
+                && (next.isEmpty() || !startsLowercase(next) || HOST_OPENING.matcher(next).lookingAt());
     }
 
     /** Whether a part ending {@code previous} goes on in {@code next}: an abbreviation, not a sentence end. */
@@ -565,7 +591,8 @@ public final class CitationValidator {
                 }
             }
             String previous = parts.isEmpty() ? "" : parts.get(parts.size() - 1);
-            if (!parts.isEmpty() && (startsLowercase(part) || continues(previous, part))) {
+            if (!parts.isEmpty() && (startsLowercase(part) && !HOST_OPENING.matcher(part).lookingAt()
+                    || continues(previous, part))) {
                 int last = parts.size() - 1; // "z. B. die" – an abbreviation, not a sentence end
                 parts.set(last, parts.get(last) + " " + part);
                 continue;

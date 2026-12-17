@@ -94,7 +94,8 @@ public final class ModelProviderSettingsRepository {
 
     public synchronized void save(ModelProviderSettings settings) throws IOException {
         Properties properties = new Properties();
-        properties.setProperty(PROVIDER, settings.getProvider().key());
+        properties.setProperty(PROVIDER, settings.hasUnknownProvider() ? settings.getUnknownProvider()
+                : settings.getProvider().key()); // an unknown value stays until the user picks a provider
         properties.setProperty(API_BASE_URL, settings.getApiBaseUrl());
         if (settings.hasStoredApiKey()) {
             properties.setProperty(API_KEY, settings.getEncryptedApiKey());
@@ -207,7 +208,8 @@ public final class ModelProviderSettingsRepository {
                         intOr(value, 0));
             }
         }
-        return new ModelProviderSettings(ModelProviderKind.fromKey(properties.getProperty(PROVIDER)),
+        String provider = properties.getProperty(PROVIDER);
+        ModelProviderSettings loaded = new ModelProviderSettings(ModelProviderKind.fromKey(provider),
                 properties.getProperty(API_BASE_URL, ""), properties.getProperty(API_KEY, ""),
                 intOr(properties.getProperty(API_CAPACITY), ModelProviderSettings.DEFAULT_API_CAPACITY),
                 slotModels,
@@ -217,6 +219,13 @@ public final class ModelProviderSettingsRepository {
                 intOr(properties.getProperty(READ_TIMEOUT), ModelProviderSettings.DEFAULT_READ_TIMEOUT_SECONDS),
                 intOr(properties.getProperty(RETRIES), ModelProviderSettings.DEFAULT_RETRIES),
                 properties.getProperty(KEEPASS_ENTRY, ""), roleModels);
+        if (ModelProviderKind.isKnown(provider)) {
+            return loaded;
+        }
+        ModelProviderSettings unknown = loaded.withUnknownProvider(provider);
+        // read() runs once per change of the file (load() caches), so this line comes once, not per call
+        System.err.println("[model-port] " + unknown.unknownProviderMessage());
+        return unknown;
     }
 
     private static int intOr(String value, int fallback) {

@@ -69,9 +69,9 @@ public class PostSearchReviewTest {
     public void scopingUsesTheSuggestionRefreshInstruction() {
         RecordingModel model = new RecordingModel(ok());
         RecordingEmitter emitter = new RecordingEmitter();
-        PostSearchReview.run(view("scoping"), model, emitter, "de");
+        PostSearchReview.run(view("scoping"), "Quelle 1: Text der Quelle", model, emitter, "de");
 
-        assertEquals(TeamAgentPlaybook.sourceReviewInstruction(), model.instruction);
+        assertTrue(model.instruction.startsWith(TeamAgentPlaybook.sourceReviewInstruction()));
         assertEquals(Collections.singletonList("scoping"), emitter.resultPhases);
         assertTrue(emitter.visible.isEmpty());
         assertTrue(emitter.logs.isEmpty());
@@ -81,11 +81,11 @@ public class PostSearchReviewTest {
     public void researchGetsAPhaseIndependentSummaryWithoutSuggestionRefresh() {
         RecordingModel model = new RecordingModel(ok());
         RecordingEmitter emitter = new RecordingEmitter();
-        PostSearchReview.run(view("research"), model, emitter, "de");
+        PostSearchReview.run(view("research"), "Quelle 1: Text der Quelle", model, emitter, "de");
 
         assertEquals("the review must run outside scoping too",
                 Collections.singletonList("research"), emitter.resultPhases);
-        assertEquals(TeamAgentPlaybook.sourceSummaryInstruction(), model.instruction);
+        assertTrue(model.instruction.startsWith(TeamAgentPlaybook.sourceSummaryInstruction()));
         assertFalse("the summary instruction must not refresh scoping suggestions",
                 model.instruction.contains("REFRESH your search suggestions"));
     }
@@ -94,7 +94,7 @@ public class PostSearchReviewTest {
     public void aFailedModelTurnIsVisiblyAcknowledgedNeverSilent() {
         RecordingModel model = new RecordingModel(TeamAgentResult.modelUnavailable("timeout"));
         RecordingEmitter emitter = new RecordingEmitter();
-        PostSearchReview.run(view("research"), model, emitter, "de");
+        PostSearchReview.run(view("research"), "", model, emitter, "de");
 
         assertTrue(emitter.resultPhases.isEmpty());
         assertEquals("one neutral visible acknowledgement", 1, emitter.visible.size());
@@ -102,6 +102,20 @@ public class PostSearchReviewTest {
         assertEquals(1, emitter.logs.size());
         assertTrue(emitter.logs.get(0).contains("MODEL_UNAVAILABLE"));
         assertTrue(emitter.logs.get(0).contains("timeout"));
+    }
+
+    @Test
+    public void theMaterialOfThisSearchIsTheLastThingTheModelReads() {
+        RecordingModel model = new RecordingModel(ok());
+        PostSearchReview.run(view("research"), "Quelle 7: 800 VA Grenze", model, new RecordingEmitter(), "de");
+        assertTrue(model.instruction.endsWith("Quelle 7: 800 VA Grenze"));
+        assertTrue("the instruction says where the material is",
+                model.instruction.contains("their content follows this instruction"));
+        assertFalse(model.instruction.contains("research context above"));
+
+        PostSearchReview.run(view("research"), "  ", model, new RecordingEmitter(), "de");
+        assertTrue("no material is said plainly, never filled from titles",
+                model.instruction.endsWith("(no readable material: say so plainly)"));
     }
 
     @Test

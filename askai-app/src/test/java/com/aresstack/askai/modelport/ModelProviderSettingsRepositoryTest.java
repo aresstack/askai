@@ -221,4 +221,45 @@ public class ModelProviderSettingsRepositoryTest {
         assertEquals(ModelProviderSettings.DEFAULT_RETRIES, loaded.getRetries());
         assertEquals(ModelProviderKind.OPENAI_COMPATIBLE, ModelProviderKind.fromKey(" OpenAI-Compatible "));
     }
+
+    /**
+     * A provider value this build does not know (openrouter on a build without that provider) is never read as
+     * Ollama: no research slot gets a model, the refusal names the value, and nothing rewrites it but the user's pick.
+     */
+    @Test
+    public void anUnknownProviderIsReportedAndNotReadAsOllama() throws IOException {
+        File file = new File(folder.getRoot(), ModelProviderSettingsRepository.FILE_NAME);
+        Files.write(file.toPath(), "provider=openrouter\n".getBytes(StandardCharsets.UTF_8));
+        ModelProviderSettingsRepository repository = repository();
+
+        ModelProviderSettings loaded = repository.load();
+        assertTrue(loaded.hasUnknownProvider());
+        assertEquals("openrouter", loaded.getUnknownProvider());
+        assertFalse(loaded.usesApi());
+        assertEquals("no slot resolves to a model, not even a shipped one", "",
+                loaded.resolveModel("phase.draft.writer", ModelPortSettings.defaults()));
+        assertEquals("", loaded.resolveModel("judge", ModelPortSettings.defaults()));
+        assertEquals("The model provider \"openrouter\" in model-provider.properties is not known to this AskAI build "
+                + "(known: ollama, openai-compatible). No research model runs until a provider is chosen under "
+                + "Settings -> AI models -> Model provider.", loaded.unknownProviderMessage());
+
+        OllamaModelPort.SlotDirectory slots = CentralModelDirectories.slots(null,
+                new ModelPortSettingsRepository(new File(folder.getRoot(), "model-port.properties")), repository);
+        assertEquals("", slots.modelFor(com.aresstack.askai.agent.model.port.ModelSlot.of("phase.research")));
+        assertEquals(loaded.unknownProviderMessage(),
+                slots.noModelMessage(com.aresstack.askai.agent.model.port.ModelSlot.of("phase.research")));
+
+        repository.storeApiKey(KEY.toCharArray());
+        String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        assertTrue("storing a key keeps the value: " + text, text.contains("provider=openrouter"));
+        assertTrue(repository.load().hasUnknownProvider());
+
+        repository.save(repository.load().withProvider(ModelProviderKind.OLLAMA));
+        assertFalse("the user's pick replaces it", repository.load().hasUnknownProvider());
+        assertEquals("gemma4:e2b", repository.load().resolveModel("phase.research", ModelPortSettings.defaults()));
+
+        assertTrue(ModelProviderKind.isKnown(""));
+        assertTrue(ModelProviderKind.isKnown(" OpenAI-Compatible "));
+        assertFalse(ModelProviderKind.isKnown("openrouter"));
+    }
 }

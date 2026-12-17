@@ -7,6 +7,7 @@ import com.aresstack.askai.research.sentencecheck.SentenceVerdict.Verdict;
 import com.aresstack.askai.research.sentencecheck.SentenceVerdicts;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** What the sentence check (component 11) found for one sentence of the text and the passages it cites. */
@@ -20,11 +21,24 @@ public interface SentenceLookup {
         private final Verdict verdict;
         private final boolean statedAsFact;
         private final boolean foreignRuleUnmarked;
+        private final List<BookSection.Citation> statedAsFactBy;
 
+        /** A finding that does not say which cited passages a claim stated as a fact comes from. */
         public State(Verdict verdict, boolean statedAsFact, boolean foreignRuleUnmarked) {
+            this(verdict, statedAsFact, foreignRuleUnmarked, Collections.<BookSection.Citation>emptyList());
+        }
+
+        /**
+         * @param statedAsFactBy the cited passages whose claim the sentence states as a fact, those that make
+         *                       {@code statedAsFact}; {@code null} for none
+         */
+        public State(Verdict verdict, boolean statedAsFact, boolean foreignRuleUnmarked,
+                     List<BookSection.Citation> statedAsFactBy) {
             this.verdict = verdict;
             this.statedAsFact = statedAsFact;
             this.foreignRuleUnmarked = foreignRuleUnmarked;
+            this.statedAsFactBy = statedAsFactBy == null ? Collections.<BookSection.Citation>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<BookSection.Citation>(statedAsFactBy));
         }
 
         /**
@@ -44,6 +58,14 @@ public interface SentenceLookup {
         public boolean isForeignRuleUnmarked() {
             return foreignRuleUnmarked;
         }
+
+        /**
+         * The cited passages whose claim the sentence states as a fact: those {@link #isStatedAsFact()} rests on.
+         * Empty when the sentence states none, and for a finding made without them (the three-argument constructor).
+         */
+        public List<BookSection.Citation> getStatedAsFactBy() {
+            return statedAsFactBy;
+        }
     }
 
     /**
@@ -58,12 +80,14 @@ public interface SentenceLookup {
     /**
      * The verdicts the sentence check stored: per cited passage the latest verdict on the sentence and the passage
      * text, combined as {@link SentenceVerdict#ofSentence} combines them. A passage not checked yet leaves the
-     * sentence unchecked unless a checked passage carries it (GEDECKT or TEILWEISE).
+     * sentence unchecked unless a checked passage carries it (GEDECKT or TEILWEISE). The passages a claim stated as
+     * a fact comes from are those whose verdict says so.
      */
     static SentenceLookup of(SentenceVerdicts verdicts) {
         return (sentence, cited) -> {
             String key = SentenceVerdict.sentenceKey("", sentence);
             List<SentenceVerdict> found = new ArrayList<SentenceVerdict>();
+            List<BookSection.Citation> asFact = new ArrayList<BookSection.Citation>();
             boolean missing = false;
             for (BookSection.Citation citation : cited) {
                 SentenceVerdict verdict = verdicts.verdict(key,
@@ -72,6 +96,9 @@ public interface SentenceLookup {
                     missing = true;
                 } else {
                     found.add(verdict);
+                    if (verdict.getAttribution() == Attribution.ALS_TATSACHE) {
+                        asFact.add(citation);
+                    }
                 }
             }
             Verdict combined = SentenceVerdict.ofSentence(found);
@@ -84,7 +111,7 @@ public interface SentenceLookup {
                 fact |= verdict.getAttribution() == Attribution.ALS_TATSACHE;
                 foreign |= verdict.getJurisdiction() == Jurisdiction.NICHT_GEKENNZEICHNET;
             }
-            return new State(combined, fact, foreign);
+            return new State(combined, fact, foreign, asFact);
         };
     }
 }

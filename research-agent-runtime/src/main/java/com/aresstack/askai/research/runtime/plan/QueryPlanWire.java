@@ -150,6 +150,10 @@ public final class QueryPlanWire {
             n.addProperty("base_query", plan.getBaseQuery());
             n.add("variants", array(plan.getVariants()));
             n.addProperty("note", plan.getNote());
+            if (plan.isFailed()) {
+                // absent when the planner answered: an older reader ignores the field, an older writer omits it
+                n.addProperty("failure", plan.getFailure());
+            }
             nodes.add(n);
         }
         root.add(NODES, nodes);
@@ -165,7 +169,7 @@ public final class QueryPlanWire {
                 for (JsonElement item : array.getAsJsonArray()) {
                     JsonObject n = item.getAsJsonObject();
                     plans.add(new ConceptQueryPlan.NodePlan(text(n, "node_id"), text(n, "base_query"),
-                            strings(n, "variants"), text(n, "note")));
+                            strings(n, "variants"), text(n, "note"), text(n, "failure")));
                 }
             }
             return new ConceptQueryPlan.Result(plans);

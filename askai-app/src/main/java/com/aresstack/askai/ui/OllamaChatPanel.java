@@ -2680,16 +2680,45 @@ public final class OllamaChatPanel extends JPanel implements ChatSessionComponen
      * opening a research tab loads no composer model (plan 5.1) and the tab frees what it held.
      */
     private void warmComposerModel(String name) {
-        if (isResearchTab()) {
-            modelWarmup.release();
-            return;
-        }
-        modelWarmup.activate(name);
+        warmComposerModel(modelWarmup, chatSubmissionRouter, applicationState, sessionId, name);
     }
 
-    /** True while an agent session (the research assistant) owns this tab's composer. */
-    private boolean isResearchTab() {
-        return chatSubmissionRouter != null && chatSubmissionRouter.isActive();
+    /**
+     * Warms {@code name} for {@code tab} unless an agent owns that tab's composer; then frees what it held. One
+     * exception: a Questing tab without a running agent session (plugin disabled, session failed to start) sends
+     * to its composer model itself; once it has (see {@link #composerSends}), the warmup follows the composer again,
+     * so a model switch still unloads the previous model.
+     */
+    static void warmComposerModel(ChatModelWarmup warmup,
+                                  com.aresstack.askai.plugin.host.ChatSubmissionRouter router,
+                                  ApplicationStateService state, ChatSessionId tab, String name) {
+        boolean routerActive = router != null && router.isActive();
+        if (agentOwnsComposer(router, state, tab) && (routerActive || warmup.activeModel() == null)) {
+            warmup.release();
+            return;
+        }
+        warmup.activate(name);
+    }
+
+    /** A prompt goes to the composer model itself: that model is this tab's model now (no-op when already). */
+    static void composerSends(ChatModelWarmup warmup, String modelName) {
+        warmup.activate(modelName);
+    }
+
+    /**
+     * True while an agent session (the research assistant) owns {@code tab}'s composer. Decided from the tab's
+     * persisted interaction mode: a restored research tab learns its models before the plugin catalog has made
+     * the shared agent session active, and the shared router describes only the visible tab. Without a persisted
+     * state the shared router decides, as before.
+     */
+    static boolean agentOwnsComposer(com.aresstack.askai.plugin.host.ChatSubmissionRouter router,
+                                     ApplicationStateService state, ChatSessionId tab) {
+        if (state == null || tab == null) {
+            return router != null && router.isActive();
+        }
+        String mode = com.aresstack.askai.plugin.host.ChatWorkspaceHostPanel.persistedInteractionMode(
+                new com.aresstack.askai.plugin.host.ApplicationStateWorkspaceStateStore(state, ""), tab.toString());
+        return com.aresstack.askai.plugin.host.WorkspaceModeEntry.QUESTING_ID.equals(mode);
     }
 
     /**
@@ -3774,6 +3803,7 @@ public final class OllamaChatPanel extends JPanel implements ChatSessionComponen
         // Only request thinking when the model supports it and a level other than "off" is chosen.
         ThinkingOption thinking = modelSupportsThinking && !"off".equals(reasoningEffort)
                 ? ThinkingOption.ofLevel(reasoningEffort) : ThinkingOption.defaultOption();
+        composerSends(modelWarmup, modelName);
         OllamaService.ChatRequest request = new OllamaService.ChatRequest(
                 modelName, model.getDefaultKeepAlive(), buildConversation(), thinking);
         chatTask = ollamaService.streamChat(request, new OllamaService.ChatListener() {

@@ -100,6 +100,22 @@ public class SetupModelProviderTest {
     }
 
     @Test
+    public void finishingTheWizardOnOllamaKeepsAnUnknownProviderChoosingTheApiReplacesIt() throws Exception {
+        java.nio.file.Files.write(repository.getFile().toPath(),
+                "provider=openrouter\n".getBytes(StandardCharsets.UTF_8));
+        assertTrue(repository.load().hasUnknownProvider());
+        SetupDraft filled = provider.fill(SetupDraft.builder()).build();
+        assertFalse("the wizard can only show Ollama", filled.useApi());
+
+        provider.save(filled, null);
+        assertEquals("no silent rewrite to ollama", "openrouter", repository.load().getUnknownProvider());
+
+        provider.save(api("model-a"), null);
+        assertFalse(repository.load().hasUnknownProvider());
+        assertTrue(repository.load().usesApi());
+    }
+
+    @Test
     public void theCheckListsTheModelsWithTheTypedKeyElseTheStoredOne() throws Exception {
         char[] typed = TYPED_KEY.toCharArray();
         SetupActions.ApiStatus withTyped = provider.check(api(""), typed);

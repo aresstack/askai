@@ -16,7 +16,17 @@ public final class ResearchScopeFenceView {
     private ResearchScopeFenceView() {
     }
 
+    /** The fence with a length the mission names shown when the deliverable states none (the default setting). */
     public static String render(ResearchScopeDraft draft) {
+        return render(draft, true);
+    }
+
+    /**
+     * @param lengthFromMission whether a deliverable without a length shows the length the mission names
+     *                          ("research.concept.lengthFromMission"), as the concept tab, the freeze and Phase 3
+     *                          read it ({@link DeliverableLengthText#effective})
+     */
+    public static String render(ResearchScopeDraft draft, boolean lengthFromMission) {
         StringBuilder sb = new StringBuilder();
         sb.append("CURRENT RESEARCH SCOPE — revision ").append(draft.getRevision()).append('\n');
         if (draft.isEmpty()) {
@@ -72,7 +82,8 @@ public final class ResearchScopeFenceView {
             }
             block(sb, "CROSS-CUTTING (applies to all facets)", crossCutting);
         }
-        sb.append("\nDELIVERABLE\n").append(describeDeliverable(draft.getDeliverable()));
+        sb.append("\nDELIVERABLE\n").append(describeDeliverable(draft.getDeliverable(),
+                lengthFromMission ? draft.getMission() : ""));
         if (!draft.getUnresolvedIssues().isEmpty()) {
             StringBuilder issues = new StringBuilder();
             for (UnresolvedScopeIssue issue : draft.getUnresolvedIssues()) {
@@ -85,13 +96,21 @@ public final class ResearchScopeFenceView {
         return sb.toString();
     }
 
-    private static String describeDeliverable(ResearchDeliverable deliverable) {
+    private static String describeDeliverable(ResearchDeliverable deliverable, String mission) {
         StringBuilder sb = new StringBuilder();
+        // The scoping grammar cannot carry a length, so the deliverable of every scope stayed without one
+        // and the fence said "size not stated yet" although the mission named "Umfang 20-30 Seiten". Every other
+        // reader (concept tab, freeze, outline) already takes the mission's length then; the fence now shows the
+        // same, so the assistant does not ask for a size the user gave and the scope snapshot does not deny it.
+        String fromMission = deliverable.hasTargetLength() ? ""
+                : DeliverableLengthText.describe(DeliverableLengthText.read(mission));
         if (deliverable.hasTargetLength()) {
             sb.append("- ").append(deliverable.getTargetLengthMin()).append('-')
                     .append(deliverable.getTargetLengthMax()).append(' ')
                     .append(deliverable.getLengthUnit().name().toLowerCase(java.util.Locale.ROOT))
                     .append('\n');
+        } else if (!fromMission.isEmpty()) {
+            sb.append("- ").append(fromMission).append(" (as the mission states)\n");
         } else {
             sb.append("- size not stated yet\n");
         }

@@ -89,6 +89,27 @@ public final class EvidenceVerdict {
                 Kind.FEHLER, Kind.FEHLER, "", error, model, round, timeMillis);
     }
 
+    /**
+     * A verdict as a record of it holds it (a run's stored verdicts, {@code belegurteile.json} of a book run): both
+     * classes, quote and reason as they were, no check again. The passage and text key are the ones it was given on.
+     */
+    public static EvidenceVerdict restored(String questionId, String passageId, String sourceId, String sourceUrl,
+                                           String textKey, Kind judged, Kind holds, String quote, String reason,
+                                           String model, int round, long timeMillis) {
+        return new EvidenceVerdict(questionId, passageId, sourceId, sourceUrl, textKey, judged, holds, quote, reason,
+                model, round, timeMillis);
+    }
+
+    /**
+     * This verdict on another passage that carries the same text (same {@link #getTextKey()}): what the judge said of
+     * the text holds for every passage that carries it, as the check takes a verdict over for a repeated text. Only
+     * the passage, its source and its address change.
+     */
+    public EvidenceVerdict atPassage(String passageId, String sourceId, String sourceUrl) {
+        return new EvidenceVerdict(questionId, passageId, sourceId, sourceUrl, textKey, judgedKind, kind, quote,
+                reason, model, round, timeMillis);
+    }
+
     public String getQuestionId() {
         return questionId;
     }

@@ -75,6 +75,24 @@ public class WritingMemoryTest {
         assertEquals(Collections.singletonList(text), block.getWritten());
     }
 
+    /** The book run of 9.12.2026: "[1][2]" in the memory came back as adjacent marker groups in the book. */
+    @Test
+    public void passagesCitedBeforeStandInOneMarkerGroup() {
+        WrittenSection done = written("s1", "Tempo 30 und Unfälle", "Nach Tempo 30 sank die Zahl schwerer Unfälle "
+                        + "[1]. Der Lärm nahm hörbar ab [2].",
+                new WrittenSection.Citation(1, "p1", "stadt-a", "Text eins"),
+                new WrittenSection.Citation(2, "p2", "stadt-b", "Text zwei"));
+
+        String memory = new WritingMemory(null, true).forSection(plan, second, Collections.singletonList(done),
+                numbers("p3", "p2", "p1")).getText();
+
+        assertTrue(memory, memory.contains("Schon zitiert in „Tempo 30 und Unfälle“: [2, 3] (ihre Aussage nicht "
+                + "wiederholen, nur Neues daraus)"));
+        assertFalse(memory, memory.contains("]["));
+        assertEquals("[4]", WritingMemory.markers(Collections.singletonList(4)));
+        assertEquals("[1, 2, 7]", WritingMemory.markers(Arrays.asList(1, 2, 7)));
+    }
+
     @Test
     public void aFailedSectionCountsAsNotWritten() {
         WrittenSection broken = new WrittenSection("s1", "Tempo 30 und Unfälle", "Kapitel", 300,
