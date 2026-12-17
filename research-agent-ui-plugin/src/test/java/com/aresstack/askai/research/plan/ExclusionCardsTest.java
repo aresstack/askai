@@ -655,6 +655,128 @@ public class ExclusionCardsTest {
                 + "für Mieter.\nAusschlüsse (für dieses Buch):\n- Gewerbemiete\n- Steuerrecht").getTerms());
     }
 
+    @Test
+    public void aMannerAPlacementOrASourceKindNamesTheSubjectAndReasonsOrHedgedTextVerbsStillLeaveOut() {
+        // the subject: a manner asked with "bitte"/"please", a manner of treatment, kinds of sources for the research,
+        // a chapter placed elsewhere, a degree ("nichts zu Scharfes"), no separate chapter, a -book word that is the
+        // subject ("A Facebook guide ... on Facebook"), an outline whose exclusion section lists its bullets flush
+        for (String[] c : new String[][]{
+                {"Ausschlüsse", "Hochwasser;Sturm", "Ein Ratgeber zur Wohngebäudeversicherung. Bitte kein "
+                        + "Juristendeutsch im Kapitel Hochwasser und Sturm."},
+                {"Excluded", "Tobacco;Weapons", "A guide to ESG investing. Please no greenwashing of tobacco or "
+                        + "weapons funds."},
+                {"Nicht abgedeckt", "Wartezeiten;Selbstbeteiligung", "Ein Ratgeber zur Zahnzusatzversicherung für "
+                        + "Familien. Bitte keine Wartezeiten oder Selbstbeteiligungen verschweigen."},
+                {"Ausschlüsse", "Vorerkrankungen;Zahnersatz", "Ein Ratgeber für Rentner, der Zahnersatz und "
+                        + "Vorerkrankungen nicht oberflächlich behandelt."},
+                {"Nicht abgedeckt", "Hochwasser;Sturm", "Ein Ratgeber zur Wohngebäudeversicherung. Die Recherche "
+                        + "umfasst keine Foren zu Hochwasser und Sturm."},
+                {"Not covered", "Flood;Storm", "A guide to homeowners insurance. Research should not include blogs "
+                        + "on flood and storm."},
+                {"Exclusions", "Rental cars;Flight delays", "A guide to travel insurance. I do not want a chapter "
+                        + "on rental cars and flight delays, they belong in the claims part."},
+                {"Ausschlüsse", "Mietwagen;Flugverspätung", "Ein Ratgeber zur Reiseversicherung. Ich möchte kein "
+                        + "Kapitel zu Mietwagen und Flugverspätung, beides gehört zu den Leistungen."},
+                {"Nicht im Buch", "Gemüse;Hülsenfrüchte", "Ein Kochbuch für Kinder. Nichts zu Scharfes, Gemüse und "
+                        + "Hülsenfrüchte im Mittelpunkt."},
+                {"Ausschlüsse", "Vorsatz;Krieg", "Ein Ratgeber zur Hausratversicherung. Kein eigenes Kapitel über "
+                        + "Vorsatz und Krieg, sondern ein Abschnitt im Leistungsteil."},
+                {"Exclusions", "Flood;Earthquake", "A guide to homeowners insurance. No separate chapter on flood "
+                        + "and earthquake."},
+                {"Exclusions", "Hidden fees;Data sharing", "A Facebook guide for seniors. I don't want hidden fees "
+                        + "or data sharing on Facebook."},
+                {"Ausschlüsse", "Viren;Werbung", "Ein Notebook-Ratgeber für Studenten. Ich möchte keine Viren und "
+                        + "keine Werbung auf dem Notebook."},
+                {"Ausschlüsse", "Hochwasser;Erdbeben", "Ein Ratgeber zur Wohngebäudeversicherung.\nGliederung:\n1. "
+                        + "Leistungen\n2. Ausschlüsse:\n- Hochwasser\n- Erdbeben\n3. Kündigung"}}) {
+            assertFalse(c[2], ExclusionCards.isExclusionCard(c[0], subCards(c[1]), c[2]));
+        }
+        // the book or its authors leave out: "grundsätzlich" before a text verb, an exclusion line in a list of
+        // qualities, the book named as the agent, a reason after "no chapter on X", "nichts aus dem X", the book's
+        // own place after "bitte", a placement outside the book, degree words of treatment, source-free research
+        for (String[] c : new String[][]{
+                {"Ausschlüsse", "Gewerbemiete;Steuerrecht", "Ein Ratgeber für Mieter. Gewerbemiete und Steuerrecht "
+                        + "sind grundsätzlich kein Thema."},
+                {"Ausschlüsse", "Dachanlagen;Inselanlagen", "Ein Praxisbuch über Balkonkraftwerke für Mieter. Wir "
+                        + "behandeln grundsätzlich nicht Dachanlagen oder Inselanlagen."},
+                {"Ausschlüsse", "Kubernetes;Helm", "Docker für Einsteiger.\n- Praxisnah\n- Ausschlüsse: "
+                        + "Kubernetes, Helm\n- Aktuell (Stand 2025)"},
+                {"Out of scope", "Kubernetes;Helm", "A book on Docker for beginners. Kubernetes and Helm are not "
+                        + "covered by this first edition."},
+                {"Ausschlüsse", "Gewerbemiete;Steuerrecht", "Ein Ratgeber zum Mietrecht für Studenten. "
+                        + "Gewerbemiete und Steuerrecht werden durch diesen Ratgeber nicht abgedeckt."},
+                {"Exclusions", "Crypto", "A guide to index investing. The book has no chapter on crypto, since it "
+                        + "is too speculative."},
+                {"Ausschlüsse", "Gewerbemiete", "Ein Ratgeber zum Mietrecht. Der Ratgeber enthält kein Kapitel zu "
+                        + "Gewerbemiete, da das ein eigenes Rechtsgebiet ist."},
+                {"Ausschlüsse", "Steuerrecht", "Ein Ratgeber zum Mietrecht. Nichts aus dem Steuerrecht."},
+                {"Ausschlüsse", "Steuertipps;Aktien", "Ein Ratgeber zum Mietrecht. Bitte keine Steuertipps oder "
+                        + "Aktien in diesem Buch."},
+                {"Out of scope", "Kubernetes;Helm", "A book on Docker. Please no Kubernetes or Helm in this book."},
+                {"Exclusions", "Crypto;Options", "A guide to index investing. Please no crypto or options in my "
+                        + "book."},
+                {"Ausschlüsse", "Steuerrecht;Erbrecht", "Ein Ratgeber für Mieter. Kein eigenes Kapitel zu "
+                        + "Steuerrecht oder Erbrecht, beides gehört nicht ins Buch."},
+                {"Ausschlüsse", "Kubernetes;Helm", "Ein Buch über Docker. Kein Kapitel zu Kubernetes oder Helm, "
+                        + "die kommen in den Folgeband."},
+                {"Ausschlüsse", "Kubernetes;Helm", "Ein Buch über Docker. Kubernetes und Helm werden nicht im "
+                        + "Einzelnen behandelt."},
+                {"Ausschlüsse", "Kubernetes;Helm;Swarm", "Ein Buch über Docker. Nichts zu Kubernetes, Helm oder "
+                        + "Swarm."},
+                {"Ausschlüsse", "Hochwasser;Erdbeben", "Ein Ratgeber zur Wohngebäudeversicherung.\nGliederung:\n1. "
+                        + "Leistungen\n2. Ausschlüsse (nicht im Buch):\n- Hochwasser\n- Erdbeben\n3. Kündigung"},
+                {"Out of scope", "Kubernetes;Helm", "A book on Docker. The research should not include Kubernetes "
+                        + "or Helm."}}) {
+            assertTrue(c[2], ExclusionCards.isExclusionCard(c[0], subCards(c[1]), c[2]));
+        }
+    }
+
+    @Test
+    public void aReasonThatPlacesTheSubjectInTheBookKeepsItAndABookPlaceOrFrameReasonStillLeavesOut() {
+        // kept: a list after "nichts aus der Dose", a reason that puts the subject in other chapters or through the
+        // whole book, a later place in the book, an outline whose exclusion line sits among style items, a world
+        // fact with "grundsätzlich kein Thema", "nichts ... streichen"
+        for (String[] c : new String[][]{
+                {"Nicht im Buch", "Gemüse;Obst", "Ein Kochbuch für Studenten. Nichts aus der Dose, Gemüse und Obst "
+                        + "frisch."},
+                {"Ausschlüsse", "Vorsatz;Krieg", "Ein Ratgeber zur Hausratversicherung. Kein eigenes Kapitel zu "
+                        + "Vorsatz und Krieg, da beides in den anderen Kapiteln vorkommt."},
+                {"Ausschlüsse", "Vorsatz;Grobe Fahrlässigkeit", "Ein Ratgeber zur Hausratversicherung. Ich möchte "
+                        + "kein Kapitel über Vorsatz und grobe Fahrlässigkeit, weil die sich durch das ganze Buch "
+                        + "ziehen."},
+                {"Exclusions", "Intentional damage;War", "A guide to home contents insurance. Please no intentional "
+                        + "damage or war for the guide's intro chapter, they come later."},
+                {"Ausschlüsse", "Vorsatz;Kriegsschäden", "Ein Ratgeber zur Hausratversicherung.\nGliederung:\n1. "
+                        + "Grundlagen\n2. Leistungen\n3. Ausschlüsse: Vorsatz, Kriegsschäden\n4. Kurz und knapp\n5. "
+                        + "Schadenfall"},
+                {"Ausschlüsse", "Rost;Kalk", "Ein Ratgeber zur Spülmaschine. Rost und Kalk sind grundsätzlich kein "
+                        + "Thema, wenn man richtig spült."},
+                {"Ausschlüsse", "Vorsorge;Pflegezusatz", "Ein Ratgeber zur Krankenversicherung. Bitte nichts aus dem "
+                        + "Bereich Vorsorge streichen."}}) {
+            assertFalse(c[2], ExclusionCards.isExclusionCard(c[0], subCards(c[1]), c[2]));
+        }
+        // left out: a reason that puts the subject outside the book, the book's own place after "bitte" ("ins
+        // Kochbuch", "im Facebook-Ratgeber", "in the examples"), "grundsätzlich nicht näher behandelt", a frame
+        // reason after "kein eigenes Kapitel", a second topic joined by "oder zur"
+        for (String[] c : new String[][]{
+                {"Ausschlüsse", "Gewerbemiete", "Ein Ratgeber für Mieter. Bitte kein Kapitel zu Gewerbemiete, da das "
+                        + "in einen eigenen Band gehört."},
+                {"Ausschlüsse", "Fleischrezepte;Fisch", "Ein veganes Kochbuch für Familien. Bitte keine "
+                        + "Fleischrezepte oder Fisch ins Kochbuch."},
+                {"Ausschlüsse", "Versteckte Kosten;Datenweitergabe", "Ein Facebook-Ratgeber für Senioren. Bitte "
+                        + "keine versteckten Kosten oder Datenweitergabe im Facebook-Ratgeber."},
+                {"Ausschlüsse", "Steuerrecht;Erbrecht", "Ein Ratgeber für Mieter. Steuerrecht und Erbrecht werden "
+                        + "grundsätzlich nicht näher behandelt."},
+                {"Nicht im Buch", "Kubernetes;Helm", "Ein Buch über Docker. Kein eigenes Kapitel zu Kubernetes und "
+                        + "Helm, das sprengt den Rahmen."},
+                {"Nicht im Buch", "Pubertät;Schulwahl", "Ein Elternratgeber für die Grundschulzeit. Bitte keine "
+                        + "Kapitel zur Pubertät oder zur Schulwahl."},
+                {"Not covered", "Kubernetes;Helm", "A book on Docker. Please no Kubernetes or Helm in the "
+                        + "examples."}}) {
+            assertTrue(c[2], ExclusionCards.isExclusionCard(c[0], subCards(c[1]), c[2]));
+        }
+    }
+
     private static java.util.List<String> subCards(String joined) {
         return joined.isEmpty() ? Collections.<String>emptyList() : Arrays.asList(joined.split(";"));
     }
