@@ -341,9 +341,27 @@ public final class BookRun {
             return copy;
         }
 
+        /**
+         * These settings with the writer's options as {@code change} makes them (a stock test that measures the
+         * writer); what the constructor fixes for a book run (one section at a time, the check bundled and in
+         * parallel, no attribution tail) still holds.
+         */
+        public Settings withWriter(java.util.function.UnaryOperator<PlanSectionWriter.Options> change) {
+            return change == null ? copy() : copy(change.apply(writer));
+        }
+
+        /** The writer's options of the run. */
+        public PlanSectionWriter.Options getWriter() {
+            return writer;
+        }
+
         private Settings copy() {
+            return copy(writer);
+        }
+
+        private Settings copy(PlanSectionWriter.Options writerOptions) {
             Settings copy = new Settings(language, targetWords, groupDistance, capacity, rater, questions, judge,
-                    writer);
+                    writerOptions);
             copy.kept = kept;
             copy.keptVerdicts = keptVerdicts;
             copy.keptProfiles = keptProfiles;

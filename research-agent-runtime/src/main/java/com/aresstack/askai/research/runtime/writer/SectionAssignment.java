@@ -43,6 +43,7 @@ public final class SectionAssignment {
     private final Map<String, String> sourceNames;
     private final PartContextCriteria partContextCriteria;
     private final PartContext partContext;
+    private final double askFactor;
 
     private SectionAssignment(Builder b) {
         this.sectionId = b.sectionId;
@@ -70,6 +71,7 @@ public final class SectionAssignment {
         this.sourceNames = Collections.unmodifiableMap(names(b.sourceNames));
         this.partContextCriteria = b.partContextCriteria;
         this.partContext = b.partContext;
+        this.askFactor = Math.max(1, Math.min(MAX_ASK_FACTOR, b.askFactor));
     }
 
     /** The names as given, blank ones left out. */
@@ -167,6 +169,9 @@ public final class SectionAssignment {
      * with thirty to 11,191; parts of eleven fit.
      */
     public static final int MAX_KEY_POINTS_PER_PART = 11;
+
+    /** The largest factor a call's word target is asked with ({@link Builder#askFactor}). */
+    public static final double MAX_ASK_FACTOR = 3.0;
 
     public static Builder builder(String sectionId) {
         return new Builder(sectionId);
@@ -298,6 +303,19 @@ public final class SectionAssignment {
         return topUp;
     }
 
+    /**
+     * The factor the call's word target is asked with in the prompt ({@link Builder#askFactor}); 1 asks for the
+     * target itself. The target ({@link #getWordsPerCall()}) stays what a top-up and a short part are measured by.
+     */
+    public double getAskFactor() {
+        return askFactor;
+    }
+
+    /** The words the prompt asks a call for: its word target times {@link #getAskFactor()}. */
+    public int getWordsAsked() {
+        return (int) Math.round(wordsPerCall * askFactor);
+    }
+
     public SynthesisCriteria getSynthesis() {
         return synthesis;
     }
@@ -350,6 +368,7 @@ public final class SectionAssignment {
         b.sourceNames = sourceNames;
         b.partContextCriteria = partContextCriteria;
         b.partContext = partContext;
+        b.askFactor = askFactor;
         return b;
     }
 
@@ -388,6 +407,7 @@ public final class SectionAssignment {
         b.topUp = topUp;
         b.sourceNames = sourceNames;
         b.partContextCriteria = partContextCriteria;
+        b.askFactor = askFactor;
         return new SectionAssignment(b);
     }
 
@@ -417,6 +437,7 @@ public final class SectionAssignment {
         private Map<String, String> sourceNames = new LinkedHashMap<String, String>();
         private PartContextCriteria partContextCriteria = PartContextCriteria.off();
         private PartContext partContext;
+        private double askFactor = 1;
 
         private Builder(String sectionId) {
             if (sectionId == null || sectionId.trim().isEmpty()) {
@@ -561,6 +582,16 @@ public final class SectionAssignment {
         /** Whether the parts know their section (settings); off when {@code null} or not set. */
         public Builder partContext(PartContextCriteria value) {
             this.partContextCriteria = value == null ? PartContextCriteria.off() : value;
+            return this;
+        }
+
+        /**
+         * The factor the word target of a call is asked with in the prompt, within 1 and {@link #MAX_ASK_FACTOR}
+         * (job B9 of 17.12.2026: the local writer wrote 61 to 67 % of the words it was asked for; asking for more
+         * than the target is meant to bring it to the target).
+         */
+        public Builder askFactor(double value) {
+            this.askFactor = value;
             return this;
         }
 
