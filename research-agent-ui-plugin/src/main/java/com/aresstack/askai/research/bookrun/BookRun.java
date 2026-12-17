@@ -1938,8 +1938,8 @@ public final class BookRun {
 
     /**
      * The passages the writer's lookup holds: every passage of the run with the kind of its source and, where the run
-     * tiers by host, the tier the run gave its source, so the writer's package seats its hosts as the evidence check
-     * read them ({@link PlanSectionWriter#tierOf}).
+     * tiers by host or capped the source for its domain ({@link SourceTiers#cappedHostOf}), the tier the run gave its
+     * source, so the writer's package seats its hosts as the evidence check read them ({@link PlanSectionWriter#tierOf}).
      */
     static List<PassageLookup.Passage> writerPassages(Opening opening, SourceTiers.RunTiers runTiers) {
         List<PassageLookup.Passage> lookup = new ArrayList<PassageLookup.Passage>();
@@ -1950,7 +1950,8 @@ public final class BookRun {
             PassageLookup.Passage looked = new PassageLookup.Passage(passage.passageId, passage.getSourceId(),
                     passage.source.getUrl(), passage.text, profile == null || !profile.isOk() ? ""
                     : profile.getKind().name(), "", SourceNames.replaces(name, passage.source.getUrl()) ? name : "");
-            lookup.add(runTiers.isByHost() ? looked.withTier(runTiers.tierOf(passage.getSourceId())) : looked);
+            lookup.add(runTiers.isByHost() || runTiers.isCapped(passage.getSourceId())
+                    ? looked.withTier(runTiers.tierOf(passage.getSourceId())) : looked);
         }
         return lookup;
     }

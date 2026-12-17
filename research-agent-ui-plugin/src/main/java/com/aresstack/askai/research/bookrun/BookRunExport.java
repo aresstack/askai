@@ -1156,14 +1156,15 @@ public final class BookRunExport {
 
     /**
      * What {@link AttributionStyle} knows of a source: its address, its publisher as the list prints it, whether it
-     * speaks for itself, and its tier by its kind ({@link SourceTiers#tierOf}).
+     * speaks for itself, and its tier by its kind, capped at the second for its domain ({@link
+     * SourceTiers#cappedTierOf}): a figure of a site that bears an authority's name on a {@code .com} gets its bracket.
      */
     private static AttributionStyle.Source speaker(SourceBasket.SourceRef ref, SourceRating profile,
                                                   String bookName) {
         boolean rated = profile != null && profile.isOk();
         String url = address(ref, profile);
         return new AttributionStyle.Source(url, rated ? publisher(profile.getPublisher(), url) : "",
-                rated && profile.needsAttribution(), SourceTiers.tierOf(profile), bookName);
+                rated && profile.needsAttribution(), SourceTiers.cappedTierOf(profile), bookName);
     }
 
     /**

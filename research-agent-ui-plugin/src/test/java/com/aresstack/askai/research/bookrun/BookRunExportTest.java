@@ -1177,6 +1177,40 @@ public class BookRunExportTest {
                 BERLIN, "DE");
     }
 
+    /**
+     * A site with an authority's name on a {@code .com} that the list of known domains does not name stands at most in
+     * the second tier (SourceTiers#cappedHostOf): its percentage says whose figure it is. The same sentence from an
+     * authority's own domain stays as it is.
+     */
+    @Test
+    public void aPercentageOfAnAuthorityOnABuyableUnlistedDomainIsLabelled() throws Exception {
+        String sentence = "Ein Balkonkraftwerk senkt die Stromrechnung eines Haushalts um bis zu 20 % [1].";
+        String capped = figureBook("https://www.bundesstelle-verbraucherschutz.com/balkonkraftwerk", sentence);
+        assertTrue(capped, capped.contains("um bis zu 20 % (Angabe von "));
+        String own = figureBook("https://www.verbraucherzentrale.de/balkonkraftwerk", sentence);
+        assertTrue(own, own.contains("um bis zu 20 % [1]."));
+        assertFalse(own, own.contains("Angabe von"));
+    }
+
+    private BookRunExport.Book figureBookOf(String url, String sentence) throws Exception {
+        SourceBasket basket = new SourceBasket(Collections.singletonList(
+                new SourceBasket.SourceRef("amt", url, "Balkonkraftwerke", "r1")));
+        List<BookRun.BasketPassage> passages = Collections.singletonList(
+                new BookRun.BasketPassage("amt#1", basket.getSources().get(0), "", "", "Text"));
+        Map<String, SourceRating> profiles = profiles(rating("amt", url, "BEHOERDE_UNFALLVERSICHERUNG", "DE", "NEIN",
+                "Bundesstelle Verbraucherschutz", "2025"));
+        List<BookRun.Group> groups = Collections.singletonList(
+                group("thema-1-1", "Ersparnis", "kapitel-1", "Kosten"));
+        List<WrittenSection> sections = Collections.singletonList(
+                section("abschnitt-1-1", "Kosten", "Ersparnis", sentence, null, cite(1, "amt")));
+        return BookRunExport.book("", opening(MISSION, passages, profiles, groups), sections,
+                Collections.<BookRun.QuestionLine>emptyList(), basket, "de", BERLIN, "DE");
+    }
+
+    private String figureBook(String url, String sentence) throws Exception {
+        return figureBookOf(url, sentence).getMarkdown();
+    }
+
     private static List<BookRun.QuestionLine> secondBookQuestions() {
         return Arrays.asList(
                 answered("F003", "Welche Funktechnologien ermöglichen die Echtzeit-Datenübertragung von Wearables im "

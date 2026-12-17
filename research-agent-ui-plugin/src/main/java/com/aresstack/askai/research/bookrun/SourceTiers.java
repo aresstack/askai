@@ -1,8 +1,12 @@
 package com.aresstack.askai.research.bookrun;
 
+import com.aresstack.askai.research.runtime.sourcerating.BuyableDomain;
+import com.aresstack.askai.research.runtime.sourcerating.KnownDomains;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
+import com.aresstack.askai.research.runtime.sourcerating.SourceSample;
 import com.aresstack.askai.research.runtime.sourcerating.SourceTier;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,7 +31,13 @@ import java.util.function.Function;
  * filled the reading with register pages and authorities' navigation, which hold almost no answer as captured.
  *
  * <p>The tier comes from the kind the source rating gave the source ({@link SourceRating.Kind}) and from nothing
- * else: no name, no address, no word of the text. The host is the passage's address host, nothing more.
+ * else: no name, no address, no word of the text. The host is the passage's address host, nothing more. One rule
+ * reads the address all the same, and it only ever sets a source back ({@link #cappedHostOf}): a source rated a
+ * statute or norm or an authority whose web address lies under a domain anyone can buy ({@link BuyableDomain}) and
+ * which the list of known domains does not name stands at most in the second tier. A commercial site with an
+ * authority's name had stood in the first with 16 of the 40 first-tier citations of the book of round 6S
+ * (bundesstelle-verbraucherschutz.com, 12.12.2026); an authority's, a norm body's or a law publisher's own domain is
+ * a country domain, a public one or a listed one, and keeps its tier.
  * <ol>
  * <li>statute and norm, authority and accident insurer, science;</li>
  * <li>trade press, law firm and consultancy, association; a source of another kind or without a usable profile
@@ -51,6 +61,65 @@ public final class SourceTiers {
     public static int tierOf(SourceRating.Kind kind) {
         // One mapping for the book run and for the reading order of a search (SourceKindOrder).
         return SourceTier.of(kind);
+    }
+
+    /** The tier of a source profile by its kind, capped at the second for its domain ({@link #cappedHostOf}). */
+    public static int cappedTierOf(SourceRating profile) {
+        int tier = tierOf(profile);
+        return cappedHostOf(profile) == null ? tier : Math.max(2, tier);
+    }
+
+    /**
+     * The host for which the run caps a source at the second tier, {@code null} when it does not: the source is
+     * rated a statute or norm or an authority ({@link SourceRating.Kind#GESETZ_NORM},
+     * {@link SourceRating.Kind#BEHOERDE_UNFALLVERSICHERUNG}), its address is a web address whose host lies under a
+     * domain anyone can buy ({@link BuyableDomain}: {@code .com}, {@code .org}, {@code .info}, {@code .io},
+     * {@code co.uk}, ...), and the list of known domains shipped with the app names neither the host nor a domain
+     * above it ({@link KnownDomains#suggest}). The list is read here although the book run rates without it: it is
+     * what tells {@code iso.org} or {@code lasi-info.com} from a site that only bears an authority's name. Science
+     * stays uncapped; many scientific publishers sit on {@code .com}.
+     */
+    public static String cappedHostOf(SourceRating profile) {
+        return cappedHostOf(profile, shippedDomains());
+    }
+
+    static String cappedHostOf(SourceRating profile, KnownDomains known) {
+        if (profile == null || !profile.isOk() || !claimsPublicBody(profile.getKind())) {
+            return null;
+        }
+        String address = profile.getAddress() == null ? "" : profile.getAddress().trim();
+        String lower = address.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return null;
+        }
+        String host = BuyableDomain.hostPart(SourceSample.hostOf(address));
+        if (host.isEmpty() || !BuyableDomain.isBuyable(host) || (known != null && known.suggest(host) != null)) {
+            return null;
+        }
+        return host;
+    }
+
+    /** The kinds that claim to speak for the state or a standard: statute and norm, authority and accident insurer. */
+    static boolean claimsPublicBody(SourceRating.Kind kind) {
+        return kind == SourceRating.Kind.GESETZ_NORM || kind == SourceRating.Kind.BEHOERDE_UNFALLVERSICHERUNG;
+    }
+
+    private static final Object DOMAINS_LOCK = new Object();
+    private static volatile KnownDomains shippedDomains;
+
+    /** The list of known domains shipped with the app, read once. */
+    private static KnownDomains shippedDomains() {
+        KnownDomains result = shippedDomains;
+        if (result == null) {
+            synchronized (DOMAINS_LOCK) {
+                result = shippedDomains;
+                if (result == null) {
+                    result = KnownDomains.shipped();
+                    shippedDomains = result;
+                }
+            }
+        }
+        return result;
     }
 
     /** The nearest candidates that stay in their place when the evidence check reads {@code read} of them: half. */
@@ -94,7 +163,9 @@ public final class SourceTiers {
      * ({@link #tierWithInterestOf}); on a tie the lower tier (the larger number) wins. A guide portal rated a law firm
      * or consultancy on one page and a seller on the next is one portal, so it stands in one tier. A source whose host
      * has no rated page keeps tier 2, neither lifted nor set back. Nothing but the ratings decides: no name, no
-     * address, no word of the text; the host is only what groups the pages.
+     * address, no word of the text; the host is only what groups the pages. The one exception is the cap for the
+     * domain ({@link #cappedHostOf}), with and without {@code byHost}: a capped source votes for its host with the
+     * second tier at best and stands there at best whatever its host's other pages say.
      *
      * @param profiles     the ratings of the run, by source id
      * @param hostOfSource the host (seat) of every source of the run, by source id ({@code BookRun.seatOf}); a
@@ -103,14 +174,27 @@ public final class SourceTiers {
      */
     public static RunTiers ofRun(Map<String, SourceRating> profiles, Map<String, String> hostOfSource,
                                  boolean byHost) {
+        return ofRun(profiles, hostOfSource, byHost, shippedDomains());
+    }
+
+    static RunTiers ofRun(Map<String, SourceRating> profiles, Map<String, String> hostOfSource, boolean byHost,
+                          KnownDomains known) {
         Map<String, SourceRating> rated = profiles == null ? Collections.<String, SourceRating>emptyMap() : profiles;
         Map<String, String> hosts = hostOfSource == null ? Collections.<String, String>emptyMap() : hostOfSource;
         Map<String, Integer> bySource = new LinkedHashMap<String, Integer>();
+        Map<String, String> capped = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, SourceRating> profile : rated.entrySet()) {
+            String host = cappedHostOf(profile.getValue(), known);
+            if (host != null) {
+                capped.put(profile.getKey(), host);
+            }
+        }
         if (!byHost) {
             for (Map.Entry<String, SourceRating> profile : rated.entrySet()) {
-                bySource.put(profile.getKey(), tierOf(profile.getValue()));
+                int tier = tierOf(profile.getValue());
+                bySource.put(profile.getKey(), capped.containsKey(profile.getKey()) ? Math.max(2, tier) : tier);
             }
-            return new RunTiers(bySource, rated, false, 0);
+            return new RunTiers(bySource, rated, false, 0, capped);
         }
         Map<String, int[]> counts = new LinkedHashMap<String, int[]>();
         java.util.Set<String> all = new java.util.LinkedHashSet<String>(hosts.keySet());
@@ -125,7 +209,8 @@ public final class SourceTiers {
                 count = new int[TIERS];
                 counts.put(hostKey(sourceId, hosts), count);
             }
-            count[clamp(tierWithInterestOf(profile)) - 1]++;
+            int own = clamp(tierWithInterestOf(profile));
+            count[(capped.containsKey(sourceId) ? Math.max(2, own) : own) - 1]++;
         }
         Map<String, Integer> tierOfHost = new LinkedHashMap<String, Integer>();
         int mixed = 0;
@@ -145,10 +230,10 @@ public final class SourceTiers {
         for (String sourceId : all) {
             Integer tier = tierOfHost.get(hostKey(sourceId, hosts));
             if (tier != null) {
-                bySource.put(sourceId, tier);
+                bySource.put(sourceId, capped.containsKey(sourceId) ? Math.max(2, tier) : tier);
             }
         }
-        return new RunTiers(bySource, rated, true, mixed);
+        return new RunTiers(bySource, rated, true, mixed, capped);
     }
 
     private static String hostKey(String sourceId, Map<String, String> hosts) {
@@ -162,12 +247,15 @@ public final class SourceTiers {
         private final Map<String, SourceRating> profiles;
         private final boolean byHost;
         private final int mixedHosts;
+        private final Map<String, String> capped;
 
-        RunTiers(Map<String, Integer> bySource, Map<String, SourceRating> profiles, boolean byHost, int mixedHosts) {
+        RunTiers(Map<String, Integer> bySource, Map<String, SourceRating> profiles, boolean byHost, int mixedHosts,
+                 Map<String, String> capped) {
             this.bySource = Collections.unmodifiableMap(new LinkedHashMap<String, Integer>(bySource));
             this.profiles = profiles;
             this.byHost = byHost;
             this.mixedHosts = mixedHosts;
+            this.capped = Collections.unmodifiableMap(new LinkedHashMap<String, String>(capped));
         }
 
         /** The tiers of each source's kind alone, as before A17 ({@code byHost} off). */
@@ -191,16 +279,33 @@ public final class SourceTiers {
             return mixedHosts;
         }
 
+        /** Whether the run capped the source at the second tier for its domain ({@link SourceTiers#cappedHostOf}). */
+        public boolean isCapped(String sourceId) {
+            return sourceId != null && capped.containsKey(sourceId);
+        }
+
+        /** The sources of the run capped at the second tier for their domain. */
+        public int getCapped() {
+            return capped.size();
+        }
+
+        /** The hosts of the capped sources, each once, in alphabetical order. */
+        public List<String> getCappedHosts() {
+            List<String> hosts = new ArrayList<String>(new java.util.TreeSet<String>(capped.values()));
+            return Collections.unmodifiableList(hosts);
+        }
+
         /**
          * Per rated source how its run tier differs from the tier of its kind alone: {@code [lifted, set back for
-         * self-interest, set back by its host]}; a source set back by both counts for self-interest.
+         * self-interest, set back by its host]}; a source set back by both counts for self-interest. A source capped
+         * for its domain counts in none of them ({@link #getCapped}).
          */
         public int[] moves() {
             int lifted = 0;
             int interest = 0;
             int host = 0;
             for (Map.Entry<String, SourceRating> profile : profiles.entrySet()) {
-                if (profile.getValue() == null || !profile.getValue().isOk()) {
+                if (profile.getValue() == null || !profile.getValue().isOk() || isCapped(profile.getKey())) {
                     continue;
                 }
                 int kind = SourceTiers.tierOf(profile.getValue());
@@ -220,13 +325,15 @@ public final class SourceTiers {
 
         /** One line for the log of the run. */
         public String describe() {
+            String cap = capped.isEmpty() ? "" : "; " + capped.size() + (capped.size() == 1 ? " source" : " sources")
+                    + " capped at the second tier for a buyable domain not on the list " + getCappedHosts();
             if (!byHost) {
-                return "source tiers by the kind of each source";
+                return "source tiers by the kind of each source" + cap;
             }
             int[] moves = moves();
             return "source tiers by host (" + mixedHosts + (mixedHosts == 1 ? " host" : " hosts")
                     + " with pages in several tiers): " + moves[1] + " sources set back for self-interest, "
-                    + moves[2] + " set back and " + moves[0] + " lifted by the tier of their host";
+                    + moves[2] + " set back and " + moves[0] + " lifted by the tier of their host" + cap;
         }
     }
 
