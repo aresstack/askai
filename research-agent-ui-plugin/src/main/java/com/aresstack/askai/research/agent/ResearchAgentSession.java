@@ -738,9 +738,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return;
         }
         disposed = true;
+        cancelBookGapStart(false); // a closed session plans no searches; the planner's calls end at once
         planProgress.close();
         outlineProgress.close();
         writingProgress.close();
+        bookRunProgress.close();
+        bookRunJob.stop(); // a closed session writes no book; the run ends at its next step
         com.aresstack.askai.research.drafting.WritingJobRunner runner = writingRunner;
         if (runner != null) {
             runner.shutdown();
@@ -848,6 +851,16 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /** The latest scoping assistant projection (search suggestions) for the composer accessory; transient. */
     private volatile com.aresstack.askai.research.backend.ScopingAssistantUpdate latestScopingProjection;
+    /**
+     * The orientation list: the searches the chat turn offered (offer_searches), kept apart from the projection.
+     * A post-search review only sees the material of its own search, so its suggestions narrow into that
+     * material; when its list replaced everything, an offered theme that had not run yet was gone for good (a
+     * live run never searched the fourth of four mission themes). The merge therefore puts the still-unrun
+     * entries of this list first. Only a later offer_searches replaces it; a review never changes it.
+     */
+    private volatile java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>
+            orientationOffer = java.util.Collections
+                    .<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>emptyList();
     /** File-backed research brief store, bound to this session's project dir (null in the clickdummy). */
     private com.aresstack.askai.research.store.FileResearchBriefStore researchBriefStore;
     /** USER-triggered web search service; wired to the productive backend transport at activate(). */
@@ -1335,6 +1348,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     static final String EFFECT_DIVIDER = "phase-divider";
     /** PR 08: entering a phase warms its slot's model (plan 5.1, "Switching on 16 GB"). */
     static final String EFFECT_WARM_MODEL = "phase-model-warm";
+    /**
+     * Entering a phase, and the first message of a session (Concept): the technical log names each role's model, and
+     * the chat says once when the roles switch between models ({@link PhaseModels}).
+     */
+    static final String EFFECT_PHASE_MODELS = "phase-models";
     static final String EFFECT_CHANGE_NOTE = "change-note";
 
     private com.aresstack.askai.research.mcp.ResearchBotSessionGateway newBotGateway(
@@ -1378,7 +1396,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 // The SAME fence rendering the model sees — a driver and the agent must never argue
                 // over two different projections of one scope.
                 return "revision=" + draft.getRevision() + "\n"
-                        + com.aresstack.askai.research.domain.scope.ResearchScopeFenceView.render(draft);
+                        + com.aresstack.askai.research.domain.scope.ResearchScopeFenceView.render(draft,
+                                com.aresstack.askai.research.host.ResearchRuntimeSettings.loadLengthFromMission(
+                                        hostStateStore));
             }
         };
     }
@@ -1428,6 +1448,60 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         } catch (RuntimeException failed) {
             System.err.println("[research] warming " + slot + " failed: " + failed.getMessage());
         }
+    }
+
+    /**
+     * Say which model each role of a phase (or of the book run) runs on: always one technical line (also on STDERR,
+     * the app log), and one chat line in the session's language when the roles switch between local models, which
+     * loads a model each time. The chat line comes once per {@code key}, also across a recovery re-run. Best effort:
+     * without a port or a snapshot nothing is said, the calls themselves report what is missing.
+     *
+     * @param phaseId    the phase whose roles are meant, or {@link PhaseModels#BOOK_RUN_ID}
+     * @param key        the journal key of the chat line
+     * @param attributed the phase the chat line belongs to in the transcript
+     */
+    void reportPhaseModels(String phaseId, final String key, final String attributed) {
+        try {
+            reportPhaseModelsOrFail(phaseId, key, attributed);
+        } catch (RuntimeException failed) { // e.g. the UI thread did not answer in time: the run goes on
+            System.err.println("[research] the models of " + PhaseModels.name(phaseId, false)
+                    + " could not be reported: " + failed);
+        }
+    }
+
+    private void reportPhaseModelsOrFail(String phaseId, final String key, final String attributed) {
+        final com.aresstack.askai.agent.model.port.ModelPort port = hostContext == null ? null
+                : hostContext.getService(com.aresstack.askai.agent.model.port.ModelPort.class);
+        if (port == null) {
+            return;
+        }
+        java.util.List<PhaseModels.Role> roles;
+        try {
+            roles = PhaseModels.resolve(port.resources(), PhaseModels.rolesOf(phaseId));
+        } catch (RuntimeException unknown) {
+            System.err.println("[research] the models of " + PhaseModels.name(phaseId, false)
+                    + " could not be read: " + unknown.getMessage());
+            return;
+        }
+        String line = PhaseModels.logLine(phaseId, roles);
+        technicalLog(line);
+        System.err.println("[research] " + line);
+        final String text = PhaseModels.switchLine(phaseId, roles, playbook.isGerman());
+        if (text == null) {
+            return;
+        }
+        onUiAndWait(new Runnable() {
+            public void run() {
+                if (sink == null || journal.hasShown(key)) {
+                    return;
+                }
+                String id = "phase-models-" + key.replace(':', '-');
+                sink.appendInfoMessage(id, text);
+                journal.attribute(id, attributed);
+                journal.markShown(key);
+                persistJournalNow();
+            }
+        });
     }
 
     /**
@@ -1484,6 +1558,10 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     names.add(EFFECT_DIVIDER);
                     names.add(EFFECT_WARM_MODEL);
                 }
+                if (transition.changesPhase() || transition.getCommand()
+                        == com.aresstack.askai.research.state.ResearchCommandType.START) {
+                    names.add(EFFECT_PHASE_MODELS); // START: the session's first message begins Concept
+                }
                 if (!transition.getComment().isEmpty()
                         && transition.getCommand().name().startsWith("REQUEST_")) {
                     names.add(EFFECT_CHANGE_NOTE);
@@ -1495,6 +1573,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
                 // the jobs first (off the EDT), then the session's own turn, search, offers and flag
                 resources.phaseJobs().leavePhase(transition.getFrom().getPhaseId());
+                // the book run belongs to no phase (Outline to Document goes on under it), but it writes from
+                // approved sources: back in Concept or Sources the approval is withdrawn and the run ends
+                if (!sourcesApprovedIn(transition.getTo().getPhaseId())) {
+                    bookRunJob.stop(BOOK_RUN_SOURCES_REOPENED);
+                }
                 onUiAndWait(new Runnable() {
                     public void run() {
                         // only a turn that began before the transition belongs to the left phase;
@@ -1518,6 +1601,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         });
         engine.registerEffect(EFFECT_DIVIDER, new com.aresstack.askai.research.transition.TransitionEffect() {
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
+                // read off the UI thread: a card holding the mission's exclusions is no theme of the plan
+                final String exclusions = exclusionCardsLine(transition);
                 onUiAndWait(new Runnable() {
                     public void run() {
                         String key = EFFECT_DIVIDER + ":" + transition.getId();
@@ -1525,9 +1610,23 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                             return; // written once per transition id, also across a recovery re-run
                         }
                         String id = "phase-divider-" + transition.getId();
-                        sink.appendInfoMessage(id, phaseDividerText(transition)
+                        sink.appendInfoMessage(id, phaseDividerText(transition, playbook.isGerman())
                                 + conceptRevisionSuffix(transition));
                         journal.attribute(id, transition.getTo().getPhaseId());
+                        // a card holding the mission's exclusions is no theme of the plan: said once, at submit
+                        if (exclusions != null) {
+                            String note = "exclusion-cards-" + transition.getId();
+                            sink.appendInfoMessage(note, exclusions);
+                            journal.attribute(note, transition.getTo().getPhaseId());
+                        }
+                        // the approval of the sources opens the way to the book run, and only a typed command
+                        // starts it: the chat says so once, where the user stands when the approval is given
+                        if (sourcesApprovedIn(transition.getTo().getPhaseId())
+                                && !sourcesApprovedIn(transition.getFrom().getPhaseId())) {
+                            String offer = "book-run-offer-" + transition.getId();
+                            sink.appendInfoMessage(offer, BOOK_RUN_OFFER);
+                            journal.attribute(offer, transition.getTo().getPhaseId());
+                        }
                         journal.markShown(key);
                         persistJournalNow();
                     }
@@ -1537,6 +1636,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         engine.registerEffect(EFFECT_WARM_MODEL, new com.aresstack.askai.research.transition.TransitionEffect() {
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
                 warmPhaseModel(transition.getTo().getPhaseId());
+            }
+        });
+        engine.registerEffect(EFFECT_PHASE_MODELS, new com.aresstack.askai.research.transition.TransitionEffect() {
+            public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
+                String phase = transition.getTo().getPhaseId();
+                reportPhaseModels(phase, EFFECT_PHASE_MODELS + ":" + transition.getId(), phase);
             }
         });
         engine.registerEffect(EFFECT_CHANGE_NOTE, new com.aresstack.askai.research.transition.TransitionEffect() {
@@ -1549,7 +1654,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         }
                         // the user's note, posted as the user's message — it starts NO model turn
                         String id = "change-note-" + transition.getId();
-                        sink.appendUserMessage(id, "Changes requested: " + transition.getComment());
+                        sink.appendUserMessage(id, (playbook.isGerman() ? "Änderungen verlangt: "
+                                : "Changes requested: ") + transition.getComment());
                         journal.attribute(id, transition.getTo().getPhaseId());
                         journal.markShown(key);
                         persistJournalNow();
@@ -1586,6 +1692,356 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     static final String EFFECT_PRIORITY_ENTRY = "search-plan-priority";
     static final String EFFECT_GATE_COVERAGE = "search-plan-gate-coverage";
 
+    /**
+     * The gate message from the plan's outcome ({@link com.aresstack.askai.research.plan.SearchPlanQueue#outcome()}),
+     * in English, with every pending entry counted as the plan's own.
+     */
+    static String gateCoverageText(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
+                                   int pendingQueries) {
+        return gateCoverageText(outcome, pendingQueries, 0, false);
+    }
+
+    /**
+     * The gate message from the plan's outcome ({@link com.aresstack.askai.research.plan.SearchPlanQueue#outcome()}) in
+     * the session's language: the nodes without their sources, the nodes no cycle check looked at, the nodes whose
+     * evidence the last cycle check found thin (and whether it stayed thin after the bounded further cycles), the
+     * planned queries that never ran, the follow-up research's searches still pending and the page workers'
+     * suggestions kept for another research cycle ({@code null} when all is well).
+     *
+     * @param pendingPlan     the plan's own pending entries
+     * @param pendingFollowUp the pending searches of the follow-up research of a book run (/research-book-gaps)
+     */
+    static String gateCoverageText(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
+                                   int pendingPlan, int pendingFollowUp, boolean german) {
+        return gateCoverageText(outcome, pendingPlan, pendingFollowUp, 0, german);
+    }
+
+    /**
+     * The same with the follow-up research's pending searches that the source limit of their phase holds back
+     * ({@code heldFollowUp}, counted among {@code pendingFollowUp}): no run of the plan starts them until the user
+     * raises the limit, so the message promises them to no comment search.
+     */
+    static String gateCoverageText(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
+                                   int pendingPlan, int pendingFollowUp, int heldFollowUp, boolean german) {
+        boolean stayedThin = outcome.getReason()
+                == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.STAYED_THIN;
+        return gateCoverageText(outcome.getUncovered(), outcome.getThin(german), outcome.getUnchecked(),
+                outcome.getNoPrimary(), stayedThin ? Math.max(0, outcome.getDeepeningCycles()) : -1, pendingPlan,
+                pendingFollowUp, heldFollowUp, outcome.getUnsearchedQueries(), outcome.isAfterFollowUp(),
+                outcome.getCheckBefore(),
+                outcome.getReason() == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.PHASE_CAP, german);
+    }
+
+    /** The English gate message without unchecked nodes and without a follow-up research. */
+    static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                                   int stayedThinAfter, int pendingQueries,
+                                   java.util.List<String> unsearchedQueries) {
+        return gateCoverageText(uncovered, thin, java.util.Collections.<String>emptyList(), stayedThinAfter,
+                pendingQueries, 0, unsearchedQueries, false, false, false);
+    }
+
+    /** The gate message with {@code checkBefore} meaning: the follow-up research brought sources after the check. */
+    static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                                   java.util.List<String> unchecked, int stayedThinAfter, int pendingQueries,
+                                   int pendingFollowUp, java.util.List<String> unsearchedQueries,
+                                   boolean afterFollowUp, boolean checkBefore, boolean german) {
+        return gateCoverageText(uncovered, thin, unchecked, stayedThinAfter, pendingQueries, pendingFollowUp,
+                unsearchedQueries, afterFollowUp, checkBefore ? com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore.FOLLOW_UP
+                        : com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore.NONE, false, german);
+    }
+
+    /**
+     * The gate message ({@code null} when all is well), in German or English. A node is named as without its sources
+     * only when a cycle check of the evidence ran and has nothing on it; a node whose own searches did not bring its
+     * sources and that no check looked at is "not checked yet" (sources from other searches, the follow-up research's
+     * among them, may cover it: the live run of 11 Dec cited 18 to 35 sources per chapter of four themes the gate
+     * called without sources). A node with a finding of the last check is named thin with what the check found; the
+     * page workers' suggestions kept for another research cycle are named as kept, never as a shortcoming. "Request
+     * changes to search for them" closes the message only while a node lacks its sources or planned queries did not
+     * run, and never after the follow-up research of a book run: its summary leads to the approval, and the stopped
+     * plan's searches are only named.
+     *
+     * @param uncovered         the uncovered nodes in concept order
+     * @param thin              the uncovered nodes with a finding of the last cycle check, each with what it found
+     *                          ("15 distinct passages, threshold 16" or the finding) in the message's language
+     * @param unchecked         the uncovered nodes without their sources that no cycle check looked at
+     * @param stayedThinAfter   the further research cycles after which the thin nodes stayed thin when the plan ended
+     *                          there ({@link com.aresstack.askai.research.plan.SearchPlanQueue.Reason#STAYED_THIN}),
+     *                          {@code -1} otherwise
+     * @param pendingQueries    the plan's own planned queries that did not run (the plan was stopped)
+     * @param pendingFollowUp   the follow-up research's searches still pending
+     * @param unsearchedQueries the page workers' suggestions kept for another research cycle, oldest first
+     * @param afterFollowUp     whether the follow-up research of a book run came after the plan's own searches
+     * @param before            which searches without a node brought sources after the last cycle check (the
+     *                          follow-up research, or others such as a gate comment's): what that check found is
+     *                          named as from before them
+     * @param capReached        whether the Sources phase reached its source limit: no further search of it runs, so
+     *                          the message advises none
+     */
+    static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                                   java.util.List<String> unchecked, int stayedThinAfter, int pendingQueries,
+                                   int pendingFollowUp, java.util.List<String> unsearchedQueries,
+                                   boolean afterFollowUp, com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore before,
+                                   boolean capReached, boolean german) {
+        return gateCoverageText(uncovered, thin, unchecked, stayedThinAfter, pendingQueries, pendingFollowUp, 0,
+                unsearchedQueries, afterFollowUp, before, capReached, german);
+    }
+
+    /**
+     * The same with the follow-up research's pending searches that the source limit of their phase holds back.
+     *
+     * @param heldFollowUp of {@code pendingFollowUp}, those the follow-up research's own source limit holds back:
+     *                     they run only once "Sources for the Sources phase" is higher (review of PR #297: a comment
+     *                     search alone runs the plan, and the same limit holds them back again)
+     */
+    static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                                   java.util.List<String> unchecked, int stayedThinAfter, int pendingQueries,
+                                   int pendingFollowUp, int heldFollowUp, java.util.List<String> unsearchedQueries,
+                                   boolean afterFollowUp, com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore before,
+                                   boolean capReached, boolean german) {
+        return gateCoverageText(uncovered, thin, unchecked, java.util.Collections.<String>emptyList(), stayedThinAfter,
+                pendingQueries, pendingFollowUp, heldFollowUp, unsearchedQueries, afterFollowUp, before, capReached,
+                german);
+    }
+
+    /**
+     * The same with the uncovered nodes that have their sources and enough evidence but of which no primary source
+     * (a law or standards text, an authority, a scientific publisher) was read
+     * ({@link com.aresstack.askai.research.plan.SearchPlanQueue.Outcome#getNoPrimary()}): they are named apart from
+     * the nodes without sources.
+     */
+    static String gateCoverageText(java.util.List<String> uncovered, java.util.Map<String, String> thin,
+                                   java.util.List<String> unchecked, java.util.List<String> noPrimary,
+                                   int stayedThinAfter, int pendingQueries, int pendingFollowUp, int heldFollowUp,
+                                   java.util.List<String> unsearchedQueries, boolean afterFollowUp,
+                                   com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore before,
+                                   boolean capReached, boolean german) {
+        int held = Math.max(0, Math.min(heldFollowUp, pendingFollowUp));
+        int openFollowUp = Math.max(0, pendingFollowUp - held);
+        boolean checkBefore = before != null && before != com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore.NONE;
+        boolean beforeFollowUp = before == com.aresstack.askai.research.plan.SearchPlanQueue.CheckBefore.FOLLOW_UP;
+        String beforeWhat = german ? (beforeFollowUp ? "vor der Nachrecherche" : "vor späteren Suchen")
+                : beforeFollowUp ? "before the follow-up research" : "before later searches";
+        java.util.Map<String, String> thinNodes = thin == null
+                ? java.util.Collections.<String, String>emptyMap() : thin;
+        java.util.List<String> notChecked = new ArrayList<String>();
+        List<String> noSources = new ArrayList<String>();
+        List<String> withoutPrimary = new ArrayList<String>();
+        if (uncovered != null) {
+            for (String node : uncovered) {
+                if (thinNodes.containsKey(node)) {
+                    continue;
+                }
+                if (noPrimary != null && noPrimary.contains(node)) {
+                    withoutPrimary.add(node);
+                } else if (unchecked != null && unchecked.contains(node)) {
+                    notChecked.add(node);
+                } else {
+                    noSources.add(node);
+                }
+            }
+        }
+        int unsearched = unsearchedQueries == null ? 0 : unsearchedQueries.size();
+        if (noSources.isEmpty() && notChecked.isEmpty() && thinNodes.isEmpty() && withoutPrimary.isEmpty()
+                && pendingQueries <= 0 && pendingFollowUp <= 0 && unsearched <= 0) {
+            return null;
+        }
+        StringBuilder text = new StringBuilder();
+        if (!noSources.isEmpty()) {
+            int n = noSources.size();
+            if (checkBefore) {
+                text.append(german ? "Bei der letzten Zyklusprüfung, " + beforeWhat + ", " + (n == 1
+                        ? "hatte 1 Thema" : "hatten " + n + " Themen") + " keine deckenden Quellen: "
+                        : "At the last cycle check, " + beforeWhat + ", " + (n == 1 ? "1 node" : n
+                        + " nodes") + " had no covering sources: ");
+            } else {
+                text.append(german ? (n == 1 ? "1 Thema hat" : n + " Themen haben") + " noch keine deckenden Quellen: "
+                        : (n == 1 ? "1 node has" : n + " nodes have") + " no covering sources yet: ");
+            }
+            text.append(String.join(", ", noSources)).append(". ");
+        }
+        if (!notChecked.isEmpty()) {
+            int n = notChecked.size();
+            boolean one = n == 1;
+            if (german) {
+                text.append("Noch nicht geprüft ").append(one ? "ist 1 Thema: " : "sind " + n + " Themen: ")
+                        .append(String.join(", ", notChecked)).append(". ")
+                        .append(one ? "Seine eigenen geplanten Suchen brachten" : "Ihre eigenen geplanten Suchen brachten")
+                        .append(" noch nicht genug Quellen, und es liegt keine Zyklusprüfung ")
+                        .append(one ? "seiner" : "ihrer").append(" Belege vor; Quellen aus anderen Suchen können ")
+                        .append(one ? "es" : "sie").append(" decken. ");
+            } else {
+                text.append(one ? "1 node is" : n + " nodes are").append(" not checked yet: ")
+                        .append(String.join(", ", notChecked)).append(". ").append(one ? "Its" : "Their")
+                        .append(" own planned searches have not brought enough sources, and there is no cycle check")
+                        .append(" of ").append(one ? "its" : "their")
+                        .append(" evidence; sources from other searches may cover ").append(one ? "it" : "them")
+                        .append(". ");
+            }
+        }
+        if (!thinNodes.isEmpty()) {
+            StringBuilder names = new StringBuilder();
+            for (java.util.Map.Entry<String, String> node : thinNodes.entrySet()) {
+                names.append(names.length() > 0 ? ", " : "").append(node.getKey())
+                        .append(node.getValue().isEmpty() ? "" : " (" + node.getValue() + ")");
+            }
+            int count = thinNodes.size();
+            if (checkBefore) {
+                text.append(german ? "Die letzte Zyklusprüfung, " + beforeWhat + ", fand zu dünne Belege bei "
+                        + (count == 1 ? "1 Thema: " : count + " Themen: ")
+                        : "The last cycle check, " + beforeWhat + ", found thin evidence for "
+                        + (count == 1 ? "1 node: " : count + " nodes: ")).append(names).append(". ");
+            } else if (stayedThinAfter >= 0 && german) {
+                text.append("Die Belege blieben ").append(stayedThinAfter <= 0 ? "ohne weiteren Zyklus"
+                        : "nach " + (stayedThinAfter == 1 ? "1 weiteren Zyklus" : stayedThinAfter + " weiteren Zyklen"))
+                        .append(" zu dünn bei ").append(count == 1 ? "1 Thema: " : count + " Themen: ").append(names)
+                        .append(". Der Buchlauf nennt ").append(count == 1 ? "seine" : "ihre")
+                        .append(" offenen Fragen; /research-book-gaps recherchiert sie. ");
+            } else if (stayedThinAfter >= 0) {
+                text.append("Evidence stayed thin ").append(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome
+                        .furtherCycles(stayedThinAfter)).append(" for ")
+                        .append(count == 1 ? "1 node: " : count + " nodes: ").append(names)
+                        .append(". The book run lists its open questions; /research-book-gaps researches them. ");
+            } else if (german) {
+                text.append("Die letzte Zyklusprüfung fand zu dünne Belege bei ")
+                        .append(count == 1 ? "1 Thema: " : count + " Themen: ").append(names).append(". ");
+            } else {
+                text.append("The last cycle check found thin evidence for ")
+                        .append(count == 1 ? "1 node: " : count + " nodes: ").append(names).append(". ");
+            }
+        }
+        if (checkBefore && (!noSources.isEmpty() || !thinNodes.isEmpty())) {
+            text.append(german ? (beforeFollowUp ? "Keine Zyklusprüfung hat die Quellen der Nachrecherche bisher"
+                    + " gesehen. " : "Keine Zyklusprüfung hat die Quellen der späteren Suchen bisher gesehen. ")
+                    : beforeFollowUp ? "No cycle check has seen the follow-up research's sources yet. "
+                    : "No cycle check has seen the later searches' sources yet. ");
+        }
+        if (!withoutPrimary.isEmpty()) {
+            boolean one = withoutPrimary.size() == 1;
+            text.append(german ? (one ? "1 Thema hat seine Quellen, aber zu ihm wurde"
+                    : withoutPrimary.size() + " Themen haben ihre Quellen, aber zu ihnen wurde")
+                    + " keine Primärquelle (" + com.aresstack.askai.research.plan.SearchPlanQueue.PRIMARY_KINDS_GERMAN
+                    + ") gelesen: "
+                    : (one ? "1 node has its sources" : withoutPrimary.size() + " nodes have their sources")
+                    + ", but no primary source (" + com.aresstack.askai.research.plan.SearchPlanQueue.PRIMARY_KINDS
+                    + ") was read for " + (one ? "it: " : "them: ")).append(String.join(", ", withoutPrimary))
+                    .append(". ");
+        }
+        if (pendingQueries > 0) {
+            boolean one = pendingQueries == 1;
+            if (capReached) {
+                text.append(german ? (one ? "1 geplante Suche lief" : pendingQueries + " geplante Suchen liefen")
+                        + " nicht: die Quellengrenze der Quellenphase ist erreicht. "
+                        : (one ? "1 planned query has" : pendingQueries + " planned queries have")
+                        + " not run: the source limit of the Sources phase is reached. ");
+            } else if (afterFollowUp) {
+                // the count holds the search a stop cancelled while it ran ("did not run", never "never ran"); the
+                // order of the stop and the follow-up's start is not told (the follow-up may have come first)
+                text.append(german ? (one ? "1 geplante Suche" : pendingQueries + " geplante Suchen")
+                        + " des angehaltenen Suchplans " + (one ? "lief" : "liefen") + " nicht; "
+                        + (one ? "sie gehört" : "sie gehören") + " nicht zur Nachrecherche (/research-book-gaps). "
+                        : (one ? "1 planned query" : pendingQueries + " planned queries")
+                        + " of the stopped search plan did not run; " + (one ? "it is" : "they are")
+                        + " not part of the follow-up research (/research-book-gaps). ");
+            } else {
+                text.append(german ? (one ? "1 geplante Suche lief" : pendingQueries + " geplante Suchen liefen")
+                        + " nicht (der Suchplan wurde angehalten). "
+                        : (one ? "1 planned query has" : pendingQueries + " planned queries have")
+                        + " not run (the search plan was stopped). ");
+            }
+        }
+        if (openFollowUp > 0) {
+            boolean one = openFollowUp == 1;
+            text.append(german ? (one ? "1 Suche der Nachrecherche lief" : openFollowUp
+                    + " Suchen der Nachrecherche liefen") + " nicht. "
+                    : (one ? "1 search of the follow-up research" : openFollowUp
+                    + " searches of the follow-up research") + " did not run. ");
+        }
+        if (held > 0) {
+            boolean one = held == 1;
+            text.append(german ? "Die Quellengrenze der Nachrecherche hält " + (one ? "1 ihrer Suchen zurück; sie läuft"
+                    : held + " ihrer Suchen zurück; sie laufen") + " erst, wenn „Sources for the Sources phase“ höher "
+                    + "steht und der Suchplan weiterläuft. "
+                    : "The follow-up research's source limit holds back " + (one ? "1 of its searches; it runs"
+                    : held + " of its searches; they run") + " only once \"Sources for the Sources phase\" is higher "
+                    + "and the search plan runs on. ");
+        }
+        if (unsearched > 0) {
+            boolean one = unsearched == 1;
+            if (german) {
+                text.append(one ? "1 weitere Suche, die beim Lesen der Seiten vorgeschlagen wurde, bleibt"
+                        : unsearched + " weitere Suchen, die beim Lesen der Seiten vorgeschlagen wurden, bleiben")
+                        .append(" für einen weiteren Zyklus liegen und ").append(one ? "lief" : "liefen")
+                        .append(" nicht: ");
+            } else {
+                text.append(one ? "1 further search the page workers suggested is"
+                        : unsearched + " further searches the page workers suggested are")
+                        .append(" kept for another research cycle and").append(one ? " was" : " were")
+                        .append(" not run: ");
+            }
+            for (int i = 0; i < Math.min(unsearched, GATE_NAMED_SUGGESTIONS); i++) {
+                text.append(i > 0 ? ", " : "").append(german ? "„" : "\"").append(unsearchedQueries.get(i))
+                        .append(german ? "“" : "\"");
+            }
+            int more = unsearched - GATE_NAMED_SUGGESTIONS;
+            text.append(more > 0 ? (german ? " und " + more + " weitere. " : " and " + more + " more. ") : ". ");
+        }
+        if (afterFollowUp) {
+            // the follow-up research's summary leads to the approval; the stopped plan's searches are only named
+            text.append(german ? "Gib die Quellen frei (/approve); /start-book-run schreibt das Buch dann mit ihnen neu"
+                    + " und nennt die Fragen, die offen bleiben."
+                    : "Approve the sources (/approve); /start-book-run then writes the book again with them and"
+                    + " lists the questions that stay open.");
+            if (capReached) {
+                // no search of the Sources phase runs any more: none is advised
+            } else if (pendingQueries > 0 && openFollowUp > 0) {
+                // only a comment starts a search (a priority entry, after the follow-up's own priority entries),
+                // and that runs the whole plan after it; a search its source limit holds back stays held
+                text.append(german ? " Verlangst du Änderungen mit einer Suche als Kommentar (/request-changes …),"
+                        + " laufen zuerst " + (openFollowUp == 1 ? "die offene Suche"
+                        : "die " + openFollowUp + " offenen Suchen") + " der Nachrecherche, dann deine und danach"
+                        + " der angehaltene Suchplan (" + count(pendingQueries, "Suche", "Suchen") + ")."
+                        : " Requesting changes with a search as the comment (/request-changes …) runs the "
+                        + (openFollowUp == 1 ? "open search" : openFollowUp + " open searches")
+                        + " of the follow-up research first, then yours, then the stopped search plan ("
+                        + pendingQueries + (pendingQueries == 1 ? " query)." : " queries)."));
+            } else if (pendingQueries > 0) {
+                // only a comment starts a search (the priority entry), and that runs the whole plan after it
+                text.append(german ? " Verlangst du Änderungen mit einer Suche als Kommentar (/request-changes …),"
+                        + " läuft sie und danach auch der angehaltene Suchplan weiter ("
+                        + count(pendingQueries, "Suche", "Suchen") + ")."
+                        : " Requesting changes with a search as the comment (/request-changes …) runs it and then"
+                        + " resumes the stopped search plan too (" + pendingQueries
+                        + (pendingQueries == 1 ? " query)." : " queries)."));
+            }
+            return text.toString();
+        }
+        if (capReached) {
+            return text.append(german ? "In der Quellenphase läuft keine weitere Suche mehr; gib die Quellen frei"
+                    + " (/approve)." : "No further search runs in the Sources phase; approve the sources (/approve).")
+                    .toString();
+        }
+        boolean themes = !noSources.isEmpty() || !notChecked.isEmpty();
+        if (german) {
+            // only a comment starts a search (the priority entry; the whole plan runs after it)
+            return text.append(themes
+                    ? "Verlange Änderungen mit einer Suche als Kommentar (/request-changes …), um nach ihnen zu"
+                    + " suchen, oder gib die Quellen so frei (/approve)."
+                    : pendingQueries > 0
+                    ? "Verlange Änderungen mit einer Suche als Kommentar (/request-changes …), damit der Suchplan"
+                    + " weiterläuft, oder gib die Quellen so frei (/approve)."
+                    : "Gib die Quellen frei (/approve) oder verlange Änderungen (/request-changes) und nenne die"
+                    + " Suchen, die laufen sollen.").toString();
+        }
+        return text.append(themes
+                ? "Request changes with a search as the comment (/request-changes …) to search for them, or approve"
+                + " the sources as they are."
+                : pendingQueries > 0
+                ? "Request changes with a search as the comment (/request-changes …) to resume the search plan, or"
+                + " approve the sources as they are."
+                : "Approve the sources, or request changes naming the searches you want run.").toString();
+    }
+
     /** The gate line naming the uncovered nodes, or {@code null} when every node is covered (plan PR 14). */
     static String gateCoverageText(java.util.List<String> uncovered) {
         return gateCoverageText(uncovered, 0);
@@ -1593,24 +2049,21 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /** The gate message: the uncovered nodes and the planned queries that never ran ({@code null} when all is well). */
     static String gateCoverageText(java.util.List<String> uncovered, int pendingQueries) {
-        boolean gaps = uncovered != null && !uncovered.isEmpty();
-        if (!gaps && pendingQueries <= 0) {
-            return null;
-        }
-        StringBuilder text = new StringBuilder();
-        if (gaps) {
-            text.append(uncovered.size() == 1 ? "1 node has" : uncovered.size() + " nodes have")
-                    .append(" no covering sources yet: ");
-            for (int i = 0; i < uncovered.size(); i++) {
-                text.append(i > 0 ? ", " : "").append(uncovered.get(i));
-            }
-            text.append(". ");
-        }
-        if (pendingQueries > 0) {
-            text.append(pendingQueries == 1 ? "1 planned query has" : pendingQueries + " planned queries have")
-                    .append(" not run (the search plan was stopped). ");
-        }
-        return text.append("Request changes to search for them, or approve the sources as they are.").toString();
+        return gateCoverageText(uncovered, pendingQueries, java.util.Collections.<String>emptyList());
+    }
+
+    /** How many searches the page workers suggested the gate names; the rest it counts. */
+    static final int GATE_NAMED_SUGGESTIONS = 3;
+
+    /**
+     * The gate message: the uncovered nodes, all named as without their sources, the planned queries that never ran
+     * and the page workers' suggestions kept for another research cycle, the first of them by name so that "Request
+     * changes" can ask for one ({@code null} when all is well).
+     */
+    static String gateCoverageText(java.util.List<String> uncovered, int pendingQueries,
+                                   java.util.List<String> unsearchedQueries) {
+        return gateCoverageText(uncovered, java.util.Collections.<String, String>emptyMap(), -1, pendingQueries,
+                unsearchedQueries);
     }
 
     /**
@@ -1620,13 +2073,31 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * that the plan is stopping until the cancelled queries have ended.
      */
     private String searchPlanStillRunningRefusal() {
+        boolean german = playbook.isGerman();
+        if (bookGapBusy.get()) {
+            return german ? "Die Nachrecherche (/research-book-gaps) plant noch ihre Suchen. Lass sie fertig werden: "
+                    + "die Suchen laufen als Nächstes, danach lassen sich die Quellen abschließen. /stop-search-plan "
+                    + "bricht sie ab."
+                    : "the follow-up research (/research-book-gaps) is still planning its searches. Let it finish: "
+                    + "they run next, then the Sources can be finished. /stop-search-plan cancels it.";
+        }
         com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
         if (queue == null || !(queue.isRunning() || queue.hasRunningEntry())) {
             return null;
         }
+        int followUpLeft = queue.leftInBoundedRun();
+        if (followUpLeft >= 0) {
+            // the follow-up research's own run: the plan's other pending searches never run in it
+            return german ? "Die Nachrecherche läuft noch (" + count(followUpLeft, "Suche", "Suchen") + " übrig). "
+                    + "Lass sie fertig werden oder halte sie zuerst an (/stop-search-plan)."
+                    : "the follow-up research is still running (" + followUpLeft + (followUpLeft == 1 ? " search"
+                    : " searches") + " left). Let it finish, or stop it first (/stop-search-plan).";
+        }
         if (!queue.isRunning()) {
             // stopped: only the cancelled queries are still ending (live run 5 read "still running" here)
-            return "the search plan is stopping: its cancelled queries are still ending and go back to pending. "
+            return german ? "Der Suchplan hält gerade an: seine abgebrochenen Suchen enden noch und gehen zurück in "
+                    + "die Warteschlange. Versuch es gleich noch einmal."
+                    : "the search plan is stopping: its cancelled queries are still ending and go back to pending. "
                     + "Try again in a moment.";
         }
         int pending = 0;
@@ -1641,20 +2112,58 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             // the count is a courtesy; the refusal stands
         }
         if (pending == 0 && queue.isReplanning()) {
-            return "the search plan is planning its next research cycle for the uncovered nodes. Let it finish, "
+            return german ? "Der Suchplan plant gerade seinen nächsten Zyklus für die offenen Themen. Lass ihn fertig "
+                    + "werden oder halte den Suchplan zuerst an (/stop-search-plan)."
+                    : "the search plan is planning its next research cycle for the uncovered nodes. Let it finish, "
                     + "or stop the search plan first (/stop-search-plan).";
+        }
+        if (german) {
+            return "Der Suchplan läuft noch (" + count(pending, "geplante Suche", "geplante Suchen") + " übrig). "
+                    + "Lass ihn fertig werden oder halte ihn zuerst an (/stop-search-plan).";
         }
         return "the search plan is still running (" + pending + " planned "
                 + (pending == 1 ? "query" : "queries") + " left). Let it finish, or stop the search plan first "
                 + "(/stop-search-plan).";
     }
 
-    /** The pending (never run) entries of the plan. */
-    private static int pendingPlanEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue) {
+    /**
+     * The pending searches of the follow-up research of a book run that the source limit of their phase holds back:
+     * the plan starts them only once "Sources for the Sources phase" is higher than what that phase accepted (the
+     * same check {@link com.aresstack.askai.research.plan.SearchPlanQueue} makes before it starts an entry).
+     */
+    private static int heldFollowUpEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue,
+                                           com.aresstack.askai.research.plan.SearchPlanCoverage.Caps caps) {
+        try {
+            com.aresstack.askai.research.plan.SearchPlanRecord record = queue.store().loadRecord();
+            java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> entries = queue.entriesInOrder();
+            int limit = caps.phaseSourcesFor(record);
+            int held = 0;
+            for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries) {
+                if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
+                        && entry.getId().startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.BOOK_GAP_PREFIX)
+                        && com.aresstack.askai.research.plan.SearchPlanCoverage.phaseSources(entries,
+                        entry.getPhase()) >= limit) {
+                    held++;
+                }
+            }
+            return held;
+        } catch (com.aresstack.askai.research.transition.CorruptProjectFileException | RuntimeException unreadable) {
+            return 0;
+        }
+    }
+
+    /**
+     * The pending (never run) entries of the plan: those of the follow-up research of a book run
+     * ({@link com.aresstack.askai.research.plan.SearchPlanQueue#BOOK_GAP_PREFIX}), or all the others.
+     */
+    private static int pendingPlanEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue,
+                                          boolean followUp) {
         int pending = 0;
         try {
             for (com.aresstack.askai.research.plan.SearchPlanEntry entry : queue.entriesInOrder()) {
-                if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING) {
+                if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
+                        && entry.getId().startsWith(com.aresstack.askai.research.plan.SearchPlanQueue
+                        .BOOK_GAP_PREFIX) == followUp) {
                     pending++;
                 }
             }
@@ -1683,6 +2192,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /** "Run search plan" (only in research/running); the queue registers as a job of the Sources phase. */
     public boolean runSearchPlan() {
+        return startSearchPlanRun(null);
+    }
+
+    /**
+     * Runs the search plan (only in research/running) as a job of the Sources phase: the whole plan, or with
+     * {@code only} just these entries ({@code SearchPlanQueue.runOnly}). @return whether this call started the queue
+     * (a whole plan: whether it may run)
+     */
+    private boolean startSearchPlanRun(java.util.Collection<String> only) {
         final com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
         if (queue == null || productiveResources == null || !researchRunning()) {
             return false;
@@ -1705,17 +2223,98 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
         searchPlanJob = job;
         productiveResources.phaseJobs().register(productiveResources.currentState().getPhaseId(), job);
-        queue.run();
-        return true;
+        if (only == null) {
+            bookGapBounded = false; // the whole plan: the follow-up research's searches run in it by their place
+            queue.run();
+            return true;
+        }
+        // set before the start: a run that ends at once reports to the listener inside runOnly
+        bookGapBounded = !(queue.isRunning() && !queue.isBoundedRun());
+        bookGapSpoke = false;
+        return queue.runOnly(only);
     }
 
-    /** "Stop search plan": cancel the current planned query, leave it pending, stop the queue. */
-    public void stopSearchPlan() {
-        com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
-        if (queue != null) {
-            queue.stop();
+    /** What {@link #stopSearchPlanOutcome()} did. */
+    enum StopOutcome {
+        /** It cancelled a follow-up research that still planned its searches; the chat said so. */
+        CANCELLED_START,
+        /** It stopped a running search plan. */
+        STOPPED_RUN,
+        /** Nothing ran. */
+        NOTHING,
+        /** The UI thread began the stop but had not ended it within the wait; it ends it on its own. */
+        UNDER_WAY
+    }
+
+    /** How long a stop from another thread waits for the UI thread, and once more for a stop there that began. */
+    private static final long STOP_WAIT_MILLIS = 15_000L;
+
+    /**
+     * "Stop search plan": cancel the current planned query, leave it pending, stop the queue. A follow-up research
+     * that still plans its searches is cancelled: they do not go into the plan, and the chat says so.
+     *
+     * @return whether it cancelled such a start
+     */
+    public boolean stopSearchPlan() {
+        return stopSearchPlanOutcome() == StopOutcome.CANCELLED_START;
+    }
+
+    /**
+     * {@link #stopSearchPlan()}, saying what it did. It runs on the UI thread, like a start's last step (its searches
+     * go into the plan and start there in one go): a cancel from an MCP client comes before that step, which then
+     * drops the start, or after it, and the stop then ends the run it started. Should the UI thread not answer
+     * within 15 s, the stop runs on the calling thread; it runs once in any case, and the answer waits for the copy
+     * that runs it ({@link OnceOnUi}).
+     */
+    StopOutcome stopSearchPlanOutcome() {
+        return OnceOnUi.call(uiExecutor, new java.util.function.Supplier<StopOutcome>() {
+            public StopOutcome get() {
+                return stopSearchPlanNow();
+            }
+        }, StopOutcome.UNDER_WAY, STOP_WAIT_MILLIS, new java.util.function.Consumer<String>() {
+            public void accept(String line) {
+                technicalLog("search plan stop -> " + line);
+            }
+        });
+    }
+
+    /** The stop itself: a follow-up research's start is cancelled, the queue stops (even when the cancel failed). */
+    private StopOutcome stopSearchPlanNow() {
+        boolean cancelled = false;
+        RuntimeException failure = null;
+        try {
+            cancelled = cancelBookGapStart(true);
+        } catch (RuntimeException failed) {
+            failure = failed; // the start is cancelled once the generation moved; its chat line failed
+            try {
+                technicalLog("search plan stop -> the cancel failed: " + failed);
+            } catch (RuntimeException logFailed) {
+                if (logFailed != failed) {
+                    failed.addSuppressed(logFailed); // the queue still stops, the cancel's failure stays the one
+                }
+            }
         }
-        releaseSearchPlanJob();
+        com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
+        boolean wasRunning = queue != null && queue.isRunning();
+        try {
+            try {
+                if (queue != null) {
+                    queue.stop();
+                }
+            } finally {
+                releaseSearchPlanJob();
+            }
+        } catch (RuntimeException stopFailed) {
+            if (failure != null && failure != stopFailed) {
+                stopFailed.addSuppressed(failure); // the caller sees both
+            }
+            throw stopFailed;
+        }
+        if (failure != null) {
+            throw failure;
+        }
+        return cancelled ? StopOutcome.CANCELLED_START
+                : wasRunning ? StopOutcome.STOPPED_RUN : StopOutcome.NOTHING;
     }
 
     private void releaseSearchPlanJob() {
@@ -1912,6 +2511,24 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                 project.getSourceRepository().get(sourceId);
                         return record == null ? "" : record.getOrigin();
                     }
+
+                    @Override
+                    public java.util.List<com.aresstack.askai.research.plan.SearchPlanQueue.ParkedHit> parked() {
+                        java.util.List<com.aresstack.askai.research.plan.SearchPlanQueue.ParkedHit> hits =
+                                new java.util.ArrayList<com.aresstack.askai.research.plan.SearchPlanQueue.ParkedHit>();
+                        for (com.aresstack.askai.research.sources.ResearchSourceRecord record
+                                : project.getSourceRepository().find(
+                                        com.aresstack.askai.research.sources.SourceQuery.all())) {
+                            if (record.isParked() && record.getStatus()
+                                    == com.aresstack.askai.research.sources.SourceStatus.PARKED) {
+                                hits.add(new com.aresstack.askai.research.plan.SearchPlanQueue.ParkedHit(
+                                        record.getSourceId(), record.getUrl(), record.getTitle(),
+                                        record.getPlanEntryId(), record.getSearchRequestId(),
+                                        record.getRerankScore()));
+                            }
+                        }
+                        return hits;
+                    }
                 },
                 new com.aresstack.askai.research.plan.SearchPlanQueue.Busy() {
                     public boolean busy() {
@@ -1929,18 +2546,53 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     }
 
                     public void queriesRejected(final java.util.Map<String, String> rejected) {
-                        final StringBuilder line = new StringBuilder("Search plan: ").append(rejected.size())
-                                .append(rejected.size() == 1 ? " query" : " queries")
-                                .append(" rejected by the search hygiene (repeat, blacklist or form):");
                         for (java.util.Map.Entry<String, String> r : rejected.entrySet()) {
                             technicalLog("search-plan query rejected \"" + r.getKey() + "\": " + r.getValue());
-                            line.append("\n- \"").append(r.getKey()).append("\": ").append(r.getValue());
                         }
+                        final String line = planRejectedLine(rejected, playbook.isGerman());
                         uiExecutor.execute(new Runnable() {
                             public void run() {
                                 if (sink != null) {
                                     String id = "search-plan-rejected-" + System.currentTimeMillis();
-                                    sink.appendInfoMessage(id, line.toString());
+                                    sink.appendInfoMessage(id, line);
+                                    journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds
+                                            .RESEARCH);
+                                    persistJournalNow();
+                                }
+                            }
+                        });
+                    }
+
+                    public void allNodesCovered(final int nodes, final int sources) {
+                        technicalLog("search-plan every node has its sources: " + nodes + " nodes, " + sources
+                                + " sources");
+                        uiExecutor.execute(new Runnable() {
+                            public void run() {
+                                if (sink != null) {
+                                    String id = "search-plan-covered-" + System.currentTimeMillis();
+                                    sink.appendInfoMessage(id, com.aresstack.askai.research.plan.SearchPlanQueue
+                                            .allCoveredLine(playbook.isGerman(), nodes, sources,
+                                                    com.aresstack.askai.research.host.ResearchRuntimeSettings
+                                                            .loadPlanPrimarySource(hostStateStore)));
+                                    journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds
+                                            .RESEARCH);
+                                    persistJournalNow();
+                                }
+                            }
+                        });
+                    }
+
+                    public void cycleGoesOn(
+                            final com.aresstack.askai.research.plan.SearchPlanQueue.CycleCheck check) {
+                        technicalLog("search-plan cycle " + check.getCycle() + " checked: " + check.getCovered()
+                                + " of " + check.getNodes() + " nodes covered, the plan goes on for "
+                                + check.getOpen());
+                        uiExecutor.execute(new Runnable() {
+                            public void run() {
+                                if (sink != null) {
+                                    String id = "search-plan-cycle-" + System.currentTimeMillis();
+                                    sink.appendInfoMessage(id, com.aresstack.askai.research.plan.SearchPlanQueue
+                                            .cycleGoesOnLine(playbook.isGerman(), check));
                                     journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds
                                             .RESEARCH);
                                     persistJournalNow();
@@ -1954,16 +2606,28 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                 && !entry.getAcceptedSourceIds().isEmpty()) {
                             markSectionsStaleAfterGapResearch();
                         }
+                        if (entry.getId().startsWith(
+                                com.aresstack.askai.research.plan.SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                            maybeFinishBookGaps(null); // the last search of the follow-up research gives its summary
+                            bookGapSearchEndedLate(entry); // or one its source limit held back ran later
+                        }
                     }
 
                     public void finished(final com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome) {
                         releaseSearchPlanJob();
+                        boolean spoke = maybeFinishBookGaps(outcome);
+                        // the follow-up research's own run: its German line says how it ended or paused, and the
+                        // plan's outcome (concept coverage, "run the plan again") would contradict it. Without
+                        // any line of it (no record) the plan's outcome is the only word on the run.
+                        final boolean ownSummary = (spoke && bookGapBounded) || (outcome.getReason()
+                                == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.ENTRIES_DONE
+                                && bookGapSpoke);
                         uiExecutor.execute(new Runnable() {
                             public void run() {
                                 finishPlanProgress(outcome);
-                                if (sink != null) {
+                                if (sink != null && !ownSummary) {
                                     String id = "search-plan-outcome-" + System.currentTimeMillis();
-                                    sink.appendInfoMessage(id, outcome.text());
+                                    sink.appendInfoMessage(id, outcome.text(playbook.isGerman()));
                                     journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds
                                             .RESEARCH);
                                     persistJournalNow();
@@ -2048,6 +2712,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                                 return record == null ? "" : com.aresstack.askai.research.host.TopicAnalysisInputs
                                         .host(record.getUrl());
                             }
+                        }, new java.util.function.Predicate<String>() {
+                            public boolean test(String sourceId) {
+                                // read as the plan's coverage counts a source: its primary address counts only then
+                                return com.aresstack.askai.research.sources.SourceEligibility.isEvidence(
+                                        project.getSourceRepository().get(sourceId));
+                            }
                         })));
         // every source carries the phase and the plan entry of the search that found it
         final com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
@@ -2092,7 +2762,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     queue.addPriority("priority-" + transition.getId(),
                             com.aresstack.askai.research.state.oo.ResearchStateIds.RESEARCH,
                             com.aresstack.askai.research.plan.SearchPlanQueue.priorityQuery(comment),
-                            "Changes requested: " + comment);
+                            (playbook.isGerman() ? "Änderungen verlangt: " : "Changes requested: ") + comment);
                 } catch (Exception failed) {
                     System.err.println("[search-plan] priority entry not added: " + failed.getMessage());
                     return;
@@ -2109,7 +2779,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             public void run(final com.aresstack.askai.research.transition.PhaseTransition transition) {
                 final String text;
                 try {
-                    text = gateCoverageText(queue.outcome().getUncovered(), pendingPlanEntries(queue));
+                    // the caps as the settings stand now, for the plan's outcome and the held follow-up searches
+                    // alike: "Request changes" runs the plan with them (startSearchPlanRun), and the user may have
+                    // changed "Sources for the Sources phase" since the plan last ran (review of PR #297)
+                    com.aresstack.askai.research.plan.SearchPlanCoverage.Caps caps =
+                            com.aresstack.askai.research.host.ResearchRuntimeSettings.loadSearchPlanCaps(
+                                    hostStateStore);
+                    queue.setCaps(caps);
+                    text = gateCoverageText(queue.outcome(), pendingPlanEntries(queue, false),
+                            pendingPlanEntries(queue, true), heldFollowUpEntries(queue, caps), playbook.isGerman());
                 } catch (Exception unreadable) {
                     System.err.println("[search-plan] coverage not read: " + unreadable.getMessage());
                     return;
@@ -2162,12 +2840,43 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         uiExecutor.execute(new Runnable() {
             public void run() {
                 if (productiveResources != null && !productiveResources.isClosed() && researchRunning()
-                        && runSearchPlan() && logLine != null && !logLine.isEmpty()) {
+                        && resumeSearchPlan() && logLine != null && !logLine.isEmpty()) {
                     technicalLog(logLine);
                 }
                 fireStateChanged();
             }
         });
+    }
+
+    /**
+     * Runs the plan at a session start: an unfinished follow-up research ({@code /research-book-gaps}) with searches
+     * left runs only these, as when it started them (no research cycle follows; Codex, PR #297), else the whole plan.
+     */
+    private boolean resumeSearchPlan() {
+        com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
+        com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        if (queue != null && resources != null && resources.getProjectContext() != null) {
+            java.io.File projectDir = resources.getProjectContext().getProjectDirectory();
+            com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record = readBookGapRecord(projectDir);
+            if (record != null && !record.isFinished()) {
+                java.util.List<String> open = new java.util.ArrayList<String>();
+                for (java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain
+                        : bookGapChains(record, planEntries(queue)).values()) {
+                    for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain) {
+                        com.aresstack.askai.research.plan.SearchPlanEntry.Status status = entry.getStatus();
+                        if (status == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
+                                || status == com.aresstack.askai.research.plan.SearchPlanEntry.Status.RUNNING) {
+                            open.add(entry.getId());
+                        }
+                    }
+                }
+                if (!open.isEmpty()) {
+                    return startSearchPlanRun(open);
+                }
+                maybeFinishBookGaps(null); // its searches ended before the app did: the summary it still owes
+            }
+        }
+        return runSearchPlan();
     }
 
     /** Whether the stored plan still has pending entries (the queue has work left). */
@@ -2290,6 +2999,11 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         java.util.List<com.aresstack.askai.research.domain.plan.ConceptQueryPlan.Node> nodes =
                 com.aresstack.askai.research.plan.ConceptPlanNodes.of(frozen.getApprovedDocument(),
                         frozen.getEffectiveDocument(), identity, frozen.getMission(), blacklist);
+        java.util.List<String> exclusionCards = com.aresstack.askai.research.plan.ExclusionCards
+                .of(frozen.getEffectiveDocument(), frozen.getMission()).getCards();
+        if (!exclusionCards.isEmpty()) {
+            System.err.println("[search-plan] cards taken as the mission's exclusions, no theme: " + exclusionCards);
+        }
         com.aresstack.askai.research.plan.SearchPlanCoverage.Caps caps =
                 com.aresstack.askai.research.host.ResearchRuntimeSettings.loadSearchPlanCaps(hostStateStore);
         try {
@@ -3096,7 +3810,27 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         engine.registerEffect(EFFECT_WRITE_SECTIONS, new com.aresstack.askai.research.transition.TransitionEffect() {
             public void run(com.aresstack.askai.research.transition.PhaseTransition transition) {
                 // idempotent: the job only writes sections without text
-                writeRemainingSections();
+                final String refusal = writeRemainingSections();
+                if (!WRITING_BOOK_RUN_RUNNING.equals(refusal)) {
+                    return;
+                }
+                // the approval of the outline stands, the writing it would have started does not run beside a book
+                // run: the user reads why, and how the writing starts afterwards
+                technicalLog("writing -> not started: a book run is running");
+                uiExecutor.execute(new Runnable() {
+                    public void run() {
+                        if (disposed) {
+                            return;
+                        }
+                        if (sink != null) {
+                            String id = "writing-refused-" + System.currentTimeMillis();
+                            sink.appendInfoMessage(id, refusal);
+                            journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds.DRAFT);
+                            persistJournalNow();
+                        }
+                        fireStateChanged();
+                    }
+                });
             }
         });
     }
@@ -3193,6 +3927,10 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         if (runner == null) {
             return "The writing job is not available in this session.";
         }
+        if (bookRunJob.isRunning()) {
+            // one writer at a time: the book run writes a book of its own from the same sources and models
+            return WRITING_BOOK_RUN_RUNNING;
+        }
         String refusal = manuscriptWriteRefusal();
         if (refusal != null) {
             return refusal;
@@ -3284,6 +4022,1403 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return "";
         }
         return runner.isRunning() ? runner.status() : lastWritingOutcome;
+    }
+
+    // ------------------------------------------------------------------ book run (Phase 4, beside the writing job)
+    /**
+     * The book run from the basket to the book ({@link com.aresstack.askai.research.bookrun.BookRun}, led by the
+     * mission), beside the writing job of the Document phase and independent of it. Nothing in the session starts
+     * it: only {@link #startBookRun()}, which the user's slash command calls. The two never write at the same time:
+     * the run is refused while the job writes, and the job is refused while the run runs
+     * ({@link #WRITING_BOOK_RUN_RUNNING}).
+     */
+    private final com.aresstack.askai.research.bookrun.BookRunJob bookRunJob =
+            new com.aresstack.askai.research.bookrun.BookRunJob(null, new java.util.function.Consumer<String>() {
+                public void accept(String line) {
+                    technicalLog("book-run -> " + line);
+                }
+            });
+    /** The models of the book run a host or test sets; {@code null} takes the host's model port. */
+    private volatile com.aresstack.askai.research.bookrun.BookRunJob.Models bookRunModels;
+
+    /** Replace the models of the book run (scripted models in tests, another backend in a host). */
+    public void setBookRunModels(com.aresstack.askai.research.bookrun.BookRunJob.Models models) {
+        this.bookRunModels = models;
+    }
+
+    static final String BOOK_RUN_NO_WORKSPACE = "Der Buchlauf steht in dieser Sitzung nicht zur Verfügung: Es ist "
+            + "kein Arbeitsbereich geöffnet.";
+    static final String BOOK_RUN_WRITING_RUNNING = "Der Schreibauftrag der Dokumentphase läuft noch. Warte, bis er "
+            + "fertig ist, oder stoppe ihn; danach kann der Buchlauf starten.";
+    /**
+     * Why the writing job of the Document phase does not start while a book run runs: said by every start of the
+     * job, and posted into the chat when the approval of the outline would have started it.
+     */
+    static final String WRITING_BOOK_RUN_RUNNING = "Der Buchlauf läuft noch. Der Schreibauftrag der Dokumentphase "
+            + "startet nicht, solange er läuft: Warte, bis der Buchlauf fertig ist, oder beende ihn mit "
+            + "/stop-book-run; danach schreibt die Schaltfläche „"
+            + com.aresstack.askai.research.drafting.WritingOutcome.ACTION_WRITE_REMAINING
+            + "“ auf dem Reiter „Document“ die Abschnitte.";
+    static final String BOOK_RUN_SOURCES_NOT_APPROVED = "Die Quellen sind noch nicht freigegeben. Der Buchlauf "
+            + "schreibt aus den gesammelten Quellen: Schließe zuerst die Quellenphase ab (/finish-sources) und gib "
+            + "die Quellen frei (/approve).";
+    /**
+     * Said in the chat when the user has approved the sources: from here the book run can be started, and nothing
+     * starts it but the typed command.
+     */
+    static final String BOOK_RUN_OFFER = "Die Quellen sind freigegeben. /start-book-run schreibt jetzt das Buch aus "
+            + "dem Auftrag und den freigegebenen Quellen und legt es im Arbeitsbereich unter book-run ab; "
+            + "/stop-book-run beendet den Lauf. Von selbst startet er nicht.";
+    static final String BOOK_RUN_STARTED = "Buchlauf gestartet. Fortschritt und Ergebnis erscheinen im Chat; "
+            + "/stop-book-run beendet ihn.";
+    /** Why a run in flight ends when the workflow goes back to Concept or Sources; part of its outcome in the chat. */
+    static final String BOOK_RUN_SOURCES_REOPENED = "Konzept oder Quellen wurden wieder geöffnet, die Freigabe der "
+            + "Quellen gilt nicht mehr.";
+
+    /**
+     * Starts the book run on this session's workspace, on its own background thread. Refused while a book run or
+     * the writing job runs, before the sources are approved, and without a model. The workspace is read on the
+     * thread of the run, not here (this is the UI thread for a typed command): a workspace that cannot feed a run
+     * (no mission, no sources, no passages) ends the run at once with its German reason in the chat.
+     * <p>
+     * The check of the approval holds for the whole run: when the workflow goes back to Concept or Sources the run
+     * in flight is stopped ({@link #EFFECT_HYGIENE}) and writes no book.
+     *
+     * @return {@code null} when the run started, else the German reason why it did not
+     */
+    public String startBookRun() {
+        return startBookRun(false);
+    }
+
+    /**
+     * Starts the book run as {@link #startBookRun()} does.
+     *
+     * @param fresh whether the run drafts outline and questions anew although mission and fence are unchanged since
+     *              the last finished run ({@code /start-book-run neu}); else it takes that run's
+     * @return {@code null} when the run started, else the German reason why it did not
+     */
+    public String startBookRun(boolean fresh) {
+        final com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        if (disposed || resources == null || resources.isClosed() || resources.getProjectContext() == null) {
+            return BOOK_RUN_NO_WORKSPACE;
+        }
+        String running = bookRunJob.runningRefusal();
+        if (running != null) {
+            return running;
+        }
+        if (writingRunning()) {
+            return BOOK_RUN_WRITING_RUNNING;
+        }
+        if (!sourcesApprovedForBookRun(resources)) {
+            return BOOK_RUN_SOURCES_NOT_APPROVED;
+        }
+        com.aresstack.askai.research.bookrun.BookRunJob.Models models = bookRunModels;
+        if (models == null) {
+            models = com.aresstack.askai.research.bookrun.BookRunJob.Models.onPort(hostContext == null ? null
+                    : hostContext.getService(com.aresstack.askai.agent.model.port.ModelPort.class),
+                    resources.outlineEmbeddings());
+        }
+        String refused = bookRunJob.start(resources.getProjectContext(), sessionLanguage.currentLanguage().getCode(), models,
+                new com.aresstack.askai.research.bookrun.BookRunJob.Listener() {
+                    public void progress(final String line) {
+                        technicalLog("book-run -> " + line);
+                        uiExecutor.execute(new Runnable() {
+                            public void run() {
+                                if (disposed) {
+                                    return;
+                                }
+                                bookRunProgress.note(line);
+                                bookRunProgress.refresh(BOOK_RUN_PROGRESS_TEXT);
+                                fireStateChanged();
+                            }
+                        });
+                    }
+
+                    public void finished(final com.aresstack.askai.research.bookrun.BookRunJob.Outcome outcome) {
+                        technicalLog("book-run -> " + firstLine(outcome.getText()));
+                        uiExecutor.execute(new Runnable() {
+                            public void run() {
+                                if (disposed) {
+                                    return;
+                                }
+                                bookRunProgress.finish(firstLine(outcome.getText()));
+                                if (sink != null) {
+                                    sink.appendInfoMessage(publish("book-run-outcome-" + System.currentTimeMillis()),
+                                            outcome.getText());
+                                    persistJournalNow();
+                                }
+                                fireStateChanged();
+                            }
+                        });
+                    }
+                }, fresh);
+        if (refused == null) {
+            String phase = resources.currentState().getPhaseId();
+            reportPhaseModels(PhaseModels.BOOK_RUN_ID, EFFECT_PHASE_MODELS + ":" + PhaseModels.BOOK_RUN_ID + ":"
+                    + System.currentTimeMillis(), phase);
+        }
+        return refused;
+    }
+
+    /**
+     * The precondition "the sources are collected", read as the writing path reads its own: from the live phase,
+     * the one authority. The workflow is past Sources (in Outline or Document) only through the user's approval at
+     * the Sources gate; in Concept and Sources, a reopened one included, and while that approval is pending the
+     * sources are not approved and no book is written.
+     */
+    private static boolean sourcesApprovedForBookRun(
+            com.aresstack.askai.research.host.ProductiveResearchSessionResources resources) {
+        return sourcesApprovedIn(resources.currentState().getPhaseId());
+    }
+
+    /** Whether a phase lies behind the user's approval of the sources: Outline and Document do. */
+    private static boolean sourcesApprovedIn(String phaseId) {
+        String phase = com.aresstack.askai.research.state.oo.ResearchStateIds.canonicalPhaseId(phaseId);
+        return com.aresstack.askai.research.state.oo.ResearchStateIds.OUTLINE.equals(phase)
+                || com.aresstack.askai.research.state.oo.ResearchStateIds.DRAFT.equals(phase);
+    }
+
+    /** Stops the book run in flight; @return whether one was running. */
+    public boolean stopBookRun() {
+        return bookRunJob.stop();
+    }
+
+    public boolean bookRunRunning() {
+        return bookRunJob.isRunning();
+    }
+
+    /** Where the book run stands, or how the last one ended (the text posted into the chat); "" before any. */
+    public String bookRunStatus() {
+        return bookRunJob.status();
+    }
+
+    // ------------------------------------------------------------------ follow-up research of the book run
+    /**
+     * The follow-up research of the book run ({@code /research-book-gaps}): the questions the last run left without
+     * direct evidence or answered from one source ({@link com.aresstack.askai.research.bookrun.OpenQuestions}) become
+     * searches of the search plan ({@link com.aresstack.askai.research.bookrun.FollowUpSearches}). The Sources phase
+     * is opened again for them (as {@code /reopen-sources} does), so what they find goes through the user's approval
+     * of the sources like every other source before the next book run takes it: nothing here approves, and nothing
+     * starts by itself. The plan runs only these searches ({@code SearchPlanQueue.runOnly}): no research cycle of the
+     * concept follows. The record {@code book-run/nachrecherche.json} keeps which searches belong to it, so their
+     * summary is given once all of them ended, also after a restart.
+     */
+    static final String BOOK_GAPS_STARTED = "Nachrecherche gestartet. Die geplanten Suchen und ihr Ergebnis "
+            + "erscheinen im Chat; /stop-search-plan hält sie an.";
+    static final String BOOK_GAPS_BOOK_RUN_RUNNING = "Der Buchlauf läuft noch. Die Nachrecherche öffnet die "
+            + "Quellenphase wieder und würde ihn beenden: Warte, bis er fertig ist, oder stoppe ihn mit /stop-book-run.";
+    static final String BOOK_GAPS_WRITING_RUNNING = "Der Schreibauftrag der Dokumentphase läuft noch. Warte, bis er "
+            + "fertig ist, oder stoppe ihn; danach geht die Nachrecherche.";
+    static final String BOOK_GAPS_PLANNING = "Die Nachrecherche plant gerade ihre Suchen. Sie erscheinen gleich im "
+            + "Suchplan (Reiter „Sources“).";
+    static final String BOOK_GAPS_RUNNING = "Die Suchen der Nachrecherche laufen noch. /stop-search-plan hält sie an; "
+            + "/research-book-gaps setzt sie danach fort.";
+    static final String BOOK_GAPS_LATE_RUNNING = "Eine zurückgehaltene Suche der letzten Nachrecherche läuft gerade. "
+            + "Warte ihr Ende ab (die Zeile „Nachrecherche, nachträglich: …“) oder halte den Suchplan an "
+            + "(/stop-search-plan); dann plant /research-book-gaps neu.";
+    static final String BOOK_GAPS_NO_PLAN = "Dieser Arbeitsbereich hat keinen Suchplan, in den die Nachrecherche ihre "
+            + "Suchen legen könnte.";
+    static final String BOOK_GAPS_NO_RESULT = "Es gibt in diesem Arbeitsbereich noch kein Ergebnis eines Buchlaufs "
+            + "(book-run/ergebnis.json). Starte zuerst /start-book-run; die Nachrecherche sucht dann für die Fragen, die "
+            + "er offen lässt.";
+    static final String BOOK_GAPS_NOTHING = "Der letzte Buchlauf lässt keine Frage ohne direkten Beleg und keine aus "
+            + "nur einer Quelle beantwortete Frage zurück: Es gibt nichts nachzurecherchieren.";
+    static final String BOOK_GAPS_UNREADABLE = "Das Ergebnis des letzten Buchlaufs ist nicht lesbar: ";
+    static final String BOOK_GAPS_CONCEPT = "Das Konzept ist gerade offen. Die Nachrecherche läuft in der "
+            + "Quellenphase: Gib zuerst das Konzept frei (/submit-scope).";
+    static final String BOOK_GAPS_GATE = "Die Quellen warten auf deine Freigabe. Gib sie frei (/approve) oder verlange "
+            + "Änderungen (/request-changes); danach geht die Nachrecherche.";
+    static final String BOOK_GAPS_NOT_RUNNING = "Die Quellenphase läuft gerade nicht, die Nachrecherche kann ihre "
+            + "Suchen nicht starten.";
+    static final String BOOK_GAPS_REOPEN_FAILED = "Die Quellenphase ließ sich nicht wieder öffnen: ";
+    /** The reason a pending search of an older follow-up research is dropped when a newer one is planned. */
+    static final String BOOK_GAPS_SUPERSEDED = "Replaced by a newer follow-up research (/research-book-gaps)";
+    static final String BOOK_GAPS_GONE = "Its searches are no longer in the search plan";
+    /** The reason the searches of a start leave the plan again when their record could not be written. */
+    static final String BOOK_GAPS_ABANDONED = "The follow-up research could not start (/research-book-gaps)";
+    /** The reason of the entries of a start that /stop-search-plan cancelled while they went into the plan. */
+    static final String BOOK_GAPS_STOPPED = "Cancelled by /stop-search-plan before it ran (/research-book-gaps)";
+    static final String BOOK_GAPS_CANCELLED = "Nachrecherche abgebrochen: /stop-search-plan kam, bevor ihre Suchen "
+            + "liefen; es wurde nichts gesucht. /research-book-gaps beginnt neu.";
+    /** The refusal of a start that {@code /stop-search-plan} cancelled while the Sources phase opened again. */
+    static final String BOOK_GAPS_CANCELLED_REPLY = "Nachrecherche abgebrochen, bevor ihre Suchen liefen.";
+
+    /** The planner's model of the follow-up research a test sets ({@link #setBookGapPlannerChat}). */
+    private volatile com.aresstack.askai.research.runtime.team.MainModelChat bookGapPlannerChat;
+    private volatile boolean bookGapPlannerChatSet;
+    /**
+     * Held from the command until the follow-up research's searches are in the plan (the planning, and the wait for a
+     * reopen's effects): one start at a time, also from the composer and an MCP client at once (review of PR #297).
+     */
+    private final java.util.concurrent.atomic.AtomicBoolean bookGapBusy =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    /** Moves on when {@code /stop-search-plan} cancels a start: the cancelled start's late work is dropped. */
+    private final java.util.concurrent.atomic.AtomicInteger bookGapGeneration =
+            new java.util.concurrent.atomic.AtomicInteger();
+    /** The planner's model while it plans, so a cancel can abort its call. */
+    private volatile com.aresstack.askai.research.runtime.team.MainModelChat bookGapChatInFlight;
+    /** Whether the queue's current run is the follow-up research's own bounded run (no whole plan). */
+    private volatile boolean bookGapBounded;
+    /** Whether the follow-up research said in the chat how its current run ended or paused. */
+    private volatile boolean bookGapSpoke;
+    /** The record whose summary was given (time and basis): given once, also when the record cannot be written. */
+    private String bookGapSummarized = "";
+    /** Guards the record of the follow-up research: its summary is given once. */
+    private final Object bookGapLock = new Object();
+    /** Guards a start's claim and its cancel: a cancel between the claim and its generation is never lost. */
+    private final Object bookGapStartLock = new Object();
+
+    /** Replace the planner's model of the follow-up research ({@code null}: searches from key words only). */
+    public void setBookGapPlannerChat(com.aresstack.askai.research.runtime.team.MainModelChat chat) {
+        this.bookGapPlannerChat = chat;
+        this.bookGapPlannerChatSet = true;
+    }
+
+    /** Whether the session speaks German (its playbook): the language of the replies to its commands. */
+    public boolean speaksGerman() {
+        return playbook.isGerman();
+    }
+
+    /** Whether the follow-up research is starting right now: planning its searches or about to start them. */
+    public boolean bookGapPlanning() {
+        return bookGapBusy.get();
+    }
+
+    /**
+     * Starts the follow-up research of the last book run: reads the questions it left, opens the Sources phase again
+     * when the workflow is past it, plans the searches on a thread of its own and puts them into the search plan,
+     * which then runs only them. Pending searches of an unfinished follow-up research for the same run are continued
+     * instead of planned again. Refused while a book run or the writing job runs, at the Sources gate, in the Concept
+     * phase, without a search plan or without a result of a book run. {@code /stop-search-plan} cancels it until its
+     * searches run ({@link #stopSearchPlan()}).
+     *
+     * @return {@code null} when it started, else the German reason why it did not
+     */
+    public String startBookGapResearch() {
+        final int generation;
+        synchronized (bookGapStartLock) {
+            if (bookGapBusy.get()) {
+                return BOOK_GAPS_PLANNING;
+            }
+            bookGapBusy.set(true);
+            generation = bookGapGeneration.incrementAndGet();
+        }
+        boolean handedOver = false;
+        try {
+            String refusal = beginBookGapResearch(generation);
+            handedOver = refusal == null;
+            return refusal;
+        } finally {
+            if (!handedOver) {
+                releaseBookGapStart(generation);
+            }
+        }
+    }
+
+    /** Ends a start of the follow-up research, unless a cancel ended it already and a newer one may hold it. */
+    private void releaseBookGapStart(int generation) {
+        synchronized (bookGapStartLock) {
+            if (bookGapGeneration.get() == generation) {
+                bookGapChatInFlight = null;
+                bookGapBusy.set(false);
+            }
+        }
+    }
+
+    /**
+     * Cancels a start of the follow-up research before its searches run ({@code /stop-search-plan} while it plans,
+     * or the session closes): the planner's call is aborted and every later one fails at once ({@link StartChat}),
+     * nothing goes into the plan.
+     *
+     * @param say whether the chat hears of it (not when the session closes)
+     * @return whether there was one
+     */
+    private boolean cancelBookGapStart(boolean say) {
+        com.aresstack.askai.research.runtime.team.MainModelChat chat;
+        synchronized (bookGapStartLock) {
+            if (!bookGapBusy.get()) {
+                return false;
+            }
+            bookGapGeneration.incrementAndGet();
+            chat = bookGapChatInFlight;
+            bookGapChatInFlight = null;
+            bookGapBusy.set(false);
+        }
+        if (chat != null) {
+            try {
+                chat.cancelInFlight();
+            } catch (RuntimeException failed) {
+                technicalLog("book gaps -> planner call not cancelled: " + failed.getMessage());
+            }
+        }
+        if (say) {
+            postBookGapInfo(BOOK_GAPS_CANCELLED);
+            fireStateChanged();
+        }
+        return true;
+    }
+
+    /**
+     * The planner's model for one start: once the start is cancelled ({@link #bookGapGeneration} moved on), every
+     * call fails at once without reaching the model, so the planner's retries, its queued tasks and its next round
+     * cost nothing. A cancel aborts the call in flight ({@link #cancelInFlight}).
+     */
+    private static final class StartChat implements com.aresstack.askai.research.runtime.team.MainModelChat {
+        private final com.aresstack.askai.research.runtime.team.MainModelChat model;
+        private final java.util.function.BooleanSupplier cancelled;
+
+        StartChat(com.aresstack.askai.research.runtime.team.MainModelChat model,
+                  java.util.function.BooleanSupplier cancelled) {
+            this.model = model;
+            this.cancelled = cancelled;
+        }
+
+        @Override
+        public com.aresstack.askai.research.runtime.team.MainModelChatResult complete(
+                java.util.List<com.aresstack.askai.research.runtime.team.ChatMessage> messages, double temperature,
+                int maxOutputTokens) {
+            return cancelled.getAsBoolean() ? cancelledResult() : model.complete(messages, temperature,
+                    maxOutputTokens);
+        }
+
+        @Override
+        public com.aresstack.askai.research.runtime.team.MainModelChatResult completeJson(
+                java.util.List<com.aresstack.askai.research.runtime.team.ChatMessage> messages, double temperature,
+                int maxOutputTokens, String schemaJson) {
+            return cancelled.getAsBoolean() ? cancelledResult() : model.completeJson(messages, temperature,
+                    maxOutputTokens, schemaJson);
+        }
+
+        private static com.aresstack.askai.research.runtime.team.MainModelChatResult cancelledResult() {
+            return com.aresstack.askai.research.runtime.team.MainModelChatResult.failure(
+                    com.aresstack.askai.research.runtime.team.MainModelChatResult.Status.PROVIDER_FAILURE,
+                    "cancelled by /stop-search-plan");
+        }
+
+        @Override
+        public int contextTokens() {
+            return model.contextTokens();
+        }
+
+        @Override
+        public String modelName() {
+            return model.modelName();
+        }
+
+        @Override
+        public void cancelInFlight() {
+            model.cancelInFlight();
+        }
+    }
+
+    private String beginBookGapResearch(final int generation) {
+        final com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        if (disposed || resources == null || resources.isClosed() || resources.getProjectContext() == null) {
+            return BOOK_RUN_NO_WORKSPACE;
+        }
+        if (bookRunJob.isRunning()) {
+            return BOOK_GAPS_BOOK_RUN_RUNNING;
+        }
+        if (writingRunning()) {
+            return BOOK_GAPS_WRITING_RUNNING;
+        }
+        final com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
+        if (queue == null || !hasPlanRecord(queue)) {
+            return BOOK_GAPS_NO_PLAN;
+        }
+        final java.io.File projectDir = resources.getProjectContext().getProjectDirectory();
+        final com.aresstack.askai.research.bookrun.OpenQuestions.Result open;
+        try {
+            open = com.aresstack.askai.research.bookrun.OpenQuestions.read(projectDir);
+        } catch (java.io.IOException unreadable) {
+            return BOOK_GAPS_UNREADABLE + unreadable.getMessage();
+        }
+        if (open == null) {
+            return BOOK_GAPS_NO_RESULT;
+        }
+        if (open.getQuestions().isEmpty()) {
+            return open.getFailedChecks() > 0 ? failedChecksOnly(open.getFailedChecks()) : BOOK_GAPS_NOTHING;
+        }
+        com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded earlier = readBookGapRecord(projectDir);
+        java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> entries = planEntries(queue);
+        final java.util.List<String> pending = new java.util.ArrayList<String>();
+        if (earlier != null && earlier.isFinished()) {
+            // a search its source limit held back runs now (the limit was raised): its end goes into that record,
+            // which a new research would replace while it plans (review of PR #297)
+            for (java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain
+                    : bookGapChains(earlier, entries).values()) {
+                for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain) {
+                    if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.RUNNING) {
+                        return BOOK_GAPS_LATE_RUNNING;
+                    }
+                }
+            }
+        }
+        if (earlier != null && !earlier.isFinished()) {
+            for (java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain
+                    : bookGapChains(earlier, entries).values()) {
+                for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain) {
+                    if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.RUNNING
+                            || (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
+                            && queue.isRunning())) {
+                        return BOOK_GAPS_RUNNING;
+                    }
+                    if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING) {
+                        pending.add(entry.getId()); // its own entry, or the one that took its place
+                    }
+                }
+            }
+        }
+        com.aresstack.askai.research.state.oo.ResearchStateMemento memento = resources.currentState();
+        String phase = com.aresstack.askai.research.state.oo.ResearchStateIds.canonicalPhaseId(memento.getPhaseId());
+        String state = memento.getStateId();
+        if (com.aresstack.askai.research.state.oo.ResearchStateIds.SCOPING.equals(phase)) {
+            return BOOK_GAPS_CONCEPT;
+        }
+        if (com.aresstack.askai.research.state.oo.ResearchStateIds.RESEARCH.equals(phase)
+                && !com.aresstack.askai.research.state.oo.ResearchStateIds.RUNNING.equals(state)) {
+            return com.aresstack.askai.research.state.oo.ResearchStateIds.WAITING_APPROVAL.equals(state)
+                    ? BOOK_GAPS_GATE : BOOK_GAPS_NOT_RUNNING;
+        }
+        boolean reopened = false;
+        if (sourcesApprovedIn(phase)) {
+            // the user's command: the Sources phase opens again, so what the searches find goes through the approval
+            String outcome = executeCommand("reopen-sources", "");
+            if (outcome == null || !outcome.startsWith("handled")) {
+                String why = outcome == null ? "" : outcome.replaceFirst("^rejected:?\\s*", "");
+                return BOOK_GAPS_REOPEN_FAILED + why;
+            }
+            reopened = true;
+        }
+        if (!researchRunning()) {
+            return BOOK_GAPS_NOT_RUNNING;
+        }
+        if (bookGapGeneration.get() != generation) {
+            return BOOK_GAPS_CANCELLED_REPLY; // /stop-search-plan came while the Sources opened: the cancel said so
+        }
+        final String opening = reopened ? "Die Quellenphase ist wieder offen. " : "";
+        final boolean awaitReopen = reopened;
+        if (!pending.isEmpty() && earlier.getBasis().equals(open.getBasis())) {
+            // the same run, searches left over (a stop, a paused engine): continue exactly these
+            startBookGapThread(generation, awaitReopen, new Runnable() {
+                public void run() {
+                    // on the UI thread, once the reopen's effects ran (they cancel every job of the left phase)
+                    if (!bookGapStillWanted(generation, opening)) {
+                        return;
+                    }
+                    boolean whole = queue.isRunning() && !queue.isBoundedRun();
+                    synchronized (bookGapStartLock) {
+                        if (bookGapGeneration.get() != generation) {
+                            return; // cancelled meanwhile: the cancel said so
+                        }
+                        postBookGapInfo(opening + "Nachrecherche setzt fort: " + count(pending.size(),
+                                "Suche steht", "Suchen stehen") + " noch aus und " + (pending.size() == 1 ? "läuft"
+                                : "laufen") + " jetzt" + (whole ? " im laufenden Suchplan" : "")
+                                + ". /stop-search-plan hält sie an.");
+                        startSearchPlanRun(pending);
+                        handOverBookGapStart();
+                    }
+                }
+            }, null);
+            return null;
+        }
+        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries.values()) {
+            // every pending search of an earlier follow-up research: the new plan replaces them
+            if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
+                    && entry.getId().startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.BOOK_GAP_PREFIX)) {
+                try {
+                    if (queue.drop(entry.getId(), BOOK_GAPS_SUPERSEDED) && earlier != null && earlier.isFinished()) {
+                        // a search the ended research's source limit held back: its record no longer names it as
+                        // held back, also when this start is given up (review of PR #297)
+                        bookGapSearchEndedLate(entry, false);
+                    }
+                } catch (Exception failed) {
+                    technicalLog("book gaps -> pending entry " + entry.getId() + " not dropped: "
+                            + failed.getMessage());
+                }
+            }
+        }
+        if (earlier != null && !earlier.isFinished()) {
+            finishBookGapRecord(projectDir, earlier, BOOK_GAPS_SUPERSEDED);
+        }
+        final java.util.List<String> earlierSearches = searchedOrPlanned(queue);
+        final String mission = currentScopeDraft().getMission();
+        final String subject = com.aresstack.askai.research.bookrun.FollowUpSearches.subjectOf(open.getTitle(),
+                approvedBookTitle(), mission);
+        final com.aresstack.askai.research.domain.scope.TypedBlacklist blacklist =
+                com.aresstack.askai.research.domain.scope.TypedBlacklist.of(currentScopeDraft());
+        final java.util.List<String> terms = gapBlacklist();
+        final String language = sessionLanguage.currentLanguage().getCode();
+        final com.aresstack.askai.research.runtime.team.MainModelChat model = bookGapPlannerChatSet
+                ? bookGapPlannerChat : bookGapPlannerOnPort();
+        final java.util.function.BooleanSupplier cancelled = new java.util.function.BooleanSupplier() {
+            public boolean getAsBoolean() {
+                return bookGapGeneration.get() != generation;
+            }
+        };
+        final com.aresstack.askai.research.runtime.team.MainModelChat chat = model == null ? null
+                : new StartChat(model, cancelled);
+        synchronized (bookGapStartLock) {
+            if (bookGapGeneration.get() != generation) {
+                return BOOK_GAPS_CANCELLED_REPLY; // cancelled meanwhile (an MCP client's start): the cancel said so
+            }
+            bookGapChatInFlight = chat;
+        }
+        int without = open.count(com.aresstack.askai.research.bookrun.OpenQuestions.Kind.OHNE_BELEG);
+        int single = open.count(com.aresstack.askai.research.bookrun.OpenQuestions.Kind.EINE_QUELLE);
+        postBookGapInfo(generation, opening + "Nachrecherche: Der letzte Buchlauf lässt "
+                + count(without, "Frage", "Fragen")
+                + " ohne direkten Beleg und " + count(single, "Frage", "Fragen") + " aus nur einer Quelle zurück. "
+                + "Der Suchplaner schreibt jetzt die Suchen dafür"
+                + (chat == null ? " aus den Stichwörtern der Fragen (kein Modell)" : " (" + chat.modelName() + ")")
+                + "; sie erscheinen danach im Suchplan (Reiter „Sources“). /stop-search-plan bricht ab.");
+        final com.aresstack.askai.research.bookrun.FollowUpSearches.Plan[] planned =
+                new com.aresstack.askai.research.bookrun.FollowUpSearches.Plan[1];
+        startBookGapThread(generation, awaitReopen, new Runnable() {
+            public void run() {
+                if (bookGapStillWanted(generation, "")) {
+                    applyBookGapPlan(generation, open, planned[0], projectDir);
+                }
+            }
+        }, new Runnable() {
+            public void run() {
+                try {
+                    planned[0] = new com.aresstack.askai.research.bookrun.FollowUpSearches(chat, language,
+                            new java.util.function.Consumer<String>() {
+                                public void accept(String line) {
+                                    technicalLog("book gaps -> " + line);
+                                }
+                            }, cancelled).plan(open.getQuestions(), mission, subject, earlierSearches, blacklist,
+                            terms);
+                } catch (RuntimeException failed) {
+                    technicalLog("book gaps -> planning failed: " + failed);
+                    planned[0] = null;
+                }
+            }
+        });
+        return null;
+    }
+
+    /**
+     * The rest of a start on a thread of its own: the wait for a reopen's effects (the hygiene effect cancels every
+     * registered job, a search plan run started before it would end at once), then the planning, then the UI step.
+     * The start ends in any case, also when the planning throws.
+     */
+    private void startBookGapThread(final int generation, final boolean awaitReopen, final Runnable onUi,
+                                    final Runnable planning) {
+        Thread thread = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    if (awaitReopen) {
+                        try {
+                            awaitTransitionEffects(30000L);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    if (planning != null && bookGapGeneration.get() == generation) {
+                        planning.run();
+                    }
+                } catch (Throwable failed) {
+                    technicalLog("book gaps -> start failed: " + failed);
+                } finally {
+                    uiExecutor.execute(new Runnable() {
+                        public void run() {
+                            try {
+                                if (bookGapGeneration.get() == generation) {
+                                    onUi.run();
+                                }
+                            } finally {
+                                releaseBookGapStart(generation);
+                                fireStateChanged();
+                            }
+                        }
+                    });
+                }
+            }
+        }, "research-book-gaps");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /** UI thread: whether a start may still put its searches into the plan; says why not in the chat. */
+    private boolean bookGapStillWanted(int generation, String opening) {
+        if (bookGapGeneration.get() != generation) {
+            return false; // cancelled: the cancel said so
+        }
+        if (disposed || productiveResources == null || productiveResources.isClosed() || searchPlanQueue == null) {
+            return false;
+        }
+        if (!researchRunning()) {
+            postBookGapInfo(opening + "Nachrecherche abgebrochen: Die Quellenphase ist nicht mehr offen; es wurde "
+                    + "nichts gesucht. /research-book-gaps beginnt neu.");
+            return false;
+        }
+        return true;
+    }
+
+    /** The refusal when the run left no question to search for, but questions it could not check. */
+    static String failedChecksOnly(int failed) {
+        return "Der letzte Buchlauf lässt keine Frage zurück, für die eine Suche Quellen finden könnte. "
+                + count(failed, "Frage", "Fragen") + " konnte er nicht prüfen (das Modell fiel aus); der nächste "
+                + "/start-book-run prüft sie neu.";
+    }
+
+    /** UI thread: the planned searches go into the search plan, which runs only them. */
+    private void applyBookGapPlan(int generation, com.aresstack.askai.research.bookrun.OpenQuestions.Result open,
+                                  com.aresstack.askai.research.bookrun.FollowUpSearches.Plan plan,
+                                  java.io.File projectDir) {
+        com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
+        if (plan == null) {
+            postBookGapInfo("Nachrecherche abgebrochen: Das Planen der Suchen ist fehlgeschlagen (siehe Protokoll); "
+                    + "es wurde nichts gesucht.");
+            return;
+        }
+        if (plan.getSearches().isEmpty()) {
+            int asked = open.getQuestions().size();
+            postBookGapInfo("Nachrecherche: " + (asked == 1 ? "Für die Frage ließ sich keine zulässige Suche bilden"
+                    : "Für keine der " + asked + " Fragen ließ sich eine zulässige Suche bilden")
+                    + "; es wurde nichts gesucht." + notes(plan));
+            return;
+        }
+        String round = Long.toString(System.currentTimeMillis(), 36);
+        java.util.List<String> ids = new java.util.ArrayList<String>();
+        int n = 0;
+        try {
+            for (com.aresstack.askai.research.bookrun.FollowUpSearches.Search search : plan.getSearches()) {
+                String id = com.aresstack.askai.research.plan.SearchPlanQueue.BOOK_GAP_PREFIX + round + "-" + (++n);
+                String label = "Nachrecherche " + search.getQuestion().getId() + ": "
+                        + cutText(search.getQuestion().getText(), 90);
+                String added = queue.addPriority(id,
+                        com.aresstack.askai.research.bookrun.FollowUpSearches.PHASE, search.getQuery(), label);
+                ids.add(added == null ? "" : added);
+            }
+        } catch (Exception failed) {
+            dropBookGapEntries(queue, ids, BOOK_GAPS_ABANDONED);
+            postBookGapInfo("Nachrecherche abgebrochen: Die Suchen ließen sich nicht in den Suchplan legen ("
+                    + failed.getMessage() + "); es wurde nichts gesucht.");
+            return;
+        }
+        try {
+            String record = com.aresstack.askai.research.bookrun.FollowUpSearches.record(open, plan, ids,
+                    open.getBasis(), null, System.currentTimeMillis(), bookGapSourceIds());
+            synchronized (bookGapLock) {
+                // under the lock: a held-back search of the earlier research that ends now reads, updates and writes
+                // the earlier record under it, and must not write it back over this one (review of PR #297)
+                writeBookGapFile(projectDir, record);
+            }
+        } catch (java.io.IOException failed) {
+            // without its record the searches would run without a summary and come back after a restart unasked
+            technicalLog("book gaps -> record not written: " + failed.getMessage());
+            dropBookGapEntries(queue, ids, BOOK_GAPS_ABANDONED);
+            postBookGapInfo("Nachrecherche abgebrochen: Ihre Aufzeichnung "
+                    + com.aresstack.askai.research.bookrun.FollowUpSearches.recordFile(projectDir).getPath()
+                    + " ließ sich nicht schreiben (" + failed.getMessage() + "); es wurde nichts gesucht.");
+            return;
+        }
+        java.util.List<String> run = new java.util.ArrayList<String>();
+        for (String id : ids) {
+            if (!id.isEmpty()) {
+                run.add(id);
+            }
+        }
+        int planned = plan.getSearches().size();
+        boolean whole = queue.isRunning() && !queue.isBoundedRun();
+        boolean one = planned == 1;
+        StringBuilder text = new StringBuilder("Nachrecherche: ").append(count(planned, "Suche", "Suchen"))
+                .append(" für ").append(plan.questions()).append(" von ").append(open.getQuestions().size())
+                .append(open.getQuestions().size() == 1 ? " Frage" : " Fragen").append(" geplant (")
+                .append(plan.count(com.aresstack.askai.research.bookrun.FollowUpSearches.Origin.MODELL))
+                .append(" vom Suchplaner, ")
+                .append(plan.count(com.aresstack.askai.research.bookrun.FollowUpSearches.Origin.STICHWORTE))
+                .append(" aus Stichwörtern). ").append(one ? "Sie läuft jetzt" : "Sie laufen jetzt")
+                .append(whole ? " vorne im laufenden Suchplan" : one ? " als eigene Suche des Suchplans, danach endet er"
+                        : " als eigene Suchen des Suchplans, danach endet er")
+                .append("; /stop-search-plan hält sie an.");
+        for (com.aresstack.askai.research.bookrun.FollowUpSearches.Search search : plan.getSearches()) {
+            text.append("\n- ").append(search.getQuestion().getId()).append(": „").append(search.getQuery())
+                    .append("“");
+        }
+        text.append(notes(plan));
+        synchronized (bookGapStartLock) {
+            if (bookGapGeneration.get() != generation) {
+                // cancelled while its searches went into the plan (a cancel that could not wait for the UI thread)
+                dropBookGapEntries(queue, ids, BOOK_GAPS_STOPPED);
+                com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded written = readBookGapRecord(projectDir);
+                if (written != null && !written.isFinished()) {
+                    finishBookGapRecord(projectDir, written, BOOK_GAPS_STOPPED);
+                }
+                return;
+            }
+            // said before the start: a run that ends at once (every search held back) gives its summary after it
+            postBookGapInfo(text.toString());
+            startSearchPlanRun(run);
+            handOverBookGapStart();
+        }
+    }
+
+    /**
+     * Under {@link #bookGapStartLock}, once a start's searches run: the start is over, so {@code /stop-search-plan}
+     * stops their run from here on instead of cancelling a start.
+     */
+    private void handOverBookGapStart() {
+        bookGapChatInFlight = null;
+        bookGapBusy.set(false);
+    }
+
+    /** Takes the searches of an abandoned start out of the plan again. */
+    private void dropBookGapEntries(com.aresstack.askai.research.plan.SearchPlanQueue queue,
+                                    java.util.List<String> ids, String why) {
+        for (String id : ids) {
+            if (id.isEmpty()) {
+                continue;
+            }
+            try {
+                queue.drop(id, why);
+            } catch (Exception failed) {
+                technicalLog("book gaps -> entry " + id + " not dropped: " + failed.getMessage());
+            }
+        }
+    }
+
+    /** The planner's model on the host's model port, or {@code null} without one. */
+    private com.aresstack.askai.research.runtime.team.MainModelChat bookGapPlannerOnPort() {
+        com.aresstack.askai.agent.model.port.ModelPort port = hostContext == null ? null
+                : hostContext.getService(com.aresstack.askai.agent.model.port.ModelPort.class);
+        return port == null ? null : com.aresstack.askai.research.runtime.team.PortMainModelChat.forRole(port,
+                com.aresstack.askai.research.searchplanner.SearchPlanner.ROLE,
+                com.aresstack.askai.research.bookrun.BookRunJob.CALL_TIMEOUT);
+    }
+
+    /**
+     * Gives the summary of the follow-up research once none of its searches is pending or running any more: what
+     * they found per question, and the user's next steps (the approval, then the book run). A search plan that paused
+     * with searches of it pending says how to continue. Called when one of its entries ended and when the plan ended.
+     *
+     * @return whether it said something in the chat
+     */
+    private boolean maybeFinishBookGaps(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome) {
+        com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
+        if (resources == null || resources.isClosed() || queue == null || resources.getProjectContext() == null) {
+            return false;
+        }
+        java.io.File projectDir = resources.getProjectContext().getProjectDirectory();
+        String text;
+        synchronized (bookGapLock) {
+            com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record = readBookGapRecord(projectDir);
+            if (record == null || record.isFinished()) {
+                return false;
+            }
+            String mark = record.getTime() + "|" + record.getBasis();
+            if (mark.equals(bookGapSummarized)) {
+                return false; // given already; only the record could not be marked as ended
+            }
+            java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chains =
+                    bookGapChains(record, planEntries(queue));
+            if (chains.isEmpty()) {
+                // none of its searches is in the plan any more (a new plan): nothing to sum up
+                try {
+                    writeBookGapFile(projectDir, record.finished(null, BOOK_GAPS_GONE, System.currentTimeMillis()));
+                } catch (java.io.IOException failed) {
+                    technicalLog("book gaps -> record not updated: " + failed.getMessage());
+                }
+                return false;
+            }
+            int open = 0;
+            for (java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain : chains.values()) {
+                com.aresstack.askai.research.plan.SearchPlanEntry entry = standing(chain);
+                if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
+                        || entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.RUNNING) {
+                    open++;
+                }
+            }
+            boolean capped = outcome != null
+                    && outcome.getReason() == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.ENTRIES_DONE;
+            if (open > 0 && !capped) {
+                if (outcome == null || queue.isRunning()) {
+                    return false; // the rest still runs
+                }
+                // the plan paused (the engine failed in a row): the pending searches wait for the user
+                text = "Nachrecherche angehalten: " + count(open, "Suche steht", "Suchen stehen") + " noch aus. "
+                        + "/research-book-gaps setzt sie fort.";
+            } else {
+                // all ended; a bounded run that ended with searches pending was held back by its source limit
+                com.aresstack.askai.research.bookrun.FollowUpSearches.Additions added = bookGapAdditions(record,
+                        chains);
+                text = bookGapSummary(record, chains, keepsOutline(projectDir), added);
+                bookGapSummarized = mark;
+                java.util.Map<String, com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult> results =
+                        new java.util.LinkedHashMap<String,
+                                com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult>();
+                for (java.util.Map.Entry<String,
+                        java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chain : chains.entrySet()) {
+                    com.aresstack.askai.research.plan.SearchPlanEntry entry = standing(chain.getValue());
+                    // by id: the next book run tells by them whether the found sources reached its basket
+                    results.put(chain.getKey(), new com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult(
+                            entry.getStatus().name(), added.getBySearch().get(chain.getKey()), entry.getNote(),
+                            entry.getId().equals(chain.getKey()) ? "" : entry.getId())
+                            .withRequests(requestsOf(chain.getValue())));
+                }
+                try {
+                    writeBookGapFile(projectDir, record.finished(results, "", System.currentTimeMillis(),
+                            record.getSourcesBefore() == null ? null : added.getFurther(),
+                            record.getSourcesBefore() == null ? null : added.getCame(),
+                            record.getSourcesBefore() == null ? null : added.getCameWithoutText()));
+                } catch (java.io.IOException failed) {
+                    technicalLog("book gaps -> record not updated: " + failed.getMessage());
+                }
+            }
+            bookGapSpoke = true;
+        }
+        postBookGapInfo(text);
+        return true;
+    }
+
+    /**
+     * A search of an ended follow-up research that its source limit held back and that ran once the user raised the
+     * limit and the plan ran on (review of PR #297): its outcome goes into the record, marked as late, so the next
+     * book run counts its sources as the research's and no longer names it as not run; the chat says it in one line.
+     * Does nothing for any other entry.
+     */
+    private void bookGapSearchEndedLate(com.aresstack.askai.research.plan.SearchPlanEntry ended) {
+        bookGapSearchEndedLate(ended, true);
+    }
+
+    /**
+     * @param say whether the chat gets its line; a search of an ended research a new one takes out of the plan
+     *            (superseded) is only written into the record, so a new start that is given up leaves no search there
+     *            as held back that can no longer run
+     */
+    private void bookGapSearchEndedLate(com.aresstack.askai.research.plan.SearchPlanEntry ended, boolean say) {
+        com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
+        if (resources == null || resources.isClosed() || queue == null || resources.getProjectContext() == null) {
+            return;
+        }
+        java.io.File projectDir = resources.getProjectContext().getProjectDirectory();
+        String text;
+        synchronized (bookGapLock) {
+            com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record = readBookGapRecord(projectDir);
+            if (record == null || !record.isFinished() || !record.getAborted().isEmpty()) {
+                return;
+            }
+            java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chains =
+                    bookGapChains(record, planEntries(queue));
+            String key = null;
+            for (java.util.Map.Entry<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chain
+                    : chains.entrySet()) {
+                for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain.getValue()) {
+                    if (entry.getId().equals(ended.getId())) {
+                        key = chain.getKey();
+                    }
+                }
+            }
+            com.aresstack.askai.research.bookrun.FollowUpSearches.RecordedSearch stored = null;
+            for (com.aresstack.askai.research.bookrun.FollowUpSearches.RecordedSearch search : record.getSearches()) {
+                if (search.getEntry().equals(key)) {
+                    stored = search;
+                }
+            }
+            if (key == null || stored == null) {
+                return;
+            }
+            java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain = chains.get(key);
+            com.aresstack.askai.research.plan.SearchPlanEntry entry = standing(chain);
+            if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
+                    || entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.RUNNING) {
+                return; // replaced after its retries: the replacement still runs
+            }
+            String ranAs = entry.getId().equals(key) ? "" : entry.getId();
+            // a search the record names as held back (still pending when the research ended), or one whose late
+            // outcome a later run of it has since overtaken (the user ran a dropped or turned-away search again)
+            boolean held = com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING.name()
+                    .equals(stored.getStatus());
+            boolean overtaken = stored.isLate() && (!entry.getStatus().name().equals(stored.getStatus())
+                    || !ranAs.equals(stored.getRanAs()));
+            if (!held && !overtaken) {
+                return;
+            }
+            java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> one =
+                    new java.util.LinkedHashMap<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>>();
+            one.put(key, chain);
+            java.util.Set<String> brought = bookGapAdditions(record, one).getBySearch().get(key);
+            java.util.Map<String, com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult> results =
+                    new java.util.LinkedHashMap<String, com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult>();
+            results.put(key, new com.aresstack.askai.research.bookrun.FollowUpSearches.EntryResult(
+                    entry.getStatus().name(), brought, entry.getNote(), ranAs).withRequests(requestsOf(chain)));
+            try {
+                writeBookGapFile(projectDir, record.updated(results, brought));
+            } catch (java.io.IOException failed) {
+                technicalLog("book gaps -> record not updated after a late search: " + failed.getMessage());
+                return;
+            }
+            if (!say) {
+                return;
+            }
+            // new to the user: what the summary or an earlier late line did not name yet (a held search may have
+            // accepted a source before it was stopped and held; the record keeps the whole set)
+            java.util.Set<String> fresh = new java.util.LinkedHashSet<String>(brought);
+            if (stored.getSourceIds() != null) {
+                fresh.removeAll(stored.getSourceIds());
+            }
+            text = bookGapLateLine(stored.getQuestionId(), entry.getStatus(), entry.getNote(), fresh.size(),
+                    com.aresstack.askai.research.bookrun.FollowUpEffect.plannedForTheResult(
+                            com.aresstack.askai.research.bookrun.FollowUpSearches.recordFile(projectDir)
+                                    .getParentFile(), record));
+        }
+        postBookGapInfo(text);
+    }
+
+    /**
+     * The chat line for a held-back search of the follow-up research that ended later.
+     *
+     * @param question the id of its question in the run the research was planned for
+     * @param note     the note of the entry that ended (why it was skipped)
+     * @param counted  whether the run's result is still the one the research was planned for: only then does the next
+     *                 book run count the sources as the research's
+     */
+    static String bookGapLateLine(String question, com.aresstack.askai.research.plan.SearchPlanEntry.Status status,
+                                  String note, int sources, boolean counted) {
+        String head = "Nachrecherche, nachträglich: Die zurückgehaltene Suche zu " + question;
+        if (status == com.aresstack.askai.research.plan.SearchPlanEntry.Status.DONE) {
+            if (sources == 0) {
+                return head + " ist gelaufen: keine neue Quelle.";
+            }
+            return head + " ist gelaufen: " + count(sources, "neue Quelle", "neue Quellen") + ". " + (counted
+                    ? "Schließe die Quellen wieder ab (/finish-sources, /approve); der nächste /start-book-run zählt "
+                    + "sie dann zur Nachrecherche."
+                    : "Seit der Nachrecherche lief ein neuer Buchlauf; der nächste zählt sie darum nicht mehr zu ihr, "
+                    + "nimmt sie nach der Freigabe (/finish-sources, /approve) aber mit.");
+        }
+        if (status != com.aresstack.askai.research.plan.SearchPlanEntry.Status.SKIPPED) {
+            return head + " ist fehlgeschlagen.";
+        }
+        String why = note == null ? "" : note;
+        if (why.startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.GATE_REJECTED)) {
+            // the hygiene's reasons are the queue's English notes; the chat names the two a later start meets
+            String reason = why.substring(com.aresstack.askai.research.plan.SearchPlanQueue.GATE_REJECTED.length());
+            return head + " lief nicht: Die Suchhygiene wies sie ab" + (reason.startsWith("repeats the search")
+                    ? ", weil sie eine Suche wiederholt, die inzwischen lief." : reason.startsWith("blacklist")
+                    ? ", weil sie ein Wort der Sperrliste enthält." : ".");
+        }
+        if (why.startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.DROPPED_BY_THE_USER)) {
+            return head + " lief nicht: Sie wurde von Hand aus dem Suchplan genommen.";
+        }
+        if (why.startsWith(com.aresstack.askai.research.plan.SearchPlanQueue.EDITED_BY_THE_USER)) {
+            return head + " lief nicht: Sie wurde von Hand geändert; die geänderte Suche zählt nicht zur "
+                    + "Nachrecherche.";
+        }
+        return head + " lief nicht: Sie wurde übersprungen.";
+    }
+
+    /**
+     * The ids of every source the workspace holds now, for the record of a follow-up research that begins
+     * ({@code quellenVorher}); {@code null} when they cannot be read.
+     */
+    private java.util.List<String> bookGapSourceIds() {
+        com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        if (resources == null || resources.getProjectContext() == null) {
+            return null;
+        }
+        try {
+            java.util.List<String> ids = new java.util.ArrayList<String>();
+            for (com.aresstack.askai.research.sources.ResearchSourceRecord source : resources.getProjectContext()
+                    .getSourceRepository().find(com.aresstack.askai.research.sources.SourceQuery.all())) {
+                ids.add(source.getSourceId());
+            }
+            return ids;
+        } catch (RuntimeException unreadable) {
+            technicalLog("book gaps -> sources before the research unreadable: " + unreadable.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * What the searches of an ended follow-up research brought in
+     * ({@link com.aresstack.askai.research.bookrun.FollowUpSearches.Additions}): what each accepted when it ended,
+     * the sources of its requests that became evidence later, and the new sources none of them counted.
+     */
+    private com.aresstack.askai.research.bookrun.FollowUpSearches.Additions bookGapAdditions(
+            com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
+            java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chains) {
+        java.util.Map<String, java.util.Set<String>> accepted = new java.util.LinkedHashMap<String,
+                java.util.Set<String>>();
+        java.util.Map<String, java.util.Set<String>> requests = new java.util.LinkedHashMap<String,
+                java.util.Set<String>>();
+        for (java.util.Map.Entry<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chain
+                : chains.entrySet()) {
+            accepted.put(chain.getKey(), sources(chain.getValue()));
+            requests.put(chain.getKey(), requestsOf(chain.getValue()));
+        }
+        java.util.Map<String, String> evidence = new java.util.LinkedHashMap<String, String>();
+        java.util.Map<String, String> all = new java.util.LinkedHashMap<String, String>();
+        // the sources whose text is read: a search hit parked and never read is kept apart in the record
+        java.util.Set<String> withText = new java.util.HashSet<String>();
+        com.aresstack.askai.research.host.ProductiveResearchSessionResources resources = productiveResources;
+        try {
+            if (resources != null && resources.getProjectContext() != null) {
+                for (com.aresstack.askai.research.sources.ResearchSourceRecord source : resources.getProjectContext()
+                        .getSourceRepository().find(com.aresstack.askai.research.sources.SourceQuery.all())) {
+                    // the search that brought it in: the one that parked a hit a later search read
+                    String request = source.getFoundByRequestId();
+                    all.put(source.getSourceId(), request);
+                    if (source.getFullText() != null && !source.getFullText().trim().isEmpty()) {
+                        withText.add(source.getSourceId());
+                    }
+                    if (com.aresstack.askai.research.sources.SourceEligibility.isEvidence(source)) {
+                        evidence.put(source.getSourceId(), request);
+                    }
+                }
+            }
+        } catch (RuntimeException unreadable) {
+            technicalLog("book gaps -> sources unreadable at the end: " + unreadable.getMessage());
+            evidence.clear();
+            all.clear();
+            withText = null;
+        }
+        // the searches outside the research (the plan's own beside it, an earlier research's): their sources are not
+        // the research's
+        java.util.Set<String> own = new java.util.HashSet<String>();
+        com.aresstack.askai.research.plan.SearchPlanQueue queue = searchPlanQueue;
+        java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> entries = queue == null
+                ? java.util.Collections.<String, com.aresstack.askai.research.plan.SearchPlanEntry>emptyMap()
+                : planEntries(queue);
+        for (java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain
+                : bookGapChains(record, entries).values()) {
+            for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain) {
+                own.add(entry.getId());
+            }
+        }
+        java.util.Set<String> others = new java.util.LinkedHashSet<String>();
+        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries.values()) {
+            if (!own.contains(entry.getId())) {
+                others.addAll(entry.getRequestIds());
+            }
+        }
+        return com.aresstack.askai.research.bookrun.FollowUpSearches.Additions.of(accepted, requests, evidence,
+                record.getSourcesBefore(), all, others, withText);
+    }
+
+    /**
+     * Whether the last book run's result holds an outline the next run can keep
+     * ({@link com.aresstack.askai.research.bookrun.KeptOutline}): one of an older version of the program holds none,
+     * and the next run drafts its questions anew.
+     */
+    private boolean keepsOutline(java.io.File projectDir) {
+        try {
+            return com.aresstack.askai.research.bookrun.KeptOutline.read(new java.io.File(projectDir,
+                    com.aresstack.askai.research.bookrun.BookRunJob.FOLDER)) != null;
+        } catch (java.io.IOException | RuntimeException unreadable) {
+            technicalLog("book gaps -> outline of the last run unreadable: " + unreadable.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * The summary of an ended follow-up research and the user's next steps.
+     *
+     * @param keepsOutline whether the last run's result holds an outline the next run keeps; only then may it
+     *                     promise the same questions
+     * @param added        what the searches brought in ({@link #bookGapAdditions})
+     */
+    private static String bookGapSummary(
+            com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
+            java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chains,
+            boolean keepsOutline, com.aresstack.askai.research.bookrun.FollowUpSearches.Additions added) {
+        java.util.Map<String, String[]> questions = record.getQuestions();
+        java.util.Map<String, java.util.Set<String>> found = new java.util.LinkedHashMap<String,
+                java.util.Set<String>>();
+        java.util.Map<String, String> wording = new java.util.LinkedHashMap<String, String>();
+        java.util.Set<String> all = new java.util.LinkedHashSet<String>();
+        int ran = 0;
+        int skipped = 0;
+        int held = 0;
+        for (java.util.Map.Entry<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chain
+                : chains.entrySet()) {
+            com.aresstack.askai.research.plan.SearchPlanEntry entry = standing(chain.getValue());
+            String[] question = questions.get(chain.getKey());
+            String key = question == null ? chain.getKey() : question[0];
+            wording.put(key, question == null ? "" : question[1]);
+            java.util.Set<String> sources = found.get(key);
+            if (sources == null) {
+                sources = new java.util.LinkedHashSet<String>();
+                found.put(key, sources);
+            }
+            java.util.Set<String> brought = added.getBySearch().get(chain.getKey());
+            sources.addAll(brought == null ? sources(chain.getValue()) : brought);
+            all.addAll(brought == null ? sources(chain.getValue()) : brought);
+            if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.SKIPPED) {
+                skipped++;
+            } else if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING) {
+                held++;
+            } else {
+                ran++;
+            }
+        }
+        StringBuilder text = new StringBuilder("Nachrecherche beendet: ").append(ran).append(" von ")
+                .append(chains.size()).append(chains.size() == 1 ? " Suche gelaufen" : " Suchen gelaufen");
+        if (skipped > 0) {
+            text.append(", ").append(skipped).append(" übersprungen (Suchhygiene oder ersetzt)");
+        }
+        if (held > 0) {
+            text.append(", ").append(held).append(" nicht gelaufen (die Quellengrenze der Nachrecherche im Suchplan "
+                    + "ist erreicht)");
+        }
+        int answered = 0;
+        for (java.util.Set<String> sources : found.values()) {
+            if (!sources.isEmpty()) {
+                answered++;
+            }
+        }
+        text.append(". ").append(count(all.size(), "neue Quelle", "neue Quellen")).append(" für ").append(answered)
+                .append(" von ").append(found.size()).append(found.size() == 1 ? " Frage" : " Fragen");
+        int further = added.getFurther().size();
+        if (further > 0) {
+            // A11 of round 4: a source found over a link carried 12 of 19 citations of a section, counted nowhere
+            text.append("; dazu ").append(count(further, "weitere neue Quelle", "weitere neue Quellen"))
+                    .append(", die keine dieser Suchen selbst gezählt hat (seit "
+                    + "Beginn der Nachrecherche neu, etwa über einen Link gefunden)");
+        }
+        text.append('.');
+        StringBuilder with = new StringBuilder();
+        StringBuilder without = new StringBuilder();
+        for (java.util.Map.Entry<String, java.util.Set<String>> question : found.entrySet()) {
+            String line = question.getKey() + " „" + cutText(wording.get(question.getKey()), 70) + "“";
+            if (question.getValue().isEmpty()) {
+                without.append(without.length() == 0 ? "" : "; ").append(line);
+            } else {
+                with.append("\n- ").append(line).append(": ").append(question.getValue().size());
+            }
+        }
+        if (with.length() > 0) {
+            text.append("\nNeue Quellen je Frage:").append(with);
+        }
+        if (without.length() > 0) {
+            text.append("\nOhne neue Quelle: ").append(without).append('.');
+        }
+        if (all.isEmpty() && further == 0) {
+            text.append("\nDer Korb ist unverändert. Schließe die Quellenphase wieder ab (/finish-sources, /approve); "
+                    + "danach geht /start-book-run wie zuvor.");
+        } else {
+            text.append("\nNächste Schritte: Prüfe die neuen Quellen im Reiter „Sources“ und schließe aus, was nicht "
+                    + "passt. Dann /finish-sources und /approve. Danach schreibt /start-book-run das Buch "
+                    + (keepsOutline ? "mit denselben Fragen " : "") + "erneut und nimmt die neuen Quellen mit, "
+                    + "sobald sie im Hintergrund in Passagen zerlegt sind."
+                    + (keepsOutline ? "" : " Das letzte Ergebnis enthält keine Gliederung zum Übernehmen (ältere "
+                    + "Programmversion): Der Lauf entwirft die Fragen dabei neu."));
+        }
+        return text.toString();
+    }
+
+    private com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded readBookGapRecord(java.io.File projectDir) {
+        try {
+            return com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded.read(
+                    com.aresstack.askai.research.bookrun.FollowUpSearches.recordFile(projectDir));
+        } catch (java.io.IOException unreadable) {
+            technicalLog("book gaps -> record unreadable: " + unreadable.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * The searches of a follow-up research, each with the plan entries that stand for it: its recorded entry and the
+     * ones the plan put in its place once its retries were spent
+     * ({@link com.aresstack.askai.research.plan.SearchPlanQueue#repeatedId}; Codex, PR #297), oldest first. In the
+     * recorded order; a search none of whose entries is left in the plan is left out. Entries of one creation time (a
+     * replacement keeps the replaced entry's) keep the order of {@code entries}, the plan's run order.
+     */
+    private static java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>>
+            bookGapChains(com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record,
+                          java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> entries) {
+        java.util.Map<String, java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> chains =
+                new java.util.LinkedHashMap<String,
+                        java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>>();
+        for (String id : record.getEntries()) {
+            chains.put(id, new java.util.ArrayList<com.aresstack.askai.research.plan.SearchPlanEntry>());
+        }
+        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : entries.values()) {
+            java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain =
+                    chains.get(com.aresstack.askai.research.plan.SearchPlanQueue.repeatedId(entry.getId()));
+            if (chain != null) {
+                chain.add(entry);
+            }
+        }
+        java.util.Iterator<java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry>> each =
+                chains.values().iterator();
+        while (each.hasNext()) {
+            java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain = each.next();
+            if (chain.isEmpty()) {
+                each.remove();
+            } else {
+                java.util.Collections.sort(chain,
+                        new java.util.Comparator<com.aresstack.askai.research.plan.SearchPlanEntry>() {
+                    public int compare(com.aresstack.askai.research.plan.SearchPlanEntry a,
+                                       com.aresstack.askai.research.plan.SearchPlanEntry b) {
+                        return Long.compare(a.getCreatedAtMillis(), b.getCreatedAtMillis());
+                    }
+                });
+            }
+        }
+        return chains;
+    }
+
+    /** The entry that says how a search of the follow-up research stands: an open one, else the last that ran. */
+    private static com.aresstack.askai.research.plan.SearchPlanEntry standing(
+            java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain) {
+        com.aresstack.askai.research.plan.SearchPlanEntry ran = null;
+        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain) {
+            if (entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.PENDING
+                    || entry.getStatus() == com.aresstack.askai.research.plan.SearchPlanEntry.Status.RUNNING) {
+                return entry;
+            }
+            if (entry.getStatus() != com.aresstack.askai.research.plan.SearchPlanEntry.Status.SKIPPED) {
+                ran = entry;
+            }
+        }
+        return ran != null ? ran : chain.get(chain.size() - 1);
+    }
+
+    /**
+     * Every search request that ran for one search of the follow-up research: each run of each of its entries (a
+     * stopped or failed run is put back and runs again under a new request).
+     */
+    private static java.util.Set<String> requestsOf(
+            java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain) {
+            out.addAll(entry.getRequestIds());
+        }
+        return out;
+    }
+
+    /** The sources every entry of one search accepted. */
+    private static java.util.Set<String> sources(
+            java.util.List<com.aresstack.askai.research.plan.SearchPlanEntry> chain) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : chain) {
+            out.addAll(entry.getAcceptedSourceIds());
+        }
+        return out;
+    }
+
+    private void finishBookGapRecord(java.io.File projectDir,
+                                     com.aresstack.askai.research.bookrun.FollowUpSearches.Recorded record, String why) {
+        synchronized (bookGapLock) {
+            try {
+                writeBookGapFile(projectDir, record.finished(null, why, System.currentTimeMillis()));
+            } catch (java.io.IOException failed) {
+                technicalLog("book gaps -> record not updated: " + failed.getMessage());
+            }
+        }
+    }
+
+    /** Writes the record beside the run's files, through a file beside it (a crash leaves the old one whole). */
+    private static void writeBookGapFile(java.io.File projectDir, String json) throws java.io.IOException {
+        java.io.File target = com.aresstack.askai.research.bookrun.FollowUpSearches.recordFile(projectDir);
+        java.io.File folder = target.getParentFile();
+        if (!folder.isDirectory() && !folder.mkdirs()) {
+            throw new java.io.IOException("cannot create " + folder);
+        }
+        java.io.File staged = new java.io.File(folder, target.getName() + ".tmp");
+        java.nio.file.Files.write(staged.toPath(), json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        try {
+            java.nio.file.Files.move(staged.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException notAtomic) {
+            java.nio.file.Files.move(staged.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** One info line of the follow-up research in the chat (any thread), attributed to the Sources phase. */
+    private void postBookGapInfo(final String text) {
+        postBookGapInfo(-1, text);
+    }
+
+    /**
+     * The same for a line of one start ({@code generation}; -1: none): it is left out when that start was cancelled
+     * before the line reached the chat, so it never follows the cancel's own line.
+     */
+    private void postBookGapInfo(final int generation, final String text) {
+        technicalLog("book gaps -> " + firstLine(text));
+        uiExecutor.execute(new Runnable() {
+            public void run() {
+                if (disposed || sink == null || (generation >= 0 && bookGapGeneration.get() != generation)) {
+                    return;
+                }
+                String id = "book-gaps-" + System.currentTimeMillis();
+                sink.appendInfoMessage(id, text);
+                journal.attribute(id, com.aresstack.askai.research.state.oo.ResearchStateIds.RESEARCH);
+                persistJournalNow();
+                fireStateChanged();
+            }
+        });
+    }
+
+    private static boolean hasPlanRecord(com.aresstack.askai.research.plan.SearchPlanQueue queue) {
+        try {
+            return queue.store().loadRecord() != null;
+        } catch (com.aresstack.askai.research.transition.CorruptProjectFileException corrupt) {
+            return false;
+        }
+    }
+
+    /**
+     * The plan's entries in run order (the priority entries, the plan's order, then the rest). A replacement stands
+     * right after the entry it replaces and keeps its creation time, so {@link #bookGapChains} keeps this order among
+     * the entries of one follow-up search.
+     */
+    private static java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> planEntries(
+            com.aresstack.askai.research.plan.SearchPlanQueue queue) {
+        try {
+            java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> all = queue.store().loadEntries();
+            java.util.Map<String, com.aresstack.askai.research.plan.SearchPlanEntry> inOrder =
+                    new java.util.LinkedHashMap<String, com.aresstack.askai.research.plan.SearchPlanEntry>();
+            for (com.aresstack.askai.research.plan.SearchPlanEntry entry : queue.entriesInOrder()) {
+                inOrder.put(entry.getId(), entry);
+            }
+            inOrder.putAll(all);
+            return inOrder;
+        } catch (com.aresstack.askai.research.transition.CorruptProjectFileException | RuntimeException unreadable) {
+            return java.util.Collections.emptyMap();
+        }
+    }
+
+    /** Every query of the plan that ran, runs or waits: a follow-up search repeats none of them. */
+    private static java.util.List<String> searchedOrPlanned(com.aresstack.askai.research.plan.SearchPlanQueue queue) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        for (com.aresstack.askai.research.plan.SearchPlanEntry entry : planEntries(queue).values()) {
+            if (entry.getStatus() != com.aresstack.askai.research.plan.SearchPlanEntry.Status.SKIPPED) {
+                out.add(entry.getQuery());
+            }
+        }
+        return out;
+    }
+
+    private static String notes(com.aresstack.askai.research.bookrun.FollowUpSearches.Plan plan) {
+        if (plan.getNotes().isEmpty()) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder("\nHinweise:");
+        for (String note : plan.getNotes()) {
+            text.append("\n- ").append(note);
+        }
+        return text.toString();
+    }
+
+    private static String count(int n, String one, String many) {
+        return n + " " + (n == 1 ? one : many);
+    }
+
+    private static String cutText(String text, int max) {
+        String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        if (t.length() <= max) {
+            return t;
+        }
+        int cut = t.lastIndexOf(' ', max - 1);
+        return t.substring(0, cut > max / 2 ? cut : max - 1).trim() + "…";
     }
 
     /** Titles of the stale sections, for "Rewrite stale sections". */
@@ -3442,6 +5577,17 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     }, sourcePreference(), gapSubject(), gapBlacklist()).research(sectionId, sectionTitle, gap);
         } catch (Exception failed) {
             return "Not possible: the plan entry was not saved (" + failed.getMessage() + ")";
+        }
+    }
+
+    /** The approved concept's book title (its own, else the mission's quoted one); "" without one. */
+    private String approvedBookTitle() {
+        try {
+            com.aresstack.askai.research.book.FrozenConcept frozen = frozenConcept();
+            String title = frozen == null ? null : frozen.getBookTitle();
+            return title == null ? "" : title;
+        } catch (com.aresstack.askai.research.transition.CorruptProjectFileException corrupt) {
+            return "";
         }
     }
 
@@ -3817,11 +5963,85 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             if (pin == null) {
                 return "";
             }
+            if (playbook.isGerman()) {
+                return " (Konzeptstand " + pin.getApprovedRevision() + (pin.isNewRevision() ? "" : ", unverändert")
+                        + ")";
+            }
             return " (concept revision " + pin.getApprovedRevision()
                     + (pin.isNewRevision() ? "" : ", unchanged") + ")";
         } catch (com.aresstack.askai.research.transition.CorruptProjectFileException corrupt) {
             return "";
         }
+    }
+
+    /**
+     * The divider's note that the search plan takes the cards holding the mission's exclusions
+     * ({@link com.aresstack.askai.research.plan.ExclusionCards}) as exclusions, not as themes, with their sub-cards
+     * on the recorded blacklist; {@code null} for another transition or a concept without such a card.
+     */
+    private String exclusionCardsLine(com.aresstack.askai.research.transition.PhaseTransition transition) {
+        if (transition.getCommand() != ResearchCommandType.SUBMIT_SCOPE) {
+            return null;
+        }
+        try {
+            com.aresstack.askai.research.book.FrozenConcept frozen = frozenConcept();
+            if (frozen == null || !transition.getId().equals(frozen.getPin().getTransitionId())) {
+                return null;
+            }
+            java.util.List<String> cards = com.aresstack.askai.research.plan.ExclusionCards
+                    .of(frozen.getEffectiveDocument(), frozen.getMission()).getCards();
+            java.util.List<String> terms = com.aresstack.askai.research.plan.ExclusionCards
+                    .of(frozen.getApprovedDocument(), frozen.getMission()).getTerms();
+            java.util.List<String> listed = new java.util.ArrayList<String>(terms);
+            listed.removeAll(com.aresstack.askai.research.plan.ExclusionCards.missing(terms,
+                    frozen.getPin().getBlacklist()));
+            return com.aresstack.askai.research.plan.ExclusionCards.submitLine(playbook.isGerman(), cards, listed);
+        } catch (com.aresstack.askai.research.transition.CorruptProjectFileException corrupt) {
+            return null;
+        }
+    }
+
+    /**
+     * The sub-cards of the first-level cards that hold the mission's exclusions ("Ausschlüsse",
+     * {@link com.aresstack.askai.research.plan.ExclusionCards}) that are not on the blacklist yet: at submit they go
+     * there, the scope's typed exclusions, so the fence, the query hygiene and the search-result filter know them
+     * (after the freeze a card name is refused there). Only sub-cards the mission itself leaves out by name go
+     * there; one that a card elsewhere in the concept names stays off, since that card is a theme. The plan leaves
+     * the exclusion card out ({@code ConceptPlanNodes}); the divider says so once ({@link #exclusionCardsLine}).
+     */
+    private java.util.List<String> pendingExclusionCardTerms() {
+        com.aresstack.askai.research.concept.ConceptBranchService service = conceptBranchService();
+        if (service == null) {
+            return java.util.Collections.emptyList();
+        }
+        com.aresstack.askai.research.plan.ExclusionCards.Found found =
+                com.aresstack.askai.research.plan.ExclusionCards.of(service.store().effectiveContent(),
+                        currentMission());
+        if (!found.getSkipped().isEmpty()) {
+            scopeApproveDiag("exclusion card sub-cards kept off the blacklist (a card elsewhere names them, or the "
+                    + "mission does not leave them out by name): " + found.getSkipped());
+        }
+        return com.aresstack.askai.research.plan.ExclusionCards.missing(found.getTerms(), currentBlacklistTerms());
+    }
+
+    /**
+     * Record the pending exclusion-card terms ({@link #pendingExclusionCardTerms}) quietly: they are the concept's
+     * own words, so no excluded topic is opened against the concept and the hits on accepted sources were already
+     * asked about ({@link #confirmNewlyHitSources}).
+     *
+     * @return the terms recorded, to be taken back when the submit is refused
+     */
+    private java.util.List<String> recordExclusionCardTerms(java.util.List<String> terms) {
+        java.util.List<String> recorded = new java.util.ArrayList<String>();
+        for (String term : terms) {
+            String refusal = applyExclusionPatch(term, true);
+            scopeApproveDiag("exclusion card term '" + term + "' "
+                    + (refusal == null ? "recorded" : "not recorded: " + refusal));
+            if (refusal == null) {
+                recorded.add(term);
+            }
+        }
+        return recorded;
     }
 
     /** The mission shown above the concept tree ("" when none is recorded yet). */
@@ -4026,6 +6246,43 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
 
     /** The persisted phase divider, e.g. "Phase 3: Outline, started by you". */
     static String phaseDividerText(com.aresstack.askai.research.transition.PhaseTransition transition) {
+        return phaseDividerText(transition, false);
+    }
+
+    /** The phase divider in German or English ("Phase 3: Gliederung, von dir gestartet"). */
+    static String phaseDividerText(com.aresstack.askai.research.transition.PhaseTransition transition,
+                                   boolean german) {
+        if (german) {
+            String phase = transition.getTo().getPhaseId();
+            String name;
+            int number;
+            if (com.aresstack.askai.research.state.oo.ResearchStateIds.SCOPING.equals(phase)) {
+                number = 1;
+                name = "Konzept";
+            } else if (com.aresstack.askai.research.state.oo.ResearchStateIds.RESEARCH.equals(phase)) {
+                number = 2;
+                name = "Quellen";
+            } else if (com.aresstack.askai.research.state.oo.ResearchStateIds.OUTLINE.equals(phase)) {
+                number = 3;
+                name = "Gliederung";
+            } else {
+                number = 4;
+                name = "Dokument";
+            }
+            String by;
+            switch (transition.getActor()) {
+                case USER:
+                    by = "von dir";
+                    break;
+                case BOT:
+                    by = "von einem Bot";
+                    break;
+                default:
+                    by = "von der App";
+            }
+            String verb = transition.getCommand().name().startsWith("REOPEN_") ? "wieder geöffnet" : "gestartet";
+            return "Phase " + number + ": " + name + ", " + by + " " + verb;
+        }
         String phase = transition.getTo().getPhaseId();
         String name;
         int number;
@@ -4267,7 +6524,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             surfaceScopingApprovalProblem(blocker);
             return blocker;
         }
-        if (!confirmNewlyHitSources()) {
+        java.util.List<String> exclusionTerms = pendingExclusionCardTerms();
+        if (!confirmNewlyHitSources(exclusionTerms)) {
             scopeApproveDiag("cancelled: the user kept the previous record");
             return ScopingApprovalOutcome.USER_CANCELLED; // nothing dispatched
         }
@@ -4275,6 +6533,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             scopeApproveDiag("cancelled: the user adds a book length first");
             return ScopingApprovalOutcome.USER_CANCELLED; // nothing dispatched
         }
+        // before the freeze: afterwards a card name is refused as an exclusion
+        java.util.List<String> recordedTerms = recordExclusionCardTerms(exclusionTerms);
         scopeApproveDiag("before=" + snapshot.getPhaseId() + "/" + snapshot.getStateId());
         // PR 07: the single, explicit transition. The concept approval and the Phase-1 record are the
         // transition's own record (ConceptFreezeHook); a failed approval refuses the transition.
@@ -4282,6 +6542,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 dispatch(ResearchCommandType.SUBMIT_SCOPE, null);
         scopeApproveDiag("dispatch accepted=" + dispatched.isAccepted());
         if (!dispatched.isAccepted()) {
+            for (String term : recordedTerms) {
+                applyExclusionPatch(term, false); // a refused submit leaves the blacklist as it was
+            }
             lastScopingRefusal = dispatched.getDetail();
             surfaceScopingApprovalProblem(ScopingApprovalOutcome.TRANSITION_REJECTED);
             return ScopingApprovalOutcome.TRANSITION_REJECTED;
@@ -4363,10 +6626,70 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
     }
 
-    /** Whether a completed user web search already covered this exact query (normalized) — so it is not re-offered. */
+    /**
+     * Whether this query is done, so it is not offered again: a completed user web search already covered it (the
+     * same text, or the same search by {@link com.aresstack.askai.research.plan.SearchHygiene#key}), or the typed
+     * blacklist hits it. The session state, the composer accessory and the suggestion merge all ask this one test,
+     * so the query the composer shows is the one the session state names and the merge puts first.
+     */
     public boolean wasManuallySearched(String query) {
-        return query != null
-                && manualSearchedQueries.contains(query.trim().toLowerCase(java.util.Locale.ROOT));
+        return query != null && coveredQueryTest().test(query);
+    }
+
+    /**
+     * The "done" test of this moment, over a snapshot of the covered queries and the current typed blacklist. The
+     * covered set is a synchronized set that is written when a search completes; it is copied under its own lock
+     * because iterating it unlocked could fail mid-copy.
+     */
+    private java.util.function.Predicate<String> coveredQueryTest() {
+        java.util.List<String> executed;
+        synchronized (manualSearchedQueries) {
+            executed = new java.util.ArrayList<String>(manualSearchedQueries);
+        }
+        return coveredBy(executed,
+                com.aresstack.askai.research.domain.scope.TypedBlacklist.of(currentScopeDraft()));
+    }
+
+    /**
+     * A query is done when it equals an executed query (ignoring case), when it is the same search as one
+     * ({@link com.aresstack.askai.research.plan.SearchHygiene#key}: same words in any order, same {@code site:}), or
+     * when the typed blacklist hits it (its text, or a host entry its {@code site:} points at). It deliberately does not ask
+     * {@link com.aresstack.askai.research.plan.SearchHygiene#check}: that verdict reports a formal error (too long,
+     * too short) before a repeat, so a long query that already ran would never count as done.
+     */
+    static java.util.function.Predicate<String> coveredBy(java.util.Collection<String> executedQueries,
+            com.aresstack.askai.research.domain.scope.TypedBlacklist blacklist) {
+        final java.util.Set<String> exact = new java.util.HashSet<String>();
+        final java.util.Set<String> keys = new java.util.HashSet<String>();
+        if (executedQueries != null) {
+            for (String executed : executedQueries) {
+                if (executed == null || executed.trim().isEmpty()) {
+                    continue;
+                }
+                exact.add(executed.trim().toLowerCase(java.util.Locale.ROOT));
+                String key = com.aresstack.askai.research.plan.SearchHygiene.key(executed);
+                if (!key.isEmpty()) {
+                    keys.add(key);
+                }
+            }
+        }
+        final com.aresstack.askai.research.domain.scope.TypedBlacklist fence = blacklist == null
+                ? com.aresstack.askai.research.domain.scope.TypedBlacklist.empty() : blacklist;
+        return new java.util.function.Predicate<String>() {
+            public boolean test(String query) {
+                if (query == null || query.trim().isEmpty()) {
+                    return false;
+                }
+                if (exact.contains(query.trim().toLowerCase(java.util.Locale.ROOT))) {
+                    return true;
+                }
+                String key = com.aresstack.askai.research.plan.SearchHygiene.key(query);
+                if (!key.isEmpty() && keys.contains(key)) {
+                    return true;
+                }
+                return com.aresstack.askai.research.plan.SearchHygiene.blacklistHit(query, fence) != null;
+            }
+        };
     }
 
     /**
@@ -4418,6 +6741,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         return event.getText();
     }
 
+    /**
+     * Why a page worker's suggested search was dropped, for the plan's bubble in a German session: the runtime's own
+     * reason ({@code WebSearchApplicationService#PAGE_NOT_USEFUL}) in German, any other as it came.
+     */
+    static String teamRejectionGerman(String reason) {
+        return com.aresstack.askai.research.runtime.acquire.WebSearchApplicationService.PAGE_NOT_USEFUL.equals(reason)
+                ? "die Seite war nicht brauchbar" : reason;
+    }
+
     /** The accepted-source count a "completed" manual-search event carries (0 when absent). */
     static int acceptedCount(ResearchBackendEvent event) {
         try {
@@ -4427,6 +6759,27 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         } catch (RuntimeException noCount) {
             return 0;
         }
+    }
+
+    /**
+     * How many pages with a security check a "completed" manual-search event says were given up because the
+     * search's time ran out (0 when absent). The mapper already puts it into the event's text; the line for a
+     * search without sources is written here, so it needs the number itself.
+     */
+    static int challengePagesGivenUpForTime(ResearchBackendEvent event) {
+        String text = event.getPublicMessage() == null ? "" : event.getPublicMessage().trim();
+        String prefix = com.aresstack.askai.research.agentwire.ResearchAgentEventMapper.CHALLENGE_PAGES_GIVEN_UP
+                + "=";
+        for (String token : text.split(" ")) {
+            if (token.startsWith(prefix)) {
+                try {
+                    return Math.max(0, Integer.parseInt(token.substring(prefix.length())));
+                } catch (NumberFormatException noCount) {
+                    return 0;
+                }
+            }
+        }
+        return 0;
     }
 
     private void applyManualSearch(ResearchBackendEvent event) {
@@ -4457,15 +6810,18 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             }
             if ("team_query".equals(event.getTitle())) {
                 String rejected = event.getPublicMessage() == null ? "" : event.getPublicMessage().trim();
+                boolean german = playbook.isGerman();
                 notePlanActivity(rejected.isEmpty()
-                        ? "Worker suggests search: " + event.getText()
+                        ? (german ? "Vorschlag beim Lesen: „" + event.getText() + "“"
+                        : "Worker suggests search: " + event.getText())
+                        : german ? "Verworfene Suche „" + event.getText() + "“: " + teamRejectionGerman(rejected)
                         : "Dropped search \"" + event.getText() + "\": " + rejected);
                 planQueue.onTeamQuery(event.getTechnicalDetail(), event.getText(), event.getPublicMessage());
                 return;
             }
             // Plan PR 14: a planned query posts no chat line of its own; its lifecycle feeds the ONE progress
             // bubble of the plan instead (live run 5: the chat showed nothing for minutes).
-            notePlanActivity(planActivityLine(event));
+            notePlanActivity(planActivityLine(event, playbook.isGerman()));
             planQueue.onSearchEvent(event.getTechnicalDetail(), event.getTitle(), planEventDetail(event),
                     event.getPublicMessage().trim().endsWith(" keywords"));
             return;
@@ -4509,7 +6865,12 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         } else if ("completed".equals(subKind) && acceptedCount(event) == 0) {
             // An honest search that accepted NO source is not a success: no green check, the query stays
             // offered, and the line's retry arrow repeats it (like a failure, but worded as "no hits").
-            String noHits = "Websuche ohne Ergebnisse: keine passende Quelle gefunden.";
+            // When the search's time ran out on pages behind a security check, the line says so — that is
+            // often the very reason nothing was found.
+            String givenUp = com.aresstack.askai.research.agentwire.ResearchAgentEventMapper
+                    .challengePagesGivenUpNote(challengePagesGivenUpForTime(event));
+            String noHits = "Websuche ohne Ergebnisse: keine passende Quelle gefunden."
+                    + (givenUp.isEmpty() ? "" : " " + givenUp + ".");
             sink.failToolActivity(activityId, noHits);
             sink.showProblem(publish("manual-search-empty-" + requestId), noHits);
             stopManualSearchBrowser();
@@ -4867,7 +7228,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * submit-scope names them and asks; Cancel dispatches nothing. The first submit has no previous
      * record, so the sources it hits are compared against an empty one.
      */
-    private boolean confirmNewlyHitSources() {
+    private boolean confirmNewlyHitSources(java.util.List<String> pendingTerms) {
         com.aresstack.askai.research.domain.scope.TypedBlacklist previous =
                 com.aresstack.askai.research.domain.scope.TypedBlacklist.empty();
         try {
@@ -4883,7 +7244,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
         java.util.List<com.aresstack.askai.research.sources.ResearchSourceRecord> fresh =
                 com.aresstack.askai.research.book.BlacklistSourceMatches.newlyHit(previous,
-                        com.aresstack.askai.research.domain.scope.TypedBlacklist.of(currentScopeDraft()),
+                        nextTypedBlacklist(pendingTerms),
                         productiveResources.getRepository().find(
                                 com.aresstack.askai.research.sources.SourceQuery.all()));
         if (fresh.isEmpty()) {
@@ -4897,6 +7258,18 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
         message.append("\n\nSubmit the concept anyway?");
         return resubmitConfirmation.confirm(message.toString());
+    }
+
+    /** The typed blacklist the submit records: the draft's typed entries and the pending exclusion-card terms. */
+    private com.aresstack.askai.research.domain.scope.TypedBlacklist nextTypedBlacklist(
+            java.util.List<String> pendingTerms) {
+        if (pendingTerms == null || pendingTerms.isEmpty()) {
+            return com.aresstack.askai.research.domain.scope.TypedBlacklist.of(currentScopeDraft());
+        }
+        java.util.List<String> entries =
+                new java.util.ArrayList<String>(currentScopeDraft().getExclusions());
+        entries.addAll(pendingTerms);
+        return com.aresstack.askai.research.domain.scope.TypedBlacklist.of(entries);
     }
 
     /** The last structural or hook refusal of submit-scope, shown with CONCEPT_INCOMPLETE/TRANSITION_REJECTED. */
@@ -5190,12 +7563,26 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         }
     }
 
-    private void restoreScopingProjection() {
-        if (latestScopingProjection != null) {
-            return;
+    /** Persists the orientation list next to the projection, so a restart keeps the offered themes in front. */
+    private void persistOrientationOffer(
+            java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion> orientation) {
+        com.aresstack.askai.research.store.FileScopingProjectionStore store = scopingProjectionStore();
+        if (store != null) {
+            store.saveOrientation(orientation);
         }
+    }
+
+    private void restoreScopingProjection() {
         com.aresstack.askai.research.store.FileScopingProjectionStore store = scopingProjectionStore();
         if (store == null) {
+            return;
+        }
+        if (orientationOffer.isEmpty()) {
+            // The orientation list outlives a restart like the tags: the first review after it must still put
+            // the offered themes that have not run yet in front of its own suggestions.
+            orientationOffer = store.loadOrientation();
+        }
+        if (latestScopingProjection != null) {
             return;
         }
         com.aresstack.askai.research.backend.ScopingAssistantUpdate restored = store.load();
@@ -5271,6 +7658,14 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                         discardTransientsAndReconcile(reason, newEpoch);
                     }
                 });
+        // the concept's title: the one the mission quotes, as every later phase already reads it (FrozenConcept)
+        service.setTitleSource(new com.aresstack.askai.research.concept.ConceptBranchService.TitleSource() {
+            public String title() {
+                String mission = currentMission();
+                return mission == null ? null
+                        : com.aresstack.askai.research.plan.ConceptPlanNodes.quotedTitle(mission);
+            }
+        });
     }
 
     /**
@@ -6847,20 +9242,97 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * Gate 9 lifetime rule: with the action channel active the in-band suggestions field is
      * DELIBERATELY empty — so the turn's closing (suggestion-free) projection must not wipe the
      * tags offer_searches just set. An EMPTY incoming list keeps the offered tags (the rest of
-     * the projection updates normally); a NON-empty one is a real replacement and wins.
+     * the projection updates normally); a NON-empty one is a real replacement and wins. Either way
+     * the orientation entries that have not run yet stay in front (see the five-argument merge).
      */
     private com.aresstack.askai.research.backend.ScopingAssistantUpdate mergeOfferedTags(
             com.aresstack.askai.research.backend.ScopingAssistantUpdate incoming) {
         com.aresstack.askai.research.backend.ScopingAssistantUpdate merged = mergedProjection(
-                incoming, latestScopingProjection, offerAuthoredProjection);
+                incoming, latestScopingProjection, offerAuthoredProjection, orientationOffer, coveredQueryTest());
         if (incoming != null && !incoming.getSearchSuggestions().isEmpty()) {
             offerAuthoredProjection = false; // a real in-band replacement ends the offer's reign
         }
         return merged;
     }
 
-    /** The pure merge rule (see above) — static so the lifetime semantics stay test-pinned. */
+    /**
+     * The merge without an orientation list and without a "done" test: the lifetime rule above alone. Kept so
+     * that rule stays pinned on its own.
+     */
     static com.aresstack.askai.research.backend.ScopingAssistantUpdate mergedProjection(
+            com.aresstack.askai.research.backend.ScopingAssistantUpdate incoming,
+            com.aresstack.askai.research.backend.ScopingAssistantUpdate current,
+            boolean offerAuthored) {
+        return mergedProjection(incoming, current, offerAuthored,
+                java.util.Collections
+                        .<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>emptyList(),
+                new java.util.function.Predicate<String>() {
+                    public boolean test(String query) {
+                        return false;
+                    }
+                });
+    }
+
+    /**
+     * The pure merge rule — static so the semantics stay test-pinned. The list is the orientation entries that are
+     * not done, in their order, then the list the lifetime rule above yields, without done entries and without an
+     * entry that is the same search ({@link com.aresstack.askai.research.plan.SearchHygiene#key}) as one already
+     * taken; at most {@link #MAX_OFFERED_SEARCHES} entries, the priority is the position. The first entry is what
+     * runs next (the composer placeholder and the session state take it), so an offered theme runs before the
+     * review's narrower angles, and an empty incoming list no longer wipes offered themes that have not run.
+     *
+     * @param orientation the chat turn's offer (see {@link #orientationOffer}); may be empty
+     * @param done        whether a query already ran or is blocked (see {@link #coveredBy})
+     */
+    static com.aresstack.askai.research.backend.ScopingAssistantUpdate mergedProjection(
+            com.aresstack.askai.research.backend.ScopingAssistantUpdate incoming,
+            com.aresstack.askai.research.backend.ScopingAssistantUpdate current,
+            boolean offerAuthored,
+            java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion> orientation,
+            java.util.function.Predicate<String> done) {
+        com.aresstack.askai.research.backend.ScopingAssistantUpdate base =
+                lifetimeProjection(incoming, current, offerAuthored);
+        if (base == null) {
+            return null;
+        }
+        java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion> merged =
+                new java.util.ArrayList<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>();
+        java.util.Set<String> taken = new java.util.HashSet<String>();
+        if (orientation != null) {
+            for (com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion entry : orientation) {
+                takeUnlessDone(entry, merged, taken, done);
+            }
+        }
+        for (com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion entry
+                : base.getSearchSuggestions()) {
+            takeUnlessDone(entry, merged, taken, done);
+        }
+        return new com.aresstack.askai.research.backend.ScopingAssistantUpdate(base.getPhaseId(), merged,
+                base.getAdviceRecommendation(), base.getAdviceReason());
+    }
+
+    /** Appends {@code entry} renumbered, unless the list is full, it has no query, is done or repeats a search. */
+    private static void takeUnlessDone(
+            com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion entry,
+            java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion> merged,
+            java.util.Set<String> taken, java.util.function.Predicate<String> done) {
+        if (entry == null || merged.size() >= MAX_OFFERED_SEARCHES) {
+            return;
+        }
+        String query = entry.getQuery().trim();
+        if (query.isEmpty() || (done != null && done.test(query))) {
+            return;
+        }
+        String key = com.aresstack.askai.research.plan.SearchHygiene.key(query);
+        if (!taken.add(key.isEmpty() ? query.toLowerCase(java.util.Locale.ROOT) : key)) {
+            return;
+        }
+        merged.add(new com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion(
+                entry.getQuery(), entry.getPurpose(), merged.size() + 1));
+    }
+
+    /** The lifetime rule above: which projection's fields and list a new projection leaves standing. */
+    private static com.aresstack.askai.research.backend.ScopingAssistantUpdate lifetimeProjection(
             com.aresstack.askai.research.backend.ScopingAssistantUpdate incoming,
             com.aresstack.askai.research.backend.ScopingAssistantUpdate current,
             boolean offerAuthored) {
@@ -6882,6 +9354,9 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
      * The search-offer command (gate 8b): the model authored the suggestions, the HOST renders
      * them — the same yellow tags the in-band field used to feed, now set as the current scoping
      * projection (display state; a later projection replaces it, exactly like a model turn's).
+     * The offer also becomes the orientation list ({@link #orientationOffer}) that later reviews put first. A later
+     * offer replaces that list whole, without carrying over the old offer's unrun entries: a new offer is the
+     * chat's answer to the user's latest words, which may have dropped a theme on purpose.
      */
     String offerSearchesCommand(String suggestionsJson) {
         java.util.List<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>
@@ -6891,9 +9366,13 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                     + "[{\"query\":\"<topic> basics overview\","
                     + "\"purpose\":\"<core aspect>\"}]";
         }
+        orientationOffer = java.util.Collections.unmodifiableList(
+                new java.util.ArrayList<com.aresstack.askai.research.backend.ScopingAssistantUpdate.Suggestion>(
+                        suggestions));
         latestScopingProjection = new com.aresstack.askai.research.backend.ScopingAssistantUpdate(
                 state.getPhaseId(), suggestions, "", "");
         offerAuthoredProjection = true; // the closing empty projection must not wipe these tags
+        persistOrientationOffer(orientationOffer);
         persistScopingProjection(latestScopingProjection);
         technicalLog("offer_searches -> OFFERED " + suggestions.size() + " tags");
         fireStateChanged();
@@ -7284,7 +9763,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         } catch (RuntimeException unavailable) {
             technicalLog("search-hygiene nearness of \"" + query + "\": unavailable (" + unavailable.getMessage()
                     + ")");
-            return oldRule ? "scope check unavailable (" + unavailable.getMessage() + ")" : null;
+            return oldRule ? NEARNESS_UNAVAILABLE + unavailable.getMessage() + ")" : null;
         }
         technicalLog("search-hygiene nearness of \"" + query + "\": " + nearnessLine(decision, snapshot.labelsById)
                 + (oldRule ? " (old similarity rule on)" : " (logged only)"));
@@ -7292,13 +9771,67 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return null;
         }
         if (decision.verdict == com.aresstack.askai.research.scope.SearchScopeGate.Verdict.OUT) {
-            return "outside scope (nearest exclusion: " + decision.nearestOutLabel + ")";
+            return NEARNESS_OUT + decision.nearestOutLabel + ")";
         }
         if (decision.verdict == com.aresstack.askai.research.scope.SearchScopeGate.Verdict.KEEP
                 && planGateInAffinity && !decision.nearIn) {
-            return "outside the Weidezaun: near no concept node of the mind map";
+            return NEARNESS_FENCE;
         }
         return null;
+    }
+
+    /** How {@link #planQueryNearness} begins its reason when the scope check fails (the old similarity rule). */
+    private static final String NEARNESS_UNAVAILABLE = "scope check unavailable (";
+    /** How {@link #planQueryNearness} begins its reason for a query nearest an exclusion. */
+    private static final String NEARNESS_OUT = "outside scope (nearest exclusion: ";
+    /** The reason of {@link #planQueryNearness} for a query near no concept node inside the Weidezaun. */
+    private static final String NEARNESS_FENCE = "outside the Weidezaun: near no concept node of the mind map";
+
+    /**
+     * The chat line of the queries the search hygiene turned away ({@code query -> reason}), in the session's
+     * language: in German each reason in German ({@link #rejectionGerman}) and the queries in German quotes, as
+     * written.
+     */
+    static String planRejectedLine(java.util.Map<String, String> rejected, boolean german) {
+        StringBuilder line = german
+                ? new StringBuilder("Suchplan: ").append(count(rejected.size(), "Suche", "Suchen"))
+                .append(" von der Suchhygiene abgelehnt (Wiederholung, Sperrliste oder Form):")
+                : new StringBuilder("Search plan: ").append(rejected.size())
+                .append(rejected.size() == 1 ? " query" : " queries")
+                .append(" rejected by the search hygiene (repeat, blacklist or form):");
+        for (java.util.Map.Entry<String, String> r : rejected.entrySet()) {
+            if (german) {
+                line.append("\n- „").append(r.getKey()).append("“: ").append(rejectionGerman(r.getValue()));
+            } else {
+                line.append("\n- \"").append(r.getKey()).append("\": ").append(r.getValue());
+            }
+        }
+        return line.toString();
+    }
+
+    /**
+     * A query's rejection reason as the plan reports it (English, as stored), in German: the search hygiene's
+     * ({@link com.aresstack.askai.research.plan.SearchHygiene#germanReason}) and the nearness of the old similarity
+     * rule ({@link #planQueryNearness}); the earlier search, the blacklist entry and the exclusion as written, a
+     * scope check's technical message left to the log. Any other text as it is.
+     */
+    static String rejectionGerman(String reason) {
+        String text = reason == null ? "" : reason;
+        String hygiene = com.aresstack.askai.research.plan.SearchHygiene.germanReason(text);
+        if (hygiene != null) {
+            return hygiene;
+        }
+        if (text.startsWith(NEARNESS_UNAVAILABLE) && text.endsWith(")")) {
+            return "Prüfung gegen den Scope nicht verfügbar";
+        }
+        if (text.startsWith(NEARNESS_OUT) && text.endsWith(")")) {
+            return "außerhalb des Scopes (nächster Ausschluss: „"
+                    + text.substring(NEARNESS_OUT.length(), text.length() - 1) + "“)";
+        }
+        if (NEARNESS_FENCE.equals(text)) {
+            return "außerhalb des Weidezauns: keinem Thema der Mindmap nahe";
+        }
+        return text;
     }
 
     /** The reading of one query for the log: the nearest concept node and exclusion with their similarity. */
@@ -7486,7 +10019,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         if (coordinator == null || !coordinator.isUsable()) {
             return "";
         }
-        String area = com.aresstack.askai.research.domain.scope.ResearchScopeFenceView.render(coordinator.current());
+        String area = com.aresstack.askai.research.domain.scope.ResearchScopeFenceView.render(coordinator.current(),
+                com.aresstack.askai.research.host.ResearchRuntimeSettings.loadLengthFromMission(hostStateStore));
         return area == null ? "" : area.trim();
     }
 
@@ -7496,7 +10030,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return;
         }
         String fence = com.aresstack.askai.research.domain.scope.ResearchScopeFenceView.render(
-                coordinator.current());
+                coordinator.current(),
+                com.aresstack.askai.research.host.ResearchRuntimeSettings.loadLengthFromMission(hostStateStore));
         if (!lastScopeCheckQuestion.isEmpty()) {
             fence = fence + "\nLAST SCOPE CHECK — the assistant already asked the user this "
                     + "question; interpret their next answer against it:\n"
@@ -7868,7 +10403,8 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         if (cmd.startsWith("/") || (cmd.isEmpty() && args.startsWith("/"))) {
             // An explicit slash invocation on ANY MCP surface (the per-session endpoint as well as the
             // ChatGPT connector) is a person's control, exactly like typing it into the composer: Q13
-            // restricts the agent inside the application, not the human behind an MCP client.
+            // restricts the agent inside the application, not the human behind an MCP client. This holds for
+            // /approve and for /start-book-run alike: a client that sends the slash line starts the book run.
             return executeSlashCommand(cmd.isEmpty() ? args : cmd + (args.isEmpty() ? "" : " " + args));
         }
         if ("pause".equals(cmd) || "cancel".equals(cmd)) {
@@ -8387,6 +10923,7 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
     private final PhaseProgressBubble planProgress = progressBubble("search-plan-progress-");
     private final PhaseProgressBubble outlineProgress = progressBubble("outline-progress-");
     private final PhaseProgressBubble writingProgress = progressBubble("writing-progress-");
+    private final PhaseProgressBubble bookRunProgress = progressBubble("book-run-progress-");
 
     private PhaseProgressBubble progressBubble(String idPrefix) {
         return new PhaseProgressBubble(idPrefix,
@@ -8422,6 +10959,14 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
                 }
             };
 
+    /** The book run's bubble shows its own progress lines (German, as the user reads them); the title stays fixed. */
+    private static final java.util.function.Supplier<PhaseProgressBubble.Text> BOOK_RUN_PROGRESS_TEXT =
+            new java.util.function.Supplier<PhaseProgressBubble.Text>() {
+                public PhaseProgressBubble.Text get() {
+                    return new PhaseProgressBubble.Text("Buchlauf …", "");
+                }
+            };
+
     /** UI thread: mirrors the outline clustering run onto its bubble; a run that ended closes it. */
     private void showOutlineProgress(
             final com.aresstack.askai.research.host.OutlineClusteringRun.Status status) {
@@ -8448,8 +10993,16 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
         return (newline < 0 ? text : text.substring(0, newline)).trim();
     }
 
-    /** The visible line of a planned query's lifecycle event ("" for none). */
+    /** The visible line of a planned query's lifecycle event ("" for none), in English. */
     static String planActivityLine(ResearchBackendEvent event) {
+        return planActivityLine(event, false);
+    }
+
+    /**
+     * The visible line of a planned query's lifecycle event ("" for none) in the session's language. A search the
+     * user's stop cancelled (reason CANCELLED) is named stopped, never failed.
+     */
+    static String planActivityLine(ResearchBackendEvent event, boolean german) {
         String kind = event.getTitle() == null ? "" : event.getTitle();
         String text = planEventDetail(event);
         text = text == null ? "" : text.replaceAll("\\s+", " ").trim();
@@ -8457,10 +11010,15 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             return "";
         }
         if ("failed".equals(kind)) {
-            return "Search failed: " + text;
+            if ("CANCELLED".equals(text)) {
+                return german ? "Suche angehalten" : "Search stopped";
+            }
+            // German: the mapper's own sentence for the reason ("Websuche technisch fehlgeschlagen. …"), which it
+            // writes for every failed search
+            return german ? (event.getText() == null ? "" : event.getText().trim()) : "Search failed: " + text;
         }
         if (com.aresstack.askai.research.plan.SearchPlanQueue.TEAM_NOTE_KIND.equals(kind)) {
-            return "Worker: " + text;
+            return (german ? "Seitenleser: " : "Worker: ") + text;
         }
         return text;
     }
@@ -8481,25 +11039,41 @@ public final class ResearchAgentSession implements AgentSession, ResearchSession
             public PhaseProgressBubble.Text get() {
                 com.aresstack.askai.research.plan.SearchPlanProgress progress = planQueue.progress(
                         java.util.Collections.<String>emptyList());
-                return new PhaseProgressBubble.Text(progress.title(), progress.body());
+                boolean german = playbook.isGerman();
+                return new PhaseProgressBubble.Text(progress.title(german), progress.body(german));
             }
         });
     }
 
     /** UI thread: closes the plan's bubble with a short summary of the ended plan. */
     private void finishPlanProgress(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome) {
-        planProgress.finish(planProgressSummary(outcome));
+        planProgress.finish(planProgressSummary(outcome, playbook.isGerman()));
     }
 
     /** The bubble's closing line, e.g. "12 queries · 17 sources from 9 domains · 2 cycles". */
     static String planProgressSummary(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome) {
+        return planProgressSummary(outcome, false);
+    }
+
+    /** The bubble's closing line in German or English ("12 Suchen · 17 Quellen aus 9 Domains · 2 Zyklen"). */
+    static String planProgressSummary(com.aresstack.askai.research.plan.SearchPlanQueue.Outcome outcome,
+                                      boolean german) {
         if (outcome == null) {
             return "";
         }
+        if (german) {
+            boolean bounded = outcome.getReason()
+                    == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.ENTRIES_DONE;
+            return count(outcome.getQueriesRun(), "Suche", "Suchen") + " · "
+                    + count(outcome.getSources(), "Quelle", "Quellen") + " aus "
+                    + count(outcome.getDomains(), "Domain", "Domains")
+                    + (bounded ? "" : " · " + count(outcome.getCycles(), "Zyklus", "Zyklen"));
+        }
+        boolean bounded = outcome.getReason() == com.aresstack.askai.research.plan.SearchPlanQueue.Reason.ENTRIES_DONE;
         return outcome.getQueriesRun() + (outcome.getQueriesRun() == 1 ? " query" : " queries")
                 + " · " + outcome.getSources() + (outcome.getSources() == 1 ? " source" : " sources")
                 + " from " + outcome.getDomains() + (outcome.getDomains() == 1 ? " domain" : " domains")
-                + " · " + outcome.getCycles() + (outcome.getCycles() == 1 ? " cycle" : " cycles");
+                + (bounded ? "" : " · " + outcome.getCycles() + (outcome.getCycles() == 1 ? " cycle" : " cycles"));
     }
 
     /** Close the bubble with the confirmed results — never leave it thinking past the turn. */

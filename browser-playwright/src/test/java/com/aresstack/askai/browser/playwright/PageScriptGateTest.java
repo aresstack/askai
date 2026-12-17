@@ -121,6 +121,48 @@ public class PageScriptGateTest {
         assertTrue("page scripts must not click/focus/submit: " + violations, violations.isEmpty());
     }
 
+    /**
+     * Page scripts kept as resources (the page-text capture) are read-only too: no interaction, no change to the
+     * document, no navigation and no request of their own.
+     */
+    @Test
+    public void noResourcePageScriptInteractsOrChangesThePage() throws IOException {
+        Pattern forbidden = Pattern.compile(PAGE_CHANGES
+                + "|\\blocation\\b|\\bfetch\\s*\\(|XMLHttpRequest|sendBeacon");
+        Path root = Paths.get("src/main/resources/page-text");
+        assertTrue("run from the browser-playwright module: " + root.toAbsolutePath(), Files.isDirectory(root));
+        List<Path> scripts = new ArrayList<Path>();
+        try (Stream<Path> walk = Files.walk(root)) {
+            walk.filter(path -> path.toString().endsWith(".js")).forEach(scripts::add);
+        }
+        assertTrue("the page-text capture script is a resource", !scripts.isEmpty());
+        List<String> violations = new ArrayList<String>();
+        for (Path script : scripts) {
+            List<String> lines = Files.readAllLines(script, StandardCharsets.UTF_8);
+            for (int i = 0; i < lines.size(); i++) {
+                String code = lines.get(i).replaceAll("^\\s*//.*$", "");
+                if (forbidden.matcher(code).find()) {
+                    violations.add(script.getFileName() + ":" + (i + 1) + ": " + lines.get(i).trim());
+                }
+            }
+        }
+        assertTrue("resource page scripts must stay read-only: " + violations, violations.isEmpty());
+    }
+
+    /**
+     * The ways a page script can act on or change a page: calls that click, insert, move, open or close, style and
+     * class changes, and assignments (also compound ones) to content, state, scroll position, cookies and data.
+     */
+    static final String PAGE_CHANGES = "\\.(click|focus|blur|submit|requestSubmit|reset|dispatchEvent|setAttribute"
+            + "|removeAttribute|toggleAttribute|appendChild|removeChild|insertBefore|replaceChild|replaceWith|remove"
+            + "|append|prepend|before|after|replaceChildren|insertAdjacentHTML|insertAdjacentElement"
+            + "|insertAdjacentText|scrollIntoView|scrollTo|scrollBy|open|close|show|showModal|showPopover|hidePopover"
+            + "|togglePopover|pushState|replaceState|setProperty)\\s*\\("
+            + "|\\.classList\\.(add|remove|toggle|replace)\\s*\\("
+            + "|\\.(innerHTML|outerHTML|textContent|innerText|nodeValue|data|value|checked|selected|hidden|open"
+            + "|className|cookie|src|href|scrollTop|scrollLeft)\\s*[-+]?=(?!=)"
+            + "|\\.style\\.[\\w$]+\\s*[-+]?=(?!=)|\\.dataset\\.[\\w$]+\\s*=(?!=)";
+
     private static List<Path> mainSources() throws IOException {
         Path root = Paths.get("src/main/java/com/aresstack/askai/browser/playwright");
         assertTrue("run from the browser-playwright module: " + root.toAbsolutePath(), Files.isDirectory(root));

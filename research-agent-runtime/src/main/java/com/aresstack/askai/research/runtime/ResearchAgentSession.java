@@ -423,6 +423,25 @@ public final class ResearchAgentSession {
                 command.getVisitLimit()).withSourcePreference(sourcePreference(command));
     }
 
+    /**
+     * The reading order by source kind for one search, or {@code NONE} when the host switched it off
+     * ({@code ASKAI_SEARCH_KIND_ORDER=false}). The first half of the pages the search reads stays in relevance
+     * order; the rest of the selection is ordered by the kind the address shows.
+     */
+    private com.aresstack.askai.research.runtime.rerank.SourceKindOrder sourceKindOrder(
+            com.aresstack.askai.research.runtime.service.ResearchServiceCommand command,
+            com.aresstack.askai.research.runtime.loop.ResearchRunBudget budget) {
+        if ("false".equalsIgnoreCase(String.valueOf(environment.get("ASKAI_SEARCH_KIND_ORDER")).trim())) {
+            return com.aresstack.askai.research.runtime.rerank.SourceKindOrder.NONE;
+        }
+        int reads = command.getSourceCap() > 0
+                ? Math.min(command.getSourceCap(), budget.getMaxAcceptedSources())
+                : budget.getMaxAcceptedSources();
+        return new com.aresstack.askai.research.runtime.rerank.SourceKindOrder(
+                com.aresstack.askai.research.runtime.sourcerating.AddressKind.shipped(),
+                com.aresstack.askai.research.runtime.rerank.SourceKindOrder.keptOf(reads));
+    }
+
     /** The mission's source preference a planned query carries ({@code NONE} when it carries none). */
     private static com.aresstack.askai.research.runtime.rerank.SourcePreferenceRanking sourcePreference(
             com.aresstack.askai.research.runtime.service.ResearchServiceCommand command) {
@@ -1592,13 +1611,22 @@ public final class ResearchAgentSession {
             // search keeps this instance (constructor injection below).
             // Plan PR 14: a planned query names its ranking and its visit limit; a typed search keeps the
             // user's "Use AI reranker" setting (Q25).
-            final com.aresstack.askai.research.runtime.rerank.PlannedQueryReranker plannedRanking =
-                    plannedRanking(command, searchLanguage == null ? sessionLanguage.code() : searchLanguage);
-            com.aresstack.askai.research.runtime.rerank.CandidateReranker searchReranker = plannedRanking != null
-                    ? plannedRanking
-                    : rerankerFor(searchLanguage == null ? sessionLanguage.code() : searchLanguage);
             com.aresstack.askai.research.runtime.loop.ResearchRunBudget searchBudget =
                     com.aresstack.askai.research.runtime.loop.EnvironmentRunBudget.from(environment.values());
+            // After the relevance ranking, the lower half of the pages this search will read is
+            // ordered by the source kind its address shows (public body first, shop and blog last).
+            com.aresstack.askai.research.runtime.rerank.SourceKindOrder kindOrder =
+                    sourceKindOrder(command, searchBudget);
+            final com.aresstack.askai.research.runtime.rerank.PlannedQueryReranker plannedRanking =
+                    plannedRanking(command, searchLanguage == null ? sessionLanguage.code() : searchLanguage);
+            if (plannedRanking != null) {
+                plannedRanking.withKindOrder(kindOrder);
+            }
+            com.aresstack.askai.research.runtime.rerank.CandidateReranker searchReranker = plannedRanking != null
+                    ? plannedRanking
+                    : com.aresstack.askai.research.runtime.rerank.KindOrderedReranker.of(
+                            rerankerFor(searchLanguage == null ? sessionLanguage.code() : searchLanguage),
+                            kindOrder);
             final java.util.concurrent.atomic.AtomicBoolean stopFlag = runCancelled;
             com.aresstack.askai.research.runtime.acquire.WebSearchApplicationService acquisition =
                     new com.aresstack.askai.research.runtime.acquire.WebSearchApplicationService(
@@ -1790,10 +1818,14 @@ public final class ResearchAgentSession {
                         .manualSearchFailed(requestId, reason.name());
             } else {
                 System.err.println("[manual-search] execute completed requestId=" + requestId + " sources="
-                        + progress.getAcceptedSources() + " reason=" + reason);
+                        + progress.getAcceptedSources() + " reason=" + reason + " challengePagesGivenUpForTime="
+                        + progress.getChallengePagesGivenUpForTime());
+                // The pages behind a security check that the time budget ended the wait on travel with the
+                // end of the search, so its chat line can say why they were not read.
                 terminal = com.aresstack.askai.research.runtime.loop.ResearchRunWire
                         .manualSearchCompleted(requestId, progress.getAcceptedSources(), reason.name(),
-                                plannedRanking != null && plannedRanking.fellBackToKeywords());
+                                plannedRanking != null && plannedRanking.fellBackToKeywords(),
+                                progress.getChallengePagesGivenUpForTime());
                 // Issue #29: the derived AI review no longer runs implicitly here. The host offers an
                 // explicit "Neue Quellen auswerten" action that arrives as a review_sources service
                 // command (see handleReviewSources) — the search turn ends with 'completed'.
@@ -1836,24 +1868,10 @@ public final class ResearchAgentSession {
         final com.aresstack.askai.research.runtime.team.ReloadableMainModelChat chat =
                 roleChat(com.aresstack.askai.research.runtime.acquire.PageWorker.ROLE);
         final int answerTokens = command.getTeamAnswerTokens(); // 0 = the model's own limit
+        // A16: the worker reads the bound context from this chat before every call (a reload of the binding is
+        // seen) and fits each request into it; a failed call comes back with its status and detail.
         return new com.aresstack.askai.research.runtime.acquire.PageWorker(
-                new com.aresstack.askai.research.runtime.acquire.PageWorker.Model() {
-                    public String complete(
-                            java.util.List<com.aresstack.askai.research.runtime.acquire.PageWorker.Turn> turns) {
-                        java.util.List<com.aresstack.askai.research.runtime.team.ChatMessage> messages =
-                                new java.util.ArrayList<com.aresstack.askai.research.runtime.team.ChatMessage>();
-                        for (com.aresstack.askai.research.runtime.acquire.PageWorker.Turn turn : turns) {
-                            messages.add("system".equals(turn.getRole())
-                                    ? com.aresstack.askai.research.runtime.team.ChatMessage.system(turn.getText())
-                                    : "assistant".equals(turn.getRole())
-                                    ? com.aresstack.askai.research.runtime.team.ChatMessage.assistant(turn.getText())
-                                    : com.aresstack.askai.research.runtime.team.ChatMessage.user(turn.getText()));
-                        }
-                        com.aresstack.askai.research.runtime.team.MainModelChatResult result =
-                                chat.complete(messages, 0.0, answerTokens);
-                        return result.isOk() ? result.getText() : null;
-                    }
-                },
+                com.aresstack.askai.research.runtime.acquire.PageWorker.chatModel(chat, answerTokens),
                 mailbox, taskId, command.getTeamNode(), command.getTeamBook(), command.getTeamFollow(),
                 command.getTeamPageCharacters() > 0 ? command.getTeamPageCharacters() : Integer.MAX_VALUE,
                 command.getTeamSearches(), command.getScope(),
@@ -1981,25 +1999,37 @@ public final class ResearchAgentSession {
         if (teamAgent == null) {
             return com.aresstack.askai.research.domain.search.PostSearchReviewOutcome.FAILED;
         }
-        final com.aresstack.askai.research.runtime.team.TeamAgentStateView view =
-                readStateView(ctx).withSources(readReviewContext(ctx, capturedThrough));
+        // the research context keeps the bounded overview; this search's material goes behind the instruction
+        final com.aresstack.askai.research.runtime.team.TeamAgentStateView view = readStateView(ctx);
+        final com.aresstack.askai.research.runtime.team.ReviewMaterial material =
+                readReviewContext(ctx, capturedThrough);
         // Serialised with chat turns (PR 17): the review never interleaves with a turn's tool rounds.
         return teamAgent.exclusively(new java.util.function.Supplier<
                 com.aresstack.askai.research.domain.search.PostSearchReviewOutcome>() {
             public com.aresstack.askai.research.domain.search.PostSearchReviewOutcome get() {
-                return runPostSearchReview(ctx, view);
+                return runPostSearchReview(ctx, view, material);
             }
         });
     }
 
     private com.aresstack.askai.research.domain.search.PostSearchReviewOutcome runPostSearchReview(
-            final AgentOutput ctx, com.aresstack.askai.research.runtime.team.TeamAgentStateView view) {
-        return com.aresstack.askai.research.runtime.team.PostSearchReview.run(view,
+            final AgentOutput ctx, com.aresstack.askai.research.runtime.team.TeamAgentStateView view,
+            com.aresstack.askai.research.runtime.team.ReviewMaterial material) {
+        return com.aresstack.askai.research.runtime.team.PostSearchReview.run(view, material,
                 new com.aresstack.askai.research.runtime.team.PostSearchReview.Model() {
                     public com.aresstack.askai.research.runtime.team.TeamAgentResult internalTurn(
                             String instruction,
                             com.aresstack.askai.research.runtime.team.TeamAgentStateView v) {
                         return teamAgent.reviewTurn(instruction, v);
+                    }
+
+                    @Override
+                    public com.aresstack.askai.research.runtime.team.TeamAgentResult reviewTurn(
+                            String instruction,
+                            com.aresstack.askai.research.runtime.team.ReviewMaterial reviewMaterial,
+                            com.aresstack.askai.research.runtime.team.TeamAgentStateView v) {
+                        // The agent fits the material into the model's context (A16).
+                        return teamAgent.reviewTurn(instruction, reviewMaterial, v);
                     }
                 },
                 new com.aresstack.askai.research.runtime.team.PostSearchReview.Emitter() {
@@ -2026,9 +2056,10 @@ public final class ResearchAgentSession {
      * turned into "review the titles instead": the review then honestly has nothing to work with, which
      * the instruction and the material itself make visible to the model.
      */
-    private String readReviewContext(AgentOutput ctx, long capturedThrough) {
+    private com.aresstack.askai.research.runtime.team.ReviewMaterial readReviewContext(AgentOutput ctx,
+                                                                                        long capturedThrough) {
         try {
-            java.util.Map<String, Object> args = new java.util.HashMap<String, Object>();
+            final java.util.Map<String, Object> args = new java.util.HashMap<String, Object>();
             args.put("captured_through", String.valueOf(Math.max(0L, capturedThrough)));
             // "The NEW sources" means THIS search's window: without the lower edge every review re-read
             // the whole cumulative corpus and produced the same summary and clusters, search after search.
@@ -2042,12 +2073,26 @@ public final class ResearchAgentSession {
             System.err.println("[manual-search] review context chars="
                     + (context == null ? 0 : context.length()) + " capturedThrough=" + capturedThrough
                     + " capturedSince=" + lastManualSearchStartedAt);
-            return context == null ? "" : context;
+            // A16: the same material, rendered by the host with lower limits, when the review does not fit the
+            // model's context (the same window and request id, so it is always the same sources).
+            return com.aresstack.askai.research.runtime.team.ReviewMaterial.of(context == null ? "" : context,
+                    new com.aresstack.askai.research.runtime.team.ReviewMaterial.Renderer() {
+                        public String render(int maxSources, int maxCharsPerSource) {
+                            java.util.Map<String, Object> limited = new java.util.HashMap<String, Object>(args);
+                            if (maxSources > 0) {
+                                limited.put("max_sources", String.valueOf(maxSources));
+                            }
+                            if (maxCharsPerSource > 0) {
+                                limited.put("max_characters_per_source", String.valueOf(maxCharsPerSource));
+                            }
+                            return researchCall("source_review_context", limited);
+                        }
+                    });
         } catch (RuntimeException unavailable) {
             ctx.message(com.aresstack.askai.research.runtime.loop.ResearchRunWire
                     .log("source_review_context unavailable: " + unavailable.getMessage()));
             System.err.println("[manual-search] review context unavailable: " + unavailable.getMessage());
-            return "";
+            return com.aresstack.askai.research.runtime.team.ReviewMaterial.fixed("");
         }
     }
 
@@ -2063,9 +2108,9 @@ public final class ResearchAgentSession {
             ctx.message(com.aresstack.askai.research.runtime.loop.ResearchRunWire.log("status: " + raw));
             com.aresstack.askai.research.runtime.team.TeamAgentStateView view =
                     com.aresstack.askai.research.runtime.team.ResearchStatusView.parse(raw);
-            // Best-effort: give the agent the bounded source overview (plan PR 16: counts per status and the
-            // ten newest titles, never every source) so it can reference what a web search just found
-            // instead of asking the user to re-describe it. Never fatal.
+            // Best-effort: give the agent the bounded source overview (plan PR 16: counts per status, the
+            // searches so far and the ten newest titles, never every source) so it can reference what a web
+            // search just found instead of asking the user to re-describe it. Never fatal.
             try {
                 String sources = researchCall("source_overview", Collections.<String, Object>emptyMap());
                 if (sources != null && !sources.trim().isEmpty()

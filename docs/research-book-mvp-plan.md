@@ -468,7 +468,22 @@ them, and outcomes that carry an old run token or another phase are dropped. Eac
   and every planned query of its research cycle has run (the planner's variants are the node's angles; a base query
   that meets the number alone does not cover the node). A node whose query budget is spent before that is exhausted:
   the plan runs no more automatic queries for it in this cycle, but it stays uncovered. Uncovered nodes, exhausted or not, are named on the checklist, in the run outcome and at the review
-  gate. Caps per query, per node and for the phase keep the run bounded.
+  gate. Caps per query, per node and for the phase keep the run bounded. Since the research cycles with a gap review,
+  the outcome, the gate, the next cycle's planner and the plan's end share one rule (`SearchPlanCoverage.covered`): a
+  node is covered when it has its sources and the last cycle check (the gap review's verdict) has no finding for it.
+  When every node has its sources in the middle of a cycle, the chat says that the themes have sources and that the
+  check at the end of the cycle decides whether the evidence is enough; it never calls them covered there. At each
+  cycle boundary at which the plan goes on, one line names the cycle checked, how many themes are covered and which
+  themes the next cycle researches, each with "thin evidence" or "too few sources". The gate names a node without its
+  sources as such, a node with its sources but a finding as thin at the last cycle check (with its distinct passages
+  against the threshold), and the page workers' held suggestions as kept for another cycle, not as a shortcoming.
+- **End of deepening.** Once every node has its sources at a cycle boundary, a node that stays thin by the cycle
+  check gets at most "Thin cycles" further research cycles (`research.plan.deepeningCycles`, default 3; 0 ends the
+  plan at the first boundary at which every node has its sources). The plan record keeps the cycle at whose boundary
+  every node first had its sources (`sourcedSinceCycle`); only a cycle the plan's planner adds counts, so the user's
+  own searches and "Request changes" never use up this bound. The plan then ends with the reason `stayed_thin`, names
+  each thin node with its distinct passages and the threshold (or its finding), and points to the book run's open
+  questions and `/research-book-gaps`. The phase cap still comes first; the stall rule and the cycle cap stay behind it.
 - **Control.** "Stop search plan" cancels the current query, leaves it pending and stops the queue. Its typed twin
   `/stop-search-plan` does the same on every surface, so an MCP client can stop the plan as well; the refusal of
   `/finish-sources` under a running plan names it. At session start
@@ -654,7 +669,8 @@ over section claims and does not replace the gap analysis; `OutlineProposalBuild
   always come from the artifacts.
 - Phase-1 machinery (scope fence, conversation policy, the current concept with its edit rules, the concept move path)
   is sent only in Concept. Later phases get a read-only concept summary. The state block shows counts per source
-  status and the ten newest titles instead of the unbounded source list. Each phase's artifact block carries the latest
+  status, the searches so far (the newest 12, each cut at 60 characters) and the ten newest titles instead of the
+  unbounded source list. Each phase's artifact block carries the latest
   change request until the next Finish.
 - After a restart the plugin seeds the runtime with the current phase window and the summaries (a `seed_history`
   service command). User turns, review turns and service commands are serialised per session.
@@ -810,7 +826,7 @@ command because each dispatches a state command.
 
 | Phase / role | Model | `num_ctx` | Prompt blocks (cap) | Answer | History | Minimum `num_ctx` |
 |---|---|---|---|---|---|---|
-| Concept chat turn, including up to 4 tool rounds | gemma4:e2b | 32,768 | profile about 6,500 (20.8k characters, unchanged until measured); date and language 230; state 450; fence and policy 1,000; compact concept 2,500; summaries of other phases up to 1,800 (only after a jump back); window 4,000; in-turn tool feedback up to 6,000 (one full concept copy plus the answers of earlier rounds); repair note 1,500 (PR 17 stops echoing the failed answer; until then up to 4,200); user 1,000. Cap about 25,000, typical about 12,000 | 4,096 | Own phase, newest first | about 26,100 |
+| Concept chat turn, including up to 4 tool rounds | gemma4:e2b | 32,768 | profile about 6,500 (20.8k characters, unchanged until measured); date and language 230; state 700 (450 before the search line of the source overview); fence and policy 1,000; compact concept 2,500; summaries of other phases up to 1,800 (only after a jump back); window 4,000; in-turn tool feedback up to 6,000 (one full concept copy plus the answers of earlier rounds); repair note 1,500 (PR 17 stops echoing the failed answer; until then up to 4,200); user 1,000. Cap about 25,000, typical about 12,000 | 4,096 | Own phase, newest first | about 26,100 |
 | Scope probe generator and advice chooser | gemma4:e2b | 32,768 | system 700; compact concept 1,500; instruction 300. Cap 2,500 | generator 8,192 (existing setting "Topic generation token budget", live-tuned); chooser 1,024 (existing setting "Question choice token budget") | none | about 11,700 |
 | Sources chat turn | gemma4:e2b | 32,768 | profile 660; date and language 230; concept summary 1,200; blacklist 200; coverage per node 600; run status 300; change request 300; summaries of other phases up to 1,800 (Concept; after a jump back also Outline and Document); window 3,000; user 1,000. Cap about 9,300 | 1,536 | Own phase; other phases as summaries | about 8,300 |
 | Post-search review (the user's review action) | gemma4:e2b | 32,768 | profile 660; date and language 230; concept summary 1,200; review context 4,500 (12 sources x 1,200 characters, existing setting); newest own-phase entries 1,500; instruction 300. Cap about 8,400 | 3,072 in Sources (summary only), 4,096 in Concept (summary and suggestions); both provisional until PR 04 measures them | Own phase, 1,500 | about 11,000 in Sources, 12,000 in Concept |
@@ -857,8 +873,10 @@ allocate less. With `llama3.1:8b` at its 16,384 preset every Document role fits,
   `phase.draft` (shown as Concept, Sources, Outline, Document), with role sub-slots that inherit the model and the
   thinking mode from them, never the answer budget: `phase.research.planner`, `phase.outline.labels`,
   `phase.outline.briefs`, `phase.draft.writer` and `phase.<id>.summary`. A `default` slot (preset `gemma4:e2b`)
-  closes the chain. The helper slots `scope`, `judge` and `layout-repair` stay app-wide, because a reasoning model
-  would break their 24 to 8,192-token budgets. The slots of the opt-in orchestrator stay until it is removed;
+  closes the chain. The helper slots `scope`, `judge` and `layout-repair` keep app-wide names and their own thinking
+  mode, because a reasoning model would break their 24 to 8,192-token budgets; since 12 Dec 2026 a helper without a
+  model of its own takes the model of the phase it serves (`scope`: `phase.scoping`; `judge`, `layout-repair`:
+  `phase.research`) before the `default` slot's, passing over an inherited model that cannot turn thinking off. The slots of the opt-in orchestrator stay until it is removed;
   `conversation` goes. The chat slot follows the live phase id, not the profile: a turn in phase X uses `phase.X`, also
   when the profile registry falls back to its neutral profile (Outline until PR 25, and the opening greeting, which
   runs in Concept). The narrator and the visualizer use the active phase slot too, never the chat model.
@@ -1485,12 +1503,13 @@ and document; kill the app once during an approval and once in `research/waiting
   (approved concept cards, mission, deliverable and the recorded blacklist) and one artifact
   block per phase as a seam: PR 15 adds the Sources block (plan, coverage), PR 21 the Outline block and PR 29 the
   Document block (job status, current section). Each block carries the phase's latest change request until the next
-  Finish. The state block shows counts per source status and the ten newest titles instead of every source. A
+  Finish. The state block shows counts per source status, the searches so far (newest 12, cut at 60 characters) and
+  the ten newest titles instead of every source. A
   profile's action union is the live `ResearchToolPolicy` list limited to the D11 row of its phase; `source_accept`
   and `source_park` stay for the `research:` loop only, and the legacy `concept_add` goes.
 - Done when: snapshot tests per phase show which blocks are sent; a Document prompt contains no fence and no concept
   edit rules; "move this paragraph to chapter 2" in Document does not start the concept move path; with 200 sources the
-  state block stays under 450 tokens; no action union outside the `research:` loop contains `source_accept`.
+  state block stays under 700 tokens (450 before the search line was added for the review after a search); no action union outside the `research:` loop contains `source_accept`.
 
 **PR 17 Phase-tagged history window and overflow guard** (M, MVP)
 - Change: the runtime `ChatMessage` gets phase and kind (`USER`, `FINAL`, `TOOL_ROUND`, `REPAIR`, `NUDGE`); tool

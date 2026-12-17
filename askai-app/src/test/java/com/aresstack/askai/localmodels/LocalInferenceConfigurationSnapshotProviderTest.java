@@ -168,6 +168,23 @@ public class LocalInferenceConfigurationSnapshotProviderTest {
     }
 
     @Test
+    public void anUnknownProviderNamesItselfInsteadOfSendingTheUserToTheModelSettings() throws Exception {
+        File providers = new File(folder.getRoot(), "model-provider.properties");
+        Files.write(providers.toPath(), "provider=openrouter\n".getBytes(Charset.forName("UTF-8")));
+        LocalInferenceConfigurationSnapshotProvider provider = new LocalInferenceConfigurationSnapshotProvider(null,
+                null, new com.aresstack.askai.modelport.ModelPortSettingsRepository(
+                        new File(folder.getRoot(), "model-port.properties")),
+                new com.aresstack.askai.modelport.ModelProviderSettingsRepository(providers));
+        try {
+            provider.prepareForSession("s", folder.newFolder("session"));
+            fail("expected a visible failure with an unknown provider");
+        } catch (InferenceConfigurationException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("\"openrouter\""));
+            assertFalse(expected.getMessage(), expected.getMessage().contains("No default research model"));
+        }
+    }
+
+    @Test
     public void aLocalModelWhoseRuntimeWillNotStartFailsVisibly() throws Exception {
         LocalInferenceConfigurationSnapshotProvider.EndpointSources broken =
                 new LocalInferenceConfigurationSnapshotProvider.EndpointSources() {

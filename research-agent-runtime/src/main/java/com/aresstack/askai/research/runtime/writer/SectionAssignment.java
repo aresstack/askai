@@ -43,6 +43,9 @@ public final class SectionAssignment {
     private final Map<String, String> sourceNames;
     private final PartContextCriteria partContextCriteria;
     private final PartContext partContext;
+    private final double askFactor;
+    private final List<EvidencePassage> reserve;
+    private final java.util.Set<Integer> leads;
 
     private SectionAssignment(Builder b) {
         this.sectionId = b.sectionId;
@@ -70,6 +73,9 @@ public final class SectionAssignment {
         this.sourceNames = Collections.unmodifiableMap(names(b.sourceNames));
         this.partContextCriteria = b.partContextCriteria;
         this.partContext = b.partContext;
+        this.askFactor = Math.max(1, Math.min(MAX_ASK_FACTOR, b.askFactor));
+        this.reserve = Collections.unmodifiableList(new ArrayList<EvidencePassage>(b.reserve));
+        this.leads = Collections.unmodifiableSet(new java.util.TreeSet<Integer>(b.leads));
     }
 
     /** The names as given, blank ones left out. */
@@ -145,7 +151,8 @@ public final class SectionAssignment {
 
     /**
      * How many key-point parts, one writer call each, a section is written in: its words over the words per call,
-     * at least one and at most one per key point. {@code EvidenceAssignments} sizes the evidence pack with it.
+     * and at least enough parts that none has more than {@link #MAX_KEY_POINTS_PER_PART} key points; at least one and
+     * at most one per key point. {@code EvidenceAssignments} sizes the evidence pack with it.
      *
      * @param sectionWords words the section aims for (0 = one call's target)
      * @param wordsPerCall the word target of one call (at least {@link #MIN_WORDS_PER_CALL})
@@ -154,8 +161,21 @@ public final class SectionAssignment {
     public static int partCount(int sectionWords, int wordsPerCall, int keyPoints) {
         int per = Math.max(MIN_WORDS_PER_CALL, wordsPerCall);
         int words = sectionWords > 0 ? sectionWords : per;
-        return Math.max(1, Math.min((words + per - 1) / per, keyPoints));
+        int byKeyPoints = (keyPoints + MAX_KEY_POINTS_PER_PART - 1) / MAX_KEY_POINTS_PER_PART;
+        return Math.max(1, Math.min(Math.max((words + per - 1) / per, byKeyPoints), keyPoints));
     }
+
+    /**
+     * The most key points one part is written with. Each keeps its first passage in the writer's call (a fit to the
+     * context never leaves it out), so a part with more does not fit the writer's context of 8,192 tokens even with
+     * every passage at the floor of the fit: measured on the stock of the book run (review of the fit check,
+     * 12.12.2026), a part with twenty key points of one passage each still came to 8,197 tokens after the fit, one
+     * with thirty to 11,191; parts of eleven fit.
+     */
+    public static final int MAX_KEY_POINTS_PER_PART = 11;
+
+    /** The largest factor a call's word target is asked with ({@link Builder#askFactor}). */
+    public static final double MAX_ASK_FACTOR = 3.0;
 
     public static Builder builder(String sectionId) {
         return new Builder(sectionId);
@@ -287,6 +307,43 @@ public final class SectionAssignment {
         return topUp;
     }
 
+    /**
+     * The factor the call's word target is asked with in the prompt ({@link Builder#askFactor}); 1 asks for the
+     * target itself. The target ({@link #getWordsPerCall()}) stays what a top-up and a short part are measured by.
+     */
+    public double getAskFactor() {
+        return askFactor;
+    }
+
+    /**
+     * The passages a top-up of this part may add ({@link TopUpCriteria#getNewPassages()}): direct evidence bound to
+     * the part's key points that no part of the section is given, numbered after the part's own passages, in the
+     * order a top-up offers them. No prompt shows them until a top-up adds them. Empty unless set by the writer.
+     */
+    public List<EvidencePassage> getReserve() {
+        return reserve;
+    }
+
+    /** A copy of this part with the passages its top-ups may add ({@link #getReserve()}). */
+    SectionAssignment withReserve(List<EvidencePassage> value) {
+        Builder b = toBuilder();
+        b.reserve = value == null ? new ArrayList<EvidencePassage>() : value;
+        return new SectionAssignment(b);
+    }
+
+    /**
+     * The numbers of the pack's passages that are leads only, no direct evidence ({@link Builder#leads}): no top-up
+     * is sent for them and none is added from them. Empty when not known; then every passage counts as evidence.
+     */
+    public java.util.Set<Integer> getLeads() {
+        return leads;
+    }
+
+    /** The words the prompt asks a call for: its word target times {@link #getAskFactor()}. */
+    public int getWordsAsked() {
+        return (int) Math.round(wordsPerCall * askFactor);
+    }
+
     public SynthesisCriteria getSynthesis() {
         return synthesis;
     }
@@ -339,6 +396,9 @@ public final class SectionAssignment {
         b.sourceNames = sourceNames;
         b.partContextCriteria = partContextCriteria;
         b.partContext = partContext;
+        b.askFactor = askFactor;
+        b.reserve = reserve;
+        b.leads = leads;
         return b;
     }
 
@@ -377,6 +437,8 @@ public final class SectionAssignment {
         b.topUp = topUp;
         b.sourceNames = sourceNames;
         b.partContextCriteria = partContextCriteria;
+        b.askFactor = askFactor;
+        b.leads = leads;
         return new SectionAssignment(b);
     }
 
@@ -406,6 +468,9 @@ public final class SectionAssignment {
         private Map<String, String> sourceNames = new LinkedHashMap<String, String>();
         private PartContextCriteria partContextCriteria = PartContextCriteria.off();
         private PartContext partContext;
+        private double askFactor = 1;
+        private List<EvidencePassage> reserve = new ArrayList<EvidencePassage>();
+        private java.util.Set<Integer> leads = new java.util.TreeSet<Integer>();
 
         private Builder(String sectionId) {
             if (sectionId == null || sectionId.trim().isEmpty()) {
@@ -550,6 +615,25 @@ public final class SectionAssignment {
         /** Whether the parts know their section (settings); off when {@code null} or not set. */
         public Builder partContext(PartContextCriteria value) {
             this.partContextCriteria = value == null ? PartContextCriteria.off() : value;
+            return this;
+        }
+
+        /**
+         * The factor the word target of a call is asked with in the prompt, within 1 and {@link #MAX_ASK_FACTOR}
+         * (job B9 of 17.12.2026: the local writer wrote 61 to 67 % of the words it was asked for; asking for more
+         * than the target is meant to bring it to the target).
+         */
+        public Builder askFactor(double value) {
+            this.askFactor = value;
+            return this;
+        }
+
+        /**
+         * The numbers of the pack's passages that are leads only and no direct evidence; {@code null} or empty when
+         * not known.
+         */
+        public Builder leads(java.util.Collection<Integer> value) {
+            this.leads = value == null ? new java.util.TreeSet<Integer>() : new java.util.TreeSet<Integer>(value);
             return this;
         }
 

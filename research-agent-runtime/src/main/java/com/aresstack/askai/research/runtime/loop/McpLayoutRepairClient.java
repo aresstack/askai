@@ -5,6 +5,10 @@ import com.aresstack.askai.browser.search.analysis.SearchLayoutRepairCoordinatio
 import com.aresstack.askai.browser.search.analysis.SearchLayoutRepairCoordinator;
 import com.aresstack.askai.browser.search.analysis.SearchLayoutRepairJson;
 import com.aresstack.askai.browser.search.inference.CancellationSignal;
+import com.aresstack.askai.browser.search.inference.StructuredInferenceStatus;
+import com.aresstack.askai.browser.search.layout.SearchPageAnalysisAttempt;
+import com.aresstack.askai.browser.search.layout.SearchPageLayoutResolverOutcome;
+import com.aresstack.askai.browser.search.layout.SearchPageLayoutResolverResult;
 import com.aresstack.askai.browser.search.repair.PreparedWebSearchResult;
 import com.aresstack.askai.browser.search.repair.SearchChallengeState;
 import com.aresstack.askai.browser.search.repair.SearchLayoutRepairRequest;
@@ -147,9 +151,7 @@ public final class McpLayoutRepairClient {
                     + selectedOrganicInfo(coordination)
                     + (coordination.diagnostics.isEmpty() ? "" : " diagnostics=" + coordination.diagnostics));
             if (!coordination.shouldSubmit()) {
-                if (coordination.resolverResult != null && coordination.resolverResult.outcome
-                        == com.aresstack.askai.browser.search.layout.SearchPageLayoutResolverOutcome
-                                .VALIDATION_FAILED) {
+                if (rejectedByValidation(coordination.resolverResult)) {
                     enginesRejectedByValidation.add(ticket.engineHost);
                 }
                 continue; // AI disabled/unavailable/validation-failed for this engine — try the next
@@ -184,6 +186,27 @@ public final class McpLayoutRepairClient {
         }
         return result(Outcome.EXTRACTION_FAILED, noCandidates(), providerHosts, challenges,
                 diagnostics);
+    }
+
+    /**
+     * Whether the model's answer on this page's layout was rejected and nothing was accepted: the resolver failed
+     * validation, or (A16) the model's last answer was rejected and the repair attempt was not sent, which the
+     * resolver reports as AI_UNAVAILABLE (a repair that does not fit the model's context, or that the inference
+     * budget refuses). A model call that failed is not a rejection. The engine's further pages share the layout,
+     * so each would only repeat the rejected first attempt and the refused repair.
+     */
+    static boolean rejectedByValidation(SearchPageLayoutResolverResult result) {
+        if (result == null) {
+            return false;
+        }
+        if (result.outcome == SearchPageLayoutResolverOutcome.VALIDATION_FAILED) {
+            return true;
+        }
+        if (result.outcome != SearchPageLayoutResolverOutcome.AI_UNAVAILABLE || result.attempts.isEmpty()) {
+            return false;
+        }
+        SearchPageAnalysisAttempt last = result.attempts.get(result.attempts.size() - 1);
+        return last.inferenceStatus == StructuredInferenceStatus.SUCCESS && !last.accepted;
     }
 
     /** One line answering: which engine, which snapshot, how sure was mechanics, was capture stable. */

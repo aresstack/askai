@@ -61,6 +61,24 @@ public final class SearchPlanStore {
         AtomicFiles.write(outcomeFile(), report == null ? "" : report);
     }
 
+    /**
+     * The last cycle check of the plan ({@code search-plan/last-check.json}): its gaps and when it ran, so that the
+     * gate after a restart reads what the check found instead of the source counts alone.
+     */
+    public File lastCheckFile() {
+        return new File(recordFile.getParentFile(), "last-check.json");
+    }
+
+    public synchronized void saveLastCheck(String json) throws IOException {
+        AtomicFiles.write(lastCheckFile(), json == null ? "" : json);
+    }
+
+    /** The stored last cycle check, or {@code null} when none was stored. */
+    public synchronized String loadLastCheck() throws IOException {
+        File file = lastCheckFile();
+        return file.isFile() ? new String(Files.readAllBytes(file.toPath()), AtomicFiles.UTF8) : null;
+    }
+
     /** The plan record, or {@code null} before the first plan. */
     public synchronized SearchPlanRecord loadRecord() throws CorruptProjectFileException {
         if (!recordFile.isFile()) {

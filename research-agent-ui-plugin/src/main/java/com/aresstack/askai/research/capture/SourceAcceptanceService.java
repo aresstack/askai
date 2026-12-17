@@ -231,6 +231,12 @@ public final class SourceAcceptanceService {
         final ResearchSourceRecord record;
         if (parkedMatch != null) {
             sourceId = parkedMatch.getSourceId();
+            // A parked hit a later search reads belongs to that search: its request, phase and plan entry; the
+            // search that parked it is kept apart as the first finder.
+            String reader = searchRequestId == null ? "" : searchRequestId.trim();
+            String parker = parkedMatch.getSearchRequestId();
+            boolean readByOther = !reader.isEmpty() && !reader.equals(parker);
+            String readerPhase = readByOther ? phaseTag(reader) : "";
             record = parkedMatch.toBuilder()
                     .title(parkedMatch.getTitle().isEmpty() ? title : parkedMatch.getTitle())
                     .sourceType(capture.getSourceType() == null ? parkedMatch.getSourceType()
@@ -242,14 +248,16 @@ public final class SourceAcceptanceService {
                     .revision(parkedMatch.getRevision() + 1L)
                     .searchQuery(parkedMatch.getSearchQuery().isEmpty()
                             ? (searchQuery == null ? "" : searchQuery.trim()) : parkedMatch.getSearchQuery())
-                    .searchRequestId(parkedMatch.getSearchRequestId().isEmpty()
-                            ? (searchRequestId == null ? "" : searchRequestId.trim())
-                            : parkedMatch.getSearchRequestId())
+                    .searchRequestId(readByOther || parker.isEmpty() ? reader : parker)
                     .userRelevant(userRelevant || parkedMatch.isUserRelevant()) // never clobber a prior ⭐
-                    .phaseTag(parkedMatch.getPhaseTag().isEmpty() ? phaseTag(searchRequestId)
+                    .phaseTag(readByOther && !readerPhase.isEmpty() ? readerPhase
+                            : parkedMatch.getPhaseTag().isEmpty() ? phaseTag(searchRequestId)
                             : parkedMatch.getPhaseTag())
-                    .planEntryId(parkedMatch.getPlanEntryId().isEmpty() ? planEntryTag(searchRequestId)
+                    .planEntryId(readByOther ? planEntryTag(reader)
+                            : parkedMatch.getPlanEntryId().isEmpty() ? planEntryTag(searchRequestId)
                             : parkedMatch.getPlanEntryId())
+                    .parkedBy(readByOther && parkedMatch.getParkedBy().isEmpty() ? parker
+                            : parkedMatch.getParkedBy())
                     .build();
         } else if (revisedMatch != null) {
             sourceId = revisedMatch.getSourceId();

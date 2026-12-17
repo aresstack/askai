@@ -46,6 +46,11 @@ public final class ResearchSourceRecord {
     private final String phaseTag;
     /** Plan PR 14: the search plan entry whose query found this source ("" = typed search / agent path). */
     private final String planEntryId;
+    /**
+     * The search request that parked this source as a hit when a later search read it ("" = the search that read it
+     * found it, or a legacy record). The request id, phase and plan entry above are the reading search's.
+     */
+    private final String parkedBy;
 
     private ResearchSourceRecord(Builder b) {
         this.sourceId = b.sourceId;
@@ -71,6 +76,7 @@ public final class ResearchSourceRecord {
         this.userRelevant = b.userRelevant;
         this.phaseTag = str(b.phaseTag);
         this.planEntryId = str(b.planEntryId);
+        this.parkedBy = str(b.parkedBy);
     }
 
     private static String str(String v) {
@@ -187,6 +193,22 @@ public final class ResearchSourceRecord {
         return planEntryId;
     }
 
+    /**
+     * The search request that parked this source as a hit, when a later search read it; {@code ""} when the search
+     * that read it found it too, or for a record written before it was kept.
+     */
+    public String getParkedBy() {
+        return parkedBy;
+    }
+
+    /**
+     * The search request that found this source first: the one that parked it when a later search read it, else the
+     * one that read it ({@code ""} when none). What counts a source for the search that brought it in reads this.
+     */
+    public String getFoundByRequestId() {
+        return parkedBy.isEmpty() ? searchRequestId : parkedBy;
+    }
+
     public Builder toBuilder() {
         return new Builder(sourceId)
                 .title(title).origin(origin).url(url).sourceType(sourceType).capturedAt(capturedAt)
@@ -195,7 +217,7 @@ public final class ResearchSourceRecord {
                 .checksum(checksum).revision(revision).searchQuery(searchQuery)
                 .searchRequestId(searchRequestId)
                 .excerpt(excerpt).fullText(fullText).rerankScore(rerankScore).userRelevant(userRelevant)
-                .phaseTag(phaseTag).planEntryId(planEntryId);
+                .phaseTag(phaseTag).planEntryId(planEntryId).parkedBy(parkedBy);
     }
 
     public static Builder builder(String sourceId) {
@@ -226,6 +248,7 @@ public final class ResearchSourceRecord {
         private boolean userRelevant;
         private String phaseTag;
         private String planEntryId;
+        private String parkedBy;
 
         private Builder(String sourceId) {
             if (sourceId == null || sourceId.trim().isEmpty()) {
@@ -261,6 +284,7 @@ public final class ResearchSourceRecord {
         public Builder userRelevant(boolean v) { this.userRelevant = v; return this; }
         public Builder phaseTag(String v) { this.phaseTag = v; return this; }
         public Builder planEntryId(String v) { this.planEntryId = v; return this; }
+        public Builder parkedBy(String v) { this.parkedBy = v; return this; }
 
         public ResearchSourceRecord build() {
             return new ResearchSourceRecord(this);

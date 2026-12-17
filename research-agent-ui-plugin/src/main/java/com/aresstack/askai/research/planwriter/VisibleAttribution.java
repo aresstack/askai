@@ -48,7 +48,7 @@ import java.util.regex.Pattern;
  * speaker of both); and at most once in a sentence (the reviews of c10b and of 22.11.2026). A construction it does not
  * know still gets the phrase.
  */
-final class VisibleAttribution {
+public final class VisibleAttribution {
 
     /** A marker group as the writer cites: {@code [2]}, {@code [3, 5]}. */
     private static final Pattern MARKER = Pattern.compile("\\[(\\d{1,3}(?:\\s*[,;]\\s*\\d{1,3})*)\\]");
@@ -338,17 +338,68 @@ final class VisibleAttribution {
         String text = sentence == null ? "" : sentence;
         Frames frames = Frames.of(Kind.of(sourceKind), names);
         Groups groups = new Groups(text);
+        int tagged = namedAtTheEnd(text, groups, number, names);
         boolean found = false;
         for (int i = 0; i < groups.size(); i++) {
             if (!groups.cites(i, number)) {
                 continue;
             }
             found = true;
-            if (!frames.in(groups.part(i)) && !opens(text, groups, i, frames, names)) {
+            if (!(tagged >= 0 && groups.start(i) >= tagged) && !frames.in(groups.part(i))
+                    && !opens(text, groups, i, frames, names)) {
                 return false;
             }
         }
         return found || frames.in(MARKER.matcher(text).replaceAll(" "));
+    }
+
+    /** ", so" (", says", ", according to") and the source's name at the end of the sentence, before its last group. */
+    private static final String SO_AT_END = "[,–—]\\s*(?:so|says|said|according\\s+to)\\s+(?:(?:der|die|das|the)\\s+)?";
+    /** Where a sentence the splitter left whole ends inside the text: ".", "!", "?" before the next word. */
+    private static final Pattern SENTENCE_BREAK = Pattern.compile("[.!?…][\"“”»’)]*\\s+(?=\\S)");
+
+    /**
+     * Where the claims start that a name at the end of the sentence attributes, {@code -1} for none: the sentence ends
+     * with ", so" (", says"), a name of the passage's source and a marker group that cites the passage again ("Viele
+     * Kommunen bieten diese Mittel an [4], so Regional-Photovoltaik [4]."); the tag then names the speaker of every
+     * group of the sentence that cites the same passage, from the last ";" or sentence end before it on. The B4 runs
+     * of 11.12.2026 counted four such sentences as a maker's claim stated as a fact, because only the last group had
+     * the frame in its part. A tag with a role word ("so der Hersteller"), with another source's group at the end,
+     * before the marker of another passage, or inside a bracket or a quotation ("(… so Sturzwacht [1])", "„…, so
+     * Sturzwacht [1].“") stays a tag of its own part (the checks of 11.12.2026: "… [1] und gut 80 Prozent der Käufer
+     * sind zufrieden [2], so Sturzwacht.").
+     */
+    private static int namedAtTheEnd(String text, Groups groups, int number, Collection<String> names) {
+        String core = Frames.nameCore(names);
+        int last = groups.size() - 1;
+        if (core.isEmpty() || last < 0 || !groups.cites(last, number)
+                || !text.substring(groups.end(last)).matches("\\s*[.!?…]?\\s*")) {
+            return -1;
+        }
+        if (!Pattern.compile(SO_AT_END + "(?<![\\p{L}\\d-])" + core + "(?![\\p{L}\\d-])(?:\\s+weiter)?\\s*$")
+                .matcher(text.substring(0, groups.start(last))).find()) {
+            return -1;
+        }
+        char[] masked = text.toCharArray();
+        for (int i = 0; i <= last; i++) {
+            Arrays.fill(masked, groups.start(i), groups.end(i), ' ');
+        }
+        String clauses = new String(masked, 0, groups.start(last));
+        int from = clauses.lastIndexOf(';') + 1;
+        Matcher end = SENTENCE_BREAK.matcher(clauses);
+        while (end.find()) {
+            from = Math.max(from, end.end());
+        }
+        // a tag inside a bracket or a quotation opened before it speaks for that part only
+        String scope = clauses.substring(from);
+        if (count(scope, "(") > count(scope, ")") || scope.replaceAll("[^„“”\"»«]", "").length() % 2 == 1) {
+            return -1;
+        }
+        return from;
+    }
+
+    private static int count(String text, String what) {
+        return text.length() - text.replace(what, "").length();
     }
 
     /** {@link #withSpeaker(String, int, Collection, String, Collection)}; any other passage: another source. */
@@ -422,7 +473,7 @@ final class VisibleAttribution {
     }
 
     /** Whether the sentence, without its markers, reports what anyone says ({@link #REPORTED}). */
-    static boolean reported(String sentence) {
+    public static boolean reported(String sentence) {
         if (sentence == null) {
             return false;
         }
@@ -574,7 +625,7 @@ final class VisibleAttribution {
      * "münchen.example"), and its own name ({@link #nameOf}). A name of up to three letters counts only as
      * {@link #nameOf} writes it, in capitals ("VDB"), so a short word does not count.
      */
-    static List<String> namesOf(String url) {
+    public static List<String> namesOf(String url) {
         String host = hostOf(url);
         if (host.isEmpty()) {
             return Collections.emptyList();
@@ -601,7 +652,7 @@ final class VisibleAttribution {
      * or a site hosting others itself: "gov.uk", "bund.de"); {@code ""} for no site. The review of c10b found 54
      * sentences with a domain as the speaker ("Der Hersteller conrad.at").
      */
-    static String nameOf(String url) {
+    public static String nameOf(String url) {
         String host = hostOf(url);
         String label = host.isEmpty() ? "" : labelOf(host);
         if (label.length() < 2 || label.startsWith("-") || label.endsWith("-") || label.contains("--")) {
@@ -652,7 +703,7 @@ final class VisibleAttribution {
     }
 
     /** The host of a URL or of a bare domain ({@code example.com/x}), lowercase, without {@code www.}. */
-    static String hostOf(String url) {
+    public static String hostOf(String url) {
         String t = url == null ? "" : url.trim().toLowerCase(Locale.ROOT);
         int scheme = t.indexOf("://");
         if (scheme >= 0) {

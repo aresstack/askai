@@ -183,6 +183,9 @@ public final class FileResearchSourceRepository implements ResearchSourceReposit
         line(sb, "userRelevant", Boolean.toString(r.isUserRelevant()));
         line(sb, "phaseTag", r.getPhaseTag());
         line(sb, "planEntryId", r.getPlanEntryId());
+        if (!r.getParkedBy().isEmpty()) {
+            line(sb, "parkedBy", r.getParkedBy()); // only for a parked hit a later search read
+        }
         StoreIo.atomicWrite(file(r.getSourceId()), sb.toString());
     }
 
@@ -218,6 +221,7 @@ public final class FileResearchSourceRepository implements ResearchSourceReposit
                     .userRelevant(Boolean.parseBoolean(p.getProperty("userRelevant", "false"))) // false for old files
                     .phaseTag(p.getProperty("phaseTag", ""))
                     .planEntryId(p.getProperty("planEntryId", ""))
+                    .parkedBy(p.getProperty("parkedBy", "")) // "" for old files
                     .build();
         } catch (Exception corrupt) {
             return null; // isolate a corrupt source file

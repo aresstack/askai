@@ -541,11 +541,14 @@ public final class TeamAgentPlaybook {
     /**
      * The internal instruction for the source-review turn after a user web search: the agent has just been
      * given the newly accepted sources (see the research context) and should skim them and REFRESH its search
-     * suggestions to explore the gaps/next angles they reveal. Never echoed to the user as a message.
+     * suggestions. The material only covers this one search, so left alone the refresh narrowed into it and a part
+     * of the mission no search had touched never came back; the refresh therefore asks for the untouched areas
+     * first (the research context lists the searches so far) and for at most two angles from this material.
+     * Never echoed to the user as a message.
      */
     public static String sourceReviewInstruction() {
-        return "A web search just finished and added new research sources (their content is in the "
-                + "research context above). Review them, then in assistantMessage report the SUBSTANCE, in "
+        return "A web search just finished and added new research sources (their content follows this "
+                + "instruction). Review them, then in assistantMessage report the SUBSTANCE, in "
                 + "a natural, human tone:\n"
                 + "Every statement you make must come from the source material below. It carries each "
                 + "source's title, where it was found and a bounded piece of its actual text — work from "
@@ -566,8 +569,10 @@ public final class TeamAgentPlaybook {
                 + "phrase — it is fine to be a little human and surprised. But do NOT manufacture or inflate a "
                 + "correction that did not happen or was trivial; when there was nothing worth mentioning, say "
                 + "nothing about it. Support the user, do not pad or nag.\n"
-                + "Also REFRESH your search suggestions to cover the gaps and promising next angles the sources "
-                + "reveal — avoid repeating queries already covered. Respond with the JSON object only.";
+                + "Also REFRESH your search suggestions: first one query for each top-level concept area or "
+                + "mission part that none of the searches so far (see the research context) addressed, then at "
+                + "most two next angles from this material that stay inside the mission. Never repeat or reword a "
+                + "search that already ran. Respond with the JSON object only.";
     }
 
     /**
@@ -576,8 +581,8 @@ public final class TeamAgentPlaybook {
      * suggestions (the yellow chips exist only in the scoping workspace). Never echoed as a user message.
      */
     public static String sourceSummaryInstruction() {
-        return "A web search just finished and added new research sources (their content is in the "
-                + "research context above). Review them, then in assistantMessage report what the NEW "
+        return "A web search just finished and added new research sources (their content follows this "
+                + "instruction). Review them, then in assistantMessage report what the NEW "
                 + "material contributes, in a natural, human tone:\n"
                 + "Every statement you make must come from the source material below. It carries each "
                 + "source's title, where it was found and a bounded piece of its actual text — work from "
@@ -592,6 +597,27 @@ public final class TeamAgentPlaybook {
                 + "— it must be genuinely open, NOT something specific and NEVER a closed yes/no question.\n"
                 + "Do NOT manufacture or inflate surprises or corrections that did not happen. Respond with "
                 + "the JSON object only.";
+    }
+
+    /**
+     * A review instruction with the material of THIS search behind it. The material used to travel in the research
+     * context, in front of the conversation; the review then read its own earlier answers last, closest to the
+     * instruction, and a live run got the same paragraph after seven different searches although every search's
+     * material was different. Behind the instruction it is the last thing the model reads, where the instruction
+     * says it is ("the source material below").
+     */
+    public static String withSourceMaterial(String instruction, String material) {
+        String text = material == null ? "" : material.trim();
+        return instruction + "\n\nSource material of THIS search (only the sources it added):\n"
+                + (text.isEmpty() ? "(no readable material: say so plainly)" : text);
+    }
+
+    /** The one second try when a review answer repeated an earlier answer of the conversation. */
+    public static String repeatedReviewNote() {
+        return "Your answer repeated an earlier message of this conversation almost word for word. That earlier "
+                + "message was about other sources. Report only what the source material of THIS search says, "
+                + "in your own new words; when it adds nothing to what was said before, say so in one sentence "
+                + "and name what it covers.";
     }
 
     /**
@@ -1125,6 +1151,54 @@ public final class TeamAgentPlaybook {
     }
 
     /**
+     * The host's answer when a concept turn already changed the concept (or offered searches) and its next round did
+     * not fit the model's context (A16): what happened, and that the model could not answer further this time.
+     */
+    public static String conceptContextFullAnswer(boolean german, java.util.List<String> addedCards,
+                                                  int otherChanges, boolean offered) {
+        return conceptContextFullAnswer(german, addedCards, otherChanges, false, offered);
+    }
+
+    /**
+     * As above, for every follow-up round that did not fit (A16 review): the user's message was sent and answered,
+     * so the line never says "not sent"; it lists what the turn changed (cards, other concept changes, a noted
+     * scope change, offered searches) or says that nothing changed, and names the remedy.
+     */
+    public static String conceptContextFullAnswer(boolean german, java.util.List<String> addedCards,
+                                                  int otherChanges, boolean scopeNoted, boolean offered) {
+        if (addedCards.isEmpty() && otherChanges <= 0 && !scopeNoted && !offered) {
+            return german
+                    ? "Deine Nachricht ist angekommen, aber für eine vollständige Antwort war der Kontext des Modells "
+                            + "diesmal zu voll; am Konzept hat sich nichts geändert. Ein Modell mit größerem Kontext "
+                            + "hilft."
+                    : "Your message arrived, but the model's context was too full for a complete answer this time; "
+                            + "nothing in the concept changed. A model with a larger context helps.";
+        }
+        StringBuilder sb = new StringBuilder();
+        if (!addedCards.isEmpty()) {
+            sb.append(german ? "Ich habe ins Konzept übernommen: " : "I added to the concept: ")
+                    .append(String.join(", ", addedCards)).append(". ");
+        }
+        if (otherChanges > 0) {
+            sb.append(addedCards.isEmpty()
+                    ? (german ? "Ich habe das Konzept geändert; die Änderung steht im Konzept. "
+                            : "I changed the concept; the change is in the concept. ")
+                    : (german ? "Weitere Änderungen stehen im Konzept. " : "Further changes are in the concept. "));
+        }
+        if (scopeNoted) {
+            sb.append(german ? "Eine Änderung am Themenzuschnitt ist vorgemerkt. "
+                    : "A change to the research scope is noted. ");
+        }
+        if (offered) {
+            sb.append(german ? "Suchvorschläge zum Erkunden stehen als Tags bereit. "
+                    : "Search suggestions to explore are ready as tags. ");
+        }
+        sb.append(german ? "Für eine weitere Antwort war der Kontext des Modells diesmal zu voll."
+                : "The model's context was too full for a further answer this time.");
+        return sb.toString();
+    }
+
+    /**
      * The machinery nudge when the session's first substantive turn ends with an EMPTY concept: the
      * Meerschweinchen live gate offered three searches and built no card although the user named the areas.
      */
@@ -1293,13 +1367,52 @@ public final class TeamAgentPlaybook {
         return sb.toString();
     }
 
+    private static final String CURRENT_CONCEPT_HEADER = "CURRENT_CONCEPT (authoritative, persisted)\n";
+    private static final String CONCEPT_RULE_DE = "Das Gespr\u00e4ch ist NICHT das Konzept.";
+    private static final String CONCEPT_RULE_EN = "The conversation is NOT the concept.";
+
+    /**
+     * The persisted concept a {@link #currentConceptContext} block carries, trimmed; "" when {@code block} is no such
+     * block.
+     */
+    public static String conceptSnapshotOf(String block) {
+        if (block == null || !block.startsWith(CURRENT_CONCEPT_HEADER)) {
+            return "";
+        }
+        String rest = block.substring(CURRENT_CONCEPT_HEADER.length());
+        int end = rest.lastIndexOf("\n" + CONCEPT_RULE_DE);
+        if (end < 0) {
+            end = rest.lastIndexOf("\n" + CONCEPT_RULE_EN);
+        }
+        return end < 0 ? "" : rest.substring(0, end).trim();
+    }
+
+    /**
+     * {@code feedback} with every copy of the persisted concept {@code snapshot} replaced by a reference to the
+     * CURRENT_CONCEPT block of the same prompt (A16: only used when the request would not fit otherwise). A
+     * snapshot too short to matter, or not present, leaves the feedback as it is.
+     */
+    public static String withoutConceptCopies(String feedback, String snapshot, boolean german) {
+        if (feedback == null || snapshot == null || snapshot.length() < 200 || !feedback.contains(snapshot)) {
+            return feedback == null ? "" : feedback;
+        }
+        return feedback.replace(snapshot, german
+                ? "(das gespeicherte Konzept genau wie im Block CURRENT_CONCEPT oben; hier nicht wiederholt)"
+                : "(the persisted concept exactly as in the CURRENT_CONCEPT block above; not repeated here)");
+    }
+
+    /** Whether a {@link #currentConceptContext} block was rendered for a German session. */
+    public static boolean isGermanConceptBlock(String block) {
+        return block != null && block.contains("\n" + CONCEPT_RULE_DE);
+    }
+
     /**
      * The per-inference CURRENT_CONCEPT block (K2e): the persisted workpiece, shown BEFORE the
      * model answers, with the binding no-unpersisted-claims rule. Follows the language selector
      * like all model-facing machinery sentences.
      */
     public static String currentConceptContext(String snapshotText, boolean german) {
-        String header = "CURRENT_CONCEPT (authoritative, persisted)\n" + snapshotText.trim() + "\n";
+        String header = CURRENT_CONCEPT_HEADER + snapshotText.trim() + "\n";
         return german
                 ? header
                         + "Das Gespr\u00e4ch ist NICHT das Konzept. Nutzerentscheidungen, die das "

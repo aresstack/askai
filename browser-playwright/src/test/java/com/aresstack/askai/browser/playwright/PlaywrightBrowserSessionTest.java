@@ -43,6 +43,25 @@ public class PlaywrightBrowserSessionTest {
         boolean parkedChallengeGone;
         int parkCalls;
         int closeParkedCalls;
+        /** Whether open()/current() were told they read search results, per opened url (package D). */
+        boolean searchResults;
+        final Map<String, Boolean> openedAsSearchResult = new LinkedHashMap<String, Boolean>();
+
+        @Override
+        public void readSearchResults(boolean searching) {
+            searchResults = searching;
+        }
+
+        /** Whether open() was told it only probes the page, per opened url (package D). */
+        boolean probing;
+        final Map<String, Boolean> openedAsProbe = new LinkedHashMap<String, Boolean>();
+        /** The probe switch at each current() and back() read, in order. */
+        final List<Boolean> readsAsProbe = new ArrayList<Boolean>();
+
+        @Override
+        public void readForProbe(boolean probe) {
+            probing = probe;
+        }
 
         @Override
         public String tryDismissConsent() {
@@ -92,6 +111,8 @@ public class PlaywrightBrowserSessionTest {
 
         public PlaywrightPageState open(String url) throws BrowserException {
             opened.add(url);
+            openedAsSearchResult.put(url, searchResults);
+            openedAsProbe.put(url, probing);
             PlaywrightPageState state = byUrl.get(url);
             if (state == null) {
                 throw new BrowserException("Navigation failed: 404 " + url);
@@ -101,6 +122,7 @@ public class PlaywrightBrowserSessionTest {
         }
 
         public PlaywrightPageState current() throws BrowserException {
+            readsAsProbe.add(probing);
             if (history.isEmpty()) {
                 throw new BrowserException("no page");
             }
@@ -108,6 +130,7 @@ public class PlaywrightBrowserSessionTest {
         }
 
         public PlaywrightPageState back() throws BrowserException {
+            readsAsProbe.add(probing);
             if (history.size() < 2) {
                 throw new BrowserException("No previous page in history.");
             }
@@ -876,6 +899,66 @@ public class PlaywrightBrowserSessionTest {
     }
 
     @Test
+    public void foldOutAnswersGetATextBudgetOfTheirOwn() throws Exception {
+        BrowserLimits limits = new BrowserLimits(1024, 40_000, 100, 1000);
+        assertEquals(70_000, PlaywrightBrowserSession.textCap(limits, false, 30_000));
+        assertEquals("at most five times the page limit in all", 200_000,
+                PlaywrightBrowserSession.textCap(limits, false, 1_000_000));
+        assertEquals(200_000, PlaywrightBrowserSession.textCap(limits, true, 30_000));
+
+        // ten visible characters, then ten of folded answers: the visible text that innerText kept is not cut
+        FakeDriver driver = new FakeDriver();
+        driver.byUrl.put("http://8.8.8.8/faq", new PlaywrightPageState("http://8.8.8.8/faq", "FAQ",
+                "0123456789ABCDEFGHIJ", new ArrayList<PlaywrightPageState.Anchor>(), 10));
+        PlaywrightBrowserSession s = session(driver, UrlSafetyPolicy.strict(),
+                new BrowserLimits(1024, 10, 2, 1000), null);
+        BrowserPageSnapshot snap = s.open("http://8.8.8.8/faq");
+        assertEquals("0123456789ABCDEFGHIJ", snap.getText());
+        assertFalse(snap.isTruncated());
+    }
+
+    @Test
+    public void aProbeReadsThePlainTextAndTheReadAfterItTakesTheCapture() throws Exception {
+        FakeDriver driver = new FakeDriver();
+        driver.byUrl.put("http://9.9.9.9/a", state("http://9.9.9.9/a", "A", "Ein Text der Seite."));
+        driver.byUrl.put("http://9.9.9.9/b", state("http://9.9.9.9/b", "B", "Ein anderer Text."));
+        PlaywrightBrowserSession s = session(driver, UrlSafetyPolicy.strict(), BrowserLimits.defaults(), null);
+        s.probe("http://9.9.9.9/a");
+        assertEquals("a probe needs the length and an excerpt only", Boolean.TRUE,
+                driver.openedAsProbe.get("http://9.9.9.9/a"));
+        assertFalse("after the probe the switch is back", driver.probing);
+        driver.readsAsProbe.clear();
+        s.probeCurrent();
+        assertEquals("a re-probe reads as a probe", java.util.Arrays.asList(Boolean.TRUE), driver.readsAsProbe);
+        assertFalse(driver.probing);
+        driver.readsAsProbe.clear();
+        s.currentPage();
+        assertEquals("web_read after a probe takes the capture", java.util.Arrays.asList(Boolean.FALSE),
+                driver.readsAsProbe);
+        s.open("http://9.9.9.9/b");
+        assertEquals("an opened page is read with the capture", Boolean.FALSE,
+                driver.openedAsProbe.get("http://9.9.9.9/b"));
+        driver.readsAsProbe.clear();
+        s.back();
+        assertEquals("web_back takes the capture", java.util.Arrays.asList(Boolean.FALSE), driver.readsAsProbe);
+        try {
+            s.probe("http://9.9.9.9/missing");
+            fail("a failed navigation fails the probe");
+        } catch (BrowserException expected) {
+            assertFalse("the switch is back after a failed probe", driver.probing);
+        }
+    }
+
+    @Test
+    public void aDocumentKeepsFiveTimesTheTextOfAPage() {
+        BrowserLimits limits = new BrowserLimits(1024, 40_000, 100, 1000);
+        assertEquals(40_000, PlaywrightBrowserSession.textCap(limits, false));
+        assertEquals(200_000, PlaywrightBrowserSession.textCap(limits, true));
+        assertEquals(Integer.MAX_VALUE, PlaywrightBrowserSession.textCap(
+                new BrowserLimits(1024, Integer.MAX_VALUE, 100, 1000), true));
+    }
+
+    @Test
     public void blocksPrivateTargetBeforeNavigation() throws Exception {
         FakeDriver driver = new FakeDriver();
         PlaywrightBrowserSession s = session(driver, UrlSafetyPolicy.strict(),
@@ -973,6 +1056,24 @@ public class PlaywrightBrowserSessionTest {
                 result.getProviderHosts().isEmpty());
         assertEquals(com.aresstack.askai.browser.LegacySearchAttemptOutcome.ORGANIC_RESULTS,
                 result.getAttempts().get(0).getOutcome());
+    }
+
+    @Test
+    public void searchResultPagesKeepThePlainTextAndAReadPageTakesTheCapture() throws Exception {
+        FakeDriver driver = new FakeDriver();
+        driver.byUrl.put("http://8.8.8.8/find?q=pf4j", state("http://8.8.8.8/find?q=pf4j",
+                "Results", "results page", "PF4J primer", "http://9.9.9.9/a",
+                "PF4J guide", "http://9.9.9.10/b", "PF4J docs", "http://9.9.9.11/c"));
+        driver.byUrl.put("http://9.9.9.9/a", state("http://9.9.9.9/a", "Primer", "the primer"));
+        PlaywrightBrowserSession s = session(driver, UrlSafetyPolicy.strict(),
+                BrowserLimits.defaults(), "http://8.8.8.8/find?q={query}");
+        s.search("pf4j");
+        assertEquals("a result page opened by URL is read as a search result",
+                Boolean.TRUE, driver.openedAsSearchResult.get("http://8.8.8.8/find?q=pf4j"));
+        assertFalse("after the search the switch is back", driver.searchResults);
+        s.open("http://9.9.9.9/a");
+        assertEquals("a page opened afterwards is a read page",
+                Boolean.FALSE, driver.openedAsSearchResult.get("http://9.9.9.9/a"));
     }
 
     @Test

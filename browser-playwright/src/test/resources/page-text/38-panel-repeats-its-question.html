@@ -1,0 +1,20 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Antwortbereich wiederholt seine Frage</title></head><body>
+<main>
+<h1>Fragen zur Anmeldung</h1>
+<div class="acc">
+ <div class="acc-item">
+  <button type="button" aria-expanded="false" aria-controls="b1">Wie lange gilt die Prüfbescheinigung?</button>
+  <div id="b1" hidden><h4>Wie lange gilt die Prüfbescheinigung?</h4><p>Antwort:</p><p>Die Bescheinigung gilt fünf Jahre ab dem Tag der Prüfung.</p></div>
+ </div>
+ <div class="acc-item">
+  <button type="button" aria-expanded="false" aria-controls="b2">Wer meldet die Anlage an?</button>
+  <div id="b2" hidden><p>Wer meldet die Anlage an? Das erledigt der Betreiber selbst.</p></div>
+ </div>
+ <div class="acc-item">
+  <button type="button" aria-expanded="false" aria-controls="b3">Was kostet die Anmeldung?</button>
+  <div id="b3" hidden><h4>Kosten</h4><p>Die Anmeldung ist für Betreiber kostenlos.</p></div>
+ </div>
+</div>
+</main>
+<script type="application/json" id="expect">{"contains":["Wie lange gilt die Prüfbescheinigung?\nAntwort:\nDie Bescheinigung gilt fünf Jahre ab dem Tag der Prüfung.","Wer meldet die Anlage an?\nWer meldet die Anlage an? Das erledigt der Betreiber selbst.","Was kostet die Anmeldung?\nKosten\nDie Anmeldung ist für Betreiber kostenlos."],"once":["Wie lange gilt die Prüfbescheinigung?"],"folds":3,"drops":0}</script>
+</body></html>

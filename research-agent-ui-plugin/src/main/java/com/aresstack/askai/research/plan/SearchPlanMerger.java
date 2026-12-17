@@ -81,7 +81,10 @@ public final class SearchPlanMerger {
                 stored == null ? new ArrayList<String>() : stored.getPriority());
         List<SearchPlanRecord.Node> recordNodes = new ArrayList<SearchPlanRecord.Node>();
         Set<String> liveIds = new HashSet<String>();
+        // the further cycle for a primary source a node was granted stays with it while it is the same theme
+        Map<String, Integer> grants = new LinkedHashMap<String, Integer>();
         int added = 0;
+        boolean renewed = false;
         for (ConceptQueryPlan.Node node : nodes) {
             liveIds.add(node.getId());
             SearchPlanRecord.Node before = stored == null ? null : stored.node(node.getId());
@@ -89,8 +92,12 @@ public final class SearchPlanMerger {
                     && before.getBaseQuery().equals(node.getBaseQuery());
             recordNodes.add(new SearchPlanRecord.Node(node, true));
             if (unchanged) {
+                if (stored.primaryCycleOf(node.getId()) > 0) {
+                    grants.put(node.getId(), stored.primaryCycleOf(node.getId()));
+                }
                 continue;
             }
+            renewed = true;
             skipPending(current, node.getId(), CONCEPT_CHANGED, nowMillis, changed);
             List<String> planned = queries.get(node.getId());
             if (planned == null || planned.isEmpty()) {
@@ -120,9 +127,13 @@ public final class SearchPlanMerger {
                 }
             }
         }
-        // a re-merge (another START_RESEARCH) keeps the research cycle the plan is in
+        // a re-merge (another START_RESEARCH) keeps the research cycle the plan is in. It keeps since when every node
+        // had its sources only when no node was added, activated again or given a new base query: such a node often
+        // has its sources at the next boundary already (its base query and variants, or its old entries), and its
+        // bounded deepening must start there, not end at once on the cycles the other nodes used
         return new Result(new SearchPlanRecord(phase, revision, language, recordNodes, order, priority,
-                stored == null ? 1 : stored.getCycle()), changed, added);
+                stored == null ? 1 : stored.getCycle(), stored == null || renewed ? 0 : stored.getSourcedSinceCycle(),
+                grants), changed, added);
     }
 
     /**

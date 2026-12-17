@@ -1,0 +1,8 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Menü</title></head><body>
+<header><nav aria-label="Hauptmenü"><ul>
+ <li><button aria-expanded="false" aria-controls="m1">Themen</button><div id="m1" hidden><ul><li><a href="/a">Strom</a></li><li><a href="/b">Gas</a></li><li><a href="/c">Telekommunikation</a></li></ul></div></li>
+ <li><a href="/presse">Presse</a></li><li><a href="/karriere">Karriere</a></li><li><a href="/kontakt">Kontakt</a></li>
+</ul></nav></header>
+<main><h1>Meldung</h1><p>Der eigentliche Inhalt dieser Seite ist ein einzelner Absatz mit einer Aussage.</p></main>
+<script type="application/json" id="expect">{"contains":["Der eigentliche Inhalt dieser Seite ist ein einzelner Absatz mit einer Aussage."],"absent":["Telekommunikation","Karriere","Presse"],"folds":0,"drops":1}</script>
+</body></html>

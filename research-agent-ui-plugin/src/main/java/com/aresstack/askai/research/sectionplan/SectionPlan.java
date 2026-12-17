@@ -25,7 +25,9 @@ public final class SectionPlan {
         /** A topic the research found, with its subtopics: the concept gives the direction, not the chapters. */
         GEFUNDEN,
         /** Found topics without a chapter of their own and without a fitting section elsewhere. */
-        SAMMEL
+        SAMMEL,
+        /** A chapter of an outline given from outside (the book run's outline from the mission), no card. */
+        GLIEDERUNG
     }
 
     /** A passage a section may cite, with the questions it answers (or leads further on) and their topics. */

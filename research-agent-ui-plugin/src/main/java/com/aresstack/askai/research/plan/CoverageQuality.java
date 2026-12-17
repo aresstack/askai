@@ -180,6 +180,31 @@ public final class CoverageQuality {
                 + publishers();
     }
 
+    /**
+     * The share reason {@link #weakness} and {@link #weaknessOfSources} write, read back for its German form: the
+     * preferred and all passages or sources, the share, the bar and the publishers to search.
+     */
+    private static final java.util.regex.Pattern PREFERRED_SHARE = java.util.regex.Pattern.compile(
+            "(\\d{1,9}) of (\\d{1,9}) (passages|sources) \\((\\d{1,3} %)\\) from the preferred sources, at least"
+                    + " (\\d{1,3} %) wanted: search (.+)$");
+
+    /**
+     * The German form of the share reason in a finding ("WEAK: 2 of 20 passages (10 %) from the preferred sources, at
+     * least 30 % wanted: search site:dguv.de"): "zu wenig aus den bevorzugten Quellen, 10 % (2 von 20 Passagen) statt
+     * mindestens 30 %: suche site:dguv.de". The publishers to search stay as written. {@code null} when the finding
+     * has no share reason.
+     */
+    static String preferredShareGerman(String finding) {
+        java.util.regex.Matcher m = PREFERRED_SHARE.matcher(finding == null ? "" : finding);
+        if (!m.find()) {
+            return null;
+        }
+        boolean one = "1".equals(m.group(2));
+        String of = "passages".equals(m.group(3)) ? (one ? "Passage" : "Passagen") : (one ? "Quelle" : "Quellen");
+        return "zu wenig aus den bevorzugten Quellen, " + m.group(4) + " (" + m.group(1) + " von " + m.group(2) + " "
+                + of + ") statt mindestens " + m.group(5) + ": suche " + m.group(6);
+    }
+
     /** The preferred domains as {@code site:} targets, the suffixes as written. */
     private String publishers() {
         List<String> out = new ArrayList<String>();

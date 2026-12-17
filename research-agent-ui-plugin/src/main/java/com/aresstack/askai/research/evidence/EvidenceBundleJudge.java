@@ -45,10 +45,15 @@ import java.util.function.Consumer;
  *
  * <p>The size of a bundle follows the model's context, not a fixed number: passages are added while the prompt and the
  * answer for them fit into {@link Options#getContextTokens()} (estimated at {@link Options#getCharsPerToken()}
- * characters per token); a passage longer than {@link Options#getPassageChars()} is cut. A question with more
- * candidates than one call holds gets several calls. A verdict on the same question and the same text is reused, a
- * page leftover ({@link #useNoise}) is not asked. A failed call or an answer that misses passages gets one repair for
- * the missing ones; a passage still without a verdict is FEHLER, never KEIN, and is offered again later.</p>
+ * characters per token) and the answer stays within {@link Options#getMaxAnswerTokens()}, so a very large context
+ * does not put hundreds of passages into one answer; a passage longer than {@link Options#getPassageChars()} is cut.
+ * How much a question reads still follows the context ({@link #fitting(EvidenceJudge.Question, List, int)}): the
+ * answer bound only splits that reading into more calls. A question with more candidates than one call holds gets
+ * several calls. A verdict on the same question and the same text is reused, a
+ * page leftover ({@link #useNoise}) is not asked. A call without an answer is made once more; an answer that misses
+ * passages gets one repair for the missing ones; an answer that is unusable as a whole (cut off, empty, no JSON) is
+ * never asked again as it was but split in two halves. A passage still without a verdict is FEHLER, never KEIN, and
+ * is offered again later.</p>
  */
 public final class EvidenceBundleJudge {
 
@@ -91,43 +96,65 @@ public final class EvidenceBundleJudge {
         public static final int DEFAULT_CONTEXT_TOKENS = 8192;
         public static final double DEFAULT_CHARS_PER_TOKEN = 3.0;
         public static final int DEFAULT_ANSWER_TOKENS_PER_PASSAGE = 160;
+        /**
+         * The answer of one call: at most this many tokens, so a model with a very large context (a cloud model with
+         * 262,144 tokens) gets bundles of the size the check was measured with (a context of 16,384 tokens holds
+         * about 25 passages, an answer of about 4,000 tokens), not hundreds of passages in one answer that is cut
+         * off and asked again.
+         */
+        public static final int DEFAULT_MAX_ANSWER_TOKENS = 8192;
 
         private final int parallel;
         private final int contextTokens;
         private final double charsPerToken;
         private final int passageChars;
         private final int answerTokensPerPassage;
+        private final int maxAnswerTokens;
 
         public Options(int parallel, int contextTokens, double charsPerToken, int passageChars,
                        int answerTokensPerPassage) {
+            this(parallel, contextTokens, charsPerToken, passageChars, answerTokensPerPassage,
+                    Math.max(DEFAULT_MAX_ANSWER_TOKENS, answerTokensPerPassage));
+        }
+
+        public Options(int parallel, int contextTokens, double charsPerToken, int passageChars,
+                       int answerTokensPerPassage, int maxAnswerTokens) {
             if (parallel < 1 || contextTokens < 1024 || charsPerToken <= 0
-                    || passageChars < EvidenceJudge.Options.MIN_PASSAGE_CHARS || answerTokensPerPassage < 50) {
+                    || passageChars < EvidenceJudge.Options.MIN_PASSAGE_CHARS || answerTokensPerPassage < 50
+                    || maxAnswerTokens < answerTokensPerPassage) {
                 throw new IllegalArgumentException("parallel >= 1, contextTokens >= 1024, charsPerToken > 0, "
                         + "passageChars >= " + EvidenceJudge.Options.MIN_PASSAGE_CHARS
-                        + ", answerTokensPerPassage >= 50 expected");
+                        + ", answerTokensPerPassage >= 50, maxAnswerTokens >= answerTokensPerPassage expected");
             }
             this.parallel = parallel;
             this.contextTokens = contextTokens;
             this.charsPerToken = charsPerToken;
             this.passageChars = passageChars;
             this.answerTokensPerPassage = answerTokensPerPassage;
+            this.maxAnswerTokens = maxAnswerTokens;
         }
 
         public static Options defaults() {
             return new Options(DEFAULT_PARALLEL, DEFAULT_CONTEXT_TOKENS, DEFAULT_CHARS_PER_TOKEN,
-                    EvidenceJudge.Options.DEFAULT_PASSAGE_CHARS, DEFAULT_ANSWER_TOKENS_PER_PASSAGE);
+                    EvidenceJudge.Options.DEFAULT_PASSAGE_CHARS, DEFAULT_ANSWER_TOKENS_PER_PASSAGE,
+                    DEFAULT_MAX_ANSWER_TOKENS);
         }
 
         public Options withParallel(int value) {
-            return new Options(value, contextTokens, charsPerToken, passageChars, answerTokensPerPassage);
+            return new Options(value, contextTokens, charsPerToken, passageChars, answerTokensPerPassage,
+                    maxAnswerTokens);
         }
 
         public Options withContextTokens(int value) {
-            return new Options(parallel, value, charsPerToken, passageChars, answerTokensPerPassage);
+            return new Options(parallel, value, charsPerToken, passageChars, answerTokensPerPassage, maxAnswerTokens);
         }
 
         public Options withPassageChars(int value) {
-            return new Options(parallel, contextTokens, charsPerToken, value, answerTokensPerPassage);
+            return new Options(parallel, contextTokens, charsPerToken, value, answerTokensPerPassage, maxAnswerTokens);
+        }
+
+        public Options withMaxAnswerTokens(int value) {
+            return new Options(parallel, contextTokens, charsPerToken, passageChars, answerTokensPerPassage, value);
         }
 
         public int getParallel() {
@@ -148,6 +175,10 @@ public final class EvidenceBundleJudge {
 
         public int getAnswerTokensPerPassage() {
             return answerTokensPerPassage;
+        }
+
+        public int getMaxAnswerTokens() {
+            return maxAnswerTokens;
         }
     }
 
@@ -220,7 +251,6 @@ public final class EvidenceBundleJudge {
             .build();
 
     static final double TEMPERATURE = 0.0;
-    static final int ATTEMPTS = 2;
     private static final int MISSION_CHARS = 2000;
     private static final int QUOTE_CHARS = 600;
     private static final int STATEMENT_CHARS = 400;
@@ -233,6 +263,54 @@ public final class EvidenceBundleJudge {
     static final String SYSTEM_EN = "You check for a non-fiction book which passages of the research stock support a "
             + "question of the book's mission. You judge each passage only by itself and invent nothing. Answer only "
             + "with JSON.";
+
+    /** The task the prompt sets after the passages, German. */
+    static final String TASK_DE = "Aufgabe: Prüfe jede Passage für sich, ob sie etwas zur Antwort auf genau "
+            + "diese Frage beiträgt. Überschrift und Steckbrief zeigen, wovon der Teil der Quelle handelt: "
+            + "Eine Quelle kann mehrere Gegenstände behandeln, und nur Teile davon liegen im Weidezaun.\n\n"
+            + "Für jede Passage, in dieser Reihenfolge:\n"
+            + "1. zitat: das wörtliche Zitat aus der Passage (höchstens 25 Wörter), das am ehesten zur "
+            + "Antwort beiträgt, genau so, wie es dort steht; leer, wenn nichts beiträgt.\n"
+            + "2. aussage: in einem Satz, was die Passage zur Frage sagt. Nennt die Aussage eine Zahl, muss "
+            + "sie im Zitat stehen. Sagt die Passage nichts dazu: \"nichts\".\n"
+            + "3. anwendbar: \"JA\", wenn das Gesagte für den Gegenstand des Buchs innerhalb des Weidezauns "
+            + "gilt; \"NEIN\", wenn es einen anderen Gegenstand, einen ausgeschlossenen Bereich oder einen "
+            + "anderen Rahmen betrifft; \"UNKLAR\", wenn sich das nicht entscheiden lässt.\n"
+            + "4. urteil: \"BELEGT\" (eine konkrete Aussage, die einen Teil der Frage beantwortet), "
+            + "\"HINWEIS\" (berührt die Frage, bleibt aber allgemein oder betrifft einen Randaspekt) oder "
+            + "\"KEIN\" (beantwortet die Frage nicht, etwa anderes Thema, nur Überschrift, "
+            + "Inhaltsverzeichnis, Literaturliste oder Werbung).\n\n"
+            + "Antworte nur mit JSON: {\"urteile\": [...]} mit einem Eintrag je Passage, jeweils mit den "
+            + "Feldern \"nr\" (die Kennung der Passage, etwa \"P1\"), \"zitat\", \"aussage\", "
+            + "\"anwendbar\" und \"urteil\".";
+    /** The task the prompt sets after the passages, English. */
+    static final String TASK_EN = "Task: Check each passage on its own whether it contributes to the answer to "
+            + "exactly this question. Heading and profile show what the part of the source is about: a source "
+            + "may treat several subjects, and only parts of it lie inside the fence.\n\n"
+            + "For each passage, in this order:\n"
+            + "1. zitat: the verbatim quote from the passage (at most 25 words) that contributes most, "
+            + "exactly as it stands there; empty if nothing contributes.\n"
+            + "2. aussage: in one sentence, what the passage says on the question. If it names a number, the "
+            + "number must stand in the quote. If the passage says nothing on it: \"nothing\".\n"
+            + "3. anwendbar: \"JA\" when what it says holds for the subject of the book inside the fence; "
+            + "\"NEIN\" when it concerns another subject, an excluded field or another frame; \"UNKLAR\" when "
+            + "this cannot be decided.\n"
+            + "4. urteil: \"BELEGT\" (a concrete statement that answers part of the question), \"HINWEIS\" "
+            + "(touches the question but stays general or concerns a side aspect) or \"KEIN\" (does not "
+            + "answer the question, such as another subject, only a heading, a table of contents, a "
+            + "reference list or advertising).\n\n"
+            + "Answer only with JSON: {\"urteile\": [...]} with one entry per passage, each with the fields "
+            + "\"nr\" (the passage's label, such as \"P1\"), \"zitat\", \"aussage\", \"anwendbar\" and "
+            + "\"urteil\".";
+
+    /**
+     * The fixed part of the check's request in a language: system text, task and the schema of the answer. A verdict
+     * an earlier run gave holds for a later one only under the same ({@code belegurteile.json} of a book run).
+     */
+    public static String rules(String language) {
+        boolean german = !"en".equalsIgnoreCase(language == null ? "" : language.trim());
+        return (german ? SYSTEM_DE : SYSTEM_EN) + "\n" + (german ? TASK_DE : TASK_EN) + "\n" + schema();
+    }
 
     private final MainModelChat chat;
     private final ResearchFence fence;
@@ -302,7 +380,7 @@ public final class EvidenceBundleJudge {
         return out;
     }
 
-    /** One question: its candidates in bundles that fit the context, one call per bundle (plus one repair). */
+    /** One question: its candidates in bundles that fit the context, one call per bundle (plus its repairs). */
     public Result judge(EvidenceJudge.Question question, List<Candidate> candidates,
                         Collection<EvidenceVerdict> known, int round) {
         PassageNoise leftover = currentNoise();
@@ -368,16 +446,64 @@ public final class EvidenceBundleJudge {
     }
 
     /**
-     * The first of the given candidates, in their order, that fit one bundle of this question: what one call can judge
-     * when the candidates are ranked and the context window, not a fixed number, decides how many.
+     * The key by which the check knows a candidate's text ({@link PassageText#key} of what it reads of the passage):
+     * a candidate whose key a question already has a verdict for is not asked again but takes that verdict
+     * ({@link #judge}); {@code ""} for a passage without words, which is always asked.
      */
-    public List<Candidate> fitting(EvidenceJudge.Question question, List<Candidate> ranked) {
-        List<List<Candidate>> bundles = bundles(question, ranked);
-        return bundles.isEmpty() ? Collections.<Candidate>emptyList() : bundles.get(0);
+    public String textKey(Candidate candidate) {
+        return textKeyOf(candidate.getPassage().getText(), options.getPassageChars());
     }
 
-    /** The candidates split into bundles whose prompt and answer fit the context; at least one passage each. */
+    /**
+     * The key a check that reads {@code passageChars} characters of a passage knows the passage's text by
+     * ({@link #textKey}); {@code ""} for a passage without words.
+     */
+    public static String textKeyOf(String passageText, int passageChars) {
+        return PassageText.key(EvidenceJudge.read(passageText, passageChars));
+    }
+
+    /**
+     * The first of the given candidates, in their order, that fit one context-sized call of this question: what one
+     * call could read when the candidates are ranked and the context window, not a fixed number, decides how many.
+     */
+    public List<Candidate> fitting(EvidenceJudge.Question question, List<Candidate> ranked) {
+        return fitting(question, ranked, 1);
+    }
+
+    /**
+     * The first of the given candidates, in their order, that fit {@code calls} context-sized calls of this question:
+     * how much a question reads, decided by the context window. {@link #judge} asks them in as many calls as the
+     * bound on one answer ({@link Options#getMaxAnswerTokens()}) needs, so that bound splits the reading but never
+     * shrinks it (with the bound alone, a run on a 131,072-token binding read 102 instead of about 800 candidates
+     * per question and found a twelfth of the direct evidence).
+     */
+    public List<Candidate> fitting(EvidenceJudge.Question question, List<Candidate> ranked, int calls) {
+        List<Candidate> out = new ArrayList<Candidate>();
+        List<List<Candidate>> bundles = bundles(question, ranked, Integer.MAX_VALUE);
+        for (int i = 0; i < bundles.size() && i < Math.max(1, calls); i++) {
+            out.addAll(bundles.get(i));
+        }
+        return out;
+    }
+
+    /**
+     * The candidates split into bundles whose prompt and answer fit the context and whose answer stays within
+     * {@link Options#getMaxAnswerTokens()}; at least one passage each. One bundle is one call.
+     */
     List<List<Candidate>> bundles(EvidenceJudge.Question question, List<Candidate> ask) {
+        return bundles(question, ask, passagesPerAnswer());
+    }
+
+    /**
+     * The passages one answer holds: the bound on one answer ({@link Options#getMaxAnswerTokens()}) over the answer
+     * of one passage. {@link #judge} asks a bundle of more passages in as many calls as that bound needs.
+     */
+    public int passagesPerAnswer() {
+        return Math.max(1, options.getMaxAnswerTokens() / options.getAnswerTokensPerPassage());
+    }
+
+    /** The candidates split into bundles that fit the context and hold at most {@code perCall} passages each. */
+    private List<List<Candidate>> bundles(EvidenceJudge.Question question, List<Candidate> ask, int perCall) {
         int fixedChars = (int) (FIXED_PROMPT_TOKENS * options.getCharsPerToken())
                 + fence.describe(german, MISSION_CHARS).length() + question.getText().length();
         int budget = (int) (options.getContextTokens() * options.getCharsPerToken()) - fixedChars;
@@ -387,7 +513,7 @@ public final class EvidenceBundleJudge {
         int used = 0;
         for (Candidate candidate : ask) {
             int size = block(candidate, 0).length() + answerChars;
-            if (!current.isEmpty() && used + size > budget) {
+            if (!current.isEmpty() && (used + size > budget || current.size() >= perCall)) {
                 out.add(current);
                 current = new ArrayList<Candidate>();
                 used = 0;
@@ -401,61 +527,132 @@ public final class EvidenceBundleJudge {
         return out;
     }
 
-    /** One bundle: the call, then one repair for the passages the answer missed or got wrong. */
+    /**
+     * One bundle: the call and what repairs it. A passage still without a verdict after that is FEHLER with the
+     * reason, never KEIN.
+     */
     private List<EvidenceVerdict> ask(EvidenceJudge.Question question, List<Candidate> bundle, int round,
                                       int[] attempts) {
         Map<String, EvidenceVerdict> done = new LinkedHashMap<String, EvidenceVerdict>();
-        List<Candidate> open = new ArrayList<Candidate>(bundle);
-        String problem = "";
-        for (int attempt = 1; attempt <= ATTEMPTS && !open.isEmpty(); attempt++) {
-            attempts[0]++;
-            List<ChatMessage> messages = new ArrayList<ChatMessage>();
-            messages.add(ChatMessage.system(german ? SYSTEM_DE : SYSTEM_EN));
-            messages.add(ChatMessage.user(prompt(question, open)));
-            int answerTokens = options.getAnswerTokensPerPassage() * open.size();
-            MainModelChatResult result;
-            try {
-                result = chat.completeJson(messages, TEMPERATURE, answerTokens, schema());
-            } catch (RuntimeException failed) {
-                result = MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,
-                        failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage());
-            }
-            if (result == null || !result.isOk()) {
-                problem = result == null ? "model call returned nothing"
-                        : "model call failed (" + result.getStatus() + "): " + result.getDetail();
-                continue;
-            }
-            Map<String, JsonObject> answers = answers(result.getText());
-            List<Candidate> still = new ArrayList<Candidate>();
-            for (int i = 0; i < open.size(); i++) {
-                Candidate candidate = open.get(i);
-                JsonObject answer = answers.get(label(i));
-                EvidenceVerdict verdict = answer == null ? null : verdict(question, candidate, answer, round);
-                if (verdict == null) {
-                    still.add(candidate);
-                } else {
-                    done.put(candidate.getPassage().getPassageId(), verdict);
-                }
-            }
-            problem = still.isEmpty() ? "" : "the answer missed " + still.size() + " of " + open.size()
-                    + " passages or gave no valid verdict for them";
-            open = still;
-        }
-        for (Candidate candidate : open) {
-            EvidenceJudge.Passage passage = candidate.getPassage();
-            done.put(passage.getPassageId(), EvidenceVerdict.failed(question.getId(), passage.getPassageId(),
-                    passage.getSourceId(), passage.getSourceUrl(),
-                    EvidenceJudge.read(passage.getText(), options.getPassageChars()), problem, chat.modelName(),
-                    round, clock.millis()));
-        }
-        if (!open.isEmpty()) {
-            log("evidence check failed for " + question.getId() + " on " + open.size() + " passages: " + problem);
-        }
+        ask(question, bundle, options.getAnswerTokensPerPassage(), true, round, attempts, done);
         List<EvidenceVerdict> out = new ArrayList<EvidenceVerdict>();
         for (Candidate candidate : bundle) {
             out.add(done.get(candidate.getPassage().getPassageId()));
         }
         return out;
+    }
+
+    /**
+     * The passages in one call, then the repair that fits what went wrong:
+     * <ul>
+     * <li>no answer at all (time-out, provider error, an exception): the same call once more, it may pass;</li>
+     * <li>an answer that judged a part of the passages: one call for the rest;</li>
+     * <li>an answer that is unusable as a whole (cut off at its budget, empty, no JSON, no valid entry): never the
+     * same call again, since the same request at temperature 0 returns the same answer. The passages are split in two
+     * halves and each half is asked on its own; when the answer was cut off, with twice the answer budget per
+     * passage (a half then has the budget of the whole call). A single passage is asked again only when its answer
+     * was cut off, with twice the budget.</li>
+     * </ul>
+     * A repair call gets its own second try for a failed transport, but no repair of its own, so a bundle costs a
+     * bounded number of calls.
+     *
+     * @param repair whether an answer that leaves passages open is repaired ({@code false} for a repair call)
+     */
+    private void ask(EvidenceJudge.Question question, List<Candidate> open, int tokensPerPassage, boolean repair,
+                     int round, int[] attempts, Map<String, EvidenceVerdict> done) {
+        Reply reply = call(question, open, tokensPerPassage, round, attempts, done);
+        if (reply.noAnswer) {
+            reply = call(question, open, tokensPerPassage, round, attempts, done);
+        }
+        List<Candidate> still = reply.still;
+        if (still.isEmpty()) {
+            return;
+        }
+        if (repair && !reply.noAnswer) {
+            int tokens = reply.cutOff ? 2 * tokensPerPassage : tokensPerPassage;
+            if (still.size() < open.size()) {
+                ask(question, still, tokens, false, round, attempts, done);
+                return;
+            }
+            if (still.size() > 1) {
+                int half = (still.size() + 1) / 2;
+                log("evidence check " + question.getId() + ": " + reply.problem + "; asking " + still.size()
+                        + " passages again in two halves");
+                ask(question, new ArrayList<Candidate>(still.subList(0, half)), tokens, false, round, attempts, done);
+                ask(question, new ArrayList<Candidate>(still.subList(half, still.size())), tokens, false, round,
+                        attempts, done);
+                return;
+            }
+            if (reply.cutOff) {
+                ask(question, still, tokens, false, round, attempts, done);
+                return;
+            }
+        }
+        for (Candidate candidate : still) {
+            EvidenceJudge.Passage passage = candidate.getPassage();
+            done.put(passage.getPassageId(), EvidenceVerdict.failed(question.getId(), passage.getPassageId(),
+                    passage.getSourceId(), passage.getSourceUrl(),
+                    EvidenceJudge.read(passage.getText(), options.getPassageChars()), reply.problem,
+                    chat.modelName(), round, clock.millis()));
+        }
+        log("evidence check failed for " + question.getId() + " on " + still.size() + " passages: " + reply.problem);
+    }
+
+    /** What one call left: the passages without a verdict and why. */
+    private static final class Reply {
+        final List<Candidate> still;
+        final String problem;
+        /** No answer came (time-out, provider error, exception): the same call may pass a second time. */
+        final boolean noAnswer;
+        /** The answer stopped at its token budget. */
+        final boolean cutOff;
+
+        Reply(List<Candidate> still, String problem, boolean noAnswer, boolean cutOff) {
+            this.still = still;
+            this.problem = problem;
+            this.noAnswer = noAnswer;
+            this.cutOff = cutOff;
+        }
+    }
+
+    /** One call for the given passages; the verdicts it gave go to {@code done}. */
+    private Reply call(EvidenceJudge.Question question, List<Candidate> open, int tokensPerPassage, int round,
+                       int[] attempts, Map<String, EvidenceVerdict> done) {
+        attempts[0]++;
+        List<ChatMessage> messages = new ArrayList<ChatMessage>();
+        messages.add(ChatMessage.system(german ? SYSTEM_DE : SYSTEM_EN));
+        messages.add(ChatMessage.user(prompt(question, open)));
+        MainModelChatResult result;
+        try {
+            result = chat.completeJson(messages, TEMPERATURE, tokensPerPassage * open.size(), schema());
+        } catch (RuntimeException failed) {
+            result = MainModelChatResult.failure(MainModelChatResult.Status.PROVIDER_FAILURE,
+                    failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage());
+        }
+        if (result == null) {
+            return new Reply(open, "model call returned nothing", true, false);
+        }
+        if (!result.isOk()) {
+            // an unusable answer (cut off, empty) comes back the same from the same request; anything else may pass
+            return new Reply(open, "model call failed (" + result.getStatus() + "): " + result.getDetail(),
+                    result.getStatus() != MainModelChatResult.Status.INVALID_RESPONSE, result.isCutOff());
+        }
+        Map<String, JsonObject> answers = answers(result.getText());
+        List<Candidate> still = new ArrayList<Candidate>();
+        for (int i = 0; i < open.size(); i++) {
+            Candidate candidate = open.get(i);
+            JsonObject answer = answers.get(label(i));
+            EvidenceVerdict verdict = answer == null ? null : verdict(question, candidate, answer, round);
+            if (verdict == null) {
+                still.add(candidate);
+            } else {
+                done.put(candidate.getPassage().getPassageId(), verdict);
+            }
+        }
+        String problem = still.isEmpty() ? "" : (result.isCutOff() ? "the answer was cut off at its budget and "
+                : "the answer ") + "missed " + still.size() + " of " + open.size()
+                + " passages or gave no valid verdict for them";
+        return new Reply(still, problem, false, result.isCutOff());
     }
 
     /** The verdict of one answer entry, or {@code null} when the entry holds no valid verdict. */
@@ -491,45 +688,7 @@ public final class EvidenceBundleJudge {
         for (int i = 0; i < bundle.size(); i++) {
             text.append(block(bundle.get(i), i)).append('\n');
         }
-        if (german) {
-            text.append("Aufgabe: Prüfe jede Passage für sich, ob sie etwas zur Antwort auf genau diese Frage "
-                    + "beiträgt. Überschrift und Steckbrief zeigen, wovon der Teil der Quelle handelt: Eine Quelle "
-                    + "kann mehrere Gegenstände behandeln, und nur Teile davon liegen im Weidezaun.\n\n"
-                    + "Für jede Passage, in dieser Reihenfolge:\n"
-                    + "1. zitat: das wörtliche Zitat aus der Passage (höchstens 25 Wörter), das am ehesten zur "
-                    + "Antwort beiträgt, genau so, wie es dort steht; leer, wenn nichts beiträgt.\n"
-                    + "2. aussage: in einem Satz, was die Passage zur Frage sagt. Nennt die Aussage eine Zahl, muss "
-                    + "sie im Zitat stehen. Sagt die Passage nichts dazu: \"nichts\".\n"
-                    + "3. anwendbar: \"JA\", wenn das Gesagte für den Gegenstand des Buchs innerhalb des Weidezauns "
-                    + "gilt; \"NEIN\", wenn es einen anderen Gegenstand, einen ausgeschlossenen Bereich oder einen "
-                    + "anderen Rahmen betrifft; \"UNKLAR\", wenn sich das nicht entscheiden lässt.\n"
-                    + "4. urteil: \"BELEGT\" (eine konkrete Aussage, die einen Teil der Frage beantwortet), "
-                    + "\"HINWEIS\" (berührt die Frage, bleibt aber allgemein oder betrifft einen Randaspekt) oder "
-                    + "\"KEIN\" (beantwortet die Frage nicht, etwa anderes Thema, nur Überschrift, "
-                    + "Inhaltsverzeichnis, Literaturliste oder Werbung).\n\n"
-                    + "Antworte nur mit JSON: {\"urteile\": [...]} mit einem Eintrag je Passage, jeweils mit den "
-                    + "Feldern \"nr\" (die Kennung der Passage, etwa \"P1\"), \"zitat\", \"aussage\", "
-                    + "\"anwendbar\" und \"urteil\".");
-        } else {
-            text.append("Task: Check each passage on its own whether it contributes to the answer to exactly this "
-                    + "question. Heading and profile show what the part of the source is about: a source may treat "
-                    + "several subjects, and only parts of it lie inside the fence.\n\n"
-                    + "For each passage, in this order:\n"
-                    + "1. zitat: the verbatim quote from the passage (at most 25 words) that contributes most, "
-                    + "exactly as it stands there; empty if nothing contributes.\n"
-                    + "2. aussage: in one sentence, what the passage says on the question. If it names a number, the "
-                    + "number must stand in the quote. If the passage says nothing on it: \"nothing\".\n"
-                    + "3. anwendbar: \"JA\" when what it says holds for the subject of the book inside the fence; "
-                    + "\"NEIN\" when it concerns another subject, an excluded field or another frame; \"UNKLAR\" when "
-                    + "this cannot be decided.\n"
-                    + "4. urteil: \"BELEGT\" (a concrete statement that answers part of the question), \"HINWEIS\" "
-                    + "(touches the question but stays general or concerns a side aspect) or \"KEIN\" (does not "
-                    + "answer the question, such as another subject, only a heading, a table of contents, a "
-                    + "reference list or advertising).\n\n"
-                    + "Answer only with JSON: {\"urteile\": [...]} with one entry per passage, each with the fields "
-                    + "\"nr\" (the passage's label, such as \"P1\"), \"zitat\", \"aussage\", \"anwendbar\" and "
-                    + "\"urteil\".");
-        }
+        text.append(german ? TASK_DE : TASK_EN);
         return text.toString();
     }
 

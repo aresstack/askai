@@ -1,0 +1,9 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Zeilen</title></head><body>
+<h1>Hinweis</h1>Die Frist endet am 31. März<br>Danach gilt die neue Regel<br>
+<nav><a href="/a">Start</a> <a href="/b">Hilfe</a> <a href="/c">Kontakt</a></nav>
+<div style="white-space:pre-line">Erste Zeile der Liste
+Zweite Zeile der Liste<nav><a href="/d">Oben</a> <a href="/e">Unten</a></nav></div>
+<table><tr><td>Musterweg 1<br>12345 Beispielstadt<br>Tel. 0123<ul><li><a href="/f">Anfahrt</a></li><li><a href="/g">Karte</a></li><li><a href="/h">Termine</a></li></ul></td></tr></table>
+<svg width="200" height="30"><text x="0" y="20">Diagrammwert 42 Prozent</text></svg>
+<script type="application/json" id="expect">{"contains":["31. März\nDanach gilt die neue Regel","Erste Zeile der Liste\nZweite Zeile der Liste","Musterweg 1\n12345 Beispielstadt\nTel. 0123","Diagrammwert 42 Prozent"],"absent":["MärzDanach","Musterweg 112345"]}</script>
+</body></html>

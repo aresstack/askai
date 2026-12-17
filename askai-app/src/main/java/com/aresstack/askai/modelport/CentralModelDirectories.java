@@ -167,6 +167,9 @@ public final class CentralModelDirectories {
             }
 
             public String noModelMessage(ModelSlot slot) {
+                if (providers != null && providers.load().hasUnknownProvider()) {
+                    return providers.load().unknownProviderMessage();
+                }
                 if (providers != null && providers.load().usesApi()) {
                     return "No model of the OpenAI-compatible API for the "
                             + ModelPortSettings.describe(slot.getName()) + ". Set it under Settings -> AI models -> "

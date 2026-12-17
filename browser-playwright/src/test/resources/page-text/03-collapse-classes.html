@@ -1,0 +1,13 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Collapse</title>
+<style>.collapse:not(.show){display:none}</style></head><body>
+<article>
+<h2>Technische Hinweise</h2>
+<div class="card"><div class="card-header"><a href="#teil-a" data-toggle="collapse">Welcher Stecker ist zulässig?</a></div>
+ <div id="teil-a" class="collapse"><div class="card-body">Ein Schutzkontaktstecker ist nach der neuen Norm zulässig.</div></div></div>
+<div class="card"><div class="card-header"><button data-bs-toggle="collapse" data-bs-target="#teil-b">Braucht man einen neuen Zähler?</button></div>
+ <div id="teil-b" class="collapse"><div class="card-body">Ein rückwärts laufender Zähler wird übergangsweise geduldet.</div></div></div>
+<div class="card"><div class="card-header"><button data-bs-toggle="collapse" data-bs-target="#teil-c">Bereits offen</button></div>
+ <div id="teil-c" class="collapse show"><div class="card-body">Dieser Teil ist schon sichtbar und erscheint genau einmal.</div></div></div>
+</article>
+<script type="application/json" id="expect">{"contains":["Welcher Stecker ist zulässig?\nEin Schutzkontaktstecker ist nach der neuen Norm zulässig.","Braucht man einen neuen Zähler?\nEin rückwärts laufender Zähler wird übergangsweise geduldet."],"once":["Dieser Teil ist schon sichtbar und erscheint genau einmal."],"folds":2,"drops":0}</script>
+</body></html>

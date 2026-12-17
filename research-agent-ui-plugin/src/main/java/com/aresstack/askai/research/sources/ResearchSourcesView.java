@@ -456,7 +456,8 @@ public final class ResearchSourcesView extends JPanel {
 
     private void updateSummary() {
         summary.setText(card == CARD_SEARCHES
-                ? searchSummary(planEntries(), plan == null ? null : uncovered(), plan == null ? null : weak())
+                ? searchSummary(planEntries(), plan == null ? null : uncovered(), plan == null ? null : weak(),
+                plan == null ? null : noPrimary())
                 : resultSummary(resultsModel.rows));
         summary.setToolTipText(summary.getText());
     }
@@ -472,6 +473,14 @@ public final class ResearchSourcesView extends JPanel {
     private List<String> weak() {
         try {
             return plan.weak();
+        } catch (RuntimeException unreadable) {
+            return Collections.emptyList();
+        }
+    }
+
+    private List<String> noPrimary() {
+        try {
+            return plan.noPrimary();
         } catch (RuntimeException unreadable) {
             return Collections.emptyList();
         }
@@ -518,6 +527,15 @@ public final class ResearchSourcesView extends JPanel {
      * evidence misses the plan's bar (too few distinct passages, too few from the preferred sources) is marked.
      */
     static String searchSummary(List<SearchPlanEntry> entries, List<String> uncovered, List<String> weak) {
+        return searchSummary(entries, uncovered, weak, null);
+    }
+
+    /**
+     * Like {@link #searchSummary(List, List, List)}, and a node that has its sources but no read primary source (law
+     * text, authority, standards body or study) is marked too: "uncovered: A (no primary source)".
+     */
+    static String searchSummary(List<SearchPlanEntry> entries, List<String> uncovered, List<String> weak,
+                                List<String> noPrimary) {
         int done = 0;
         for (SearchPlanEntry entry : entries) {
             if (entry.getStatus() == SearchPlanEntry.Status.DONE) {
@@ -531,6 +549,8 @@ public final class ResearchSourcesView extends JPanel {
                 text.append(i > 0 ? ", " : "").append(uncovered.get(i));
                 if (weak != null && weak.contains(uncovered.get(i))) {
                     text.append(" (weak evidence)");
+                } else if (noPrimary != null && noPrimary.contains(uncovered.get(i))) {
+                    text.append(" (no primary source)");
                 }
             }
         }

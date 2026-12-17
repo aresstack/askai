@@ -285,14 +285,23 @@ public class LazyRestartableBrowserRuntimeTest {
     private static final class HangingSidecar implements LazyRestartableBrowserRuntime.Sidecar {
         final CountDownLatch entered = new CountDownLatch(1);
         final CountDownLatch released = new CountDownLatch(1);
+        /** Counted down when a termination begins. */
+        final CountDownLatch terminating = new CountDownLatch(1);
         final String hangOn;
         final boolean honoursTerminate;
+        /** How long a termination takes before it is done (a real one cuts a connection, kills a process). */
+        final long terminateMillis;
         volatile boolean terminated;
         volatile boolean closed;
 
         HangingSidecar(String hangOn, boolean honoursTerminate) {
+            this(hangOn, honoursTerminate, 0L);
+        }
+
+        HangingSidecar(String hangOn, boolean honoursTerminate, long terminateMillis) {
             this.hangOn = hangOn;
             this.honoursTerminate = honoursTerminate;
+            this.terminateMillis = terminateMillis;
         }
 
         public String call(String tool, Map<String, Object> arguments)
@@ -324,6 +333,14 @@ public class LazyRestartableBrowserRuntimeTest {
         }
 
         public void terminate() {
+            terminating.countDown();
+            if (terminateMillis > 0L) {
+                try {
+                    Thread.sleep(terminateMillis);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             terminated = true;
             if (honoursTerminate) {
                 released.countDown();
@@ -417,6 +434,47 @@ public class LazyRestartableBrowserRuntimeTest {
             long elapsed = System.currentTimeMillis() - before;
             assertTrue("close must not hang on a stuck generation (took " + elapsed + " ms)", elapsed < 5000);
             assertTrue(wedged.terminated);
+            assertFalse(runtime.isReady());
+        } finally {
+            wedged.released.countDown();
+            if (dataCall != null) {
+                dataCall.join(5000);
+            }
+        }
+    }
+
+    /**
+     * The race behind the test above under load: the stuck call's own timeout takes the generation first, and its
+     * thread is still inside the termination when the close's bound runs out. The close waits for that termination
+     * and does not return before it: an app that exits right after the close would leave the browser behind. Here
+     * the close starts only once the call's termination has begun, so the race always goes this way.
+     */
+    @Test
+    public void closeWaitsForATerminationTheStuckCallHasBegun() throws Exception {
+        final HangingSidecar wedged = new HangingSidecar("web_read", false, 1500L);
+        final AtomicInteger starts = new AtomicInteger();
+        final LazyRestartableBrowserRuntime runtime =
+                new LazyRestartableBrowserRuntime(firstThenFresh(wedged, starts), 200L);
+        Thread dataCall = null;
+        try {
+            runtime.execute("web_open", NO_ARGS);
+            dataCall = new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        runtime.execute("web_read", NO_ARGS);
+                    } catch (Exception ignored) {
+                        // the stuck call ends as a typed failure — not under test here
+                    }
+                }
+            }, "stuck-data-call");
+            dataCall.start();
+            assertTrue(wedged.entered.await(5, TimeUnit.SECONDS));
+            assertTrue("the call's own timeout began the termination", wedged.terminating.await(5, TimeUnit.SECONDS));
+            long before = System.currentTimeMillis();
+            runtime.close();
+            long elapsed = System.currentTimeMillis() - before;
+            assertTrue("the close returned only after the termination the call began", wedged.terminated);
+            assertTrue("close must not hang on a stuck generation (took " + elapsed + " ms)", elapsed < 5000);
             assertFalse(runtime.isReady());
         } finally {
             wedged.released.countDown();

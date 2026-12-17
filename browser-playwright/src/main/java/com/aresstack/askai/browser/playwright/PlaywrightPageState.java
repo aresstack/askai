@@ -48,12 +48,29 @@ final class PlaywrightPageState {
      */
     final String tabUrl;
 
+    /**
+     * The characters of the text that the page-text capture added beyond the visible text (fold-out answers, FAQ
+     * data); {@code 0} for plain innerText and documents. They get a text budget of their own (package D), so they
+     * never push visible text past the page limit.
+     */
+    final int foldChars;
+
     PlaywrightPageState(String url, String title, String text, List<Anchor> anchors) {
-        this(url, title, text, anchors, null, false, url);
+        this(url, title, text, anchors, 0);
+    }
+
+    PlaywrightPageState(String url, String title, String text, List<Anchor> anchors, int foldChars) {
+        this(url, title, text, anchors, null, false, url, foldChars);
     }
 
     private PlaywrightPageState(String url, String title, String text, List<Anchor> anchors,
                                 String documentType, boolean documentInTab, String tabUrl) {
+        this(url, title, text, anchors, documentType, documentInTab, tabUrl, 0);
+    }
+
+    private PlaywrightPageState(String url, String title, String text, List<Anchor> anchors,
+                                String documentType, boolean documentInTab, String tabUrl, int foldChars) {
+        this.foldChars = Math.max(0, foldChars);
         this.url = url == null ? "" : url;
         this.title = title == null ? "" : title;
         this.text = text == null ? "" : text;

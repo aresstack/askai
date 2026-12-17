@@ -13,7 +13,27 @@ import com.aresstack.askai.research.backend.ResearchBackendEventType;
  */
 public final class ResearchAgentEventMapper {
 
+    /**
+     * The field of a finished search ({@code manual_search_completed}) that counts the pages with a security check
+     * (captcha, bot check) given up because the search's time ran out while they waited; the same name marks the
+     * count in the event's public message.
+     */
+    public static final String CHALLENGE_PAGES_GIVEN_UP = "challenge_pages_given_up";
+
     private ResearchAgentEventMapper() {
+    }
+
+    /**
+     * What the chat line of a finished search says about pages with a security check that were given up for time,
+     * e.g. "3 Seiten mit Sicherheitsprüfung aus Zeitgründen aufgegeben"; empty for none. Waiting on such a check
+     * counts against a search's time budget, so an unattended search can end with pages nobody unlocked — the line
+     * says so instead of leaving the user to wonder why they were not read.
+     */
+    public static String challengePagesGivenUpNote(int pages) {
+        if (pages <= 0) {
+            return "";
+        }
+        return pages + (pages == 1 ? " Seite" : " Seiten") + " mit Sicherheitsprüfung aus Zeitgründen aufgegeben";
     }
 
     /** The one in-place progress card per run is addressed by this stable id. */
@@ -197,10 +217,17 @@ public final class ResearchAgentEventMapper {
         } else if (ResearchRunWire.TYPE_MANUAL_SEARCH_COMPLETED.equals(type)) {
             subKind = "completed";
             int results = ResearchRunWire.intField(f, "results");
-            message = results == 1 ? "1 Treffer" : results + " Treffer";
+            // Pages behind a security check that the search gave up because its time ran out; a line without
+            // the field (an older runtime, an ordinary search) reads 0 and keeps its plain hit count.
+            int givenUp = Math.max(0, ResearchRunWire.intField(f, CHALLENGE_PAGES_GIVEN_UP));
+            message = (results == 1 ? "1 Treffer" : results + " Treffer")
+                    + (givenUp > 0 ? " · " + challengePagesGivenUpNote(givenUp) : "");
             // The raw accepted-source count for the session's post-search decision (review button or not);
-            // plan PR 14 appends " keywords" when a planned query was ranked by BM25 as a fallback.
+            // the given-up count follows as its own token when there is one (the session's line for a search
+            // without sources says it too); plan PR 14 appends " keywords" when a planned query was ranked by
+            // BM25 as a fallback.
             publicMessage = Integer.toString(results)
+                    + (givenUp > 0 ? " " + CHALLENGE_PAGES_GIVEN_UP + "=" + givenUp : "")
                     + ("keywords".equals(f.get("ranked_by")) ? " keywords" : "");
         } else if (ResearchRunWire.TYPE_MANUAL_SEARCH_REVIEW.equals(type)) {
             subKind = "review_" + (f.get("state") == null ? "" : f.get("state").trim());
@@ -220,6 +247,32 @@ public final class ResearchAgentEventMapper {
                 .messages(publicMessage, requestId);
     }
 
+    /**
+     * A reason token of the runtime as a failed search carries it ({@code SEARCH_TECHNICAL_PROBLEM},
+     * {@code RERANKER_TIMEOUT}, {@code UNKNOWN}): upper case letters and digits, words joined by "_".
+     */
+    private static final java.util.regex.Pattern REASON_TOKEN =
+            java.util.regex.Pattern.compile("[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*");
+
+    /** Whether {@code text} is a bare reason token of the runtime ({@link #REASON_TOKEN}), never shown as it is. */
+    public static boolean isReasonToken(String text) {
+        return text != null && REASON_TOKEN.matcher(text.trim()).matches();
+    }
+
+    /**
+     * The German phrase of a failed web search for a longer line, e.g. the search plan's pause ("… (zuletzt:
+     * Websuche technisch fehlgeschlagen)"): the first sentence of the chat's own line for the reason token
+     * ({@link #manualSearchFailureText}) without its period; the longer line says itself what to do next. An unknown
+     * or missing token gets the general phrase "Websuche fehlgeschlagen".
+     */
+    public static String searchFailurePhrase(String reason) {
+        String text = manualSearchFailureText(reason == null ? null : reason.trim());
+        int end = text.indexOf(". ");
+        String first = end < 0 ? text : text.substring(0, end);
+        return first.endsWith(".") ? first.substring(0, first.length() - 1) : first;
+    }
+
+    /** The German chat line of a failed web search for the runtime's reason token. */
     private static String manualSearchFailureText(String reason) {
         if ("SEARCH_UNAVAILABLE".equals(reason)) {
             return "Websuche nicht verfügbar.";

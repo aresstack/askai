@@ -1,15 +1,18 @@
 package com.aresstack.askai.research.planwriter;
 
 import com.aresstack.askai.research.missionreport.BookSection;
+import com.aresstack.askai.research.runtime.writer.CitationValidator;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * One section as the writer (component 10) left it: the text with its markers {@code [n]} and what each marker cites,
@@ -320,7 +323,9 @@ public final class WrittenSection {
      * Counts by name: {@code saetze}, {@code mitBeleg}, {@code gedeckt}, {@code teilweise}, {@code nichtGedeckt},
      * {@code ungeprueft}, {@code alsTatsache}, {@code rechtsraumOffen}, {@code zurueck}, {@code ueberarbeitet},
      * {@code markiert}, {@code ohneBeleg}, {@code schreibAufrufe}, {@code neuAufrufe}, {@code pruefPaare},
-     * {@code pruefGefragt}, {@code passagen}, {@code belegt}, {@code hinweise}, {@code kernpunkte}.
+     * {@code pruefGefragt}, {@code passagen}, {@code belegt}, {@code hinweise}, {@code kernpunkte}; where a part of
+     * the writer cited no passage {@code zweiterVersuch} and, where it still cited none, {@code teileOhneBeleg}; after
+     * {@link #withText} also {@code doppeltEntfernt}.
      */
     public Map<String, Integer> getCounts() {
         return counts;
@@ -351,6 +356,51 @@ public final class WrittenSection {
     /** How long writing, checking and writing again took. */
     public long getMillis() {
         return millis;
+    }
+
+    /** The count of the sentences taken out after the section was written ({@link #withText}). */
+    public static final String COUNT_DUPLICATES_DROPPED = "doppeltEntfernt";
+
+    /**
+     * The section with sentences taken out after it was written (the book run drops what the book says twice from
+     * one passage): the new text and its words, the citations its markers still name, and the marks without one mark
+     * per sentence taken out. The counts stay what the writer counted while it wrote and checked;
+     * {@link #COUNT_DUPLICATES_DROPPED} says how many sentences went afterwards. Everything else is as it was.
+     *
+     * @param newText the text without the sentences; every sentence left stands in it letter for letter
+     * @param removed the sentences taken out, as the old text held them, markers included
+     */
+    public WrittenSection withText(String newText, List<String> removed) {
+        String shorter = newText == null ? "" : newText;
+        List<CitationValidator.Sentence> sentences = CitationValidator.sentencesOf(shorter);
+        int count = 0;
+        Set<Integer> named = new HashSet<Integer>();
+        for (CitationValidator.Sentence sentence : sentences) {
+            String plain = sentence.plainText();
+            count += plain.isEmpty() ? 0 : plain.split("\\s+").length;
+            named.addAll(sentence.getCited());
+        }
+        List<Citation> cited = new ArrayList<Citation>();
+        for (Citation citation : citations.values()) {
+            if (named.contains(citation.getMarker())) {
+                cited.add(citation);
+            }
+        }
+        List<String> gone = new ArrayList<String>();
+        for (String sentence : removed == null ? Collections.<String>emptyList() : removed) {
+            gone.add(sentence == null ? "" : sentence.trim());
+        }
+        int taken = gone.size();
+        List<Mark> left = new ArrayList<Mark>();
+        for (Mark mark : marks) {
+            if (!gone.remove(mark.getSentence())) {
+                left.add(mark);
+            }
+        }
+        Map<String, Integer> numbers = new LinkedHashMap<String, Integer>(counts);
+        numbers.put(COUNT_DUPLICATES_DROPPED, count(COUNT_DUPLICATES_DROPPED) + taken);
+        return new WrittenSection(sectionId, title, chapterTitle, targetWords, status, failure, shorter, count, cited,
+                gaps, left, withoutText, numbers, model, promptHash, version, timeMillis, millis);
     }
 
     /** The section as the mission report (component 18) reads it. */

@@ -122,6 +122,25 @@ public class PhaseModelSlotsTest {
     }
 
     @Test
+    public void theTwoChecksOfTheBookRunShipWithTheWritersModelUnlessTheyOrTheirPhaseAreSet() throws Exception {
+        ModelPortSettings none = ModelPortSettings.defaults();
+        assertEquals("gemma4:12b", none.resolveModel("phase.research.evidence"));
+        assertEquals("gemma4:12b", none.resolveModel("phase.draft.check"));
+        assertEquals("the Sources phase itself keeps the default", ModelPortSettings.DEFAULT_MODEL,
+                none.resolveModel("phase.research"));
+        assertEquals("its other roles too", ModelPortSettings.DEFAULT_MODEL,
+                none.resolveModel("phase.research.planner"));
+        for (String shipped : ModelPortSettings.DEFAULT_SLOT_MODELS.keySet()) {
+            assertTrue("a slot with a shipped model is listed, so the port's view names its own binding: " + shipped,
+                    ModelPortSettings.DEFAULT_SLOTS.contains(shipped));
+        }
+        slots("phase.research", "llama3.1:8b");
+        assertEquals("a model set for the phase wins", "llama3.1:8b",
+                settings.load().resolveModel("phase.research.evidence"));
+        assertEquals("gemma4:12b", settings.load().resolveModel("phase.draft.check"));
+    }
+
+    @Test
     public void onlyTheOutlinePhaseSetUsesItForAnOutlineTurn() throws Exception {
         slots("phase.outline", "llama3.1:8b");
         assertEquals("llama3.1:8b", call("phase.outline"));
@@ -161,6 +180,103 @@ public class PhaseModelSlotsTest {
         assertEquals(ThinkingMode.HIGH, loaded.resolveThinking("phase.draft.writer"));
         assertEquals(ThinkingMode.DEFAULT, loaded.resolveThinking("phase.scoping"));
         assertEquals(0, loaded.slotAnswerTokens("phase.draft.writer"));
+    }
+
+    // ------------------------------------------------------------------ helper slots inherit the phase they serve
+
+    /**
+     * 12 Dec 2026: with gemma4:12b set for the phases, the scope check, page judge and SERP repair still ran on
+     * gemma4:e2b and every switch loaded a model. A helper slot now resolves like a role sub-slot: its own model, then
+     * the phase it serves, then the default slot, then the shipped default.
+     */
+    @Test
+    public void aModelSetForThePhasesAlsoFillsTheHelperRoles() throws Exception {
+        slots("phase.scoping", "llama3.1:8b");
+        slots("phase.research", "llama3.1:8b");
+        assertEquals("llama3.1:8b", call("scope"));
+        assertEquals("llama3.1:8b", call("judge"));
+        assertEquals("llama3.1:8b", call("layout-repair"));
+    }
+
+    @Test
+    public void aHelperTakesItsOwnModelThenThePhaseItServesThenTheDefault() {
+        Map<String, String> models = new HashMap<String, String>();
+        for (String helper : ModelPortSettings.HELPER_SLOTS) {
+            assertEquals("nothing set: the shipped default", ModelPortSettings.DEFAULT_MODEL,
+                    slotModels(models).resolveModel(helper));
+        }
+        models.put("default", "a:1b");
+        assertEquals("a:1b", slotModels(models).resolveModel("judge"));
+        models.put("phase.research", "b:2b");
+        assertEquals("b:2b", slotModels(models).resolveModel("judge"));
+        assertEquals("b:2b", slotModels(models).resolveModel("layout-repair"));
+        assertEquals("the scope check serves Concept, not Sources", "a:1b", slotModels(models).resolveModel("scope"));
+        models.put("phase.scoping", "c:3b");
+        assertEquals("c:3b", slotModels(models).resolveModel("scope"));
+        assertEquals("b:2b", slotModels(models).resolveModel("judge"));
+        models.put("judge", "d:4b");
+        assertEquals("its own model wins", "d:4b", slotModels(models).resolveModel("judge"));
+        assertEquals("b:2b", slotModels(models).resolveModel("layout-repair"));
+        assertEquals("the other slots resolve as before", "b:2b",
+                slotModels(models).resolveModel("phase.research.planner"));
+        assertEquals("gemma4:12b", slotModels(models).resolveModel("phase.draft.writer"));
+        assertEquals("a:1b", slotModels(models).resolveModel("orchestrator"));
+        assertEquals("[judge, phase.research, default]", ModelPortSettings.modelChain("judge").toString());
+        assertEquals("[scope, phase.scoping, default]", ModelPortSettings.modelChain("scope").toString());
+        assertEquals("[phase.research.worker, phase.research, default]",
+                ModelPortSettings.modelChain("phase.research.worker").toString());
+    }
+
+    @Test
+    public void anInheritedModelThatCannotTurnThinkingOffIsPassedOverAnOwnOneStillFailsLoudly() throws Exception {
+        Map<String, String> models = new HashMap<String, String>();
+        models.put("phase.research", "gpt-oss:20b");
+        assertEquals("judge cannot run on it: on to the default, as before", ModelPortSettings.DEFAULT_MODEL,
+                slotModels(models).resolveModel("judge"));
+        models.put("default", "a:1b");
+        assertEquals("a:1b", slotModels(models).resolveModel("layout-repair"));
+        assertEquals("the phase itself may reason", "gpt-oss:20b", slotModels(models).resolveModel("phase.research"));
+        models.put("phase.research", "hf.co/unsloth/gpt-oss-20b-GGUF:Q4_K_M");
+        assertEquals("a gpt-oss build under another path is passed over too", "a:1b",
+                slotModels(models).resolveModel("judge"));
+        models.put("phase.research", "llama3.1:8b");
+        assertEquals("any other phase model is inherited", "llama3.1:8b", slotModels(models).resolveModel("judge"));
+
+        slots("judge", "gpt-oss:20b");
+        ModelFailure failure = fail("judge");
+        assertTrue(failure.getDetail(), failure.getDetail().endsWith("The page judge needs a model that can turn "
+                + "thinking off; gpt-oss:20b cannot. Set a model for it under Research settings -> Models."));
+    }
+
+    @Test
+    public void theHelpersKeepTheirOwnThinkingMode() {
+        Map<String, ThinkingMode> thinking = new HashMap<String, ThinkingMode>();
+        thinking.put("phase.scoping", ThinkingMode.HIGH);
+        thinking.put("phase.research", ThinkingMode.HIGH);
+        ModelPortSettings loaded = new ModelPortSettings(1, null, null, null, null, thinking, null, "5m", 600, 5);
+        assertEquals(ThinkingMode.DEFAULT, loaded.resolveThinking("scope"));
+        assertEquals(ThinkingMode.DEFAULT, loaded.resolveThinking("judge"));
+        assertEquals(ThinkingMode.HIGH, loaded.resolveThinking("phase.research.planner"));
+    }
+
+    @Test
+    public void theApiResolvesTheHelpersInTheSameOrder() {
+        Map<String, String> api = new HashMap<String, String>();
+        api.put("default", "vendor/small");
+        api.put("phase.research", "vendor/large");
+        ModelProviderSettings provider = new ModelProviderSettings(ModelProviderKind.OPENAI_COMPATIBLE, "", "", 1,
+                api, 8192, null, 10, 60, 1);
+        assertEquals("vendor/large", provider.resolveApiModel("judge"));
+        assertEquals("vendor/small", provider.resolveApiModel("scope"));
+        api.put("phase.research", "openai/gpt-oss-120b");
+        provider = new ModelProviderSettings(ModelProviderKind.OPENAI_COMPATIBLE, "", "", 1, api, 8192, null, 10, 60,
+                1);
+        assertEquals("an API id is judged after its vendor prefix", "vendor/small",
+                provider.resolveApiModel("layout-repair"));
+    }
+
+    private static ModelPortSettings slotModels(Map<String, String> models) {
+        return new ModelPortSettings(1, null, null, models, null, null, null, "5m", 600, 5);
     }
 
     // ------------------------------------------------------------------ fails before the call

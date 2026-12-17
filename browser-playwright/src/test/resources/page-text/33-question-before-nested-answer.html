@@ -1,0 +1,20 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Frage vor verschachtelter Antwort</title></head><body>
+<main>
+<h1>Häufige Fragen zur Prüfung</h1>
+<div class="faq">
+ <div class="faq-item">
+  <h3 class="faq-head"><span class="nummer">4.1</span> <button type="button" aria-expanded="false" aria-controls="a1">Was kostet die Prüfung?</button></h3>
+  <div class="faq-body"><div class="inner"><div id="a1" hidden><p>Antwort:</p><p>Die Prüfung kostet 40 Euro und dauert eine Stunde.</p></div></div></div>
+ </div>
+ <div class="faq-item">
+  <h3 class="faq-head"><button type="button" aria-expanded="false" aria-controls="a2">Wer stellt die Bescheinigung aus?</button></h3>
+  <div class="faq-body"><div class="inner"><div id="a2" hidden><p>Die Bescheinigung stellt die Prüfstelle am selben Tag aus.</p></div></div></div>
+ </div>
+</div>
+<h2>Tarife</h2>
+<div role="tablist"><button role="tab" aria-selected="true" aria-controls="t1">Privat</button> <button role="tab" aria-selected="false" aria-controls="t2">Gewerbe</button></div>
+<div id="t1" role="tabpanel"><p>Privatkunden zahlen den Grundpreis von 8 Euro im Monat.</p></div>
+<div id="t2" role="tabpanel" hidden><p>Gewerbekunden zahlen den Grundpreis von 15 Euro im Monat.</p></div>
+</main>
+<script type="application/json" id="expect">{"contains":["4.1 Was kostet die Prüfung?\nAntwort:\nDie Prüfung kostet 40 Euro und dauert eine Stunde.","Wer stellt die Bescheinigung aus?\nDie Bescheinigung stellt die Prüfstelle am selben Tag aus.","Gewerbe\nGewerbekunden zahlen den Grundpreis von 15 Euro im Monat."],"once":["Was kostet die Prüfung?","Wer stellt die Bescheinigung aus?"],"folds":3,"drops":0}</script>
+</body></html>

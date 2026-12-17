@@ -88,8 +88,14 @@ public class PhaseContextToolsTest {
             while (title.length() < 200) {
                 title.append(" and more words");
             }
+            // Thirty distinct searches, each longer than the overview's cut, so the search line is at its widest.
+            StringBuilder query = new StringBuilder("search " + (i % 30) + " on class loaders");
+            while (query.length() <= SourceOverview.MAX_SEARCH_CHARS) {
+                query.append(" and module layers");
+            }
             sources.put(ResearchSourceRecord.builder("source-" + i)
                     .title(title.toString())
+                    .searchQuery(query.toString())
                     .url("https://example.test/" + i)
                     .capturedAt(1000L + i)
                     .status(statuses[i % statuses.length])
@@ -112,7 +118,7 @@ public class PhaseContextToolsTest {
     }
 
     @Test
-    public void withTwoHundredSourcesTheStateBlockStaysUnderFourHundredFiftyTokens() {
+    public void withTwoHundredSourcesTheStateBlockStaysUnderSevenHundredTokens() {
         addSources(200);
         String overview = call("source_overview");
         assertTrue(overview, overview.startsWith("Sources: 200 total"));
@@ -130,7 +136,15 @@ public class PhaseContextToolsTest {
                 Collections.<String>emptyList()).withSources(overview);
         PromptBlockMeter meter = new PromptBlockMeter().add(PromptBlockMeter.STATE, ChatMessage.system(
                 TeamAgentPlaybook.stateContext(view)));
-        assertTrue("state block tokens=" + meter.estimatedTokens(), meter.estimatedTokens() < 450);
+        String searches = overview.substring(overview.indexOf("Searches so far"), overview.indexOf("\nNewest "));
+        assertEquals("the newest searches only", SourceOverview.MAX_SEARCHES, searches.split(" \\| ").length);
+        for (String listed : searches.substring(searches.indexOf("): ") + 3).split(" \\| ")) {
+            assertTrue("every listed search is cut, so the line is at its widest: " + listed, listed.endsWith("…"));
+        }
+        // About 410 tokens without the search line; the line at its widest (every query longer than the cut) adds
+        // about 270. The bound was 450 before the line existed and is raised on purpose: the review after a search
+        // needs to see what already ran.
+        assertTrue("state block tokens=" + meter.estimatedTokens(), meter.estimatedTokens() < 700);
     }
 
     @Test
