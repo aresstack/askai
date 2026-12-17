@@ -88,9 +88,6 @@ public final class AddressKind {
 
     private static final Guess NEUTRAL = new Guess(2, Reason.NONE, "");
 
-    /** Second-level labels under a country code that only public bodies and universities get. */
-    private static final List<String> PUBLIC_SECOND_LEVEL =
-            Collections.unmodifiableList(java.util.Arrays.asList("gov", "gouv", "govt", "gv", "gob", "gc", "ac", "edu"));
     /** Public domains that are not a top-level suffix but a public second level. */
     private static final List<String> PUBLIC_DOMAINS =
             Collections.unmodifiableList(java.util.Arrays.asList("bund.de", "europa.eu", "admin.ch"));
@@ -190,7 +187,8 @@ public final class AddressKind {
             return "." + last;
         }
         // gov.uk and gv.at are the portals themselves, www.hse.gov.uk and bmf.gv.at their bodies
-        if (labels.length >= 2 && last.length() == 2 && PUBLIC_SECOND_LEVEL.contains(labels[labels.length - 2])) {
+        if (labels.length >= 2 && last.length() == 2
+                && BuyableDomain.PUBLIC_SECOND_LEVEL.contains(labels[labels.length - 2])) {
             return labels[labels.length - 2] + "." + last;
         }
         for (String domain : PUBLIC_DOMAINS) {
