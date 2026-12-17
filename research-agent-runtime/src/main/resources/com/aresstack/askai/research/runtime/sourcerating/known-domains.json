@@ -1,5 +1,5 @@
 {
- "was": "Komponente 16: bekannte Domains, die eine Quellenart und einen Rechtsraum VORSCHLAGEN duerfen; das Modell entscheidet und begruendet. Allgemein bekannte Stellen in DE, AT, CH und der EU, keine Auswahl fuer ein Buch. Eine Unterdomain erbt den Eintrag ihrer Domain, der genaueste Eintrag gilt.",
+ "was": "Komponente 16: bekannte Domains, die eine Quellenart und einen Rechtsraum VORSCHLAGEN duerfen; das Modell entscheidet und begruendet. Allgemein bekannte Stellen in DE, AT, CH und der EU, dazu internationale Organisationen und die nationalen Normungsinstitute anderer Laender, keine Auswahl fuer ein Buch. Eine Unterdomain erbt den Eintrag ihrer Domain, der genaueste Eintrag gilt.",
  "domains": [
   {
    "domain": "dguv.de",
@@ -116,6 +116,144 @@
    "hinweis": "Deutsches Institut für Normung"
   },
   {
+   "domain": "dke.de",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "DE",
+   "hinweis": "Deutsche Kommission Elektrotechnik in DIN und VDE, Normungsgremium"
+  },
+  {
+   "domain": "dinmedia.de",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "DE",
+   "hinweis": "DIN Media (früher Beuth Verlag), Normen von DIN und VDE"
+  },
+  {
+   "domain": "beuth.de",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "DE",
+   "hinweis": "Beuth Verlag, heute DIN Media"
+  },
+  {
+   "domain": "vde-verlag.de",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "DE",
+   "hinweis": "VDE Verlag, VDE-Bestimmungen und Normen"
+  },
+  {
+   "domain": "dvgw.de",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "DE",
+   "hinweis": "Deutscher Verein des Gas- und Wasserfaches, technisches Regelwerk"
+  },
+  {
+   "domain": "dibt.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Deutsches Institut für Bautechnik, bauaufsichtliche Zulassungen"
+  },
+  {
+   "domain": "is-argebau.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "frühere Adresse der Bauministerkonferenz (ARGEBAU)"
+  },
+  {
+   "domain": "bauministerkonferenz.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Bauministerkonferenz der Länder (ARGEBAU), Mustervorschriften"
+  },
+  {
+   "domain": "bam.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Bundesanstalt für Materialforschung und -prüfung"
+  },
+  {
+   "domain": "ptb.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Physikalisch-Technische Bundesanstalt"
+  },
+  {
+   "domain": "dakks.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Deutsche Akkreditierungsstelle"
+  },
+  {
+   "domain": "kba.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Kraftfahrt-Bundesamt, Typgenehmigungen"
+  },
+  {
+   "domain": "bfarm.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Bundesinstitut für Arzneimittel und Medizinprodukte"
+  },
+  {
+   "domain": "lba.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Luftfahrt-Bundesamt, Zulassungen"
+  },
+  {
+   "domain": "bafa.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Bundesamt für Wirtschaft und Ausfuhrkontrolle"
+  },
+  {
+   "domain": "pei.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Paul-Ehrlich-Institut"
+  },
+  {
+   "domain": "bfs.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Bundesamt für Strahlenschutz"
+  },
+  {
+   "domain": "bsh.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Bundesamt für Seeschifffahrt und Hydrographie"
+  },
+  {
+   "domain": "bast.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Bundesanstalt für Straßenwesen"
+  },
+  {
+   "domain": "bafin.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Bundesanstalt für Finanzdienstleistungsaufsicht"
+  },
+  {
+   "domain": "destatis.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Statistisches Bundesamt"
+  },
+  {
+   "domain": "rki.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Robert Koch-Institut"
+  },
+  {
+   "domain": "dwd.de",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Deutscher Wetterdienst"
+  },
+  {
    "domain": "baden-wuerttemberg.de",
    "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
    "rechtsraum": "DE",
@@ -224,6 +362,24 @@
    "hinweis": "Rechtsinformationssystem des Bundes"
   },
   {
+   "domain": "austrian-standards.at",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "AT",
+   "hinweis": "Austrian Standards, ÖNORMEN"
+  },
+  {
+   "domain": "ove.at",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "AT",
+   "hinweis": "Österreichischer Verband für Elektrotechnik, OVE-Normen"
+  },
+  {
+   "domain": "oib.or.at",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "AT",
+   "hinweis": "Österreichisches Institut für Bautechnik, OIB-Richtlinien"
+  },
+  {
    "domain": "auva.at",
    "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
    "rechtsraum": "AT",
@@ -234,6 +390,12 @@
    "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
    "rechtsraum": "AT",
    "hinweis": "Sozialministerium"
+  },
+  {
+   "domain": "statistik.at",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "AT",
+   "hinweis": "Statistik Austria"
   },
   {
    "domain": "wko.at",
@@ -276,6 +438,42 @@
    "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
    "rechtsraum": "CH",
    "hinweis": "Eidgenössische Koordinationskommission für Arbeitssicherheit"
+  },
+  {
+   "domain": "swissmedic.ch",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "CH",
+   "hinweis": "Schweizerisches Heilmittelinstitut"
+  },
+  {
+   "domain": "metas.ch",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "CH",
+   "hinweis": "Eidgenössisches Institut für Metrologie"
+  },
+  {
+   "domain": "finma.ch",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "CH",
+   "hinweis": "Eidgenössische Finanzmarktaufsicht"
+  },
+  {
+   "domain": "snv.ch",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "CH",
+   "hinweis": "Schweizerische Normen-Vereinigung"
+  },
+  {
+   "domain": "electrosuisse.ch",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "CH",
+   "hinweis": "Electrosuisse, elektrotechnische Normung der Schweiz"
+  },
+  {
+   "domain": "sia.ch",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "CH",
+   "hinweis": "Schweizerischer Ingenieur- und Architektenverein, SIA-Normen"
   },
   {
    "domain": "europa.eu",
@@ -356,6 +554,132 @@
    "hinweis": "Internationale Atomenergie-Organisation"
   },
   {
+   "domain": "fao.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Ernährungs- und Landwirtschaftsorganisation der UN"
+  },
+  {
+   "domain": "unesco.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "UN-Organisation für Bildung, Wissenschaft und Kultur"
+  },
+  {
+   "domain": "unep.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Umweltprogramm der UN"
+  },
+  {
+   "domain": "undp.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Entwicklungsprogramm der UN"
+  },
+  {
+   "domain": "unicef.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Kinderhilfswerk der UN"
+  },
+  {
+   "domain": "unhcr.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Flüchtlingshilfswerk der UN"
+  },
+  {
+   "domain": "imo.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Internationale Seeschifffahrts-Organisation"
+  },
+  {
+   "domain": "wto.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Welthandelsorganisation"
+  },
+  {
+   "domain": "imf.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Internationaler Währungsfonds"
+  },
+  {
+   "domain": "worldbank.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Weltbank"
+  },
+  {
+   "domain": "blogs.worldbank.org",
+   "quellenart": "FACHPRESSE",
+   "rechtsraum": "OHNE",
+   "hinweis": "Blog der Weltbank, Meinung der Autoren"
+  },
+  {
+   "domain": "bis.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Bank für Internationalen Zahlungsausgleich"
+  },
+  {
+   "domain": "osce.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Organisation für Sicherheit und Zusammenarbeit in Europa"
+  },
+  {
+   "domain": "who.int",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Weltgesundheitsorganisation"
+  },
+  {
+   "domain": "coe.int",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Europarat, auch Europäischer Gerichtshof für Menschenrechte"
+  },
+  {
+   "domain": "wipo.int",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Weltorganisation für geistiges Eigentum"
+  },
+  {
+   "domain": "wmo.int",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Weltorganisation für Meteorologie"
+  },
+  {
+   "domain": "unfccc.int",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Sekretariat der UN-Klimarahmenkonvention"
+  },
+  {
+   "domain": "ipcc.ch",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Weltklimarat"
+  },
+  {
+   "domain": "epo.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Europäisches Patentamt"
+  },
+  {
+   "domain": "icj-cij.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Internationaler Gerichtshof"
+  },
+  {
    "domain": "eib.org",
    "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
    "rechtsraum": "EU",
@@ -364,7 +688,7 @@
   {
    "domain": "cept.org",
    "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
-   "rechtsraum": "EU",
+   "rechtsraum": "OHNE",
    "hinweis": "Europäische Konferenz der Verwaltungen für Post und Telekommunikation"
   },
   {
@@ -414,6 +738,174 @@
    "quellenart": "GESETZ_NORM",
    "rechtsraum": "OHNE",
    "hinweis": "Internationale Organisation für Normung"
+  },
+  {
+   "domain": "iec.ch",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "OHNE",
+   "hinweis": "Internationale Elektrotechnische Kommission"
+  },
+  {
+   "domain": "itu.int",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "OHNE",
+   "hinweis": "Internationale Fernmeldeunion"
+  },
+  {
+   "domain": "afnor.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Frankreichs"
+  },
+  {
+   "domain": "knowledge.bsigroup.com",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "British Standards Institution, nationales Normungsinstitut Großbritanniens, Normenkatalog"
+  },
+  {
+   "domain": "standardsdevelopment.bsigroup.com",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "British Standards Institution, Normentwürfe"
+  },
+  {
+   "domain": "uni.com",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Italiens"
+  },
+  {
+   "domain": "une.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Spaniens"
+  },
+  {
+   "domain": "nen.nl",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut der Niederlande"
+  },
+  {
+   "domain": "nbn.be",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Belgiens"
+  },
+  {
+   "domain": "ds.dk",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Dänemarks"
+  },
+  {
+   "domain": "sis.se",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Schwedens"
+  },
+  {
+   "domain": "sfs.fi",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Finnlands"
+  },
+  {
+   "domain": "standard.no",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Norwegens"
+  },
+  {
+   "domain": "pkn.pl",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Polens"
+  },
+  {
+   "domain": "ansi.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationale Normungsorganisation der USA"
+  },
+  {
+   "domain": "blog.ansi.org",
+   "quellenart": "FACHPRESSE",
+   "rechtsraum": "ANDERE",
+   "hinweis": "Blog von ANSI, Meinung der Autoren"
+  },
+  {
+   "domain": "astm.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "ASTM International, Normungsorganisation der USA"
+  },
+  {
+   "domain": "nfpa.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "National Fire Protection Association, Brandschutznormen der USA"
+  },
+  {
+   "domain": "asme.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "ASME, Normen für Maschinenbau und Druckgeräte der USA"
+  },
+  {
+   "domain": "sae.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "SAE International, Normen der Fahrzeugtechnik"
+  },
+  {
+   "domain": "scc-ccn.ca",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "Standards Council of Canada, nationale Normungsstelle Kanadas"
+  },
+  {
+   "domain": "csagroup.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "CSA Group, Normungsorganisation Kanadas"
+  },
+  {
+   "domain": "standards.org.au",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Australiens"
+  },
+  {
+   "domain": "sabs.co.za",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Südafrikas"
+  },
+  {
+   "domain": "jsa.or.jp",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "Japanese Standards Association, JIS-Normen"
+  },
+  {
+   "domain": "abnt.org.br",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Brasiliens"
+  },
+  {
+   "domain": "nsai.ie",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Irlands"
+  },
+  {
+   "domain": "ipq.pt",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "ANDERE",
+   "hinweis": "nationales Normungsinstitut Portugals"
   },
   {
    "domain": "springer.com",
