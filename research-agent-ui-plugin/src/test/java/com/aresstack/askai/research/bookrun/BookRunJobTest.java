@@ -416,9 +416,10 @@ public class BookRunJobTest {
                 0L);
         PlanSectionWriter.Options writer = PlanSectionWriter.Options.defaults().withWordsPerCall(225)
                 .withTopUp(false);
-        assertEquals("\nSchreiber\n- Je Aufruf ein Ziel von 225 Wörtern mit bis zu 10 Passagen; ein Abschnitt "
-                + "bekommt einen weiteren Teil nur, solange dieser direkte Belege bringt, die noch kein Teil des "
-                + "Abschnitts bekam. Teile geschrieben: 3, Teile ohne eigene direkte Belege dem Teil davor "
+        assertEquals("\nSchreiber\n- Je Aufruf ein Ziel von 225 Wörtern mit bis zu 10 Passagen; ein Teil, der "
+                + "keine direkten Belege bringt, die noch kein Teil des Abschnitts bekam, wird dem Teil davor "
+                + "zugeschlagen (solange beide zusammen höchstens 11 Kernpunkte haben). Teile geschrieben: 3, Teile "
+                + "ohne eigene direkte Belege dem Teil davor "
                 + "zugeschlagen: 1; Schreibaufrufe: 5.\n- Auffüllen eines zu kurzen Teils: aus.\n",
                 BookRunJob.writerReport(writer, Arrays.asList(written, empty)));
         String on = BookRunJob.writerReport(writer.withTopUp(new com.aresstack.askai.research.runtime.writer
@@ -500,6 +501,8 @@ public class BookRunJobTest {
         assertEquals(4800, settings.getRequestedMaxWords());
         assertEquals(BookRunJob.EVIDENCE_CALLS, settings.getEvidenceCalls());
         assertTrue(settings.isMissionLed() && settings.isStaleDropped());
+        assertEquals("the writer is asked for 225 words a call (job B9)", 225, settings.getWriter().getWordsPerCall());
+        assertFalse(settings.getWriter().isTopUp());
         EvidenceRounds rounds = settings.getEvidenceRounds();
         assertEquals("the app reads in rounds: at most 6 calls, until 6 direct evidence texts from 3 sources, one of "
                 + "them of the first or second tier", Arrays.asList(6, 6, 3, 2), Arrays.asList(rounds.getMaxCalls(),

@@ -107,6 +107,20 @@ public final class BookRunJob {
      * a section needs reads further in rounds ({@link EvidenceRounds#defaults()}).
      */
     static final int EVIDENCE_CALLS = 2;
+
+    /**
+     * The word target of one writer call in the app's run: half the writer's default of 450, so a section is written
+     * in about twice as many parts, each with fewer key points and passages of its own. The local books of round 6
+     * (12.12.2026) stayed under the length asked (5,281 and 5,584 of 6,000 to 9,000 words) because a call of
+     * gemma4:12b wrote about two thirds of its target and the writer was given 235 of 595 texts of direct evidence. A
+     * replay of that run's writing step (job B9, 17.12.2026, gemma-4-26b over OpenRouter at a context of 16,384)
+     * printed 5,520 words with 450 and 6,944 with 225 words per call, the writer given 371 instead of 235 texts of
+     * direct evidence and 91 instead of 77 sources cited, at the same share of covered sentences (83.7 %); a top-up
+     * by key points (6,292) or a prompt asking 1.5 times the target (6,432) stayed nearer the lower end and repeated
+     * more. A part that brings no direct evidence of its own is joined to the part before it
+     * ({@code SectionWriter.partStarts}).
+     */
+    static final int WORDS_PER_CALL = 225;
     /** The most calls at once the components of the run take ({@link PlanSectionWriter.Options}). */
     static final int MAX_CAPACITY = 16;
     /** Below this a context cannot size a bundle; the components then keep their own default. */
@@ -772,8 +786,8 @@ public final class BookRunJob {
     /**
      * The settings of the app's run: led by the mission, {@value #EVIDENCE_CALLS} calls of the evidence check per
      * question and then rounds for the questions still short ({@link EvidenceRounds#defaults()}), the capacity and the context of the research model, the length the workspace states (the target the
-     * plan works with and the range the mission asks for, which the report states). Top-ups of short sections are
-     * off, as in the stock runs the mode was measured with.
+     * plan works with and the range the mission asks for, which the report states), {@value #WORDS_PER_CALL} words
+     * per writer call. Top-ups of short sections are off, as in the stock runs the mode was measured with.
      */
     static BookRun.Settings settings(WorkspaceBasket basket, Models models) {
         StockQuestions.Options questions = StockQuestions.Options.defaults();
@@ -784,7 +798,8 @@ public final class BookRunJob {
         }
         return new BookRun.Settings(basket.getLanguage(), basket.getTargetWords(), 0, models.capacity,
                 SourceRater.Options.defaults(), questions, judge,
-                PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage()).withTopUp(false))
+                PlanSectionWriter.Options.defaults().withLanguage(basket.getLanguage()).withTopUp(false)
+                        .withWordsPerCall(WORDS_PER_CALL))
                 .withMissionLed(true).withEvidenceCalls(EVIDENCE_CALLS).withEvidenceRounds(EvidenceRounds.defaults())
                 .withRequestedWords(basket.getRequestedMinWords(), basket.getRequestedMaxWords());
     }
@@ -1245,8 +1260,10 @@ public final class BookRunJob {
         }
         com.aresstack.askai.research.runtime.writer.TopUpCriteria topUp = writer.getTopUp();
         return "\nSchreiber\n- Je Aufruf ein Ziel von " + writer.getWordsPerCall() + " Wörtern mit bis zu "
-                + writer.getPassagesPerCall() + " Passagen; ein Abschnitt bekommt einen weiteren Teil nur, solange "
-                + "dieser direkte Belege bringt, die noch kein Teil des Abschnitts bekam. Teile geschrieben: " + parts
+                + writer.getPassagesPerCall() + " Passagen; ein Teil, der keine direkten Belege bringt, die noch "
+                + "kein Teil des Abschnitts bekam, wird dem Teil davor zugeschlagen (solange beide zusammen "
+                + "höchstens " + com.aresstack.askai.research.runtime.writer.SectionAssignment.MAX_KEY_POINTS_PER_PART
+                + " Kernpunkte haben). Teile geschrieben: " + parts
                 + (joined > 0 ? ", Teile ohne eigene direkte Belege dem Teil davor zugeschlagen: " + joined : "")
                 + "; Schreibaufrufe: " + calls + ".\n- Auffüllen eines zu kurzen Teils: "
                 + (writer.isTopUp() ? "an (unter " + Math.round(topUp.getMinShare() * 100) + " % des Ziels, bis zu "
