@@ -1,5 +1,6 @@
 package com.aresstack.askai.research.bookrun;
 
+import com.aresstack.askai.research.runtime.sourcerating.KnownDomains;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRating;
 import com.aresstack.askai.research.runtime.sourcerating.SourceRatingLog;
 import com.aresstack.askai.research.runtime.sourcerating.SourceTier;
@@ -13,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +23,7 @@ import java.util.Map;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** The order of a question's candidates by the kind of their source. */
@@ -247,6 +250,106 @@ public class SourceTiersTest {
                 tiers(SourceTiers.RunTiers.ofKinds(profiles), "s1", "s2", "a3", "n1"));
         assertEquals("nothing rated: every source in the second tier", 2,
                 SourceTiers.ofRun(null, hosts, true).tierOf("s1"));
+    }
+
+    /**
+     * Round 6S: a commercial site with an authority's name (bundesstelle-verbraucherschutz.com), rated an authority
+     * by the model, stood in the first tier with 16 of the book's 40 first-tier citations. A source rated an
+     * authority or a statute or norm whose web address lies under a buyable domain that the list of known domains does
+     * not name as an authority, a norm body, science or an association stands at most in the second tier, by host and
+     * by kind. It counts as a source of the second tier: it votes for its host with the second tier, with the third
+     * when its publisher sells what it is about, it stays at best in the second whatever its host's other pages say,
+     * and a host set back further takes it along. Listed hosts (iso.org and its subdomains, lasi-info.com, vde.com),
+     * public and country domains, science on .com, other schemes and other kinds keep their tier; a host the list
+     * names as a platform or a reference work (medium.com, wikipedia.org) does not.
+     */
+    @Test
+    public void anAuthorityOrNormOnABuyableUnlistedDomainStandsAtMostInTheSecondTier() throws Exception {
+        Map<String, SourceRating> profiles = profiles(
+                rating("c1", "https://www.bundesstelle-verbraucherschutz.com/a", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("c2", "https://bundesstelle-verbraucherschutz.com/b", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("c3", "https://normen-portal.org/x", "GESETZ_NORM", "NEIN"),
+                rating("j1", "https://amtsportal.info/x", "BEHOERDE_UNFALLVERSICHERUNG", "JA"),
+                rating("w1", "https://link.springer.com/x", "WISSENSCHAFT", "NEIN"),
+                rating("w2", "https://studien-blog.com/x", "WISSENSCHAFT", "NEIN"),
+                rating("i1", "https://www.iso.org/standard/1", "GESETZ_NORM", "NEIN"),
+                rating("i2", "https://standards.iso.org/ittf/x", "GESETZ_NORM", "NEIN"),
+                rating("l1", "https://lasi-info.com/x", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("v1", "https://www.vde.com/de/fnn/x", "GESETZ_NORM", "NEIN"),
+                rating("g1", "https://www.energy.gov/x", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("d1", "https://www.bundesnetzagentur.de/x", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("u1", "https://www.hse.gov.uk/x", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("f1", "ftp://verordnung.com/x", "GESETZ_NORM", "NEIN"),
+                rating("p1", "https://medium.com/@bundesstelle/x", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("e1", "https://de.wikipedia.org/wiki/Gesetz", "GESETZ_NORM", "NEIN"),
+                rating("m1", "https://mixed.com/a", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("m2", "https://mixed.com/b", "WISSENSCHAFT", "NEIN"),
+                rating("m3", "https://mixed.com/c", "WISSENSCHAFT", "NEIN"),
+                rating("r1", "https://ratgeber-amt.net/a", "BEHOERDE_UNFALLVERSICHERUNG", "NEIN"),
+                rating("r2", "https://ratgeber-amt.net/b", "KANZLEI_BERATUNG", "JA"),
+                rating("r3", "https://ratgeber-amt.net/c", "KANZLEI_BERATUNG", "JA"),
+                rating("k1", "https://kanzlei.com/x", "KANZLEI_BERATUNG", "NEIN"));
+        Map<String, String> hosts = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, SourceRating> profile : profiles.entrySet()) {
+            String url = profile.getValue().getAddress();
+            hosts.put(profile.getKey(), url.startsWith("https://") ? url.replaceFirst("^https://(www\\.)?", "")
+                    .replaceFirst("/.*$", "") : "");
+        }
+        String[] ids = {"c1", "c2", "c3", "j1", "w1", "w2", "i1", "i2", "l1", "v1", "g1", "d1", "u1", "f1", "p1", "e1",
+                "m1", "m2", "m3", "r1", "r2", "r3", "k1"};
+        List<String> capped = Arrays.asList("c1", "c2", "c3", "j1", "p1", "e1", "m1", "r1");
+
+        SourceTiers.RunTiers run = SourceTiers.ofRun(profiles, hosts, true);
+
+        assertEquals(Arrays.asList(2, 2, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 3, 3, 3, 2),
+                tiers(run, ids));
+        assertEquals(8, run.getCapped());
+        assertEquals(Arrays.asList("amtsportal.info", "bundesstelle-verbraucherschutz.com", "de.wikipedia.org",
+                "medium.com", "mixed.com", "normen-portal.org", "ratgeber-amt.net"), run.getCappedHosts());
+        for (String id : ids) {
+            assertEquals(id, capped.contains(id), run.isCapped(id));
+        }
+        assertFalse(run.isCapped(null));
+        assertEquals("mixed.com and ratgeber-amt.net vote in two tiers", 2, run.getMixedHosts());
+        assertArrayEquals("j1, r2 and r3 set back for self-interest, r1 from the second tier by its host",
+                new int[]{0, 3, 1}, run.moves());
+        assertEquals("source tiers by host (2 hosts with pages in several tiers): 3 sources set back for "
+                + "self-interest, 1 set back and 0 lifted by the tier of their host; 8 sources capped at the second "
+                + "tier for their domain [amtsportal.info, bundesstelle-verbraucherschutz.com, de.wikipedia.org, "
+                + "medium.com, mixed.com, normen-portal.org, ratgeber-amt.net]", run.describe());
+
+        SourceTiers.RunTiers byKind = SourceTiers.ofRun(profiles, hosts, false);
+        assertEquals(Arrays.asList(2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 2, 2, 2, 2),
+                tiers(byKind, ids));
+        assertEquals(8, byKind.getCapped());
+        assertArrayEquals(new int[]{0, 0, 0}, byKind.moves());
+        assertTrue(byKind.describe(), byKind.describe().startsWith("source tiers by the kind of each source; 8 "
+                + "sources capped at the second tier for their domain"));
+
+        // nothing capped: the lines read as before
+        SourceTiers.RunTiers none = SourceTiers.ofRun(profiles(rating("k1", "https://kanzlei.com/x",
+                "KANZLEI_BERATUNG", "NEIN")), hosts, true);
+        assertEquals(0, none.getCapped());
+        assertEquals(Collections.emptyList(), none.getCappedHosts());
+        assertFalse(none.describe(), none.describe().contains("capped"));
+
+        // the list is what keeps iso.org and lasi-info.com: without it they are capped like any other .org or .com
+        assertNull(SourceTiers.cappedHostOf(profiles.get("i1")));
+        assertNull(SourceTiers.cappedHostOf(profiles.get("i2")));
+        assertNull(SourceTiers.cappedHostOf(profiles.get("v1")));
+        assertEquals("iso.org", SourceTiers.cappedHostOf(profiles.get("i1"), KnownDomains.none()));
+        assertEquals("lasi-info.com", SourceTiers.cappedHostOf(profiles.get("l1"), KnownDomains.none()));
+        assertEquals("bundesstelle-verbraucherschutz.com", SourceTiers.cappedHostOf(profiles.get("c1")));
+        assertEquals("medium.com", SourceTiers.cappedHostOf(profiles.get("p1")));
+        assertNull("another scheme", SourceTiers.cappedHostOf(profiles.get("f1"), KnownDomains.none()));
+        assertNull(SourceTiers.cappedHostOf(profiles.get("w2")));
+        assertNull(SourceTiers.cappedHostOf(null));
+        // the attribution reads the capped tier, the figures by kind keep the kind's tier
+        assertEquals(1, SourceTiers.tierOf(profiles.get("c1")));
+        assertEquals(2, SourceTiers.cappedTierOf(profiles.get("c1")));
+        assertEquals(1, SourceTiers.cappedTierOf(profiles.get("i1")));
+        assertEquals(2, SourceTiers.cappedTierOf(profiles.get("k1")));
+        assertEquals(2, SourceTiers.cappedTierOf(null));
     }
 
     private static List<Integer> tiers(SourceTiers.RunTiers run, String... ids) {

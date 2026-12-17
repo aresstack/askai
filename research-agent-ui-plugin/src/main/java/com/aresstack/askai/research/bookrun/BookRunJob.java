@@ -1445,6 +1445,24 @@ public final class BookRunJob {
                 + " wegen ihres Hosts angehoben.\n";
     }
 
+    /**
+     * The line of the closing report on the sources the run capped at the second rank for their domain
+     * ({@link SourceTiers#cappedHostOf}), with their hosts; {@code ""} without tiers of the run. It stands with and
+     * without tiers by host, since the cap holds in both, and with 0 too, so a report says the rule was applied.
+     */
+    static String domainCapReport(BookRun.Result result) {
+        SourceTiers.RunTiers tiers = result.getRunTiers();
+        if (tiers == null) {
+            return "";
+        }
+        List<String> hosts = tiers.getCappedHosts();
+        return "- Rang begrenzt wegen Domain: " + count(tiers.getCapped(), "Quelle", "Quellen")
+                + (hosts.isEmpty() ? "" : " (" + String.join(", ", hosts) + ")")
+                + ". Als Gesetz, Norm oder Behörde bewertet, aber unter einer frei käuflichen Domain, die die Liste "
+                + "bekannter Domains nicht als Behörde, Normgeber, Wissenschaft oder Verband nennt: höchstens zweiter "
+                + "Rang.\n";
+    }
+
     /** The figures of {@code ergebnis.json} on the tiers of the run: {@code belegeNachRangImLauf}. */
     static JsonObject runTierFigures(BookRun.Result result) {
         JsonObject figures = new JsonObject();
@@ -1460,6 +1478,12 @@ public final class BookRunJob {
         figures.addProperty("wegenHostZurueck", moves[2]);
         figures.addProperty("wegenHostAngehoben", moves[0]);
         figures.addProperty("hostsMitMehrerenRaengen", result.getRunTiers().getMixedHosts());
+        figures.addProperty("rangBegrenztWegenDomain", result.getRunTiers().getCapped());
+        JsonArray cappedHosts = new JsonArray();
+        for (String host : result.getRunTiers().getCappedHosts()) {
+            cappedHosts.add(host);
+        }
+        figures.add("rangBegrenztHosts", cappedHosts);
         return figures;
     }
 
@@ -1475,6 +1499,7 @@ public final class BookRunJob {
         StringBuilder report = new StringBuilder(settingsReport(settings));
         report.append("\nBelege nach Art der Quelle\n- ").append(result.getEvidenceTiers().describe()).append(".\n");
         report.append(runTiersReport(result));
+        report.append(domainCapReport(result));
         if (settings.isMissionLed()) {
             report.append(settings.isSourceTiers()
                     ? "- Die nächste Hälfte dessen, was die ersten Aufrufe einer Frage lesen, blieb in der Folge der "
@@ -2116,6 +2141,7 @@ public final class BookRunJob {
             source.addProperty("zuschreibungVerlangt", rated && profile.needsAttribution());
             source.addProperty("rang", SourceTiers.tierOf(profile));
             source.addProperty("rangImLauf", result.getRunTiers().tierOf(id));
+            source.addProperty("rangBegrenztWegenDomain", result.getRunTiers().isCapped(id));
             sources.add(source);
         }
         figures.add("quellen", sources);
