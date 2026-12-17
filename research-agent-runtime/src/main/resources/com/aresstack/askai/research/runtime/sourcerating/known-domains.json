@@ -314,6 +314,102 @@
    "hinweis": "Arbeitsschutzbehörde Großbritanniens"
   },
   {
+   "domain": "un.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Vereinte Nationen"
+  },
+  {
+   "domain": "unece.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "UN-Wirtschaftskommission für Europa, UN-Regelungen"
+  },
+  {
+   "domain": "ilo.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Internationale Arbeitsorganisation"
+  },
+  {
+   "domain": "oecd.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Organisation für wirtschaftliche Zusammenarbeit und Entwicklung"
+  },
+  {
+   "domain": "iea.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Internationale Energieagentur"
+  },
+  {
+   "domain": "irena.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Internationale Organisation für erneuerbare Energien"
+  },
+  {
+   "domain": "iaea.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "OHNE",
+   "hinweis": "Internationale Atomenergie-Organisation"
+  },
+  {
+   "domain": "eib.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "EU",
+   "hinweis": "Europäische Investitionsbank"
+  },
+  {
+   "domain": "cept.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "EU",
+   "hinweis": "Europäische Konferenz der Verwaltungen für Post und Telekommunikation"
+  },
+  {
+   "domain": "kmk.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Kultusministerkonferenz"
+  },
+  {
+   "domain": "verpackungsregister.org",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Zentrale Stelle Verpackungsregister (beliehen)"
+  },
+  {
+   "domain": "jugendschutz.net",
+   "quellenart": "BEHOERDE_UNFALLVERSICHERUNG",
+   "rechtsraum": "DE",
+   "hinweis": "Kompetenzzentrum von Bund und Ländern für den Jugendschutz im Internet"
+  },
+  {
+   "domain": "etsi.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "EU",
+   "hinweis": "Europäisches Institut für Telekommunikationsnormen"
+  },
+  {
+   "domain": "w3.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "OHNE",
+   "hinweis": "World Wide Web Consortium, Web-Standards"
+  },
+  {
+   "domain": "ietf.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "OHNE",
+   "hinweis": "Internet Engineering Task Force, Internet-Standards"
+  },
+  {
+   "domain": "rfc-editor.org",
+   "quellenart": "GESETZ_NORM",
+   "rechtsraum": "OHNE",
+   "hinweis": "amtliche Fassung der RFC-Standards"
+  },
+  {
    "domain": "iso.org",
    "quellenart": "GESETZ_NORM",
    "rechtsraum": "OHNE",

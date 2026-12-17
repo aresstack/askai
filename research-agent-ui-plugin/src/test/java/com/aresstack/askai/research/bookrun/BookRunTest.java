@@ -1326,13 +1326,13 @@ public class BookRunTest {
         }
         List<String> tierLines = filtered(log, "book run: source tiers by host (");
         assertEquals(1, tierLines.size());
-        assertTrue(tierLines.get(0), tierLines.get(0).endsWith("capped at the second tier for a buyable domain not "
-                + "on the list [stadtwerke-musterstadt.com]"));
+        assertTrue(tierLines.get(0), tierLines.get(0).endsWith("capped at the second tier for their domain "
+                + "[stadtwerke-musterstadt.com]"));
 
         String expected = "- Rang begrenzt wegen Domain: " + tiers.getCapped()
                 + (tiers.getCapped() == 1 ? " Quelle" : " Quellen") + " (stadtwerke-musterstadt.com). Als Gesetz, "
                 + "Norm oder Behörde bewertet, aber unter einer frei käuflichen Domain, die die Liste bekannter "
-                + "Domains nicht nennt: höchstens zweiter Rang.\n";
+                + "Domains nicht als Behörde, Normgeber, Wissenschaft oder Verband nennt: höchstens zweiter Rang.\n";
         assertEquals(expected, BookRunJob.domainCapReport(byHost));
         assertEquals(expected, BookRunJob.domainCapReport(byKind));
         JsonObject figures = BookRunJob.runTierFigures(byHost);
