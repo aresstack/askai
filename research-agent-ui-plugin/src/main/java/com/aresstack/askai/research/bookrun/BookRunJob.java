@@ -113,12 +113,13 @@ public final class BookRunJob {
      * in about twice as many parts, each with fewer key points and passages of its own. The local books of round 6
      * (12.12.2026) stayed under the length asked (5,281 and 5,584 of 6,000 to 9,000 words) because a call of
      * gemma4:12b wrote about two thirds of its target and the writer was given 235 of 595 texts of direct evidence. A
-     * replay of that run's writing step (job B9, 17.12.2026, gemma-4-26b over OpenRouter at a context of 16,384)
-     * printed 5,520 words with 450 and 6,944 with 225 words per call, the writer given 371 instead of 235 texts of
-     * direct evidence and 91 instead of 77 sources cited, at the same share of covered sentences (83.7 %); a top-up
-     * by key points (6,292) or a prompt asking 1.5 times the target (6,432) stayed nearer the lower end and repeated
-     * more. A part that brings no direct evidence of its own is joined to the part before it
-     * ({@code SectionWriter.partStarts}).
+     * replay of that run's writing step (job B9, 17.12.2026, gemma-4-26b over OpenRouter at a context of 16,384,
+     * two runs each) printed 5,520 and 5,786 words with 450 words per call and 6,492 and 6,742 with 225 (this build,
+     * where one part of 48 was joined to the part before it, {@code SectionWriter.partStarts}); the writer was given
+     * 366 instead of 235 texts of direct evidence and cited 92 instead of 77 sources, covered sentences 83 to 87 % in
+     * both, at about 40 % more calls and time in the writing step. A top-up by key points (6,292 words) or a prompt
+     * asking 1.5 times the target (6,432, more repeats taken out) gained less; a top-up that may add evidence no call
+     * was given (7,079, with 225 words per call 7,371) covered fewer sentences and took longer.
      */
     static final int WORDS_PER_CALL = 225;
     /** The most calls at once the components of the run take ({@link PlanSectionWriter.Options}). */
