@@ -44,6 +44,8 @@ public final class SectionAssignment {
     private final PartContextCriteria partContextCriteria;
     private final PartContext partContext;
     private final double askFactor;
+    private final List<EvidencePassage> reserve;
+    private final java.util.Set<Integer> leads;
 
     private SectionAssignment(Builder b) {
         this.sectionId = b.sectionId;
@@ -72,6 +74,8 @@ public final class SectionAssignment {
         this.partContextCriteria = b.partContextCriteria;
         this.partContext = b.partContext;
         this.askFactor = Math.max(1, Math.min(MAX_ASK_FACTOR, b.askFactor));
+        this.reserve = Collections.unmodifiableList(new ArrayList<EvidencePassage>(b.reserve));
+        this.leads = Collections.unmodifiableSet(new java.util.TreeSet<Integer>(b.leads));
     }
 
     /** The names as given, blank ones left out. */
@@ -311,6 +315,30 @@ public final class SectionAssignment {
         return askFactor;
     }
 
+    /**
+     * The passages a top-up of this part may add ({@link TopUpCriteria#getNewPassages()}): direct evidence bound to
+     * the part's key points that no part of the section is given, numbered after the part's own passages, in the
+     * order a top-up offers them. No prompt shows them until a top-up adds them. Empty unless set by the writer.
+     */
+    public List<EvidencePassage> getReserve() {
+        return reserve;
+    }
+
+    /** A copy of this part with the passages its top-ups may add ({@link #getReserve()}). */
+    SectionAssignment withReserve(List<EvidencePassage> value) {
+        Builder b = toBuilder();
+        b.reserve = value == null ? new ArrayList<EvidencePassage>() : value;
+        return new SectionAssignment(b);
+    }
+
+    /**
+     * The numbers of the pack's passages that are leads only, no direct evidence ({@link Builder#leads}): no top-up
+     * is sent for them and none is added from them. Empty when not known; then every passage counts as evidence.
+     */
+    public java.util.Set<Integer> getLeads() {
+        return leads;
+    }
+
     /** The words the prompt asks a call for: its word target times {@link #getAskFactor()}. */
     public int getWordsAsked() {
         return (int) Math.round(wordsPerCall * askFactor);
@@ -369,6 +397,8 @@ public final class SectionAssignment {
         b.partContextCriteria = partContextCriteria;
         b.partContext = partContext;
         b.askFactor = askFactor;
+        b.reserve = reserve;
+        b.leads = leads;
         return b;
     }
 
@@ -408,6 +438,7 @@ public final class SectionAssignment {
         b.sourceNames = sourceNames;
         b.partContextCriteria = partContextCriteria;
         b.askFactor = askFactor;
+        b.leads = leads;
         return new SectionAssignment(b);
     }
 
@@ -438,6 +469,8 @@ public final class SectionAssignment {
         private PartContextCriteria partContextCriteria = PartContextCriteria.off();
         private PartContext partContext;
         private double askFactor = 1;
+        private List<EvidencePassage> reserve = new ArrayList<EvidencePassage>();
+        private java.util.Set<Integer> leads = new java.util.TreeSet<Integer>();
 
         private Builder(String sectionId) {
             if (sectionId == null || sectionId.trim().isEmpty()) {
@@ -592,6 +625,15 @@ public final class SectionAssignment {
          */
         public Builder askFactor(double value) {
             this.askFactor = value;
+            return this;
+        }
+
+        /**
+         * The numbers of the pack's passages that are leads only and no direct evidence; {@code null} or empty when
+         * not known.
+         */
+        public Builder leads(java.util.Collection<Integer> value) {
+            this.leads = value == null ? new java.util.TreeSet<Integer>() : new java.util.TreeSet<Integer>(value);
             return this;
         }
 

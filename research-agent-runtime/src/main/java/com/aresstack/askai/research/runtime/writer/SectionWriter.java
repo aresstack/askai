@@ -158,7 +158,8 @@ public final class SectionWriter {
                     + " sentences of " + assignment.getWrittenSections().size() + " other written sections");
         }
         int fit = context();
-        if (parts.size() == 1 && consecutive(parts.get(0).getPassages())) {
+        List<List<EvidencePassage>> reserves = reserves(assignment, parts);
+        if (parts.size() == 1 && consecutive(parts.get(0).getPassages()) && reserves.get(0).isEmpty()) {
             return writePart(parts.get(0), written, book, new Scope(fit,
                     firstPassages(assignment, 0, 1, parts.get(0).getPassages()), "", null));
         }
@@ -180,9 +181,15 @@ public final class SectionWriter {
         for (int index = 0; index < parts.size(); index++) {
             SectionAssignment part = parts.get(index);
             List<EvidencePassage> packed = part.getPassages();
+            // the part's passages and behind them those its top-ups may add, as its calls number them
+            List<EvidencePassage> given = new ArrayList<EvidencePassage>(packed);
+            given.addAll(reserves.get(index));
             // with the part context, a later part reads the section's text so far instead of the last sentences
             SectionAssignment call = part.part(part.getKeyPoints(), numbered(packed), part.getWordsPerCall(),
                     context.isEnabled() && index > 0 ? "" : digest);
+            if (!reserves.get(index).isEmpty()) {
+                call = call.withReserve(numbered(given).subList(packed.size(), given.size()));
+            }
             if (context.isEnabled()) {
                 call = call.inSection(new SectionAssignment.PartContext(index, parts.size(),
                         planLines(parts, index),
@@ -190,7 +197,7 @@ public final class SectionWriter {
             }
             SectionDraft draft = writePart(call, written, book, new Scope(fit,
                     firstPassages(assignment, index, parts.size(), packed),
-                    parts.size() > 1 ? "part " + (index + 1) + " of " + parts.size() : "", packed));
+                    parts.size() > 1 ? "part " + (index + 1) + " of " + parts.size() : "", given));
             calls += draft.getCalls();
             cuts.addAll(draft.getContextCuts());
             seconds += draft.getSecondAttempts();
@@ -204,15 +211,15 @@ public final class SectionWriter {
             if (text.length() > 0) {
                 text.append("\n\n");
             }
-            text.append(renumber(draft.getText(), packed));
+            text.append(renumber(draft.getText(), given));
             for (Map.Entry<Integer, EvidencePassage> cited : draft.getCitations().entrySet()) {
-                EvidencePassage passage = cited.getKey() >= 1 && cited.getKey() <= packed.size()
-                        ? packed.get(cited.getKey() - 1) : cited.getValue();
+                EvidencePassage passage = cited.getKey() >= 1 && cited.getKey() <= given.size()
+                        ? given.get(cited.getKey() - 1) : cited.getValue();
                 citations.put(passage.getNumber(), passage);
             }
             for (ClaimFlag f : draft.getFlags()) {
                 flags.add(new ClaimFlag(f.getKind(), f.getParagraph() + paragraphOffset,
-                        renumber(f.getSentence(), packed), renumber(f.getDetail(), packed)));
+                        renumber(f.getSentence(), given), renumber(f.getDetail(), given)));
             }
             paragraphOffset += draft.getText().isEmpty() ? 0 : draft.getText().split("\n\n").length;
             gaps.addAll(draft.getGaps());
@@ -283,6 +290,8 @@ public final class SectionWriter {
         final List<ContextCut> cuts = new ArrayList<ContextCut>();
         /** Second attempts sent for an answer that cited no passage ({@link #secondAttempt}). */
         int secondAttempts;
+        /** The part with the passages its kept top-ups added ({@link #topUp}); null while it has none. */
+        SectionAssignment grown;
 
         Scope(int context, Set<Integer> keep, String part, List<EvidencePassage> packed) {
             this.context = context;
@@ -437,14 +446,16 @@ public final class SectionWriter {
         }
         checked = secondAttempt(a, checked, written, book, calls, model, scope);
         checked = topUp(a, checked, written, book, calls, model, scope);
+        // a kept top-up may have added passages: the part's citations are read against them
+        SectionAssignment grown = scope.grown == null ? a : scope.grown;
         for (String marker : checked.result.getStrippedMarkers()) {
             log.accept("section " + a.getSectionId() + ": stripped unknown marker " + marker + " (k = "
-                    + a.getPassages().size() + ")");
+                    + grown.getPassages().size() + ")");
         }
-        logRemoved(a, checked.result);
+        logRemoved(grown, checked.result);
         Map<Integer, EvidencePassage> citations = new java.util.TreeMap<Integer, EvidencePassage>();
         for (Integer n : checked.result.citedNumbers()) {
-            EvidencePassage passage = byNumber(a, n);
+            EvidencePassage passage = byNumber(grown, n);
             if (passage != null) {
                 citations.put(n, passage);
             }
@@ -597,6 +608,9 @@ public final class SectionWriter {
         }
         int target = a.getWordsPerCall();
         int minWords = criteria.minWords(target);
+        // the part as its kept top-ups made it, and the passages of its key points no call was given yet
+        SectionAssignment current = a;
+        List<EvidencePassage> left = new ArrayList<EvidencePassage>(a.getReserve());
         for (int round = 0; round < criteria.getMaxCalls(); round++) {
             int have = checked.result.wordCount();
             if (have >= minWords) {
@@ -604,35 +618,50 @@ public final class SectionWriter {
             }
             List<Integer> uncited = new ArrayList<Integer>();
             Set<Integer> cited = checked.result.citedNumbers();
-            for (int n = 1; n <= a.getPassages().size(); n++) {
-                if (!cited.contains(n)) {
-                    uncited.add(n);
+            for (EvidencePassage passage : current.getPassages()) {
+                // a lead is no evidence: a call is sent only for direct evidence not yet cited or not yet given
+                if (!cited.contains(passage.getNumber()) && !a.getLeads().contains(passage.getNumber())) {
+                    uncited.add(passage.getNumber());
                 }
             }
+            List<EvidencePassage> offer = new ArrayList<EvidencePassage>(
+                    left.subList(0, Math.min(criteria.getNewPassages(), left.size())));
             boolean byPoints = criteria.getFocus() == TopUpCriteria.Focus.KEY_POINTS;
             // both foci end when the material is used up: without a new passage a top-up can only rephrase
-            if (uncited.isEmpty()) {
+            if (uncited.isEmpty() && offer.isEmpty()) {
                 break;
+            }
+            SectionAssignment call = current;
+            final List<Integer> named = new ArrayList<Integer>(uncited);
+            if (!offer.isEmpty()) {
+                List<EvidencePassage> more = new ArrayList<EvidencePassage>(current.getPassages());
+                more.addAll(offer);
+                call = current.toBuilder().passages(more).build();
+                for (EvidencePassage passage : offer) {
+                    named.add(passage.getNumber());
+                }
             }
             String text = checked.result.text();
             log.accept("section " + a.getSectionId() + ": top-up " + (round + 1) + " for " + (target - have)
                     + " missing words (" + have + " of " + target + "), " + uncited.size() + " uncited passages"
+                    + (offer.isEmpty() ? "" : ", " + offer.size() + " passages no call was given")
                     + (byPoints ? ", by key points" : ""));
             final int missing = target - have;
-            PromptFit.Fitted call = fit(a, x -> byPoints ? SectionWriterPrompt.topUpByKeyPoints(x, text, missing)
-                    : SectionWriterPrompt.topUp(x, text, shown(uncited, x), missing), "top-up", scope,
-                    x -> !shown(uncited, x).isEmpty());
-            if (!call.fits()) {
+            PromptFit.Fitted fitted = fit(call, x -> byPoints
+                            ? SectionWriterPrompt.topUpByKeyPoints(x, text, missing)
+                            : SectionWriterPrompt.topUp(x, text, shown(named, x), missing), "top-up", scope,
+                    x -> !shown(named, x).isEmpty());
+            if (!fitted.fits()) {
                 log.accept("section " + a.getSectionId() + ": no top-up, its call does not fit the writer's context");
                 break;
             }
-            if (shown(uncited, call.assignment).isEmpty()) {
+            if (shown(named, fitted.assignment).isEmpty()) {
                 // the fit left out every uncited passage: the call would only rephrase what is written
                 log.accept("section " + a.getSectionId() + ": no top-up, the fit to the writer's context left out "
                         + "every uncited passage");
                 break;
             }
-            MainModelChatResult more = chat.complete(call.messages, TEMPERATURE, a.getAnswerTokens());
+            MainModelChatResult more = chat.complete(fitted.messages, TEMPERATURE, a.getAnswerTokens());
             calls[0]++;
             if (!more.isOk()) {
                 break;
@@ -642,12 +671,12 @@ public final class SectionWriter {
             if (more.isCutOff()) {
                 rest = upToLastFullSentence(rest);
             }
-            rest = withoutFlaggedSentences(a, text, rest, written, book);
+            rest = withoutFlaggedSentences(call, text, rest, written, book);
             StringBuilder joined = new StringBuilder(join(text, rest));
             for (String gap : checked.result.getGaps()) {
                 joined.append("\nGAP: ").append(gap);
             }
-            Checked again = check(joined.toString(), a, written, book);
+            Checked again = check(joined.toString(), call, written, book);
             int before = supportedWords(checked.result, checked.repairable());
             int after = supportedWords(again.result, again.repairable());
             if (after <= before) {
@@ -657,7 +686,10 @@ public final class SectionWriter {
             }
             log.accept("section " + a.getSectionId() + ": topped up to " + again.result.wordCount() + " words");
             checked = again;
+            current = call;
+            left.removeAll(offer);
         }
+        scope.grown = current == a ? null : current;
         return checked;
     }
 
@@ -1068,6 +1100,53 @@ public final class SectionWriter {
             }
         }
         return chosen;
+    }
+
+    /**
+     * For each part ({@link #parts}) the passages its top-ups may add ({@link TopUpCriteria#getNewPassages()}): the
+     * direct evidence bound to the part's key points that no part of the section is given, one of each key point in
+     * turn in binding order, a passage of two key points once (to the first part that has it), at most as many as the
+     * part's top-ups may add in all. Leads ({@link SectionAssignment#getLeads()}) are never added. Empty lists for a
+     * section that is not bound or whose top-ups add nothing new.
+     */
+    static List<List<EvidencePassage>> reserves(SectionAssignment a, List<SectionAssignment> parts) {
+        List<List<EvidencePassage>> out = new ArrayList<List<EvidencePassage>>();
+        TopUpCriteria criteria = a.getTopUp();
+        int cap = criteria.getNewPassages() * criteria.getMaxCalls();
+        boolean none = !a.isBound() || cap <= 0 || criteria.getMinShare() <= 0
+                || a.getCitationFormat() == CitationFormat.SENTENCE_TAGS;
+        Set<Integer> claimed = new HashSet<Integer>();
+        for (SectionAssignment part : parts) {
+            for (EvidencePassage passage : part.getPassages()) {
+                claimed.add(passage.getNumber());
+            }
+        }
+        int count = parts.size();
+        int n = a.getKeyPoints().size();
+        for (int i = 0; i < count; i++) {
+            List<EvidencePassage> reserve = new ArrayList<EvidencePassage>();
+            if (!none) {
+                int from = i * n / count;
+                int to = (i + 1) * n / count;
+                boolean more = true;
+                for (int round = 0; more && reserve.size() < cap; round++) {
+                    more = false;
+                    for (int k = from; k < to && reserve.size() < cap; k++) {
+                        List<Integer> numbers = a.getKeyPointPassages().get(k);
+                        if (round < numbers.size()) {
+                            more = true;
+                            Integer number = numbers.get(round);
+                            EvidencePassage passage = byNumber(a, number);
+                            if (passage != null && !a.getLeads().contains(number) && claimed.add(number)) {
+                                reserve.add(passage);
+                            }
+                        }
+                    }
+                }
+            }
+            out.add(reserve);
+        }
+        return out;
     }
 
     /**

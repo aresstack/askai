@@ -42,7 +42,8 @@ import static org.junit.Assert.assertTrue;
  * source profiles and only plans and writes anew. The writer's options of such a replay: {@code woerterJeAufruf}
  * (the word target of a call), {@code passagenJeAufruf}, {@code antwortTokens}, {@code zielFaktor} (the factor the
  * target is asked with in the prompt) and {@code auffuellen} ({@code aus}, {@code passagen} or {@code kernpunkte}:
- * the top-up of a part that stayed short, with its focus); empty keeps the app's setting.</p>
+ * the top-up of a part that stayed short, with its focus) with {@code neuePassagen} (the direct evidence no call was
+ * given that one top-up may add); empty keeps the app's setting.</p>
  */
 public class BookRunJobStockTest {
 
@@ -128,6 +129,7 @@ public class BookRunJobStockTest {
         String tokens = System.getProperty(P + "antwortTokens", "").trim();
         String factor = System.getProperty(P + "zielFaktor", "").trim();
         String topUp = System.getProperty(P + "auffuellen", "").trim();
+        int newPassages = Integer.getInteger(P + "neuePassagen", 0);
         return options -> {
             com.aresstack.askai.research.planwriter.PlanSectionWriter.Options out = options;
             if (!words.isEmpty()) {
@@ -150,7 +152,8 @@ public class BookRunJobStockTest {
                         com.aresstack.askai.research.runtime.writer.TopUpCriteria.DEFAULT_MAX_CALLS,
                         "kernpunkte".equals(topUp)
                                 ? com.aresstack.askai.research.runtime.writer.TopUpCriteria.Focus.KEY_POINTS
-                                : com.aresstack.askai.research.runtime.writer.TopUpCriteria.Focus.UNCITED_PASSAGES));
+                                : com.aresstack.askai.research.runtime.writer.TopUpCriteria.Focus.UNCITED_PASSAGES,
+                        newPassages));
             }
             return out;
         };
@@ -160,7 +163,8 @@ public class BookRunJobStockTest {
         com.aresstack.askai.research.runtime.writer.TopUpCriteria t = o.getTopUp();
         return "words per call " + o.getWordsPerCall() + ", passages per call " + o.getPassagesPerCall()
                 + ", answer tokens " + o.getAnswerTokens() + ", ask factor " + o.getAskFactor() + ", top-up "
-                + (o.isTopUp() ? t.getFocus() + " below " + t.getMinShare() + " up to " + t.getMaxCalls() : "off");
+                + (o.isTopUp() ? t.getFocus() + " below " + t.getMinShare() + " up to " + t.getMaxCalls() + ", "
+                + t.getNewPassages() + " new passages each" : "off");
     }
 
     /** The chat under the name the stored run gave its model, so a replay keeps that run's outline. */

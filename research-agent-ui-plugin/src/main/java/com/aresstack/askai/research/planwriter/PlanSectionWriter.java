@@ -1080,6 +1080,7 @@ public final class PlanSectionWriter {
                 .keyPointPassages(binding)
                 .sourceNames(names)
                 .partContext(options.partContext)
+                .leads(leadNumbers(entries))
                 .build();
         if (options.readingOrder) {
             // the writer is given a cut of each key point's passages; before it is cut they stand in the order the
@@ -1326,6 +1327,17 @@ public final class PlanSectionWriter {
                 }
             }
             out.add(entry);
+        }
+        return out;
+    }
+
+    /** The numbers of the entries that are leads only, no direct evidence: a top-up adds none of them. */
+    private static List<Integer> leadNumbers(List<Entry> entries) {
+        List<Integer> out = new ArrayList<Integer>();
+        for (Entry entry : entries) {
+            if (!entry.direct) {
+                out.add(entry.number);
+            }
         }
         return out;
     }
